@@ -22,7 +22,7 @@ export default new Hyper().use(openapiPlugin({ converter: zodConverter })).liste
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/openapi-zod](https://hyperjs.ai/docs/packages/openapi-zod)**.
 
 ## License
 

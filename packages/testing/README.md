@@ -26,7 +26,7 @@ assertResponse(res).isOk()
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/testing](https://hyperjs.ai/docs/packages/testing)**.
 
 ## License
 

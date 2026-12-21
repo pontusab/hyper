@@ -1,21 +1,17 @@
 # create-hyper
 
-Scaffolder for Hyper apps.
+Scaffolder for [Hyper](https://hyperjs.ai) apps.
 
 ## Usage
 
 ```bash
 bun create hyper my-app
-```
-
-Pick a template:
-
-- `minimal` — health + hello routes, core only. Default.
-- `api` — the same routes plus structured request logging.
-
-```bash
 bun create hyper my-app --template api
 ```
+
+## Docs
+
+See **[hyperjs.ai/docs/quick-start](https://hyperjs.ai/docs/quick-start)** and **[hyperjs.ai/docs/packages/create-hyper](https://hyperjs.ai/docs/packages/create-hyper)**.
 
 ## License
 

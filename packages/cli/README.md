@@ -24,7 +24,7 @@ bun x hyper bench --tests
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/cli](https://hyperjs.ai/docs/packages/cli)**.
 
 ## License
 

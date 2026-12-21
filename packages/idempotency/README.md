@@ -21,7 +21,7 @@ export default new Hyper().use(idempotency()).listen(3000)
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/idempotency](https://hyperjs.ai/docs/packages/idempotency)**.
 
 ## License
 

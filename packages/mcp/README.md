@@ -24,7 +24,7 @@ Bun.serve({ port: 5174, fetch: server.handle })
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/mcp](https://hyperjs.ai/docs/packages/mcp)**.
 
 ## License
 

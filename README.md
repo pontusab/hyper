@@ -4,31 +4,22 @@
   </a>
 </p>
 
+<p align="center">
+  <a href="https://hyperjs.ai/docs"><strong>Documentation</strong></a> ·
+  <a href="https://hyperjs.ai/docs/quick-start">Quick Start</a> ·
+  <a href="https://hyperjs.ai/docs/packages">Packages</a> ·
+  <a href="https://hyperjs.ai/docs/cli">CLI</a> ·
+  <a href="#examples">Examples</a>
+</p>
+
 # Hyper
 
-Fast, opinionated, AI-native API framework for Bun. Distributed via a
-component registry, not npm: the framework source lives in your repo,
-owned and editable.
+Fast, secure-by-default, AI-native API framework for [Bun](https://bun.sh). Components install into your repo via a source registry (`src/hyper/`) so you own and edit the framework code directly — no runtime `@usehyper/*` dependencies.
 
 ```bash
 bun create hyper my-app
-bun run dev
+cd my-app && bun run dev
 ```
-
-Two packages on npm: `create-hyper` (the scaffolder) and `@usehyper/cli`
-(installed as a devDependency by the scaffold, exposed as `hyper`). The
-framework itself — router, plugins, helpers — is copied as source into
-`src/hyper/`; nothing imports `@hyper/core` from `node_modules` at
-runtime.
-
-## Why
-
-- **Source you own.** Components install via `hyper add` into `src/hyper/<name>/` — vendored into your repo, no `@usehyper/*` runtime deps, fully editable. `hyper diff` / `hyper update` keep you in sync with the upstream registry whenever you want.
-- **Bun-first, zero-alloc hot paths.** Hand-rolled router, lazy body parsing, `Bun.CookieMap`, `Bun.password`, `Bun.hash.xxHash3`. `staticResponse()` shortcuts mount as native `Bun.serve` routes and bypass the handler entirely.
-- **Secure by default.** HSTS (prod-only), method-override rejection, 1MB body cap, prototype-pollution guards, per-route timeouts, 32-byte secret floor on JWT/session, strict CORS wildcard rejection, CSRF double-submit, auth endpoint rate-limiting.
-- **AI-native.** Every route projects to OpenAPI 3.1, a typed RPC client, and an MCP manifest from the same definition. `hyper mcp` serves your app to any MCP-aware agent.
-- **One-setup DX.** `new Hyper().<method>(path, opts?, handler)` is the whole story — verb shortcuts for simple routes, the full `route.<method>(path).body(Schema).handle(...)` builder when you want it, plus a single polymorphic `.use()` to compose sub-apps, plugins, middleware, and ESM namespaces. Typed ctx, typed errors (`.throws({...})` / `.errors({...})`), fluent middleware.
-- **Testable in milliseconds.** `@hyper/testing` ships `app.test()`, memory stores, deterministic time, event capture, fuzz corpus, type-level helpers. All 272 framework tests run in ~1.5s.
 
 ## Quick example
 
@@ -44,101 +35,35 @@ export default new Hyper()
   .listen(3000)
 ```
 
-`new Hyper()` is the entrypoint; `.listen()` wires `Bun.serve`, graceful
-shutdown, and a dev banner. During CLI introspection (`hyper dev`,
-`hyper openapi`, `hyper bench`, `hyper routes`) the socket is skipped
-via `HYPER_SKIP_LISTEN` so this single file is also the manifest.
+## Highlights
 
-### Multi-file
+- **Owned source via registry** — `hyper add <component>` copies source into `src/hyper/` with deterministic `hyper diff` / `hyper update` upgrades.
+- **Bun-native hot paths** — Zero-alloc static routes on `Bun.serve`, lazy request parsing, `Bun.CookieMap`, `Bun.password`, and AOT native binaries via `hyper build`.
+- **Secure by default** — Production HSTS, method-override rejection, 1MB body cap, prototype-pollution guards, per-route timeouts, CSRF double-submit, auth rate-limiting, and `hyper security --check`.
+- **Spec- & AI-native** — Project every route to OpenAPI 3.1/3.2 (with Standard JSON Schema v1 auto-detection), a typed RPC client, OpenTelemetry spans, and an MCP `2025-11-25` server.
+- **First-class Effect v4** — Optional [`@hyper/effect`](https://hyperjs.ai/docs/packages/effect) plugin with direct `function*` handlers, zero-generic `effectProvide`, bottom-up service/error inference, and abort-driven fiber interruption.
 
-Each sub-app carries its own prefix; compose with `.use()`:
+## Documentation
 
-```ts
-// src/routes/users.ts
-import { Hyper, ok } from "@hyper/core"
-import { z } from "zod"
+Read the full guides and API reference at **[hyperjs.ai/docs](https://hyperjs.ai/docs)**:
 
-export default new Hyper({ prefix: "/users" })
-  .get("/", () => ok([{ id: 1 }]))
-  .get("/:id", ({ params }) => ok({ id: params.id }))
-  .post("/", { body: z.object({ name: z.string() }) }, ({ body }) =>
-    ok({ id: crypto.randomUUID(), ...body }),
-  )
-```
+- [Quick Start](https://hyperjs.ai/docs/quick-start) & [CLI](https://hyperjs.ai/docs/cli)
+- [Routing](https://hyperjs.ai/docs/routing), [Context & Responses](https://hyperjs.ai/docs/context), [Validation](https://hyperjs.ai/docs/validation), [Middleware](https://hyperjs.ai/docs/middleware), and [Error Handling](https://hyperjs.ai/docs/errors)
+- [Security Defaults](https://hyperjs.ai/docs/security), [Testing](https://hyperjs.ai/docs/testing), and [Build & Deploy](https://hyperjs.ai/docs/deploy)
+- [OpenAPI](https://hyperjs.ai/docs/openapi), [Typed Client](https://hyperjs.ai/docs/client), [MCP](https://hyperjs.ai/docs/mcp), [Auth & Sessions](https://hyperjs.ai/docs/auth), [Databases](https://hyperjs.ai/docs/databases), and [Registry](https://hyperjs.ai/docs/registry)
+- [All 38 Packages](https://hyperjs.ai/docs/packages) (including [`@hyper/effect`](https://hyperjs.ai/docs/packages/effect), [`@hyper/otel`](https://hyperjs.ai/docs/packages/otel), and [`@hyper/mcp`](https://hyperjs.ai/docs/packages/mcp))
 
-```ts
-// src/app.ts
-import { Hyper } from "@hyper/core"
-import users from "./routes/users.ts"
-import posts from "./routes/posts.ts"
+AI assistants can also discover the component registry over MCP at [`https://hyperjs.ai/mcp`](https://hyperjs.ai/mcp).
 
-export default new Hyper()
-  .use(users) // honors the sub-app's own prefix → /users/*
-  .use("/v1", posts) // re-prefixed → /v1/posts/*
-  .listen(3000)
-```
+## Examples
 
-The same `.use()` also accepts raw routes, plugins, middleware, a
-`GroupBuilder`, or an ESM namespace (`import * as users from "./routes/users"`).
+Runnable apps in [`apps/examples/`](./apps/examples):
 
-## Components & the registry
+- [`workspace-api`](./apps/examples/workspace-api) — Production multi-tenant API (JWT auth, RBAC, SQLite, Zod, idempotency, rate limiting, SSE, OpenAPI, health probes)
+- [`effect`](./apps/examples/effect) — Idiomatic Effect v4 Task API (`function*` handlers, `effectProvide`, bottom-up `.provide()`, `.catchTags()`, live SSE, OpenAPI 3.2, `.withLayer()` tests)
+- [`todo`](./apps/examples/todo) — Minimal CRUD API
+- [`ai`](./apps/examples/ai) — Streaming AI endpoints
 
-Hyper ships as a registry, not as `npm install @usehyper/*`. The CLI
-fetches components from [hyperjs.ai](https://hyperjs.ai) and copies
-their source into your repo:
+## License
 
-```bash
-hyper init my-app --template api      # scaffolds + installs core + log
-hyper add cors auth-jwt session       # transitive registry deps resolved
-hyper add agent-rules                 # AI-agent guidance (.grok/rules + AGENTS.md)
-hyper diff log                        # inspect drift between local + registry
-hyper update                          # bump installed components
-hyper list                            # browse the catalog
-hyper add --info openapi              # readme + files + deps without installing
-```
-
-Files land at `src/hyper/<component>/` and resolve via the `@hyper/*`
-tsconfig path. `hyper.lock.json` pins per-file hashes so `diff`/`update`
-are deterministic. AI assistants discover the registry through the MCP
-endpoint at [`https://hyperjs.ai/mcp`](https://hyperjs.ai/mcp).
-
-See [docs/registry.md](docs/registry.md) for the manifest schema +
-self-hosting guide.
-
-## The CLI
-
-```
-hyper init [template]       scaffold a new app + auto-install core
-hyper dev [entry]           bun --hot + bun --check (--test runs bun test --watch too)
-hyper build [entry]         compile a trimmed native binary + route graph
-hyper test                  .example() contracts + bun:test (--fuzz --types --reporter=junit)
-hyper bench [entry]         in-process latency benchmark (--tests across every route)
-hyper security --check      static audit of your secure-by-default posture
-hyper env --check           validate env against declared schemas (--unsafe-print to dump)
-hyper openapi [out]         OpenAPI 3.1 spec
-hyper client <out>          typed RPC client (--result-types for Result<T,E> unions)
-hyper mcp [entry]           serve MCP (--audit to print exposed surface)
-hyper routes [entry]        print the route graph
-
-# Registry commands
-hyper add <component>...    install components (--force --dry-run --info --list --json)
-hyper diff <component>      show drift between installed files + registry
-hyper update [component...] bump installed components to latest registry version
-hyper list [query]          browse / search the registry catalog
-hyper search <query>        alias of `hyper list <query>`
-```
-
-## Further reading
-
-- [Getting started](docs/getting-started.md)
-- [Registry & CLI](docs/registry.md)
-- [Testing](docs/testing.md)
-- [Secure-by-default baseline](docs/security/defaults.md)
-- Recipes: [Drizzle](docs/recipes/drizzle.md) - [Prisma](docs/recipes/prisma.md) - [bun:sql](docs/recipes/bun-sql.md) - [tRPC bridge](docs/recipes/trpc-bridge.md) - [Session auth](docs/recipes/session-auth.md) - [JWT auth](docs/recipes/jwt-auth.md) - [Observability](docs/recipes/observability.md)
-- [Changelog](CHANGELOG.md)
-
-## Status
-
-1.0.0. Public API is stable. 272 passing tests, security posture audited via `hyper security --check`, performance gates measured via `hyper bench --tests`.
-
-MIT licensed.
+MIT — see [CHANGELOG.md](CHANGELOG.md) for releases.

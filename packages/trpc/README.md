@@ -35,7 +35,7 @@ export const trpcRouter = toTrpcRouter(app, { t })
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/trpc](https://hyperjs.ai/docs/packages/trpc)**.
 
 ## License
 

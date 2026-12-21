@@ -24,7 +24,7 @@ export default new Hyper()
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/rate-limit](https://hyperjs.ai/docs/packages/rate-limit)**.
 
 ## License
 

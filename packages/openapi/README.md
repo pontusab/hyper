@@ -1,32 +1,27 @@
 # @hyper/openapi
 
-OpenAPI 3.1 serializer + Swagger UI for Hyper. Pluggable `SchemaConverter`.
+OpenAPI 3.1 / 3.2 serializer and Swagger UI for Hyper with automatic Standard JSON Schema v1 detection and pluggable `SchemaConverter` support.
 
 ## Install
 
-Pair `openapi` with a converter for your validation library:
-
 ```bash
-bunx hyper add openapi openapi-zod
-# or: bunx hyper add openapi openapi-arktype
-# or: bunx hyper add openapi openapi-valibot
+bunx hyper add openapi
 ```
 
-See [hyperjs.ai](https://hyperjs.ai) for the full registry.
+Zod v4, Valibot, ArkType, and Effect Schema project automatically via Standard JSON Schema v1. For legacy schemas, pair with `openapi-zod`, `openapi-valibot`, or `openapi-arktype`.
 
 ## Usage
 
 ```ts
 import { Hyper } from "@hyper/core"
 import { openapiPlugin } from "@hyper/openapi"
-import { zodConverter } from "@hyper/openapi-zod"
 
-export default new Hyper().use(openapiPlugin({ converter: zodConverter })).listen(3000)
+export default new Hyper().use(openapiPlugin({ openapiVersion: "3.2.0" })).listen(3000)
 ```
 
 ## Docs
 
-See the [main README](../../README.md) and [docs/](../../docs) for guides and integration recipes.
+Full guide and API reference: **[hyperjs.ai/docs/packages/openapi](https://hyperjs.ai/docs/packages/openapi)**.
 
 ## License
 
