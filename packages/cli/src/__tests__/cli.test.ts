@@ -37,6 +37,14 @@ describe("cli templates", () => {
     expect(TEMPLATES.minimal!.files["tsconfig.json"]).toContain("./src/hyper/*")
   })
 
+  test("templates include DOM libs so bun --check can type the copied core", () => {
+    for (const name of ["minimal", "api"] as const) {
+      const tsconfig = TEMPLATES[name]!.files["tsconfig.json"]!
+      expect(tsconfig).toContain('"DOM"')
+      expect(tsconfig).toContain('"DOM.Iterable"')
+    }
+  })
+
   test("templates have no @usehyper/* runtime deps", () => {
     for (const name of ["minimal", "api"] as const) {
       const pkg = JSON.parse(TEMPLATES[name]!.files["package.json"]!) as {

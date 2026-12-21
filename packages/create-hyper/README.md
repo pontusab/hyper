@@ -10,12 +10,11 @@ bun create hyper my-app
 
 Pick a template:
 
-- `minimal` — one route, zero plugins. Perfect for learning.
-- `todo` — CRUD with Zod validation + `@hyper/log`.
-- `ai` — MCP-exposed routes with `meta.mcp` annotations.
+- `minimal` — health + hello routes, core only. Default.
+- `api` — the same routes plus structured request logging.
 
 ```bash
-bun create hyper my-app --template todo
+bun create hyper my-app --template api
 ```
 
 ## License

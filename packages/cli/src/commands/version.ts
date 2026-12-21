@@ -10,7 +10,7 @@ async function readOwnVersion(): Promise<string> {
   } catch {
     // Fallback when package.json cannot be read (e.g. standalone binary).
   }
-  return "1.0.0"
+  return "1.0.1"
 }
 
 export async function runVersion(args: ParsedArgs): Promise<number> {

@@ -30,7 +30,7 @@ export default new Hyper()
 const MINIMAL_TSCONFIG = `{
   "compilerOptions": {
     "target": "ES2024",
-    "lib": ["ES2024"],
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
     "module": "preserve",
     "moduleResolution": "bundler",
     "strict": true,

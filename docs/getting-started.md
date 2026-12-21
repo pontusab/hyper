@@ -12,15 +12,15 @@ a baseline bench run.
 ```bash
 bun create hyper my-app
 cd my-app
-bun install
 bun run dev
 ```
 
-`bun run dev` invokes `hyper dev`, which runs the entry file under
-`bun --hot` with built-in type-checking via `bun --check`. Curl the default route:
+`bun create hyper` installs dependencies. `bun run dev` runs the entry
+file under `bun --hot` with built-in type-checking via `bun --check`.
+Curl the default health route:
 
 ```bash
-curl http://localhost:3000/
+curl http://localhost:3000/health
 ```
 
 ## Your first route

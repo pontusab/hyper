@@ -110,28 +110,49 @@ jobs:
     if: github.event_name == 'push' || github.event.inputs.dry_run == 'false'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - name: scaffold + dev (with npm propagation retry)
         run: |
           set -euxo pipefail
-          tmp="$(mktemp -d)"
-          cd "$tmp"
-          # npm CDN propagation: poll for up to ~2 min before giving up.
+          create_version="$(bun -e "console.log(require('./packages/create-hyper/package.json').version)")"
+          cli_version="$(bun -e "console.log(require('./packages/cli/package.json').version)")"
+          # npm CDN propagation: poll until both published versions are visible.
           for i in $(seq 1 24); do
-            if bun create hyper smoke-app --template api 2>&1 | tee scaffold.log; then
+            live_create="$(bun pm view "create-hyper@${create_version}" version 2>/dev/null || true)"
+            live_cli="$(bun pm view "@usehyper/cli@${cli_version}" version 2>/dev/null || true)"
+            if [ "$live_create" = "$create_version" ] && [ "$live_cli" = "$cli_version" ]; then
               break
             fi
-            echo "create-hyper not ready yet, retrying in 5s ($i/24)…"
+            echo "waiting for create-hyper@${create_version} and @usehyper/cli@${cli_version} ($i/24)…"
             sleep 5
           done
+          test "$(bun pm view "create-hyper@${create_version}" version)" = "$create_version"
+          test "$(bun pm view "@usehyper/cli@${cli_version}" version)" = "$cli_version"
+          tmp="$(mktemp -d)"
+          cd "$tmp"
+          bun create hyper smoke-app --template api
           test -d smoke-app
           cd smoke-app
           test -d src/hyper/core
           test -f hyper.config.json
           test -f hyper.lock.json
-          # Boot the dev server briefly; exit code 124 from `timeout` means
-          # it was running healthily when we killed it.
-          timeout 10 bun run dev || test $? -eq 124
-          bunx hyper test --json | head -n 20 || true
+          bun pm ls | grep -F "@usehyper/cli@${cli_version}"
+          bun check --no-script
+          bun test
+          bun run dev >/tmp/hyper-dev.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 20); do
+            if curl -sf http://localhost:3000/health; then
+              ok=1
+              break
+            fi
+            sleep 0.25
+          done
+          kill "$pid" || true
+          wait "$pid" || true
+          cat /tmp/hyper-dev.log
+          test "$ok" -eq 1
