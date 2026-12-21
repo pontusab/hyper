@@ -86,11 +86,23 @@ jobs:
       - name: regenerate snapshots
         run: bun run build:snapshots
       - name: publish create-hyper
-        run: npm publish --provenance --access public
         working-directory: packages/create-hyper
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "create-hyper@${version}" version >/dev/null 2>&1; then
+            echo "create-hyper@${version} is already published"
+          else
+            npm publish --provenance --access public
+          fi
       - name: publish @usehyper/cli
-        run: npm publish --provenance --access public
         working-directory: packages/cli
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          if npm view "@usehyper/cli@${version}" version >/dev/null 2>&1; then
+            echo "@usehyper/cli@${version} is already published"
+          else
+            npm publish --provenance --access public
+          fi
 
   smoke:
     name: smoke test (install from npm)
