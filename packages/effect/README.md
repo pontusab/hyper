@@ -16,7 +16,7 @@ Wires the alias `@hyper/effect` to `src/hyper/effect/` (configurable in `hyper.c
 ### Opt-in plugin on `new Hyper()`
 
 ```ts
-import { Hyper, created } from "@hyper/core"
+import { Hyper, created, ok } from "@hyper/core"
 import { effectPlugin } from "@hyper/effect"
 import { Context, Effect, Layer, Schema } from "effect"
 
@@ -30,9 +30,7 @@ class UserRepo extends Context.Service<UserRepo>()("UserRepo", {
       if (id !== "1") return yield* new UserNotFound({ id })
       return { id: "1", name: "Ada" }
     }),
-    create: Effect.fn("UserRepo.create")(function* (name: string) {
-      return { id: "2", name }
-    }),
+    create: (name: string) => Effect.succeed({ id: "2", name }),
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make)
@@ -47,7 +45,9 @@ export default new Hyper()
     code: "user_not_found",
     message: `User ${e.id} was not found.`,
   }))
-  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
+  .get("/users/:id", ({ params }) =>
+    UserRepo.use((repo) => repo.findById(params.id).pipe(Effect.map(ok))),
+  )
   .post("/users", { body: CreateUser }, ({ body }) =>
     Effect.gen(function* () {
       const repo = yield* UserRepo

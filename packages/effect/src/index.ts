@@ -22,7 +22,9 @@ export type {
   EffectPluginOptions,
   EffectRouteOpts,
   EffectVerbHandler,
+  ExtractMiddlewareProvides,
   HyperEffectOptions,
+  RouteProvidedServices,
   ServeEffectTarget,
 } from "./plugin.ts"
 

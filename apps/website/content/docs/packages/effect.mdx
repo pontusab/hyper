@@ -17,7 +17,7 @@ bun add effect
 Plug `effectPlugin` into `new Hyper()` via `.use(...)` (or start with the `hyperEffect()` shorthand). Routes can pass direct `Effect` values, `Effect.fn` / `Effect.gen` handlers, plain Hyper responses, or static string shortcuts side by side:
 
 ```ts title="src/app.ts"
-import { Hyper, created } from "@hyper/core"
+import { Hyper, created, ok } from "@hyper/core"
 import { effectPlugin } from "@hyper/effect"
 import { Context, Effect, Layer, Schema } from "effect"
 
@@ -31,9 +31,7 @@ class UserRepo extends Context.Service<UserRepo>()("UserRepo", {
       if (id !== "1") return yield* new UserNotFound({ id })
       return { id: "1", name: "Ada" }
     }),
-    create: Effect.fn("UserRepo.create")(function* (name: string) {
-      return { id: "2", name }
-    }),
+    create: (name: string) => Effect.succeed({ id: "2", name }),
   }),
 }) {
   static readonly layer = Layer.effect(this, this.make)
@@ -52,7 +50,9 @@ export default new Hyper()
     why: "No user record matches the requested identifier.",
     fix: "Verify the user id and try again.",
   }))
-  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
+  .get("/users/:id", ({ params }) =>
+    UserRepo.use((repo) => repo.findById(params.id).pipe(Effect.map(ok))),
+  )
   .post("/users", { body: CreateUser }, ({ body }) =>
     Effect.gen(function* () {
       const repo = yield* UserRepo
@@ -208,8 +208,7 @@ export const UpdateTaskBody = Schema.Struct({
 
 ```ts title="src/services.ts"
 import { Context, DateTime, Effect, Layer, PubSub, Stream } from "effect"
-import { DuplicateTask, TaskNotFound } from "./errors.ts"
-import type { Task, TaskEvent, TaskPriority, TaskStatus } from "./schemas.ts"
+import type { Task, TaskEvent, TaskPriority } from "./schemas.ts"
 
 export class IdGenerator extends Context.Service<IdGenerator>()("example/IdGenerator", {
   make: Effect.succeed({
