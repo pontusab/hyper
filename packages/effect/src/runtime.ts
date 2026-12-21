@@ -21,6 +21,18 @@ import { Context, Effect, Exit, Layer, ManagedRuntime } from "effect"
 import { type ErrorMappingOptions, causeToResponse } from "./errors.ts"
 import { HyperContext, HyperHandlerContext, HyperRequest } from "./services.ts"
 
+/** Internal symbol carrying the active `{ holder, opts }` across plain Hyper middleware chains. */
+export const ACTIVE_EFFECT_ENV: unique symbol = Symbol.for(
+  "@hyper/effect/ActiveEnv",
+) as unknown as typeof ACTIVE_EFFECT_ENV
+
+/** Active Effect runtime + execution options attached to `ictx` when wrapped by plain middleware. */
+export interface ActiveEffectEnv {
+  // biome-ignore lint/suspicious/noExplicitAny: runtime-erased R
+  readonly holder: EffectRuntimeHolder<any>
+  readonly opts: RunEffectOptions
+}
+
 /** Execution options for running an Effect handler. */
 export interface RunEffectOptions extends ErrorMappingOptions {
   /** Provide `HyperRequest`, `HyperContext`, `HyperHandlerContext` per request. Default: `true`. */

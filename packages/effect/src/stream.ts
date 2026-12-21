@@ -7,7 +7,7 @@
  * the HTTP client disconnects or cancels the stream.
  */
 
-import { Context, Effect, Exit, Option, Stream } from "effect"
+import { Cause, Context, Effect, Exit, Option, Stream } from "effect"
 import { HyperRequest } from "./services.ts"
 
 const UTF8_ENCODER = new TextEncoder()
@@ -71,7 +71,7 @@ function runStreamToReadable<A, E, R>(
           signal.removeEventListener("abort", onAbort)
         }
         cleanup = undefined
-        if (Exit.isSuccess(exit)) {
+        if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
           try {
             controller.close()
           } catch {
@@ -79,7 +79,7 @@ function runStreamToReadable<A, E, R>(
           }
         } else {
           try {
-            controller.error(exit.cause)
+            controller.error(Cause.squash(exit.cause))
           } catch {
             // Stream already closed/cancelled by consumer.
           }

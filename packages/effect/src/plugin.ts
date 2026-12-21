@@ -66,7 +66,13 @@ import {
   isEffectMiddleware,
 } from "./middleware.ts"
 import { type EffectHandlerReturn, RAW_EFFECT_HANDLER } from "./route.ts"
-import { EffectRuntimeHolder, type RunEffectOptions, runEffectFast } from "./runtime.ts"
+import {
+  ACTIVE_EFFECT_ENV,
+  type ActiveEffectEnv,
+  EffectRuntimeHolder,
+  type RunEffectOptions,
+  runEffectFast,
+} from "./runtime.ts"
 import {
   type EffectOrStandardSchema,
   type InferEffectOrStandard,
@@ -205,7 +211,12 @@ function transformRouteForEffect<R>(
 
   // Preserve `handler.length === 0` only when we can skip RequestContext
   // (i.e. target handler takes 0 args AND provideRequestContext is false).
-  if (targetHandler.length === 0 && !cfg.provideRequestContext && !cfg.trace) {
+  if (
+    rawFn !== undefined &&
+    targetHandler.length === 0 &&
+    !cfg.provideRequestContext &&
+    !cfg.trace
+  ) {
     const zeroArg = targetHandler as unknown as () => unknown
     const wrappedZero = (): HandlerReturn | Promise<HandlerReturn> => {
       const out = zeroArg()
@@ -226,7 +237,34 @@ function transformRouteForEffect<R>(
     return { ...r, handler: wrappedZero as unknown as Route["handler"] }
   }
 
-  const wrapped = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
+  // Fast path: no outer plain Hyper middleware wraps the handler.
+  if (rawFn !== undefined) {
+    const wrapped = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
+      const out = targetHandler(ictx)
+      if (Effect.isEffect(out)) {
+        return runEffectFast(
+          out as Effect.Effect<HandlerReturn, unknown, unknown>,
+          holder,
+          ictx,
+          opts,
+        )
+      }
+      return out as HandlerReturn | Promise<HandlerReturn>
+    }
+    Object.defineProperty(wrapped, RAW_EFFECT_HANDLER, {
+      value: targetHandler,
+      configurable: true,
+    })
+    return { ...r, handler: wrapped }
+  }
+
+  // Plain-middleware path: expose `{ holder, opts }` on `ictx` so any inner
+  // Effect handler runs to a real `Response` inside `await next()` (honoring
+  // `.withLayer()` overrides and letting `etag()`, `rateLimit()`, etc. inspect
+  // the real response).
+  const activeEnv: ActiveEffectEnv = { holder, opts }
+  const wrappedPlain = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
+    ;(ictx as unknown as Record<PropertyKey, unknown>)[ACTIVE_EFFECT_ENV] = activeEnv
     const out = targetHandler(ictx)
     if (Effect.isEffect(out)) {
       return runEffectFast(
@@ -238,12 +276,8 @@ function transformRouteForEffect<R>(
     }
     return out as HandlerReturn | Promise<HandlerReturn>
   }
-  Object.defineProperty(wrapped, RAW_EFFECT_HANDLER, {
-    value: targetHandler,
-    configurable: true,
-  })
 
-  return { ...r, handler: wrapped }
+  return { ...r, handler: wrappedPlain }
 }
 
 const EMPTY_INTERNAL_CTX: InternalHandlerCtx = {
@@ -619,10 +653,39 @@ export class EffectHyper<
         this.#effectMiddleware.length > 0
           ? composeEffectMiddlewares(this.#effectMiddleware.slice(), baseHandler, fullPath)
           : baseHandler
-      return { ...r, path, handler: finalHandler as unknown as Route["handler"] }
+      const handler =
+        rawFn !== undefined || this.#effectMiddleware.length > 0
+          ? this.#wrapInnerRunner(finalHandler, fullPath)
+          : finalHandler
+      return { ...r, path, handler: handler as unknown as Route["handler"] }
     })
     this.#inner.use(routes)
     return this
+  }
+
+  #wrapInnerRunner(
+    finalHandler: (ictx: InternalHandlerCtx) => unknown,
+    fullPath: string,
+  ): (ictx: InternalHandlerCtx) => HandlerReturn | Promise<HandlerReturn> {
+    const innerRunner = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
+      const out = finalHandler(ictx)
+      if (Effect.isEffect(out)) {
+        const activeEnv = (ictx as unknown as Record<PropertyKey, unknown>)[ACTIVE_EFFECT_ENV] as
+          ActiveEffectEnv | undefined
+        return runEffectFast(
+          out as Effect.Effect<HandlerReturn, unknown, unknown>,
+          activeEnv?.holder ?? this.#holder,
+          ictx,
+          activeEnv?.opts ?? makeRunOpts(this.#cfg, fullPath),
+        )
+      }
+      return out as HandlerReturn | Promise<HandlerReturn>
+    }
+    Object.defineProperty(innerRunner, RAW_EFFECT_HANDLER, {
+      value: finalHandler,
+      configurable: true,
+    })
+    return innerRunner
   }
 
   plugin(p: HyperPlugin): this {
@@ -753,13 +816,19 @@ export class EffectHyper<
         ? composeEffectMiddlewares(allEffectMws, rawHandler, fullPath)
         : rawHandler
 
+    // Wrap so plain Hyper middleware (`app.use(plainMw)`, `{ use: [plainMw, effMw] }`,
+    // `rateLimit()`, `etag()`, etc.) receives a resolved `Response` from `next()`.
+    // Tagging `[RAW_EFFECT_HANDLER]` lets `transformRouteForEffect` bypass this
+    // indirection completely when no plain middleware wraps the route.
+    const innerRunner = this.#wrapInnerRunner(finalHandler, fullPath)
+
     if (rawOpts === undefined) {
-      this.#inner[verbKey](path, finalHandler as unknown as never)
+      this.#inner[verbKey](path, innerRunner as unknown as never)
       return this
     }
 
     const coreOpts = convertEffectRouteOpts(rawOpts, routePlainMws)
-    this.#inner[verbKey](path, coreOpts, finalHandler as unknown as never)
+    this.#inner[verbKey](path, coreOpts, innerRunner as unknown as never)
     return this
   }
 }

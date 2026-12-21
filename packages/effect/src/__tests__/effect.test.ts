@@ -970,4 +970,93 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     expect(r2.status).toBe(200)
     expect(await r2.json()).toEqual({ by: "u_9", user: { id: "1", name: "Ada" } })
   })
+
+  test("plain Hyper middleware wrapping Effect routes receives real Response and honors .withLayer()", async () => {
+    const addHeader =
+      (hdr: string, val: string) =>
+      async ({ next }: { next: () => Response | Promise<Response> | unknown }) => {
+        const res = (await next()) as Response
+        const cloned = new Response(res.body, res)
+        cloned.headers.set(hdr, val)
+        return cloned
+      }
+
+    const withUser = effectMiddleware<UserRepo, CurrentUser>(({ next }) =>
+      Effect.gen(function* () {
+        const repo = yield* UserRepo
+        const ada = yield* repo.findById("1")
+        return yield* next().pipe(
+          Effect.provideService(CurrentUser, { id: ada.name, role: "owner" }),
+        )
+      }),
+    )
+
+    const standalone = effectRoute
+      .get("/standalone-plain")
+      .require<UserRepo>()
+      .use(addHeader("x-route-plain", "1"))
+      .handle(() => UserRepo.use((r) => r.findById("1").pipe(Effect.map(ok))))
+
+    const sub = hyperEffect<UserRepo>().get("/item", () =>
+      UserRepo.use((r) => r.findById("1").pipe(Effect.map(ok))),
+    )
+
+    const api = hyperEffect({ layer: makeRepoLayer({ "1": { id: "1", name: "LiveAda" } }) })
+      .get("/mix", { use: [addHeader("x-mix-plain", "yes"), withUser] }, () =>
+        CurrentUser.use((u) => Effect.succeed(ok({ name: u.id }))),
+      )
+      .use(standalone)
+      .use(addHeader("x-app-plain", "wrapped"))
+      .use("/sub", sub)
+
+    const r1 = await api.fetch(new Request("http://local/mix"))
+    expect(r1.status).toBe(200)
+    expect(r1.headers.get("x-mix-plain")).toBe("yes")
+    expect(await r1.json()).toEqual({ name: "LiveAda" })
+
+    const r2 = await api.fetch(new Request("http://local/standalone-plain"))
+    expect(r2.headers.get("x-route-plain")).toBe("1")
+    expect((await r2.json()).name).toBe("LiveAda")
+
+    const r3 = await api.fetch(new Request("http://local/sub/item"))
+    expect(r3.headers.get("x-app-plain")).toBe("wrapped")
+    expect((await r3.json()).name).toBe("LiveAda")
+
+    const mocked = api.withLayer(makeRepoLayer({ "1": { id: "1", name: "MockAda" } }))
+    expect((await (await mocked.fetch(new Request("http://local/mix"))).json()).name).toBe(
+      "MockAda",
+    )
+    expect(
+      (await (await mocked.fetch(new Request("http://local/standalone-plain"))).json()).name,
+    ).toBe("MockAda")
+    expect((await (await mocked.fetch(new Request("http://local/sub/item"))).json()).name).toBe(
+      "MockAda",
+    )
+    await mocked.dispose?.()
+    await mocked.dispose?.() // idempotent double dispose
+  })
+
+  test("abrupt req.signal abort on SSE stream finalizes fiber without reader.cancel()", async () => {
+    let finalized = false
+    const api = hyperEffect().get("/sse-abort", () =>
+      effectSse(
+        Stream.tick("10 millis").pipe(
+          Stream.map(() => ({ event: "tick", data: "x" })),
+          Stream.ensuring(
+            Effect.sync(() => {
+              finalized = true
+            }),
+          ),
+        ),
+      ),
+    )
+
+    const ac = new AbortController()
+    const res = await api.fetch(new Request("http://local/sse-abort", { signal: ac.signal }))
+    expect(res.status).toBe(200)
+    await Bun.sleep(25)
+    ac.abort()
+    await Bun.sleep(30)
+    expect(finalized).toBe(true)
+  })
 })

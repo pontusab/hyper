@@ -31,7 +31,13 @@ import {
   composeEffectMiddlewares,
   isEffectMiddleware,
 } from "./middleware.ts"
-import { EffectRuntimeHolder, type RunEffectOptions, runEffectFast } from "./runtime.ts"
+import {
+  ACTIVE_EFFECT_ENV,
+  type ActiveEffectEnv,
+  EffectRuntimeHolder,
+  type RunEffectOptions,
+  runEffectFast,
+} from "./runtime.ts"
 import {
   type EffectOrStandardSchema,
   type InferEffectOrStandard,
@@ -412,11 +418,16 @@ export class EffectRouteBuilder<
     const wrapped = (ictx: HandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
       const out = composedBase(ictx as unknown as InternalHandlerCtx)
       if (Effect.isEffect(out)) {
+        const activeEnv =
+          !hasOwnLayer && !hasOwnErrors
+            ? ((ictx as unknown as Record<PropertyKey, unknown>)[ACTIVE_EFFECT_ENV] as
+                ActiveEffectEnv | undefined)
+            : undefined
         return runEffectFast(
           out as Effect.Effect<HandlerReturn, unknown, unknown>,
-          holder,
+          activeEnv?.holder ?? holder,
           ictx as unknown as InternalHandlerCtx,
-          runOpts,
+          activeEnv?.opts ?? runOpts,
         )
       }
       return out as HandlerReturn | Promise<HandlerReturn>
