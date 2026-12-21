@@ -273,6 +273,7 @@ export type VerbHandler<
 export type UseArg =
   // biome-ignore lint/suspicious/noExplicitAny: variance hole for heterogeneous Hyper<Ctx>
   | Hyper<any>
+  | HyperBuilderLike
   | GroupBuilder
   | RouteGroup
   | Route
@@ -283,6 +284,27 @@ export type UseArg =
 
 /** Brand used for duck-typed recognition across package boundaries. */
 export const HYPER_BUILDER_BRAND = "__hyperBuilder__" as const
+
+/**
+ * Symbol protocol for opt-in plugins that enrich the `Hyper` fluent builder
+ * (e.g. `@hyper/effect` returning an Effect-typed builder from `.use(effectPlugin(...))`).
+ * Zero runtime cost on the request hot path — checked only once at `.use()` time.
+ */
+export const HYPER_PLUGIN_EXTEND: unique symbol = Symbol.for(
+  "hyper.plugin.extend",
+) as unknown as typeof HYPER_PLUGIN_EXTEND
+
+/** Structural shape for builder wrappers (such as `EffectHyper`) mountable via `.use()`. */
+export interface HyperBuilderLike {
+  readonly __hyperBuilder__: true
+  build(): HyperApp
+}
+
+/** Plugin extension protocol consumed by `Hyper.use(...)`. */
+export interface HyperPluginExtension<In, Out> {
+  (app: In): Out
+  readonly [HYPER_PLUGIN_EXTEND]: true
+}
 
 // Shared state for graceful-shutdown handler. One process-level
 // listener per signal no matter how many `Hyper` instances `.listen()`.
@@ -523,22 +545,29 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   /** Polymorphic `.use()` — see {@link UseArg}. */
+  use(mw: Middleware): this
+  use<Out extends HyperBuilderLike>(ext: (app: Hyper<Ctx>) => Out): Out
   // biome-ignore lint/suspicious/noExplicitAny: sub-app Ctx is opaque at this boundary
-  use(prefix: string, sub: Hyper<any>): this
+  use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
   use(arg: UseArg): this
-  use(arg1: unknown, arg2?: unknown): this {
+  use(arg1: unknown, arg2?: unknown): unknown {
+    // Opt-in plugin extension protocol (e.g. `.use(effectPlugin(...))`).
+    if (arg2 === undefined && isPluginExtension(arg1)) {
+      return arg1(this)
+    }
+
     this.#invalidate()
 
     // Two-arg form: (prefix, sub-app)
     if (typeof arg1 === "string") {
-      if (!(arg2 instanceof Hyper)) {
+      if (!(arg2 instanceof Hyper) && !isHyperBuilderLike(arg2)) {
         throw new Error("Hyper.use(prefix, sub): the second argument must be a Hyper instance.")
       }
       return this.#useSubApp(arg2, normalizePrefix(arg1))
     }
 
     const arg = arg1
-    if (arg instanceof Hyper) return this.#useSubApp(arg, "")
+    if (arg instanceof Hyper || isHyperBuilderLike(arg)) return this.#useSubApp(arg, "")
     if (arg instanceof GroupBuilder) return this.#useGroup(arg.build())
     if (isRouteGroup(arg)) return this.#useGroup(arg)
     if (isRoute(arg)) return this.#useRoutes([arg])
@@ -705,16 +734,19 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   /**
-   * Stop the live server. `drain` (default true) waits for in-flight
-   * requests; pass `false` to immediately force-close.
+   * Stop the live server and dispose static context / plugin resources.
+   * `drain` (default true) waits for in-flight requests; pass `false` to
+   * immediately force-close.
    */
   async close(drain = true): Promise<void> {
     const s = this.#server
     delete this.stop
-    if (!s) return
-    activeServers.delete(this)
-    this.#server = undefined
-    await s.stop(!drain)
+    if (s) {
+      activeServers.delete(this)
+      this.#server = undefined
+      await s.stop(!drain)
+    }
+    await this.#built?.dispose?.()
   }
 
   // -----------------------------------------------------------------
@@ -801,7 +833,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: heterogeneous sub-app Ctx
-  #useSubApp(sub: Hyper<any>, extraPrefix: string): this {
+  #useSubApp(sub: Hyper<any> | HyperBuilderLike, extraPrefix: string): this {
     // Use the sub-app's already-built route list — its own prefix
     // (from `new Hyper({ prefix })`) is already baked into each path.
     const built = sub.build()
@@ -913,4 +945,21 @@ function isHyperPlugin(x: unknown): x is HyperPlugin {
   // A plugin isn't a route (would collide on `.handler`/`.method`).
   if (isRoute(x)) return false
   return true
+}
+
+function isHyperBuilderLike(x: unknown): x is HyperBuilderLike {
+  return (
+    typeof x === "object" &&
+    x !== null &&
+    (x as Record<string, unknown>)[HYPER_BUILDER_BRAND] === true &&
+    typeof (x as HyperBuilderLike).build === "function"
+  )
+}
+
+function isPluginExtension(x: unknown): x is HyperPluginExtension<Hyper<AppContext>, unknown> {
+  return (
+    typeof x === "function" &&
+    HYPER_PLUGIN_EXTEND in x &&
+    (x as unknown as Record<PropertyKey, unknown>)[HYPER_PLUGIN_EXTEND] === true
+  )
 }

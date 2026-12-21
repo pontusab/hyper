@@ -63,8 +63,17 @@ export type { LazyGroup, PlainRouter } from "./group.ts"
 export { app } from "./app.ts"
 
 // Chain API — `new Hyper()` / `hyper()`
-export { HYPER_BUILDER_BRAND, Hyper, hyper, joinPaths } from "./hyper.ts"
-export type { HyperOptions, ListenOptions, RouteOpts, UseArg, VerbHandler } from "./hyper.ts"
+export { HYPER_BUILDER_BRAND, HYPER_PLUGIN_EXTEND, Hyper, hyper, joinPaths } from "./hyper.ts"
+export type {
+  HyperBuilderLike,
+  HyperOptions,
+  HyperPluginExtension,
+  ListenOptions,
+  PathParams,
+  RouteOpts,
+  UseArg,
+  VerbHandler,
+} from "./hyper.ts"
 
 // Errors
 export { asHyperError, createError, HyperError } from "./error.ts"

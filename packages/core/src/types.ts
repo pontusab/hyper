@@ -201,7 +201,15 @@ export interface AppConfig {
 /** Plugin surface for extending `app()` with lifecycle hooks and ctx decoration. */
 export interface HyperPlugin {
   readonly name: string
+  /**
+   * Build-time route transform — runs once at `app()` construction time
+   * before routes are compiled into Bun.serve handlers. Zero per-request
+   * overhead when omitted.
+   */
+  readonly transformRoute?: (route: Route) => Route
   readonly build?: (app: HyperApp) => void | Promise<void>
+  /** Optional teardown hook invoked when the app is disposed / closed. */
+  readonly dispose?: () => void | Promise<void>
   readonly request?: {
     /**
      * Fires BEFORE route matching. Returning a Response short-circuits
@@ -282,6 +290,8 @@ export interface HyperApp {
    * or swap plugins by name. Returns a fresh immutable app.
    */
   readonly test: (overrides?: TestOverrides) => HyperApp
+  /** Dispose static context resources and plugin teardown hooks. */
+  readonly dispose?: () => Promise<void>
 }
 
 /** Overrides accepted by `app.test()`. */

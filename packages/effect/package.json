@@ -1,0 +1,41 @@
+{
+  "name": "@hyper/effect",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Opt-in Effect plugin for Hyper — native Effect handlers, Layers, typed errors, Schema validation, streaming, and fiber interruption with zero overhead when unused.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "effect": ">=4.0.0"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/openapi": "workspace:*",
+    "@types/bun": "1.5.0",
+    "effect": "^4.2.1",
+    "expect-type": "1.2.2"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

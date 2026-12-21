@@ -395,6 +395,24 @@ export function app(config: AppConfig = {}): HyperApp {
     for (let j = 0; j < built.routes.length; j++) allRoutes.push(built.routes[j]!)
   }
 
+  const plugins: readonly HyperPlugin[] = config.plugins ?? []
+  const routeTransforms: Array<(route: Route) => Route> = []
+  let hasBootPlugins = false
+  for (let i = 0; i < plugins.length; i++) {
+    const p = plugins[i]!
+    if (p.transformRoute !== undefined) routeTransforms.push(p.transformRoute)
+    if (p.context !== undefined || p.build !== undefined) hasBootPlugins = true
+  }
+  if (routeTransforms.length > 0) {
+    for (let i = 0; i < allRoutes.length; i++) {
+      let r = allRoutes[i]!
+      for (let j = 0; j < routeTransforms.length; j++) {
+        r = routeTransforms[j]!(r)
+      }
+      allRoutes[i] = r
+    }
+  }
+
   const router = new Router<CompiledRoute>()
   const compiledRoutes: CompiledRoute[] = []
   for (let i = 0; i < allRoutes.length; i++) {
@@ -403,8 +421,7 @@ export function app(config: AppConfig = {}): HyperApp {
     router.add(cr)
   }
 
-  // 2. Boot state (eager sync when no env/decorators/plugins) ---------------
-  const plugins: readonly HyperPlugin[] = config.plugins ?? []
+  // 2. Boot state (eager sync when no env/decorators/boot-plugins) ----------
   const hooks = new HookPlugins(plugins)
   const decorators = config.decorate ?? []
   const derives = config.derive ?? []
@@ -415,7 +432,7 @@ export function app(config: AppConfig = {}): HyperApp {
   let bootedPromise: Promise<BootedState> | null = null
   let bootedError: unknown = null
   let bootedCache: BootedState | null =
-    !envRequired && decorators.length === 0 && plugins.length === 0
+    !envRequired && decorators.length === 0 && !hasBootPlugins
       ? new BootedState({}, {}, noopAsync, blueprint)
       : null
 
@@ -697,6 +714,25 @@ export function app(config: AppConfig = {}): HyperApp {
   const toMCPFn = (): MCPManifest => toMCPManifest(allRoutes)
   const toClientFn = (): ClientManifest => toClientManifest(allRoutes)
 
+  let disposed = false
+  const dispose = async (): Promise<void> => {
+    if (disposed) return
+    disposed = true
+    if (bootedCache !== null) {
+      await bootedCache.dispose()
+    }
+    for (let i = plugins.length - 1; i >= 0; i--) {
+      const fn = plugins[i]?.dispose
+      if (fn !== undefined) {
+        try {
+          await fn()
+        } catch (err) {
+          console.error(`hyper: plugin "${plugins[i]!.name}" dispose failed:`, err)
+        }
+      }
+    }
+  }
+
   const instance: HyperApp = {
     fetch,
     routes,
@@ -707,6 +743,7 @@ export function app(config: AppConfig = {}): HyperApp {
     toClientManifest: toClientFn,
     __config: config,
     test: (overrides = {}) => makeTestApp(config, overrides),
+    dispose,
   }
   return instance
 }

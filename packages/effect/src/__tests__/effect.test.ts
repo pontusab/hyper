@@ -1,0 +1,915 @@
+import { describe, expect, test } from "bun:test"
+import { Hyper, app, created, group, notFound, ok, route } from "@hyper/core"
+import { generate as generateOpenAPI } from "@hyper/openapi"
+import { Cause, Context, Data, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
+import {
+  HttpError,
+  HyperContext,
+  HyperHandlerContext,
+  HyperRequest,
+  HyperServer,
+  TaggedHttpError,
+  effectHandler,
+  effectMiddleware,
+  effectPlugin,
+  effectRoute,
+  effectSchema,
+  effectSchemaConverter,
+  effectSse,
+  effectStream,
+  httpError,
+  hyperEffect,
+  serveEffect,
+  serverLayer,
+} from "../index.ts"
+
+// ---------------------------------------------------------------------------
+// Shared test domain services & errors
+// ---------------------------------------------------------------------------
+
+class UserNotFound extends Data.TaggedError("UserNotFound")<{ readonly id: string }> {}
+
+class ForbiddenAction extends TaggedHttpError("ForbiddenAction", {
+  status: 403,
+  code: "forbidden_action",
+  message: (f) => `Action '${String(f.action)}' is forbidden.`,
+  why: "Caller lacks the required permission.",
+  fix: "Authenticate with an elevated role.",
+})<{ readonly action: string }> {}
+
+interface ConfigShape {
+  readonly prefix: string
+}
+class AppConfigService extends Context.Service<AppConfigService, ConfigShape>()(
+  "test/AppConfigService",
+) {}
+
+interface UserRecord {
+  readonly id: string
+  readonly name: string
+}
+interface UserRepoShape {
+  readonly findById: (id: string) => Effect.Effect<UserRecord, UserNotFound>
+  readonly create: (name: string) => Effect.Effect<UserRecord>
+}
+class UserRepo extends Context.Service<UserRepo, UserRepoShape>()("test/UserRepo") {}
+
+interface CurrentUserShape {
+  readonly id: string
+  readonly role: string
+}
+class CurrentUser extends Context.Service<CurrentUser, CurrentUserShape>()("test/CurrentUser") {}
+
+const makeRepoLayer = (seed: Record<string, UserRecord> = { "1": { id: "1", name: "Ada" } }) => {
+  const store = new Map<string, UserRecord>(Object.entries(seed))
+  let nextId = store.size + 1
+  return Layer.succeed(UserRepo, {
+    findById: (id) =>
+      Effect.suspend(() => {
+        const found = store.get(id)
+        return found ? Effect.succeed(found) : Effect.fail(new UserNotFound({ id }))
+      }),
+    create: (name) =>
+      Effect.sync(() => {
+        const rec: UserRecord = { id: String(nextId++), name }
+        store.set(rec.id, rec)
+        return rec
+      }),
+  })
+}
+
+// ---------------------------------------------------------------------------
+// 1. Plugin opt-in & sync fast path
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — plugin & fast path", () => {
+  test("new Hyper().use(effectPlugin()) executes sync Effects with ZERO Promise allocation", () => {
+    const server = new Hyper()
+      .use(effectPlugin())
+      .get("/sync", () => Effect.succeed({ ok: true }))
+      .get("/plain", () => "plain")
+      .get("/static", "STATIC")
+
+    // Sync Effect returns Response synchronously (not a Promise)!
+    const syncRes = server.fetch(new Request("http://local/sync"))
+    expect(syncRes).toBeInstanceOf(Response)
+    expect((syncRes as Response).status).toBe(200)
+
+    // Plain Hyper route stays synchronous too
+    const plainRes = server.fetch(new Request("http://local/plain"))
+    expect(plainRes).toBeInstanceOf(Response)
+    expect((plainRes as Response).status).toBe(200)
+
+    // Static string shortcut stays kind="static" for Bun native serving
+    const staticRoute = server.routeList.find((r) => r.path === "/static")
+    expect(staticRoute?.kind).toBe("static")
+    expect(staticRoute?.staticResponse).toBeInstanceOf(Response)
+  })
+
+  test("app({ plugins: [effectPlugin()] }) works with the functional app() API", async () => {
+    const getUser = route.get("/users/:id").handle(
+      ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById((params as { id: string }).id)
+        }) as unknown as object,
+    )
+
+    const built = app({
+      routes: [getUser],
+      plugins: [
+        effectPlugin({
+          layer: makeRepoLayer(),
+          errors: {
+            UserNotFound: (e: UserNotFound) => ({
+              status: 404,
+              code: "user_not_found",
+              message: `User ${e.id} not found`,
+            }),
+          },
+        }),
+      ],
+    })
+
+    const resOk = await built.fetch(new Request("http://local/users/1"))
+    expect(resOk.status).toBe(200)
+    expect(await resOk.json()).toEqual({ id: "1", name: "Ada" })
+
+    const res404 = await built.fetch(new Request("http://local/users/999"))
+    expect(res404.status).toBe(404)
+    expect(await res404.json()).toEqual({
+      error: { status: 404, code: "user_not_found", message: "User 999 not found" },
+    })
+  })
+
+  test("hyperEffect() shorthand supports prefix, Layers, and all HTTP verbs", async () => {
+    const api = hyperEffect({ prefix: "/api", layer: makeRepoLayer() })
+      .get("/users/:id", ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }),
+      )
+      .post("/users", ({ body }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          const createdUser = yield* repo.create((body as { name: string }).name)
+          return created(createdUser)
+        }),
+      )
+
+    const r1 = await api.fetch(new Request("http://local/api/users/1"))
+    expect(r1.status).toBe(200)
+    expect(await r1.json()).toEqual({ id: "1", name: "Ada" })
+
+    const r2 = await api.fetch(
+      new Request("http://local/api/users", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Grace" }),
+      }),
+    )
+    expect(r2.status).toBe(201)
+    expect(await r2.json()).toEqual({ id: "2", name: "Grace" })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 2. Layers, DI (.provide / .provideService / ManagedRuntime / disposal)
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — Layers, DI & lifecycle", () => {
+  test(".provide() supports dependent layers and .provideService() injects singletons", async () => {
+    const ConfigLive = Layer.succeed(AppConfigService, { prefix: "HELLO" })
+    const RepoDependingOnConfig = Layer.effect(
+      UserRepo,
+      Effect.gen(function* () {
+        const cfg = yield* AppConfigService
+        return {
+          findById: (id) => Effect.succeed({ id, name: `${cfg.prefix}:${id}` }),
+          create: (name) => Effect.succeed({ id: "new", name: `${cfg.prefix}:${name}` }),
+        }
+      }),
+    )
+
+    const server = new Hyper()
+      .use(effectPlugin())
+      .provide(ConfigLive)
+      .provide(RepoDependingOnConfig)
+      .get("/greet/:id", ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          const cfg = yield* AppConfigService
+          const user = yield* repo.findById(params.id)
+          return { prefix: cfg.prefix, user }
+        }),
+      )
+
+    const res = await server.fetch(new Request("http://local/greet/42"))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      prefix: "HELLO",
+      user: { id: "42", name: "HELLO:42" },
+    })
+
+    // Second request uses cachedContext synchronously (zero Promise!)
+    const syncRes = server.fetch(new Request("http://local/greet/42"))
+    expect(syncRes).toBeInstanceOf(Response)
+  })
+
+  test(".provideService() works cleanly without Layer.succeed", async () => {
+    const server = new Hyper()
+      .use(effectPlugin())
+      .provideService(AppConfigService, { prefix: "DIRECT" })
+      .get("/cfg", () =>
+        Effect.gen(function* () {
+          const cfg = yield* AppConfigService
+          return cfg.prefix
+        }),
+      )
+
+    const res = await server.fetch(new Request("http://local/cfg"))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe("DIRECT")
+  })
+
+  test("scoped Layer finalizers execute on app.close()", async () => {
+    let acquired = 0
+    let released = 0
+
+    const ScopedConfig = Layer.effect(
+      AppConfigService,
+      Effect.acquireRelease(
+        Effect.sync(() => {
+          acquired += 1
+          return { prefix: "SCOPED" }
+        }),
+        () =>
+          Effect.sync(() => {
+            released += 1
+          }),
+      ),
+    )
+
+    const server = new Hyper().use(effectPlugin({ layer: ScopedConfig })).get("/check", () =>
+      Effect.gen(function* () {
+        const cfg = yield* AppConfigService
+        return cfg.prefix
+      }),
+    )
+
+    const res = await server.fetch(new Request("http://local/check"))
+    expect(await res.text()).toBe("SCOPED")
+    expect(acquired).toBe(1)
+    expect(released).toBe(0)
+
+    await server.close()
+    expect(released).toBe(1)
+  })
+
+  test("external caller-owned ManagedRuntime is reused and NOT disposed by app.close()", async () => {
+    let released = 0
+    const ScopedConfig = Layer.effect(
+      AppConfigService,
+      Effect.acquireRelease(Effect.succeed({ prefix: "EXTERNAL" }), () =>
+        Effect.sync(() => {
+          released += 1
+        }),
+      ),
+    )
+    const externalRuntime = ManagedRuntime.make(ScopedConfig)
+
+    const server = new Hyper().use(effectPlugin({ runtime: externalRuntime })).get("/ext", () =>
+      Effect.gen(function* () {
+        const cfg = yield* AppConfigService
+        return cfg.prefix
+      }),
+    )
+
+    const res = await server.fetch(new Request("http://local/ext"))
+    expect(await res.text()).toBe("EXTERNAL")
+
+    await server.close()
+    expect(released).toBe(0)
+
+    await externalRuntime.dispose()
+    expect(released).toBe(1)
+  })
+
+  test("request-scoped services (HyperRequest, HyperContext, HyperHandlerContext) are yieldable", async () => {
+    const readHeaderDeep = Effect.gen(function* () {
+      const req = yield* HyperRequest
+      const ctx = yield* HyperContext
+      const hctx = yield* HyperHandlerContext
+      return {
+        custom: req.headers.get("x-custom"),
+        role: (ctx as { role?: string }).role,
+        id: hctx.params.id,
+      }
+    })
+
+    const server = new Hyper()
+      .decorate(() => ({ role: "admin" }))
+      .use(effectPlugin())
+      .get("/deep/:id", () => readHeaderDeep)
+
+    const res = await server.fetch(
+      new Request("http://local/deep/77", { headers: { "x-custom": "hello-effect" } }),
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ custom: "hello-effect", role: "admin", id: "77" })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 3. Typed Errors, TaggedHttpError, HttpError, Defects & Interruption
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — errors, defects & interruption", () => {
+  test("maps Data.TaggedError via errors map (status number & function), .catchTag, HttpError, TaggedHttpError, and Response", async () => {
+    class ConflictErr extends Data.TaggedError("ConflictErr")<{ readonly key: string }> {}
+    class CustomDomainErr extends Data.TaggedError("CustomDomainErr")<{
+      readonly detail: string
+    }> {}
+
+    const server = new Hyper()
+      .use(
+        effectPlugin({
+          layer: makeRepoLayer(),
+          errors: {
+            ConflictErr: 409,
+          },
+        }),
+      )
+      .catchTag("UserNotFound", (e: UserNotFound) => notFound({ code: "missing_user", id: e.id }))
+      .catchError((err) => {
+        if (err instanceof CustomDomainErr) {
+          return { status: 422, code: "domain_invalid", message: err.detail }
+        }
+        return undefined
+      })
+      .catchDefect((defect) => ({
+        status: 500,
+        code: "mapped_defect",
+        message: defect instanceof Error ? `caught: ${defect.message}` : "defect",
+      }))
+      .get("/not-found/:id", ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }),
+      )
+      .get("/conflict", () => Effect.fail(new ConflictErr({ key: "email" })))
+      .get("/tagged-http", () =>
+        Effect.gen(function* () {
+          return yield* new ForbiddenAction({ action: "delete_org" })
+        }),
+      )
+      .get("/http-err", () =>
+        Effect.gen(function* () {
+          return yield* httpError({
+            status: 402,
+            code: "payment_required",
+            message: "Upgrade plan",
+            why: "Free quota exhausted.",
+            fix: "Add a payment method.",
+          })
+        }),
+      )
+      .get("/response-fail", () => Effect.fail(notFound({ code: "direct_response" })))
+      .get("/custom-err", () => Effect.fail(new CustomDomainErr({ detail: "bad state" })))
+      .get("/defect", () => Effect.die(new Error("boom")))
+
+    const r1 = await server.fetch(new Request("http://local/not-found/99"))
+    expect(r1.status).toBe(404)
+    expect(await r1.json()).toEqual({ code: "missing_user", id: "99" })
+
+    const r2 = await server.fetch(new Request("http://local/conflict"))
+    expect(r2.status).toBe(409)
+    const b2 = (await r2.json()) as { error: { status: number; code: string } }
+    expect(b2.error.status).toBe(409)
+    expect(b2.error.code).toBe("conflict_err")
+
+    const r3 = await server.fetch(new Request("http://local/tagged-http"))
+    expect(r3.status).toBe(403)
+    expect(await r3.json()).toEqual({
+      error: {
+        status: 403,
+        code: "forbidden_action",
+        message: "Action 'delete_org' is forbidden.",
+        why: "Caller lacks the required permission.",
+        fix: "Authenticate with an elevated role.",
+      },
+    })
+
+    const r4 = await server.fetch(new Request("http://local/http-err"))
+    expect(r4.status).toBe(402)
+    expect(await r4.json()).toEqual({
+      error: {
+        status: 402,
+        code: "payment_required",
+        message: "Upgrade plan",
+        why: "Free quota exhausted.",
+        fix: "Add a payment method.",
+      },
+    })
+
+    const r5 = await server.fetch(new Request("http://local/response-fail"))
+    expect(r5.status).toBe(404)
+    expect(await r5.json()).toEqual({ code: "direct_response" })
+
+    const r6 = await server.fetch(new Request("http://local/custom-err"))
+    expect(r6.status).toBe(422)
+    expect(await r6.json()).toEqual({
+      error: { status: 422, code: "domain_invalid", message: "bad state" },
+    })
+
+    const r7 = await server.fetch(new Request("http://local/defect"))
+    expect(r7.status).toBe(500)
+    expect(await r7.json()).toEqual({
+      error: { status: 500, code: "mapped_defect", message: "caught: boom" },
+    })
+  })
+
+  test("unmapped defect never leaks internal message onto the wire", async () => {
+    const server = new Hyper()
+      .use(effectPlugin())
+      .get("/die", () => Effect.die(new Error("SECRET_DB_PASSWORD")))
+
+    const res = await server.fetch(new Request("http://local/die"))
+    expect(res.status).toBe(500)
+    const text = await res.text()
+    expect(text).not.toContain("SECRET_DB_PASSWORD")
+  })
+
+  test("aborting Request signal interrupts running Effect fiber and runs finalizers", async () => {
+    let interrupted = false
+
+    const server = new Hyper().use(effectPlugin()).get("/slow", () =>
+      Effect.sleep("10 seconds").pipe(
+        Effect.onInterrupt(() =>
+          Effect.sync(() => {
+            interrupted = true
+          }),
+        ),
+        Effect.as("done"),
+      ),
+    )
+
+    const ctrl = new AbortController()
+    const promise = server.fetch(new Request("http://local/slow", { signal: ctrl.signal }))
+    await Bun.sleep(15)
+    ctrl.abort()
+
+    const res = await promise
+    expect(res.status).toBe(499)
+    expect(interrupted).toBe(true)
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 4. Effect Schema validation + OpenAPI conversion
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — Effect Schema & OpenAPI", () => {
+  test("accepts raw Effect Schema in params, query, body, and headers with coercion & 400 validation errors", async () => {
+    const Params = Schema.Struct({ id: Schema.NumberFromString })
+    const Query = Schema.Struct({ verbose: Schema.optional(Schema.String) })
+    const Body = Schema.Struct({
+      name: Schema.NonEmptyString,
+      age: Schema.Number,
+    })
+
+    const server = new Hyper()
+      .use(effectPlugin())
+      .post("/items/:id", { params: Params, query: Query, body: Body }, ({ params, query, body }) =>
+        Effect.succeed({ id: params.id, doubled: params.id * 2, verbose: query.verbose, body }),
+      )
+
+    const okRes = await server.fetch(
+      new Request("http://local/items/21?verbose=1", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "Ada", age: 30 }),
+      }),
+    )
+    expect(okRes.status).toBe(200)
+    expect(await okRes.json()).toEqual({
+      id: 21,
+      doubled: 42,
+      verbose: "1",
+      body: { name: "Ada", age: 30 },
+    })
+
+    const badRes = await server.fetch(
+      new Request("http://local/items/21", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ name: "", age: "nope" }),
+      }),
+    )
+    expect(badRes.status).toBe(400)
+    const badJson = (await badRes.json()) as { error: { code: string } }
+    expect(badJson.error.code).toBe("validation_failed")
+  })
+
+  test("effectSchema() works on plain Hyper apps and effectSchemaConverter projects OpenAPI 3.1", async () => {
+    const CreateBody = Schema.Struct({
+      title: Schema.String,
+      done: Schema.Boolean,
+    })
+
+    const plainApp = new Hyper().post("/todos", { body: effectSchema(CreateBody) }, ({ body }) =>
+      created(body),
+    )
+
+    const res = await plainApp.fetch(
+      new Request("http://local/todos", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ title: "Ship Effect", done: true }),
+      }),
+    )
+    expect(res.status).toBe(201)
+    expect(await res.json()).toEqual({ title: "Ship Effect", done: true })
+
+    const doc = generateOpenAPI(plainApp.build(), {
+      title: "Effect API",
+      version: "1.0.0",
+      converters: [effectSchemaConverter],
+    })
+    const postOp = (doc.paths["/todos"] as Record<string, unknown>).post as {
+      requestBody: { content: { "application/json": { schema: Record<string, unknown> } } }
+    }
+    const schema = postOp.requestBody.content["application/json"].schema
+    expect(schema.type).toBe("object")
+    expect(schema.properties).toEqual({
+      title: { type: "string" },
+      done: { type: "boolean" },
+    })
+    expect(schema.required).toEqual(["title", "done"])
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 5. Effect middleware (single-fiber service provision + short-circuit)
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — effectMiddleware", () => {
+  test("provides request-scoped Effect service into downstream Effect handler in the same fiber", async () => {
+    const withAuth = effectMiddleware<never, CurrentUser>(({ req, next }) =>
+      Effect.gen(function* () {
+        const token = req.headers.get("authorization")
+        if (token !== "Bearer secret") {
+          return yield* new HttpError({
+            status: 401,
+            code: "unauthorized",
+            message: "Missing or invalid bearer token.",
+          })
+        }
+        const user: CurrentUserShape = { id: "u_1", role: "owner" }
+        return yield* next().pipe(Effect.provideService(CurrentUser, user))
+      }),
+    )
+
+    const server = new Hyper()
+      .use(effectPlugin())
+      .use(withAuth)
+      .get("/me", () =>
+        Effect.gen(function* () {
+          const me = yield* CurrentUser
+          return { me }
+        }),
+      )
+
+    const unauth = await server.fetch(new Request("http://local/me"))
+    expect(unauth.status).toBe(401)
+
+    const authed = await server.fetch(
+      new Request("http://local/me", { headers: { authorization: "Bearer secret" } }),
+    )
+    expect(authed.status).toBe(200)
+    expect(await authed.json()).toEqual({ me: { id: "u_1", role: "owner" } })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 6. effectRoute, effectHandler, sub-apps, withLayer() testing
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — effectRoute, effectHandler, composition & withLayer", () => {
+  test("effectHandler opts a single route into Effect on a plain Hyper app", async () => {
+    const plain = new Hyper()
+      .get("/fast", () => "fast")
+      .get(
+        "/user/:id",
+        effectHandler(
+          ({ params }) =>
+            Effect.gen(function* () {
+              const repo = yield* UserRepo
+              return yield* repo.findById(params.id)
+            }),
+          {
+            layer: makeRepoLayer(),
+            errors: { UserNotFound: 404 },
+          },
+        ),
+      )
+
+    expect(await (await plain.fetch(new Request("http://local/fast"))).text()).toBe("fast")
+    const r = await plain.fetch(new Request("http://local/user/1"))
+    expect(r.status).toBe(200)
+    expect(await r.json()).toEqual({ id: "1", name: "Ada" })
+    const r404 = await plain.fetch(new Request("http://local/user/404"))
+    expect(r404.status).toBe(404)
+  })
+
+  test("effectRoute builds modular routes usable in group(), plain Hyper, and EffectHyper", async () => {
+    const standalone = effectRoute
+      .get("/standalone/:id")
+      .params(Schema.Struct({ id: Schema.String }))
+      .provide(makeRepoLayer())
+      .catchTag("UserNotFound", 404)
+      .handle(({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }),
+      )
+
+    const deferred = effectRoute.get("/shared/:id").handle(
+      ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }) as Effect.Effect<UserRecord, UserNotFound, never>,
+    )
+
+    // Standalone route works on plain Hyper with NO effectPlugin
+    const plain = new Hyper().use(group("/v1").add(standalone))
+    const r1 = await plain.fetch(new Request("http://local/v1/standalone/1"))
+    expect(r1.status).toBe(200)
+    expect(await r1.json()).toEqual({ id: "1", name: "Ada" })
+
+    // Deferred route inherits app's effectPlugin Layer
+    const withPlugin = new Hyper()
+      .use(effectPlugin({ layer: makeRepoLayer(), errors: { UserNotFound: 404 } }))
+      .use(deferred)
+    const r2 = await withPlugin.fetch(new Request("http://local/shared/1"))
+    expect(r2.status).toBe(200)
+    expect(await r2.json()).toEqual({ id: "1", name: "Ada" })
+  })
+
+  test("sub-app mounting works in both directions (plain → effect and effect → plain)", async () => {
+    const effectSub = hyperEffect({ prefix: "/users", layer: makeRepoLayer() }).get(
+      "/:id",
+      ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }),
+    )
+
+    const parentPlain = new Hyper().use("/api", effectSub)
+    const res1 = await parentPlain.fetch(new Request("http://local/api/users/1"))
+    expect(res1.status).toBe(200)
+    expect(await res1.json()).toEqual({ id: "1", name: "Ada" })
+
+    const plainSub = new Hyper({ prefix: "/health" }).get("/", () => ok({ up: true }))
+    const parentEffect = hyperEffect({ layer: makeRepoLayer() }).use("/sys", plainSub)
+    const res2 = await parentEffect.fetch(new Request("http://local/sys/health"))
+    expect(res2.status).toBe(200)
+    expect(await res2.json()).toEqual({ up: true })
+  })
+
+  test(".withLayer() creates an isolated test clone without mutating the original app", async () => {
+    const prodApp = hyperEffect({ layer: makeRepoLayer({ "1": { id: "1", name: "ProdUser" } }) })
+      .catchTag("UserNotFound", 404)
+      .get("/users/:id", ({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          return yield* repo.findById(params.id)
+        }),
+      )
+
+    const testApp = prodApp.withLayer(makeRepoLayer({ "1": { id: "1", name: "MockUser" } }))
+
+    const mockRes = await testApp.fetch(new Request("http://local/users/1"))
+    expect(await mockRes.json()).toEqual({ id: "1", name: "MockUser" })
+
+    const prodRes = await prodApp.fetch(new Request("http://local/users/1"))
+    expect(await prodRes.json()).toEqual({ id: "1", name: "ProdUser" })
+  })
+})
+
+// ---------------------------------------------------------------------------
+// 7. Streaming (effectStream & effectSse) + real Bun.serve via serveEffect
+// ---------------------------------------------------------------------------
+
+describe("@hyper/effect — streaming & serveEffect", () => {
+  test("effectStream and effectSse stream Effect Streams using services from Layer", async () => {
+    const server = hyperEffect({ layer: Layer.succeed(AppConfigService, { prefix: "chunk" }) })
+      .get("/stream", () =>
+        Effect.gen(function* () {
+          const cfg = yield* AppConfigService
+          return yield* effectStream(Stream.make(`${cfg.prefix}-1:`, `${cfg.prefix}-2`))
+        }),
+      )
+      .get("/events", () =>
+        effectSse(
+          Stream.make(
+            { id: "1", event: "tick", data: { n: 1 } },
+            { id: "2", event: "tick", data: "done" },
+          ),
+        ),
+      )
+
+    const r1 = await server.fetch(new Request("http://local/stream"))
+    expect(r1.status).toBe(200)
+    expect(await r1.text()).toBe("chunk-1:chunk-2")
+
+    const r2 = await server.fetch(new Request("http://local/events"))
+    expect(r2.status).toBe(200)
+    expect(r2.headers.get("content-type")).toBe("text/event-stream")
+    const body = await r2.text()
+    expect(body).toContain('id: 1\nevent: tick\ndata: {"n":1}\n\n')
+    expect(body).toContain("id: 2\nevent: tick\ndata: done\n\n")
+  })
+
+  test("serveEffect runs a real Bun.serve socket and disposes server + Layer on scope exit", async () => {
+    let disposed = false
+    const ScopedLayer = Layer.effect(
+      AppConfigService,
+      Effect.acquireRelease(Effect.succeed({ prefix: "LIVE" }), () =>
+        Effect.sync(() => {
+          disposed = true
+        }),
+      ),
+    )
+
+    const appInst = hyperEffect({ layer: ScopedLayer, trace: true }).get(
+      "/hello/:name",
+      ({ params }) =>
+        Effect.gen(function* () {
+          const cfg = yield* AppConfigService
+          return `${cfg.prefix}:${params.name}`
+        }),
+    )
+
+    const responseText = await Effect.runPromise(
+      Effect.scoped(
+        Effect.gen(function* () {
+          const srv = yield* serveEffect(appInst, { port: 0, banner: false, drain: false })
+          const res = yield* Effect.promise(() => fetch(`http://localhost:${srv!.port}/hello/bun`))
+          return yield* Effect.promise(() => res.text())
+        }),
+      ),
+    )
+
+    expect(responseText).toBe("LIVE:bun")
+    expect(disposed).toBe(true)
+    expect(appInst.server).toBeUndefined()
+  })
+
+  test("Effect.fn, .catchTags(), structured concurrency, Effect Schema env, and serverLayer work idiomatically", async () => {
+    const EnvSchema = Schema.Struct({
+      GREETING: Schema.NonEmptyString,
+    })
+
+    const getProfile = Effect.fn("users.getProfile")(function* ({
+      params,
+    }: {
+      readonly params: { readonly id: string }
+    }) {
+      const repo = yield* UserRepo
+      const cfg = yield* AppConfigService
+      const [user, extra] = yield* Effect.all(
+        [repo.findById(params.id), Effect.succeed(cfg.prefix)],
+        { concurrency: "unbounded" },
+      )
+      return { ...user, tag: extra }
+    })
+
+    const api = new Hyper()
+      .use(effectPlugin())
+      .env({ schema: EnvSchema, source: { GREETING: "hi" } })
+      .provide(makeRepoLayer())
+      .provideService(AppConfigService, { prefix: "V4" })
+      .catchTags({
+        UserNotFound: (e: UserNotFound) => ({
+          status: 404,
+          code: "user_not_found",
+          message: `Missing user ${e.id}`,
+        }),
+      })
+      .get("/profiles/:id", getProfile)
+
+    const ServerLive = serverLayer(api, { port: 0, banner: false, drain: false })
+
+    const { okBody, errStatus } = await Effect.runPromise(
+      Effect.gen(function* () {
+        const srv = yield* HyperServer
+        const r1 = yield* Effect.promise(() => fetch(`http://localhost:${srv!.port}/profiles/1`))
+        const okBody = yield* Effect.promise(() => r1.json())
+        const r2 = yield* Effect.promise(() => fetch(`http://localhost:${srv!.port}/profiles/999`))
+        return { okBody, errStatus: r2.status }
+      }).pipe(Effect.provide(ServerLive)),
+    )
+
+    expect(okBody).toEqual({ id: "1", name: "Ada", tag: "V4" })
+    expect(errStatus).toBe(404)
+    expect(api.server).toBeUndefined()
+  })
+
+  test("direct Effect values as handlers (no arrow wrapper needed) and effectRoute.handle(eff)", async () => {
+    const getAda = Effect.gen(function* () {
+      const repo = yield* UserRepo
+      const req = yield* HyperRequest
+      return { url: new URL(req.url).pathname, user: yield* repo.findById("1") }
+    })
+
+    const directRoute = effectRoute.get("/direct-route").handle(getAda)
+
+    const api = hyperEffect({ layer: makeRepoLayer() }).get("/direct", getAda).use(directRoute)
+
+    const r1 = await api.fetch(new Request("http://local/direct"))
+    expect(r1.status).toBe(200)
+    expect(await r1.json()).toEqual({
+      url: "/direct",
+      user: { id: "1", name: "Ada" },
+    })
+
+    const r2 = await api.fetch(new Request("http://local/direct-route"))
+    expect(r2.status).toBe(200)
+    expect(await r2.json()).toEqual({
+      url: "/direct-route",
+      user: { id: "1", name: "Ada" },
+    })
+  })
+
+  test("maps built-in Effect Cause errors (NoSuchElementError -> 404, TimeoutError -> 504, IllegalArgumentError -> 400)", async () => {
+    const api = hyperEffect()
+      .get("/none", () => Effect.fromOption(Option.none()))
+      .get("/timeout", () => Effect.sleep("200 millis").pipe(Effect.timeout("5 millis")))
+      .get("/illegal", () => Effect.fail(new Cause.IllegalArgumentError("bad arg")))
+
+    const r404 = await api.fetch(new Request("http://local/none"))
+    expect(r404.status).toBe(404)
+    expect((await r404.json()).error.code).toBe("not_found")
+
+    const r504 = await api.fetch(new Request("http://local/timeout"))
+    expect(r504.status).toBe(504)
+    expect((await r504.json()).error.code).toBe("request_timeout")
+
+    const r400 = await api.fetch(new Request("http://local/illegal"))
+    expect(r400.status).toBe(400)
+    expect((await r400.json()).error.code).toBe("illegal_argument")
+  })
+
+  test("scoped: true runs per-request Effect.acquireRelease finalizers automatically", async () => {
+    const events: string[] = []
+    const api = hyperEffect({ scoped: true }).get("/scoped", () =>
+      Effect.gen(function* () {
+        const res = yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            events.push("acquire")
+            return "handle"
+          }),
+          () =>
+            Effect.sync(() => {
+              events.push("release")
+            }),
+        )
+        return { res }
+      }),
+    )
+
+    const res = await api.fetch(new Request("http://local/scoped"))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ res: "handle" })
+    expect(events).toEqual(["acquire", "release"])
+  })
+
+  test(".provide() chained on top of an external ManagedRuntime preserves external services", async () => {
+    const ext = ManagedRuntime.make(makeRepoLayer())
+    try {
+      const api = hyperEffect({ runtime: ext })
+        .provideService(AppConfigService, { prefix: "EXT" })
+        .get("/combo/:id", ({ params }) =>
+          Effect.gen(function* () {
+            const repo = yield* UserRepo
+            const cfg = yield* AppConfigService
+            const user = yield* repo.findById(params.id)
+            return { prefix: cfg.prefix, user }
+          }),
+        )
+
+      const res = await api.fetch(new Request("http://local/combo/1"))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({ prefix: "EXT", user: { id: "1", name: "Ada" } })
+      await api.close()
+    } finally {
+      await ext.dispose()
+    }
+  })
+})

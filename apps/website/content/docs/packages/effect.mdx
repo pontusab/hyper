@@ -1,0 +1,202 @@
+---
+title: "@hyper/effect"
+description: Opt-in Effect plugin for Hyper — native Effect handlers, Layers, typed errors, Effect Schema validation, streaming, and fiber interruption with zero overhead when unused.
+---
+
+`@hyper/effect` brings first-class [Effect](https://effect.website) support to Hyper as an opt-in plugin. Apps that do not install `@hyper/effect` pay zero runtime cost; apps that opt in get native `Effect.gen` and `Effect.fn` handlers, compile-time service (`R`) checking, `Layer` dependency injection, typed error mapping, Effect `Schema` validation + OpenAPI 3.1 projection, Effect middleware, streaming/SSE, and abort-driven fiber interruption.
+
+## Install
+
+```bash title="Terminal"
+hyper add effect
+bun add effect
+```
+
+## Quick start
+
+Plug `effectPlugin` into `new Hyper()` via `.use(...)` (or start with the `hyperEffect()` shorthand). Routes can return `Effect`s, plain Hyper responses, or static string shortcuts side by side:
+
+```ts title="src/app.ts"
+import { Hyper, created } from "@hyper/core"
+import { effectPlugin } from "@hyper/effect"
+import { Context, Data, Effect, Layer, Schema } from "effect"
+
+class UserNotFound extends Data.TaggedError("UserNotFound")<{
+  readonly id: string
+}> {}
+
+class UserRepo extends Context.Service<
+  UserRepo,
+  {
+    readonly findById: (id: string) => Effect.Effect<{ id: string; name: string }, UserNotFound>
+    readonly create: (name: string) => Effect.Effect<{ id: string; name: string }>
+  }
+>()("UserRepo") {}
+
+const UserRepoLive = Layer.succeed(UserRepo, {
+  findById: (id) =>
+    id === "1" ? Effect.succeed({ id: "1", name: "Ada" }) : Effect.fail(new UserNotFound({ id })),
+  create: (name) => Effect.succeed({ id: "2", name }),
+})
+
+const CreateUser = Schema.Struct({
+  name: Schema.NonEmptyString,
+})
+
+const getUser = Effect.fn("users.get")(function* ({
+  params,
+}: {
+  readonly params: { readonly id: string }
+}) {
+  const repo = yield* UserRepo
+  return yield* repo.findById(params.id)
+})
+
+export default new Hyper()
+  .use(
+    effectPlugin({
+      layer: UserRepoLive,
+      errors: {
+        UserNotFound: (e: UserNotFound) => ({
+          status: 404,
+          code: "user_not_found",
+          message: `User ${e.id} was not found.`,
+          why: "No user record matches the requested identifier.",
+          fix: "Verify the user id and try again.",
+        }),
+      },
+    }),
+  )
+  .get("/users/:id", getUser)
+  .post("/users", { body: CreateUser }, ({ body }) =>
+    Effect.gen(function* () {
+      const repo = yield* UserRepo
+      return created(yield* repo.create(body.name))
+    }),
+  )
+  // Static and plain routes stay on Hyper's zero-overhead fast paths
+  .get("/health", "OK")
+```
+
+If a route yields a service that has not been provided by `layer`, `.provide(...)`, `.provideService(...)`, or an `effectMiddleware`, TypeScript reports a compile-time error immediately.
+
+## Layers & Dependency Injection
+
+Chain `.provide(layer)` (supporting both independent and dependent layers via `Layer.provideMerge`) or `.provideService(tag, impl)`:
+
+```ts title="src/app.ts"
+import { hyperEffect } from "@hyper/effect"
+
+export const api = hyperEffect()
+  .provide(ConfigLive)
+  .provide(DatabaseLive) // can depend on ConfigLive
+  .provide(UserRepoLive) // can depend on DatabaseLive
+  .get("/users/:id", ({ params }) =>
+    Effect.gen(function* () {
+      const repo = yield* UserRepo
+      return yield* repo.findById(params.id)
+    }),
+  )
+```
+
+Scoped resources (`Effect.acquireRelease` inside `Layer.effect`) are automatically finalized when `app.close()` runs or when `serveEffect` / `serverLayer` shuts down. You can also pass `scoped: true` to `effectPlugin({ scoped: true })` to unlock per-request `Effect.acquireRelease` inside route handlers with automatic cleanup on response or client abort, or pass an `Effect` value directly as a handler (`app.get("/users", listUsers)`).
+
+## Request-Scoped Services
+
+Inside any Effect handler, middleware, or deep domain service called from a route, `yield*` the active request without prop-drilling:
+
+- `HyperRequest` — the active Web `Request`
+- `HyperContext` — Hyper's decorated / derived `AppContext`
+- `HyperHandlerContext` — full `HandlerCtx` (`req`, `url`, `params`, `query`, `body`, `headers`, `cookies`, `ctx`)
+
+Set `provideRequestContext: false` on `effectPlugin(...)` to opt out for maximum microbenchmark throughput when you only read handler arguments.
+
+## Typed Error Mapping
+
+Failures in Effect's `E` channel map cleanly to HTTP responses:
+
+1. Returning `Effect.fail(notFound(...))` (any `Response`) sends that `Response` directly.
+2. `TaggedHttpError(tag, defaults)` and `HttpError` are yieldable Effect errors carrying HTTP `status`, `code`, `why`, and `fix`.
+3. `errors`, `.catchTag(tag, mapper)`, and `.catchTags({ ... })` map any domain `Data.TaggedError` to a status code, `HyperErrorInit`, `HyperError`, or `Response`.
+4. Built-in Effect errors map automatically (and remain overridable via `.catchTag()`): `Schema.SchemaError` → `400`, `Cause.NoSuchElementError` (`Effect.fromOption`) → `404`, `Cause.TimeoutError` (`Effect.timeout`) → `504`, `Cause.IllegalArgumentError` → `400`.
+5. Unmapped defects (`Effect.die`) never leak internal messages onto the wire unless explicitly mapped via `.catchDefect(...)`.
+
+```ts title="src/errors.ts"
+import { TaggedHttpError } from "@hyper/effect"
+
+export class ForbiddenAction extends TaggedHttpError("ForbiddenAction", {
+  status: 403,
+  code: "forbidden_action",
+  why: "Caller lacks the required permission.",
+  fix: "Authenticate with an elevated role.",
+})<{ readonly action: string }> {}
+```
+
+## Effect Middleware
+
+`effectMiddleware` composes natively inside the same fiber as downstream Effect handlers — so services provided with `Effect.provideService(...)` flow directly into route handlers, and `Effect.withSpan`, `Effect.retry`, or `Effect.timeout` wrap downstream execution cleanly:
+
+```ts title="src/auth.ts"
+import { HttpError, effectMiddleware } from "@hyper/effect"
+import { Effect } from "effect"
+
+export const requireAuth = effectMiddleware<AuthService, CurrentUser>(({ req, next }) =>
+  Effect.gen(function* () {
+    const auth = yield* AuthService
+    const token = req.headers.get("authorization")
+    if (!token) {
+      return yield* new HttpError({
+        status: 401,
+        code: "unauthorized",
+        message: "Sign in required.",
+      })
+    }
+    const user = yield* auth.verify(token)
+    return yield* next().pipe(Effect.provideService(CurrentUser, user))
+  }),
+)
+```
+
+## Effect Schema & OpenAPI
+
+Pass raw Effect `Schema` values directly into `params`, `query`, `body`, `headers`, `env`, `throws`, or `errors`. For OpenAPI 3.1 generation, pass `effectSchemaConverter` to `@hyper/openapi`:
+
+```ts title="src/openapi.ts"
+import { openapiHandlers } from "@hyper/openapi"
+import { effectSchemaConverter } from "@hyper/effect"
+
+const oa = openapiHandlers(api.build(), {
+  title: "My Effect API",
+  version: "1.0.0",
+  converters: [effectSchemaConverter],
+})
+```
+
+## Streaming, Server Lifecycle & Testing
+
+- `effectStream(stream)` & `effectSse(stream)` — turn Effect `Stream`s into streaming HTTP / SSE responses with automatic fiber interruption on client disconnect.
+- `serveEffect(app, listenOpts?)` & `serverLayer(app, listenOpts?)` — run Hyper as a scoped Effect resource or composable `Layer<HyperServer>` for `Layer.launch(ServerLive)`.
+- `app.withLayer(MockLayer)` — creates an isolated, immutable test clone backed by mock layers without mutating the production app.
+- `effectHandler(fn, opts?)` & `effectRoute` — opt individual routes into Effect on any plain Hyper app without installing the app-wide plugin.
+
+## Performance Architecture
+
+- **Zero cost when unused**: `@hyper/core` has zero runtime dependencies and zero Effect checks on the request hot path.
+- **Zero-Promise synchronous fast path**: pure/sync Effects execute via `Effect.runForkWith(ctx)(eff)` + `fiber.pollUnsafe()`, returning `Response` synchronously to `Bun.serve`.
+- **Automatic interruption**: async Effects attach a single observer and bind `req.signal` abort to `fiber.interruptUnsafe()`, running Effect finalizers immediately when a client disconnects.
+
+## Exports
+
+| Export                                                  | Purpose                                                                                            |
+| ------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `effectPlugin(opts?)`                                   | Opt-in `HyperPlugin` + `.use()` extension returning `EffectHyper<Ctx, R>`.                         |
+| `hyperEffect(opts?)`                                    | Shorthand factory combining `new Hyper(opts)` + `effectPlugin(opts)`.                              |
+| `EffectHyper`                                           | Effect-typed fluent builder with `.provide()`, `.provideService()`, `.catchTag()`, `.withLayer()`. |
+| `effectRoute`                                           | Effect-native fluent route builder mirroring `route.*`.                                            |
+| `effectHandler(fn, opts?)`                              | Per-route Effect wrapper for incremental adoption on plain Hyper apps.                             |
+| `effectMiddleware(fn)`                                  | Single-fiber Effect middleware with service provision (`Effect.provideService`).                   |
+| `HyperRequest` / `HyperContext` / `HyperHandlerContext` | Yieldable request-scoped Effect `Context.Service` tags.                                            |
+| `HttpError` / `TaggedHttpError`                         | Yieldable Effect errors with built-in HTTP status, `code`, `why`, and `fix`.                       |
+| `effectSchema` / `effectSchemaConverter`                | Standard Schema adapter and OpenAPI 3.1 `SchemaConverter` for Effect Schema.                       |
+| `effectStream` / `effectSse`                            | Convert Effect `Stream`s into HTTP streams and Server-Sent Events with disconnect cleanup.         |
+| `serveEffect` / `serverLayer` / `HyperServer`           | Scoped Effect server lifecycle and composable `Layer<HyperServer>`.                                |

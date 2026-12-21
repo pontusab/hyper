@@ -198,6 +198,13 @@ const modules = [
     path: "M9 3H19L25 9V19L19 25H9L3 19V9ZM14 7V14L19 17M14 23V25M23 14H25M3 14H5",
   },
   {
+    name: "effect",
+    label: "Effect",
+    category: "API",
+    summary: "Run Effect handlers, Layers, typed errors, and Effect Schema natively.",
+    path: "M4 8L14 3L24 8L14 13ZM4 14L14 19L24 14M4 20L14 25L24 20M14 13V25",
+  },
+  {
     name: "etag",
     label: "ETag",
     category: "Performance",

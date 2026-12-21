@@ -138,6 +138,12 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
         href: "/docs/packages/dev-mcp",
         icon: "dev-mcp",
       },
+      {
+        slug: "packages/effect",
+        title: "@hyper/effect",
+        href: "/docs/packages/effect",
+        icon: "effect",
+      },
       { slug: "packages/etag", title: "@hyper/etag", href: "/docs/packages/etag", icon: "etag" },
       {
         slug: "packages/health",

@@ -1,0 +1,466 @@
+/**
+ * Per-route Effect primitives:
+ *
+ *  - `effectHandler(fn, opts?)` — opt-in wrapper for a single Hyper route
+ *    handler (zero impact on the rest of the app).
+ *  - `effectRoute` — Effect-native fluent route builder mirroring `@hyper/core`'s
+ *    `route.get(...)`, accepting raw Effect `Schema` or `StandardSchemaV1`,
+ *    Effect middleware, `.provide(layer)`, and `.catchTag(...)`.
+ */
+
+import {
+  type AppContext,
+  type BunFileLike,
+  type CallableRoute,
+  type HandlerCtx,
+  type HandlerReturn,
+  type HttpMethod,
+  type InternalHandlerCtx,
+  type Middleware,
+  type PathParams,
+  type Route,
+  RouteBuilder,
+  type RouteExample,
+  type RouteMeta,
+  type StandardSchemaV1,
+} from "@hyper/core"
+import { Context, Effect, Layer, type ManagedRuntime } from "effect"
+import type { EffectErrorMap, EffectErrorMapper, EffectErrorResult } from "./errors.ts"
+import {
+  type EffectMiddleware,
+  composeEffectMiddlewares,
+  isEffectMiddleware,
+} from "./middleware.ts"
+import { EffectRuntimeHolder, type RunEffectOptions, runEffectFast } from "./runtime.ts"
+import {
+  type EffectOrStandardSchema,
+  type InferEffectOrStandard,
+  toStandardSchema,
+} from "./schema.ts"
+import type { HyperRequestServices } from "./services.ts"
+
+/**
+ * Plain Hyper return value that excludes `Effect` values so unprovided Effect
+ * requirements (`R`) cannot silently widen to `object`.
+ */
+export type NonEffectHandlerReturn =
+  | Response
+  | BunFileLike
+  | (object & { readonly [Effect.TypeId]?: never })
+  | string
+  | number
+  | boolean
+  | null
+  | ReadableStream
+  | AsyncIterable<string | Uint8Array>
+  | undefined
+
+/** Return type accepted by Effect-aware Hyper route handlers. */
+export type EffectHandlerReturn<R = never> =
+  | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>
+  | NonEffectHandlerReturn
+  | Promise<NonEffectHandlerReturn>
+
+/** Options for `effectHandler(...)`. */
+export interface EffectHandlerOptions<R = never, E = unknown> extends RunEffectOptions {
+  readonly layer?: Layer.Layer<R, E, never> | undefined
+  readonly runtime?: ManagedRuntime.ManagedRuntime<R, E> | undefined
+}
+
+/**
+ * Wrap a single Effect-returning route handler as a standard Hyper route
+ * handler. Ideal for adopting Effect incrementally on individual routes with
+ * zero app-wide plugin overhead.
+ *
+ *   app.get("/users/:id", effectHandler(({ params }) =>
+ *     Effect.gen(function* () {
+ *       const db = yield* Database
+ *       return yield* db.find(params.id)
+ *     }),
+ *     { layer: DatabaseLive, errors: { UserNotFound: 404 } },
+ *   ))
+ */
+export function effectHandler<
+  Ctx extends HandlerCtx<any, any, any, any, any> = HandlerCtx,
+  R = never,
+  ELayer = never,
+>(
+  fn: (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>,
+  opts: EffectHandlerOptions<R, ELayer> = {},
+): (ctx: Ctx) => HandlerReturn | Promise<HandlerReturn> {
+  const holder = new EffectRuntimeHolder<R>({
+    ...(opts.runtime !== undefined && { runtime: opts.runtime }),
+    ...(opts.layer !== undefined && { layer: opts.layer }),
+  })
+  return (ctx: Ctx): HandlerReturn | Promise<HandlerReturn> => {
+    const eff = fn(ctx)
+    return runEffectFast(
+      eff as Effect.Effect<HandlerReturn, unknown, unknown>,
+      holder,
+      ctx as unknown as InternalHandlerCtx,
+      opts,
+    )
+  }
+}
+
+interface EffectRouteBuilderState<R> {
+  readonly params?: StandardSchemaV1 | undefined
+  readonly query?: StandardSchemaV1 | undefined
+  readonly body?: StandardSchemaV1 | undefined
+  readonly headers?: StandardSchemaV1 | undefined
+  readonly meta: RouteMeta
+  readonly plainMiddleware: readonly Middleware[]
+  readonly effectMiddleware: readonly EffectMiddleware[]
+  readonly throws?: Record<number, StandardSchemaV1> | undefined
+  readonly errors?: Record<string, StandardSchemaV1> | undefined
+  readonly layer?: Layer.Layer<R, unknown, never> | undefined
+  readonly errorMap: Record<string, EffectErrorMapper<any>>
+  readonly onError?:
+    ((error: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined) | undefined
+  readonly onDefect?:
+    ((defect: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined) | undefined
+  readonly trace?: boolean | undefined
+  readonly provideRequestContext?: boolean | undefined
+  readonly interruptOnAbort?: boolean | undefined
+}
+
+/**
+ * Effect-native fluent route builder mirroring `@hyper/core`'s `RouteBuilder`.
+ *
+ * Accepts both raw Effect `Schema` and `StandardSchemaV1` in `.params()`,
+ * `.query()`, `.body()`, `.headers()`, supports `.provide(layer)` /
+ * `.provideService(tag, impl)` / `.catchTag(tag, mapper)`, and compiles to a
+ * standard Hyper `CallableRoute` mountable on any `Hyper`, `EffectHyper`,
+ * `group()`, or `app()`.
+ */
+export class EffectRouteBuilder<
+  M extends HttpMethod = HttpMethod,
+  Params = unknown,
+  Query = unknown,
+  Body = unknown,
+  HeadersT = unknown,
+  R = never,
+> {
+  readonly #method: M
+  readonly #path: string
+  readonly #state: EffectRouteBuilderState<R>
+
+  constructor(
+    method: M,
+    path: string,
+    state: EffectRouteBuilderState<R> = {
+      meta: {},
+      plainMiddleware: [],
+      effectMiddleware: [],
+      errorMap: {},
+    },
+  ) {
+    this.#method = method
+    this.#path = path
+    this.#state = state
+  }
+
+  params<S extends EffectOrStandardSchema>(
+    schema: S,
+  ): EffectRouteBuilder<M, InferEffectOrStandard<S, Params>, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      params: toStandardSchema(schema),
+    })
+  }
+
+  query<S extends EffectOrStandardSchema>(
+    schema: S,
+  ): EffectRouteBuilder<M, Params, InferEffectOrStandard<S, Query>, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      query: toStandardSchema(schema),
+    })
+  }
+
+  body<S extends EffectOrStandardSchema>(
+    schema: S,
+  ): EffectRouteBuilder<M, Params, Query, InferEffectOrStandard<S, Body>, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      body: toStandardSchema(schema),
+    })
+  }
+
+  headers<S extends EffectOrStandardSchema>(
+    schema: S,
+  ): EffectRouteBuilder<M, Params, Query, Body, InferEffectOrStandard<S, HeadersT>, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      headers: toStandardSchema(schema),
+    })
+  }
+
+  meta(meta: RouteMeta): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      meta: { ...this.#state.meta, ...meta },
+    })
+  }
+
+  example(ex: RouteExample): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      meta: { ...this.#state.meta, examples: [...(this.#state.meta.examples ?? []), ex] },
+    })
+  }
+
+  timeout(ms: number): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    if (!Number.isFinite(ms) || ms < 0) {
+      throw new Error(
+        `effectRoute.timeout(${ms}): must be a non-negative finite number of milliseconds`,
+      )
+    }
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      meta: { ...this.#state.meta, timeoutMs: ms },
+    })
+  }
+
+  throws(
+    map: Record<number, EffectOrStandardSchema>,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    const converted: Record<number, StandardSchemaV1> = { ...(this.#state.throws ?? {}) }
+    for (const [k, v] of Object.entries(map)) {
+      converted[Number(k)] = toStandardSchema(v)
+    }
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      throws: converted,
+    })
+  }
+
+  errors(
+    map: Record<string, EffectOrStandardSchema>,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    const converted: Record<string, StandardSchemaV1> = { ...(this.#state.errors ?? {}) }
+    for (const [k, v] of Object.entries(map)) {
+      converted[k] = toStandardSchema(v)
+    }
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      errors: converted,
+    })
+  }
+
+  /** Provide a Layer to this route, widening its available Effect services `R`. */
+  provide<ROut, EOut, RIn extends R>(
+    layer: Layer.Layer<ROut, EOut, RIn>,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | ROut> {
+    const current = (this.#state.layer ?? Layer.empty) as Layer.Layer<R, unknown, never>
+    const combined = Layer.provideMerge(
+      layer as unknown as Layer.Layer<ROut, unknown, R>,
+      current,
+    ) as unknown as Layer.Layer<R | ROut, unknown, never>
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...(this.#state as unknown as EffectRouteBuilderState<R | ROut>),
+      layer: combined,
+    })
+  }
+
+  /** Provide a single Effect `Context.Service` to this route. */
+  provideService<I, S>(
+    service: Context.Service<I, S>,
+    impl: S,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | I> {
+    return this.provide(Layer.succeed(service, impl))
+  }
+
+  /** Map a tagged Effect error (`_tag === tag`) to an HTTP response / status / HyperError. */
+  catchTag<const Tag extends string, E = unknown>(
+    tag: Tag,
+    mapper: EffectErrorMapper<E>,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      errorMap: { ...this.#state.errorMap, [tag]: mapper },
+    })
+  }
+
+  /** Map multiple tagged Effect errors at once (mirrors `Effect.catchTags`). */
+  catchTags(map: EffectErrorMap): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      errorMap: { ...this.#state.errorMap, ...map },
+    })
+  }
+
+  /** Register a fallback Effect error mapper for this route. */
+  catchError(
+    mapper: (error: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      onError: mapper,
+    })
+  }
+
+  /** Register a defect mapper for this route. */
+  catchDefect(
+    mapper: (defect: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      onDefect: mapper,
+    })
+  }
+
+  /** Enable `Effect.withSpan` tracing for this route. */
+  trace(enabled = true): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      trace: enabled,
+    })
+  }
+
+  /** Attach middleware (plain Hyper middleware or `effectMiddleware`). */
+  use<RReq extends R | HyperRequestServices, RProvides = never>(
+    mw: EffectMiddleware<AppContext, unknown, RReq, RProvides>,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RProvides>
+  use(mw: Middleware): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R>
+  use(
+    mw: Middleware | EffectMiddleware,
+  ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, any> {
+    if (isEffectMiddleware(mw)) {
+      return new EffectRouteBuilder(this.#method, this.#path, {
+        ...this.#state,
+        effectMiddleware: [...this.#state.effectMiddleware, mw],
+      })
+    }
+    return new EffectRouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      plainMiddleware: [...this.#state.plainMiddleware, mw],
+    })
+  }
+
+  /**
+   * Close the builder with an Effect-returning (or plain) handler.
+   *
+   * When `.provide(...)` was called on this route, the route executes against
+   * its own `EffectRuntimeHolder` and works even on a plain `Hyper` app with
+   * no `effectPlugin` installed. Otherwise, if no layer was provided on the
+   * route and `R = never`, it runs cleanly on an empty runtime or inherits the
+   * app's `effectPlugin` runtime when mounted via `EffectHyper` / `effectPlugin`.
+   */
+  handle(
+    fnOrEffect:
+      | ((ctx: HandlerCtx<Params, Query, Body, HeadersT>) => EffectHandlerReturn<R>)
+      | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>,
+  ): CallableRoute<M, Params, Query, Body, HeadersT, HandlerReturn> {
+    const fn = Effect.isEffect(fnOrEffect)
+      ? () => fnOrEffect
+      : (fnOrEffect as (ctx: HandlerCtx<Params, Query, Body, HeadersT>) => EffectHandlerReturn<R>)
+    const s = this.#state
+    let rb: RouteBuilder = new RouteBuilder(this.#method, this.#path)
+    if (s.params !== undefined) rb = rb.params(s.params)
+    if (s.query !== undefined) rb = rb.query(s.query)
+    if (s.body !== undefined) rb = rb.body(s.body)
+    if (s.headers !== undefined) rb = rb.headers(s.headers)
+    if (Object.keys(s.meta).length > 0) rb = rb.meta(s.meta)
+    if (s.throws !== undefined) rb = rb.throws(s.throws)
+    if (s.errors !== undefined) rb = rb.errors(s.errors)
+    for (const mw of s.plainMiddleware) rb = rb.use(mw)
+
+    const composedBase =
+      s.effectMiddleware.length > 0
+        ? composeEffectMiddlewares(
+            s.effectMiddleware,
+            fn as unknown as (ictx: InternalHandlerCtx) => unknown,
+            this.#path,
+          )
+        : (fn as unknown as (ictx: InternalHandlerCtx) => unknown)
+
+    const hasOwnLayer = s.layer !== undefined
+    const hasOwnErrors =
+      Object.keys(s.errorMap).length > 0 || s.onError !== undefined || s.onDefect !== undefined
+    const holder = hasOwnLayer
+      ? new EffectRuntimeHolder<R>({ layer: s.layer })
+      : new EffectRuntimeHolder<never>()
+    const runOpts: RunEffectOptions = {
+      ...(Object.keys(s.errorMap).length > 0 && { errors: s.errorMap as EffectErrorMap }),
+      ...(s.onError !== undefined && { onError: s.onError }),
+      ...(s.onDefect !== undefined && { onDefect: s.onDefect }),
+      ...(s.trace !== undefined && { trace: s.trace }),
+      ...(s.provideRequestContext !== undefined && {
+        provideRequestContext: s.provideRequestContext,
+      }),
+      ...(s.interruptOnAbort !== undefined && { interruptOnAbort: s.interruptOnAbort }),
+      routePath: this.#path,
+    }
+
+    // If the route has its own Layer or error config, execute immediately with
+    // its local runtime so it works stand-alone on any plain `Hyper` app.
+    // Otherwise return a thin wrapper that still runs standalone when invoked
+    // directly while letting `effectPlugin.transformRoute` bind it to the
+    // app-wide Layer!
+    const wrapped = (ictx: HandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
+      const out = composedBase(ictx as unknown as InternalHandlerCtx)
+      if (Effect.isEffect(out)) {
+        return runEffectFast(
+          out as Effect.Effect<HandlerReturn, unknown, unknown>,
+          holder,
+          ictx as unknown as InternalHandlerCtx,
+          runOpts,
+        )
+      }
+      return out as HandlerReturn | Promise<HandlerReturn>
+    }
+
+    // Attach raw Effect handler metadata so `effectPlugin` can run it with
+    // the app-level ManagedRuntime when the route has no private layer.
+    if (!hasOwnLayer && !hasOwnErrors) {
+      ;(wrapped as unknown as Record<PropertyKey, unknown>)[RAW_EFFECT_HANDLER] = composedBase
+    }
+
+    return rb.handle(wrapped) as unknown as CallableRoute<
+      M,
+      Params,
+      Query,
+      Body,
+      HeadersT,
+      HandlerReturn
+    >
+  }
+}
+
+/** Internal symbol carrying the unwrapped Effect handler before plugin binding. */
+export const RAW_EFFECT_HANDLER: unique symbol = Symbol.for(
+  "@hyper/effect/RawHandler",
+) as unknown as typeof RAW_EFFECT_HANDLER
+
+/**
+ * Effect-native `route` factory — mirrors `@hyper/core`'s `route`.
+ */
+export const effectRoute: {
+  readonly get: <P extends string>(path: P) => EffectRouteBuilder<"GET", PathParams<P>>
+  readonly post: <P extends string>(path: P) => EffectRouteBuilder<"POST", PathParams<P>>
+  readonly put: <P extends string>(path: P) => EffectRouteBuilder<"PUT", PathParams<P>>
+  readonly patch: <P extends string>(path: P) => EffectRouteBuilder<"PATCH", PathParams<P>>
+  readonly delete: <P extends string>(path: P) => EffectRouteBuilder<"DELETE", PathParams<P>>
+  readonly head: <P extends string>(path: P) => EffectRouteBuilder<"HEAD", PathParams<P>>
+  readonly options: <P extends string>(path: P) => EffectRouteBuilder<"OPTIONS", PathParams<P>>
+  readonly lazy: <R extends Route>(loader: () => Promise<{ default: R } | R>) => Promise<R>
+} = {
+  get: <P extends string>(path: P) => new EffectRouteBuilder<"GET", PathParams<P>>("GET", path),
+  post: <P extends string>(path: P) => new EffectRouteBuilder<"POST", PathParams<P>>("POST", path),
+  put: <P extends string>(path: P) => new EffectRouteBuilder<"PUT", PathParams<P>>("PUT", path),
+  patch: <P extends string>(path: P) =>
+    new EffectRouteBuilder<"PATCH", PathParams<P>>("PATCH", path),
+  delete: <P extends string>(path: P) =>
+    new EffectRouteBuilder<"DELETE", PathParams<P>>("DELETE", path),
+  head: <P extends string>(path: P) => new EffectRouteBuilder<"HEAD", PathParams<P>>("HEAD", path),
+  options: <P extends string>(path: P) =>
+    new EffectRouteBuilder<"OPTIONS", PathParams<P>>("OPTIONS", path),
+  lazy: async <R extends Route>(loader: () => Promise<{ default: R } | R>): Promise<R> => {
+    const mod = await loader()
+    if (mod && typeof mod === "object" && "default" in mod) {
+      return (mod as { default: R }).default
+    }
+    return mod as R
+  },
+}
