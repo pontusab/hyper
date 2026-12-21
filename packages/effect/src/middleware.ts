@@ -1,23 +1,18 @@
 /**
  * Effect-native middleware for Hyper.
  *
- * `effectMiddleware(fn)` creates middleware written with `Effect.gen` /
- * `Effect`. When mounted on an `EffectHyper` app or `effectRoute`, consecutive
- * Effect middlewares compose directly with the route's Effect handler inside
- * a SINGLE fiber:
+ *  - `effectProvide(Tag, fn)` — concise, zero-generic request-scoped service
+ *    provider (auth, tenant, feature flags, etc.). Accepts a `function*`
+ *    generator or an `Effect`-returning function and automatically infers both
+ *    required services (`RReq`) and the provided service tag (`I`).
  *
- *   const requireAuth = effectMiddleware(({ req, next }) =>
- *     Effect.gen(function* () {
- *       const auth = yield* AuthService
- *       const user = yield* auth.verify(req.headers.get("authorization"))
- *       return yield* next().pipe(Effect.provideService(CurrentUser, user))
- *     }),
- *   )
+ *      export const requireAuth = effectProvide(CurrentUser, function* ({ req }) {
+ *        const auth = yield* AuthService
+ *        return yield* auth.verify(req.headers.get("authorization"))
+ *      })
  *
- * Services provided via `Effect.provideService` inside the middleware flow
- * directly into downstream Effect middlewares and handlers, typed errors
- * short-circuit cleanly, and `Effect.withSpan` / `Effect.timeout` /
- * `Effect.retry` wrap the downstream Effect natively.
+ *  - `effectMiddleware(fn)` — full before/after middleware wrapping `next()`
+ *    in a single Effect fiber (accepts `function*` or `Effect`-returning fn).
  */
 
 import {
@@ -28,7 +23,7 @@ import {
   type MiddlewareArgs,
   isThenable,
 } from "@hyper/core"
-import { Effect } from "effect"
+import { type Context, Effect } from "effect"
 import { EffectRuntimeHolder, type RunEffectOptions, runEffectFast } from "./runtime.ts"
 import type { HyperRequestServices } from "./services.ts"
 
@@ -37,13 +32,25 @@ export const EFFECT_MIDDLEWARE_BRAND: unique symbol = Symbol.for(
   "@hyper/effect/Middleware",
 ) as unknown as typeof EFFECT_MIDDLEWARE_BRAND
 
+const GeneratorFunctionCtor = Object.getPrototypeOf(function* () {}).constructor
+
+/** Runtime guard for native `function*` generator functions. */
+export function isGeneratorFunction(
+  u: unknown,
+  // biome-ignore lint/suspicious/noExplicitAny: generic generator guard
+): u is (...args: readonly any[]) => Generator<any, any, any> {
+  return typeof u === "function" && u instanceof GeneratorFunctionCtor
+}
+
 /** Arguments passed to an `effectMiddleware` function. */
 export interface EffectMiddlewareArgs<C = AppContext, I = unknown> {
   readonly ctx: C
   readonly input: I
   readonly req: Request
+  readonly url: URL
   readonly path: string
   readonly params: Record<string, string>
+  readonly cookies: () => Bun.CookieMap
   /**
    * Invoke the rest of the pipeline as an `Effect`.
    * Wrap with `Effect.provideService(...)`, `Effect.withSpan(...)`,
@@ -52,26 +59,44 @@ export interface EffectMiddlewareArgs<C = AppContext, I = unknown> {
   readonly next: (mapped?: I) => Effect.Effect<HandlerReturn, unknown, never>
 }
 
-/** Function signature accepted by `effectMiddleware`. */
+/** Arguments passed to an `effectProvide(Tag, fn)` provider function. */
+export interface EffectProvideArgs<C = AppContext, I = unknown> {
+  readonly ctx: C
+  readonly input: I
+  readonly req: Request
+  readonly url: URL
+  readonly path: string
+  readonly params: Record<string, string>
+  readonly cookies: () => Bun.CookieMap
+}
+
+/** Function signature accepted by `effectMiddleware` (Effect-returning or generator). */
 export type EffectMiddlewareFn<C = AppContext, I = unknown, E = unknown, R = never> = (
   args: EffectMiddlewareArgs<C, I>,
-) => Effect.Effect<HandlerReturn, E, R>
+) =>
+  | Effect.Effect<HandlerReturn, E, R>
+  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 yieldable generator protocol
+  | Generator<Effect.Effect<any, E, R>, HandlerReturn, any>
 
 /**
  * A Hyper `Middleware` carrying its native Effect composition function and
- * phantom service metadata (`RReq` required from the app runtime, `RProvides`
- * provided to downstream handlers).
+ * phantom metadata (`RReq` required from the app runtime, `RProvides` provided
+ * to downstream handlers, and `E` typed errors that may fail).
  */
 export interface EffectMiddleware<
   C = AppContext,
   I = unknown,
   RReq = never,
   RProvides = never,
+  E = never,
 > extends Middleware<C, I> {
-  readonly [EFFECT_MIDDLEWARE_BRAND]: EffectMiddlewareFn<C, I, unknown, unknown>
+  readonly [EFFECT_MIDDLEWARE_BRAND]: (
+    args: EffectMiddlewareArgs<C, I>,
+  ) => Effect.Effect<HandlerReturn, unknown, unknown>
   readonly __effectMiddleware?: {
     readonly req: RReq
     readonly provides: RProvides
+    readonly error: E
   }
 }
 
@@ -101,19 +126,9 @@ export function liftToEffect(value: unknown): Effect.Effect<HandlerReturn, unkno
 const DEFAULT_FALLBACK_HOLDER = new EffectRuntimeHolder<never>()
 
 /**
- * Define Effect-native middleware.
+ * Define Effect-native before/after middleware wrapping `next()`.
  *
- * Optionally specify `RProvides` via the generic parameter when the middleware
- * supplies a request-scoped service (e.g. `CurrentUser`) to downstream
- * handlers via `Effect.provideService`:
- *
- *   const withUser = effectMiddleware<AuthService, CurrentUser>(({ req, next }) =>
- *     Effect.gen(function* () {
- *       const auth = yield* AuthService
- *       const user = yield* auth.verify(req.headers.get("authorization"))
- *       return yield* next().pipe(Effect.provideService(CurrentUser, user))
- *     }),
- *   )
+ * Accepts either a `function*` generator or a function returning an `Effect`.
  */
 export function effectMiddleware<
   RReq = never,
@@ -124,27 +139,20 @@ export function effectMiddleware<
 >(
   fn: EffectMiddlewareFn<C, I, E, RReq | HyperRequestServices>,
   fallbackOpts?: RunEffectOptions,
-): EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides> {
+): EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides, E> {
+  // Normalize generator functions once at creation time (zero per-request overhead).
+  const normalizedFn: (
+    args: EffectMiddlewareArgs<C, I>,
+  ) => Effect.Effect<HandlerReturn, unknown, unknown> = isGeneratorFunction(fn)
+    ? (Effect.fnUntraced(fn) as unknown as (
+        args: EffectMiddlewareArgs<C, I>,
+      ) => Effect.Effect<HandlerReturn, unknown, unknown>)
+    : (fn as (args: EffectMiddlewareArgs<C, I>) => Effect.Effect<HandlerReturn, unknown, unknown>)
+
   // Fallback plain-Hyper Middleware wrapper when mounted directly onto a
   // non-Effect route (when mounted on EffectHyper / effectRoute, the
   // EFFECT_MIDDLEWARE_BRAND fn is composed natively inside the same fiber).
   const mw: Middleware<C, I> = (args: MiddlewareArgs<C, I>) => {
-    const eff = fn({
-      ctx: args.ctx,
-      input: args.input,
-      req: args.req,
-      path: args.path,
-      params: args.params,
-      next: (mapped?: I) =>
-        Effect.suspend(() => {
-          try {
-            return liftToEffect(args.next(mapped))
-          } catch (e) {
-            return Effect.fail(e)
-          }
-        }) as Effect.Effect<HandlerReturn, unknown, never>,
-    })
-
     const ictx: InternalHandlerCtx = isInternalHandlerCtx(args.input)
       ? args.input
       : {
@@ -161,18 +169,111 @@ export function effectMiddleware<
           responseHeaders: new Headers(),
         }
 
-    return runEffectFast(
-      eff as Effect.Effect<HandlerReturn, unknown, unknown>,
-      DEFAULT_FALLBACK_HOLDER,
-      ictx,
-      { routePath: args.path, ...fallbackOpts },
-    )
+    const eff = normalizedFn({
+      ctx: args.ctx,
+      input: args.input,
+      req: args.req,
+      get url() {
+        return ictx.url
+      },
+      path: args.path,
+      params: args.params,
+      cookies: () => ictx.cookies(),
+      next: (mapped?: I) =>
+        Effect.suspend(() => {
+          try {
+            return liftToEffect(args.next(mapped))
+          } catch (e) {
+            return Effect.fail(e)
+          }
+        }) as Effect.Effect<HandlerReturn, unknown, never>,
+    })
+
+    return runEffectFast(eff, DEFAULT_FALLBACK_HOLDER, ictx, {
+      routePath: args.path,
+      ...fallbackOpts,
+    })
   }
 
-  ;(mw as unknown as Record<PropertyKey, unknown>)[EFFECT_MIDDLEWARE_BRAND] = fn
+  ;(mw as unknown as Record<PropertyKey, unknown>)[EFFECT_MIDDLEWARE_BRAND] = normalizedFn
   ;(mw as unknown as { __hyperTag?: string }).__hyperTag = fn.name || "effectMiddleware"
 
-  return mw as unknown as EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides>
+  return mw as unknown as EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides, E>
+}
+
+/**
+ * Define a zero-generic, request-scoped service provider middleware.
+ *
+ * Computes a value for `service` (using a `function*` generator or an
+ * `Effect`-returning function) and provides it to downstream Effect middleware
+ * and route handlers inside the same fiber. Both required services (`RReq`)
+ * and typed errors (`E`) are inferred automatically.
+ *
+ *   export const requireAuth = effectProvide(CurrentUser, function* ({ req }) {
+ *     const auth = yield* AuthService
+ *     return yield* auth.verify(req.headers.get("authorization"))
+ *   })
+ */
+export function effectProvide<
+  I,
+  S,
+  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 yieldable generator protocol
+  Eff extends Effect.Effect<any, any, any>,
+  C = AppContext,
+  In = unknown,
+>(
+  service: Context.Service<I, S>,
+  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 generator next type
+  fn: (args: EffectProvideArgs<C, In>) => Generator<Eff, S, any>,
+  fallbackOpts?: RunEffectOptions,
+): EffectMiddleware<
+  C,
+  In,
+  Exclude<
+    [Eff] extends [never]
+      ? never
+      : // biome-ignore lint/suspicious/noExplicitAny: infer R from yielded Effect union
+        Eff extends Effect.Effect<any, any, infer R>
+        ? R
+        : never,
+    HyperRequestServices
+  >,
+  I,
+  [Eff] extends [never]
+    ? never
+    : // biome-ignore lint/suspicious/noExplicitAny: infer E from yielded Effect union
+      Eff extends Effect.Effect<any, infer E, any>
+      ? E
+      : never
+>
+export function effectProvide<I, S, E = never, R = never, C = AppContext, In = unknown>(
+  service: Context.Service<I, S>,
+  fn: (args: EffectProvideArgs<C, In>) => Effect.Effect<S, E, R>,
+  fallbackOpts?: RunEffectOptions,
+): EffectMiddleware<C, In, Exclude<R, HyperRequestServices>, I, E>
+export function effectProvide<I, S, C = AppContext, In = unknown>(
+  service: Context.Service<I, S>,
+  fn: (
+    args: EffectProvideArgs<C, In>,
+    // biome-ignore lint/suspicious/noExplicitAny: overloaded generator / Effect union
+  ) => Effect.Effect<S, any, any> | Generator<Effect.Effect<any, any, any>, S, any>,
+  fallbackOpts?: RunEffectOptions,
+  // biome-ignore lint/suspicious/noExplicitAny: erased runtime return matching overloads
+): EffectMiddleware<C, In, any, I, any> {
+  const resolveValue: (args: EffectProvideArgs<C, In>) => Effect.Effect<S, unknown, unknown> =
+    isGeneratorFunction(fn)
+      ? (Effect.fnUntraced(fn) as unknown as (
+          args: EffectProvideArgs<C, In>,
+        ) => Effect.Effect<S, unknown, unknown>)
+      : (fn as (args: EffectProvideArgs<C, In>) => Effect.Effect<S, unknown, unknown>)
+
+  return effectMiddleware<unknown, I, C, In, unknown>(
+    (args) =>
+      Effect.flatMap(resolveValue(args), (value) =>
+        args.next().pipe(Effect.provideService(service, value)),
+      ),
+    fallbackOpts,
+  )
 }
 
 /**
@@ -206,8 +307,12 @@ export function composeEffectMiddlewares(
         ctx: ictx.ctx,
         input: currentInput,
         req: ictx.req,
+        get url() {
+          return ictx.url
+        },
         path,
         params: ictx.params,
+        cookies: () => ictx.cookies(),
         next: (mapped?: unknown) =>
           dispatch(index + 1, mapped !== undefined ? mapped : currentInput) as Effect.Effect<
             HandlerReturn,

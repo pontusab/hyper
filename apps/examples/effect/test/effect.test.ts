@@ -178,14 +178,16 @@ describe("example-effect — Task API", () => {
     await app.dispose?.()
   })
 
-  test("GET /openapi.json projects Effect Schemas to OpenAPI 3.1", async () => {
+  test("GET /openapi.json projects Effect Schemas to OpenAPI 3.2", async () => {
     const res = await api.fetch(new Request("http://local/openapi.json"))
     expect(res.status).toBe(200)
     const doc = (await res.json()) as {
       openapi: string
+      jsonSchemaDialect?: string
       paths: Record<string, Record<string, unknown>>
     }
-    expect(doc.openapi).toBe("3.1.0")
+    expect(doc.openapi).toBe("3.2.0")
+    expect(doc.jsonSchemaDialect).toBe("https://json-schema.org/draft/2020-12/schema")
     expect(doc.paths["/tasks"]).toBeDefined()
     expect(doc.paths["/tasks/{id}"]).toBeDefined()
   })

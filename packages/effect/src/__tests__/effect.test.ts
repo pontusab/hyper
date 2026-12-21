@@ -12,6 +12,7 @@ import {
   effectHandler,
   effectMiddleware,
   effectPlugin,
+  effectProvide,
   effectRoute,
   effectSchema,
   effectSchemaConverter,
@@ -1109,5 +1110,166 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     ac.abort()
     await Bun.sleep(30)
     expect(finalized).toBe(true)
+  })
+
+  test("function* handlers, effectProvide, scoped .use(mw), bottom-up .provide(), and sub-app .withLayer()", async () => {
+    const withCaller = effectProvide(CurrentUser, function* ({ req }) {
+      const repo = yield* UserRepo
+      const id = req.headers.get("x-user-id")
+      if (!id) return yield* new ForbiddenAction({ action: "read_me" })
+      const user = yield* repo.findById(id)
+      return { id: user.id, role: "member" }
+    })
+
+    // Modular sub-app with ZERO manual generic annotations
+    const sub = hyperEffect()
+      .get("/public/:id", function* ({ params }) {
+        const repo = yield* UserRepo
+        return ok(yield* repo.findById(params.id))
+      })
+      .use(withCaller)
+      .get("/me", function* () {
+        const caller = yield* CurrentUser
+        return ok({ caller })
+      })
+
+    // Standalone sub-app tested directly via .withLayer()
+    const subTest = sub.withLayer(makeRepoLayer({ "1": { id: "1", name: "StandaloneAda" } }))
+    expect((await (await subTest.fetch(new Request("http://local/public/1"))).json()).name).toBe(
+      "StandaloneAda",
+    )
+    expect((await subTest.fetch(new Request("http://local/me"))).status).toBe(403)
+    const subMe = await subTest.fetch(
+      new Request("http://local/me", { headers: { "x-user-id": "1" } }),
+    )
+    expect(subMe.status).toBe(200)
+    expect(await subMe.json()).toEqual({ caller: { id: "1", role: "member" } })
+
+    // Mounted on root app with auto-typed .catchTags() and .provide() at the bottom
+    const api = hyperEffect()
+      .get("/ping", function* () {
+        return ok({ pong: true })
+      })
+      .use("/v1", sub)
+      .catchTags({
+        UserNotFound: (e) => ({ status: 404, code: "not_found", message: `Missing ${e.id}` }),
+      })
+      .provide(makeRepoLayer({ "1": { id: "1", name: "Ada" } }))
+
+    const built = api.build()
+    // Sync generator fast path still completes without Promise allocation once warm
+    const pingRes = built.fetch(new Request("http://local/ping"))
+    expect(await (await pingRes).json()).toEqual({ pong: true })
+
+    // Public route works without auth header, maps UserNotFound -> 404
+    expect((await built.fetch(new Request("http://local/v1/public/1"))).status).toBe(200)
+    const missing = await built.fetch(new Request("http://local/v1/public/999"))
+    expect(missing.status).toBe(404)
+    expect((await missing.json()).error.message).toBe("Missing 999")
+
+    // Protected route registered after .use(withCaller) requires x-user-id
+    expect((await built.fetch(new Request("http://local/v1/me"))).status).toBe(403)
+    const okMe = await built.fetch(
+      new Request("http://local/v1/me", { headers: { "x-user-id": "1" } }),
+    )
+    expect(okMe.status).toBe(200)
+    expect(await okMe.json()).toEqual({ caller: { id: "1", role: "member" } })
+
+    // Generator handlers also work in effectHandler, effectRoute, and effectMiddleware
+    const plain = new Hyper()
+      .get(
+        "/eh/:id",
+        effectHandler(
+          function* ({ params }) {
+            const repo = yield* UserRepo
+            return ok(yield* repo.findById(params.id))
+          },
+          { layer: makeRepoLayer({ "7": { id: "7", name: "Grace" } }) },
+        ),
+      )
+      .use(
+        effectRoute
+          .get("/er/:id")
+          .provide(makeRepoLayer({ "8": { id: "8", name: "Linus" } }))
+          .use(
+            effectMiddleware(function* ({ next }) {
+              return yield* next()
+            }),
+          )
+          .handle(function* ({ params }) {
+            const repo = yield* UserRepo
+            return ok(yield* repo.findById(params.id))
+          }),
+      )
+
+    expect((await (await plain.fetch(new Request("http://local/eh/7"))).json()).name).toBe("Grace")
+    expect((await (await plain.fetch(new Request("http://local/er/8"))).json()).name).toBe("Linus")
+  })
+
+  test("effectProvide supports cookies/url, protects static routes registered after .use(), and auto-commits/rolls back scoped transactions", async () => {
+    const events: string[] = []
+    class DbTx extends Context.Service<DbTx, { readonly id: string }>()("test/DbTx") {}
+
+    const withCookieAuth = effectProvide(CurrentUser, function* ({ cookies, url }) {
+      const sid = cookies().get("sid")
+      if (!sid) return yield* new ForbiddenAction({ action: url.pathname })
+      return { id: sid, role: "member" }
+    })
+
+    const withDbTx = effectProvide(DbTx, function* () {
+      return yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          events.push("begin")
+          return { id: "tx_1" }
+        }),
+        (_tx, exit) =>
+          Effect.sync(() => {
+            events.push(exit._tag === "Success" ? "commit" : "rollback")
+          }),
+      )
+    })
+
+    const api = hyperEffect({ scoped: true })
+      // Registered BEFORE middleware — remains public zero-JS static route
+      .get("/public-static", "public-ok")
+      .use(withCookieAuth)
+      // Registered AFTER middleware — MUST be protected!
+      .get("/secret-static", "secret-ok")
+      .use(withDbTx)
+      .post("/tx-ok", function* () {
+        const tx = yield* DbTx
+        const user = yield* CurrentUser
+        return ok({ tx: tx.id, user: user.id })
+      })
+      .post("/tx-fail", function* () {
+        yield* DbTx
+        return yield* new UserNotFound({ id: "missing" })
+      })
+      .catchTags({
+        UserNotFound: (e) => ({ status: 404, code: "not_found", message: e.id }),
+      })
+
+    const built = api.build()
+    expect(await (await built.fetch(new Request("http://local/public-static"))).text()).toBe(
+      "public-ok",
+    )
+    expect((await built.fetch(new Request("http://local/secret-static"))).status).toBe(403)
+    const authedStatic = await built.fetch(
+      new Request("http://local/secret-static", { headers: { cookie: "sid=u_42" } }),
+    )
+    expect(authedStatic.status).toBe(200)
+    expect(await authedStatic.text()).toBe("secret-ok")
+
+    const txOk = await built.fetch(
+      new Request("http://local/tx-ok", { method: "POST", headers: { cookie: "sid=u_42" } }),
+    )
+    expect(txOk.status).toBe(200)
+    expect(await txOk.json()).toEqual({ tx: "tx_1", user: "u_42" })
+
+    const txFail = await built.fetch(
+      new Request("http://local/tx-fail", { method: "POST", headers: { cookie: "sid=u_42" } }),
+    )
+    expect(txFail.status).toBe(404)
+    expect(events).toEqual(["begin", "commit", "begin", "rollback"])
   })
 })

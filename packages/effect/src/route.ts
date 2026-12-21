@@ -2,7 +2,7 @@
  * Per-route Effect primitives:
  *
  *  - `effectHandler(fn, opts?)` — opt-in wrapper for a single Hyper route
- *    handler (zero impact on the rest of the app).
+ *    handler (accepts `function*` generators or `Effect`-returning functions).
  *  - `effectRoute` — Effect-native fluent route builder mirroring `@hyper/core`'s
  *    `route.get(...)`, accepting raw Effect `Schema` or `StandardSchemaV1`,
  *    Effect middleware, `.provide(layer)`, and `.catchTag(...)`.
@@ -30,6 +30,7 @@ import {
   type EffectMiddleware,
   composeEffectMiddlewares,
   isEffectMiddleware,
+  isGeneratorFunction,
 } from "./middleware.ts"
 import {
   ACTIVE_EFFECT_ENV,
@@ -46,13 +47,16 @@ import {
 import type { HyperRequestServices } from "./services.ts"
 
 /**
- * Plain Hyper return value that excludes `Effect` values so unprovided Effect
- * requirements (`R`) cannot silently widen to `object`.
+ * Plain Hyper return value that excludes `Effect` and `Generator` values so
+ * unprovided Effect requirements (`R`) cannot silently widen to `object`.
  */
 export type NonEffectHandlerReturn =
   | Response
   | BunFileLike
-  | (object & { readonly [Effect.TypeId]?: never })
+  | (object & {
+      readonly [Effect.TypeId]?: never
+      readonly [Symbol.iterator]?: never
+    })
   | string
   | number
   | boolean
@@ -61,11 +65,36 @@ export type NonEffectHandlerReturn =
   | AsyncIterable<string | Uint8Array>
   | undefined
 
-/** Return type accepted by Effect-aware Hyper route handlers. */
+/** Native `function*` generator return accepted by Effect route handlers. */
+export type EffectGeneratorReturn<R = never, E = unknown, A = NonEffectHandlerReturn> = Generator<
+  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 yieldable generator protocol
+  Effect.Effect<any, E, R | HyperRequestServices>,
+  A,
+  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 generator next type
+  any
+>
+
+/** Return type accepted by Effect-aware Hyper route handlers (`Effect`, `function*`, or plain). */
 export type EffectHandlerReturn<R = never> =
-  | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>
+  | Effect.Effect<NonEffectHandlerReturn, unknown, R | HyperRequestServices>
+  | EffectGeneratorReturn<R, unknown, NonEffectHandlerReturn>
   | NonEffectHandlerReturn
   | Promise<NonEffectHandlerReturn>
+
+/** Extract the typed error channel `E` from any handler return (`Effect`, `function*`, or plain). */
+export type ExtractHandlerError<Ret> =
+  // biome-ignore lint/suspicious/noExplicitAny: infer E from Effect return
+  Ret extends Effect.Effect<any, infer E, any>
+    ? E
+    : // biome-ignore lint/suspicious/noExplicitAny: infer E from yielded Effect union
+      Ret extends Generator<infer Eff, any, any>
+      ? [Eff] extends [never]
+        ? never
+        : // biome-ignore lint/suspicious/noExplicitAny: distribute across yielded Effects
+          Eff extends Effect.Effect<any, infer E, any>
+          ? E
+          : never
+      : never
 
 /** Options for `effectHandler(...)`. */
 export interface EffectHandlerOptions<R = never, E = unknown> extends RunEffectOptions {
@@ -74,38 +103,42 @@ export interface EffectHandlerOptions<R = never, E = unknown> extends RunEffectO
 }
 
 /**
- * Wrap a single Effect-returning route handler as a standard Hyper route
- * handler. Ideal for adopting Effect incrementally on individual routes with
- * zero app-wide plugin overhead.
+ * Wrap a single Effect route handler (`function*` generator or `Effect`-returning
+ * function) as a standard Hyper route handler. Ideal for adopting Effect
+ * incrementally on individual routes with zero app-wide plugin overhead.
  *
- *   app.get("/users/:id", effectHandler(({ params }) =>
- *     Effect.gen(function* () {
- *       const db = yield* Database
- *       return yield* db.find(params.id)
- *     }),
- *     { layer: DatabaseLive, errors: { UserNotFound: 404 } },
- *   ))
+ *   app.get("/users/:id", effectHandler(function* ({ params }) {
+ *     const db = yield* Database
+ *     return yield* db.find(params.id)
+ *   }, { layer: DatabaseLive, errors: { UserNotFound: 404 } }))
  */
 export function effectHandler<
+  // biome-ignore lint/suspicious/noExplicitAny: polymorphic route context
   Ctx extends HandlerCtx<any, any, any, any, any> = HandlerCtx,
   R = never,
   ELayer = never,
 >(
-  fn: (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>,
+  fn: (
+    ctx: Ctx,
+  ) =>
+    | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>
+    | EffectGeneratorReturn<R, unknown, HandlerReturn>,
   opts: EffectHandlerOptions<R, ELayer> = {},
 ): (ctx: Ctx) => HandlerReturn | Promise<HandlerReturn> {
   const holder = new EffectRuntimeHolder<R>({
     ...(opts.runtime !== undefined && { runtime: opts.runtime }),
     ...(opts.layer !== undefined && { layer: opts.layer }),
   })
+  const normalized: (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, unknown> =
+    isGeneratorFunction(fn)
+      ? (Effect.fnUntraced(fn) as unknown as (
+          ctx: Ctx,
+        ) => Effect.Effect<HandlerReturn, unknown, unknown>)
+      : (fn as (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, unknown>)
+
   return (ctx: Ctx): HandlerReturn | Promise<HandlerReturn> => {
-    const eff = fn(ctx)
-    return runEffectFast(
-      eff as Effect.Effect<HandlerReturn, unknown, unknown>,
-      holder,
-      ctx as unknown as InternalHandlerCtx,
-      opts,
-    )
+    const eff = normalized(ctx)
+    return runEffectFast(eff, holder, ctx as unknown as InternalHandlerCtx, opts)
   }
 }
 
@@ -120,6 +153,7 @@ interface EffectRouteBuilderState<R> {
   readonly throws?: Record<number, StandardSchemaV1> | undefined
   readonly errors?: Record<string, StandardSchemaV1> | undefined
   readonly layer?: Layer.Layer<R, unknown, never> | undefined
+  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous error mappers
   readonly errorMap: Record<string, EffectErrorMapper<any>>
   readonly onError?:
     ((error: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined) | undefined
@@ -135,9 +169,8 @@ interface EffectRouteBuilderState<R> {
  *
  * Accepts both raw Effect `Schema` and `StandardSchemaV1` in `.params()`,
  * `.query()`, `.body()`, `.headers()`, supports `.provide(layer)` /
- * `.provideService(tag, impl)` / `.catchTag(tag, mapper)`, and compiles to a
- * standard Hyper `CallableRoute` mountable on any `Hyper`, `EffectHyper`,
- * `group()`, or `app()`.
+ * `.provideService(tag, impl)` / `.catchTag(tag, mapper)`, accepts `function*`
+ * generator handlers, and compiles to a standard Hyper `CallableRoute`.
  */
 export class EffectRouteBuilder<
   M extends HttpMethod = HttpMethod,
@@ -257,9 +290,6 @@ export class EffectRouteBuilder<
   /**
    * Declare Effect services (`RReq`) that will be provided by the parent app's
    * `effectPlugin({ layer })` when this standalone route is mounted.
-   *
-   * Zero runtime cost — purely type-level so reusable route modules stay
-   * decoupled from concrete `Layer` implementations.
    */
   require<RReq>(): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RReq> {
     return this as unknown as EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RReq>
@@ -335,13 +365,14 @@ export class EffectRouteBuilder<
     })
   }
 
-  /** Attach middleware (plain Hyper middleware or `effectMiddleware`). */
-  use<RReq extends R | HyperRequestServices, RProvides = never>(
-    mw: EffectMiddleware<AppContext, unknown, RReq, RProvides>,
+  /** Attach middleware (plain Hyper middleware, `effectMiddleware`, or `effectProvide`). */
+  use<RReq extends R | HyperRequestServices, RProvides = never, EMw = never>(
+    mw: EffectMiddleware<AppContext, unknown, RReq, RProvides, EMw>,
   ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RProvides>
   use(mw: Middleware): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R>
   use(
     mw: Middleware | EffectMiddleware,
+    // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, any> {
     if (isEffectMiddleware(mw)) {
       return new EffectRouteBuilder(this.#method, this.#path, {
@@ -356,22 +387,20 @@ export class EffectRouteBuilder<
   }
 
   /**
-   * Close the builder with an Effect-returning (or plain) handler.
-   *
-   * When `.provide(...)` was called on this route, the route executes against
-   * its own `EffectRuntimeHolder` and works even on a plain `Hyper` app with
-   * no `effectPlugin` installed. Otherwise, if no layer was provided on the
-   * route and `R = never`, it runs cleanly on an empty runtime or inherits the
-   * app's `effectPlugin` runtime when mounted via `EffectHyper` / `effectPlugin`.
+   * Close the builder with a `function*` generator, Effect-returning function,
+   * direct Effect value, or plain Hyper handler.
    */
   handle(
     fnOrEffect:
       | ((ctx: HandlerCtx<Params, Query, Body, HeadersT>) => EffectHandlerReturn<R>)
       | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>,
   ): CallableRoute<M, Params, Query, Body, HeadersT, HandlerReturn> {
-    const fn = Effect.isEffect(fnOrEffect)
+    const fn: (ictx: InternalHandlerCtx) => unknown = Effect.isEffect(fnOrEffect)
       ? () => fnOrEffect
-      : (fnOrEffect as (ctx: HandlerCtx<Params, Query, Body, HeadersT>) => EffectHandlerReturn<R>)
+      : isGeneratorFunction(fnOrEffect)
+        ? (Effect.fnUntraced(fnOrEffect) as unknown as (ictx: InternalHandlerCtx) => unknown)
+        : (fnOrEffect as unknown as (ictx: InternalHandlerCtx) => unknown)
+
     const s = this.#state
     let rb: RouteBuilder = new RouteBuilder(this.#method, this.#path)
     if (s.params !== undefined) rb = rb.params(s.params)
@@ -385,12 +414,8 @@ export class EffectRouteBuilder<
 
     const composedBase =
       s.effectMiddleware.length > 0
-        ? composeEffectMiddlewares(
-            s.effectMiddleware,
-            fn as unknown as (ictx: InternalHandlerCtx) => unknown,
-            this.#path,
-          )
-        : (fn as unknown as (ictx: InternalHandlerCtx) => unknown)
+        ? composeEffectMiddlewares(s.effectMiddleware, fn, this.#path)
+        : fn
 
     const hasOwnLayer = s.layer !== undefined
     const hasOwnErrors =
@@ -410,11 +435,6 @@ export class EffectRouteBuilder<
       routePath: this.#path,
     }
 
-    // If the route has its own Layer or error config, execute immediately with
-    // its local runtime so it works stand-alone on any plain `Hyper` app.
-    // Otherwise return a thin wrapper that still runs standalone when invoked
-    // directly while letting `effectPlugin.transformRoute` bind it to the
-    // app-wide Layer!
     const wrapped = (ictx: HandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
       const out = composedBase(ictx as unknown as InternalHandlerCtx)
       if (Effect.isEffect(out)) {
@@ -433,8 +453,6 @@ export class EffectRouteBuilder<
       return out as HandlerReturn | Promise<HandlerReturn>
     }
 
-    // Attach raw Effect handler metadata so `effectPlugin` can run it with
-    // the app-level ManagedRuntime when the route has no private layer.
     if (!hasOwnLayer && !hasOwnErrors) {
       ;(wrapped as unknown as Record<PropertyKey, unknown>)[RAW_EFFECT_HANDLER] = composedBase
     }
