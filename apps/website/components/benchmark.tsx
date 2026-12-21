@@ -41,13 +41,11 @@ function Count({
   play,
   delay,
   duration,
-  format = formatNumber,
 }: {
   readonly value: number
   readonly play: boolean
   readonly delay: number
   readonly duration: number
-  readonly format?: (n: number) => string
 }) {
   const reduceMotion = useReducedMotion() === true
   const [shown, setShown] = useState(0)
@@ -71,7 +69,7 @@ function Count({
     return () => controls.stop()
   }, [value, play, delay, duration, reduceMotion])
 
-  return <>{format(play && !reduceMotion ? shown : value)}</>
+  return <>{formatNumber(play && !reduceMotion ? shown : value)}</>
 }
 
 /**
@@ -283,9 +281,7 @@ export function Benchmark() {
 
   const rpsOf = (e: Entry) => (suite === "plaintext" ? e.plaintextRps : e.jsonRps)
   const maxRps = ranked[0] ? rpsOf(ranked[0]) : 1
-  const hyper = RESULTS.find((r) => r.id === "hyper-aot")
-  const express = RESULTS.find((r) => r.id === "express")
-  const ratio = hyper && express && rpsOf(express) > 0 ? rpsOf(hyper) / rpsOf(express) : null
+  const hyperLeads = ranked[0]?.id === "hyper-aot" && ranked[1] && maxRps > rpsOf(ranked[1])
   const play = phase !== "idle"
   const entrance = phase === "enter"
   const barDuration = reduceMotion ? 0 : entrance ? 1.18 : 0.72
@@ -293,22 +289,7 @@ export function Benchmark() {
   return (
     <section ref={sectionRef} id="benchmarks" className="home-section">
       <div className="home-heading">
-        <h2>
-          {ratio === null ? (
-            "Requests per second."
-          ) : (
-            <>
-              <Count
-                value={ratio}
-                play={play}
-                delay={0}
-                duration={barDuration}
-                format={(n) => n.toFixed(1)}
-              />
-              × the throughput of Express.
-            </>
-          )}
-        </h2>
+        <h2>{hyperLeads ? "Fastest in the lineup." : "Requests per second."}</h2>
 
         <div className="home-tabs" role="tablist" aria-label="Benchmark suite">
           <button

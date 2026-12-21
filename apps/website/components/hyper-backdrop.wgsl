@@ -30,11 +30,11 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
   let ellip = d * vec2f(0.52, 1.35);
   let r2 = dot(ellip, ellip);
   let breath = 0.94 + 0.06 * sin(u.time * 0.7);
-  let studioGlow = exp(-r2 * 4.2) * 0.068 * breath;
+  let studioGlow = exp(-r2 * 7.5) * 0.032 * breath;
 
   // Tighter inner core along the wordmark.
-  let coreEllip = d * vec2f(0.85, 2.8);
-  let coreGlow = exp(-dot(coreEllip, coreEllip) * 6.5) * 0.036;
+  let coreEllip = d * vec2f(0.65, 3.2);
+  let coreGlow = exp(-dot(coreEllip, coreEllip) * 6.5) * 0.056;
 
   // Subtle interactive magnetic halo under the cursor.
   let md = (uv - vec2f(u.pointerX, u.pointerY)) * vec2f(u.aspect, 1.0);
@@ -51,6 +51,6 @@ fn fs_main(@location(0) uv: vec2f) -> @location(0) vec4f {
   lum = max(0.0, lum + n);
 
   // Cool silver-white monochrome tint on pure obsidian black.
-  let col = vec3f(lum * 0.96, lum * 0.98, lum * 1.02);
+  let col = vec3f(lum * 0.82, lum * 0.91, lum * 1.15);
   return vec4f(col, 1.0);
 }

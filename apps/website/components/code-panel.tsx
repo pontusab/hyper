@@ -6,13 +6,12 @@ import { useState } from "react"
 export interface CodePanelProps {
   readonly code: string
   readonly filename?: string
-  readonly running?: string
 }
 
 const TOKEN_RE =
   /(\/\/[^\n]*|#[^\n]*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(import|export|default|from|const|let|var|return|async|await|new|function|yield|type|interface|true|false|null)\b|\b(Hyper|Bun|Response|z|v|ok|created|notFound)\b/g
 
-function highlightLine(line: string): React.ReactNode[] {
+function highlightCode(line: string): React.ReactNode[] {
   const parts: React.ReactNode[] = []
   let last = 0
   TOKEN_RE.lastIndex = 0
@@ -61,7 +60,7 @@ function highlightLine(line: string): React.ReactNode[] {
   return parts
 }
 
-export function CodePanel({ code, filename, running }: CodePanelProps) {
+export function CodePanel({ code, filename }: CodePanelProps) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
@@ -74,10 +73,8 @@ export function CodePanel({ code, filename, running }: CodePanelProps) {
     }
   }
 
-  const lines = code.split("\n")
-
   return (
-    <div className="overflow-hidden border border-white/[0.045] bg-[#060606]">
+    <div className="overflow-hidden border border-white/4.5 bg-bg-deep">
       <div className="flex items-center justify-between border-b border-white/[0.035] px-4 py-2">
         <span className="font-mono text-[11px] text-zinc-500">{filename ?? "code"}</span>
         <button
@@ -101,20 +98,8 @@ export function CodePanel({ code, filename, running }: CodePanelProps) {
       </div>
 
       <pre className="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-[1.65] text-zinc-200">
-        <code>
-          {lines.map((line, i) => (
-            <div key={i} className="min-h-[1.65em]">
-              {highlightLine(line)}
-            </div>
-          ))}
-        </code>
+        <code>{highlightCode(code)}</code>
       </pre>
-
-      {running ? (
-        <div className="border-t border-white/[0.035] bg-white/[0.015] px-4 py-2 font-mono text-[11px] text-zinc-500">
-          → {running}
-        </div>
-      ) : null}
     </div>
   )
 }

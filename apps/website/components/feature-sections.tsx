@@ -10,7 +10,6 @@ export function StarterExamples({ starter }: { readonly starter: string }) {
     Run: {
       filename: "terminal",
       code: `${CREATE_CMD}\ncd app\nbun run dev`,
-      running: 'http://localhost:3000/hello/Ada → {"hello":"Ada"}',
     },
     Test: { filename: "terminal · app/", code: "bun test" },
     Client: {
@@ -19,7 +18,7 @@ export function StarterExamples({ starter }: { readonly starter: string }) {
     },
     OpenAPI: { filename: "terminal · app/", code: "bunx hyper openapi openapi.json" },
     MCP: { filename: "terminal · app/", code: "bunx hyper add mcp\nbunx hyper mcp" },
-    Build: { filename: "terminal · app/", code: "bunx hyper build", running: "dist/app" },
+    Build: { filename: "terminal · app/", code: "bunx hyper build" },
   }
   const [tab, setTab] = useState<keyof typeof examples>("Routes")
 

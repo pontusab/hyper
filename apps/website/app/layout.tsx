@@ -22,7 +22,7 @@ const display = Geist({
 
 const TITLE = "Hyper — The fastest TypeScript API framework for Bun"
 const DESCRIPTION =
-  "Built for Bun 1.5 AOT compilation and distributed as source. Zero framework runtime dependency, end-to-end type safety, OpenAPI 3.1, and native MCP."
+  "Built on Bun’s native HTTP server. Distributed as TypeScript source. Compiled into a single binary using AOT."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://hyperjs.ai"),
@@ -44,11 +44,7 @@ export const metadata: Metadata = {
   },
 }
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode
-}) {
+export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}>
       <body className="min-h-screen bg-black text-white antialiased">{children}</body>

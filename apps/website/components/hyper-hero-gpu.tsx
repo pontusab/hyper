@@ -1,19 +1,11 @@
-'use client'
+"use client"
 
-import { useEffect, useRef } from 'react'
-import { compute, draw, effect, frameLoop, init, storage, surface } from 'vgpu'
-import hyperBackdropShader from './hyper-backdrop.wgsl'
-import hyperRenderShader from './hyper-render.wgsl'
-import hyperSimShader from './hyper-sim.wgsl'
-
-/** Raster the wordmark is sampled from. `HyperWordmark` in hero.tsx draws the same text as SVG. */
-export const MARK_RASTER = {
-  width: 1600,
-  height: 440,
-  fontSize: 300,
-  letterSpacing: -8,
-  skew: -0.2,
-} as const
+import { useEffect, useRef, useState } from "react"
+import { compute, draw, effect, frameLoop, init, storage, surface } from "vgpu"
+import { getMarkMask, MARK_HEIGHT, MARK_WIDTH, SURGE_PERIOD } from "./hero-mark"
+import hyperBackdropShader from "./hyper-backdrop.wgsl"
+import hyperRenderShader from "./hyper-render.wgsl"
+import hyperSimShader from "./hyper-sim.wgsl"
 
 const EDGE_COUNT = 10_000
 const FILL_COUNT = 30_000
@@ -31,9 +23,8 @@ const DISPATCH_GROUPS = Math.ceil(PARTICLE_COUNT / 64)
 /** World-space width and slab depth of the wordmark. */
 const WORLD_W = 3.4
 const DEPTH = 0.14
-/** Must match FOCAL in hyper-render.wgsl and SURGE_PERIOD in hyper-sim.wgsl. */
+/** Must match FOCAL in hyper-render.wgsl. */
 const FOCAL = 1.68
-const SURGE_PERIOD = 3.6
 
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0
@@ -50,69 +41,21 @@ interface Wordmark {
   readonly edge: Float32Array
   /** World-space xy pairs on a jittered hex lattice filling the letters. */
   readonly fill: Float32Array
-  /** World-space xy pairs of the trailing (left) silhouette, one per row. */
-  readonly tail: Float32Array
   /** World size of one mask pixel. */
   readonly pixel: number
   /** Width / height of the ink bounding box. */
   readonly aspect: number
 }
 
-/** Rasterizes the slanted HYPER in the site font and samples it into world-space points. */
-async function rasterizeWordmark(): Promise<Wordmark | null> {
-  const W: number = MARK_RASTER.width
-  const H: number = MARK_RASTER.height
-  const c = document.createElement('canvas')
-  c.width = W
-  c.height = H
-  const ctx = c.getContext('2d', { willReadFrequently: true })
-  if (!ctx) return null
-
-  const family = getComputedStyle(document.body).fontFamily || 'system-ui, sans-serif'
-  const font = `900 ${MARK_RASTER.fontSize}px ${family}`
-  try {
-    await Promise.race([
-      document.fonts.load(font, 'HYPER'),
-      new Promise((resolve) => window.setTimeout(resolve, 1200)),
-    ])
-  } catch {
-    // Fall through to whatever face is available.
-  }
-
-  ctx.fillStyle = '#000'
-  ctx.fillRect(0, 0, W, H)
-  ctx.fillStyle = '#fff'
-  ctx.font = font
-  ctx.textAlign = 'center'
-  ctx.textBaseline = 'middle'
-  if ('letterSpacing' in ctx) ctx.letterSpacing = `${MARK_RASTER.letterSpacing}px`
-  ctx.setTransform(1, 0, MARK_RASTER.skew, 1, W / 2, H / 2)
-  ctx.fillText('HYPER', 0, 0)
-
-  const data = ctx.getImageData(0, 0, W, H).data
-  const inside = (x: number, y: number) =>
-    x >= 0 && y >= 0 && x < W && y < H && (data[(y * W + x) * 4] ?? 0) > 127
-
-  let minX = W
-  let maxX = -1
-  let minY = H
-  let maxY = -1
+function sampleWordmark(): Wordmark | null {
+  const inside = getMarkMask()
+  if (!inside) return null
   let ink = 0
   const edgePx: number[] = []
-  const tailPx: number[] = []
-  for (let y = 0; y < H; y++) {
-    let rowStarted = false
-    for (let x = 0; x < W; x++) {
+  for (let y = 0; y < MARK_HEIGHT; y++) {
+    for (let x = 0; x < MARK_WIDTH; x++) {
       if (!inside(x, y)) continue
       ink++
-      if (!rowStarted) {
-        tailPx.push(x + 2, y)
-        rowStarted = true
-      }
-      if (x < minX) minX = x
-      if (x > maxX) maxX = x
-      if (y < minY) minY = y
-      if (y > maxY) maxY = y
       if (!inside(x - 1, y) || !inside(x + 1, y) || !inside(x, y - 1) || !inside(x, y + 1)) {
         edgePx.push(x, y)
       }
@@ -125,18 +68,16 @@ async function rasterizeWordmark(): Promise<Wordmark | null> {
   const spacing = Math.sqrt(ink / (0.866 * FILL_COUNT * 0.9))
   const fillPx: number[] = []
   let row = 0
-  for (let y = minY; y <= maxY; y += spacing * 0.866, row++) {
-    for (let x = minX + (row % 2) * spacing * 0.5; x <= maxX; x += spacing) {
+  for (let y = 0; y < MARK_HEIGHT; y += spacing * 0.866, row++) {
+    for (let x = (row % 2) * spacing * 0.5; x < MARK_WIDTH; x += spacing) {
       if (!inside(Math.round(x), Math.round(y))) continue
-      fillPx.push(x + (rand() - 0.5) * spacing * 0.2, y + (rand() - 0.5) * spacing * 0.2)
+      fillPx.push(x + (rand() - 0.5) * spacing * 0.08, y + (rand() - 0.5) * spacing * 0.08)
     }
   }
 
-  const boxW = maxX - minX + 1
-  const boxH = maxY - minY + 1
-  const scale = WORLD_W / boxW
-  const cx = (minX + maxX) / 2
-  const cy = (minY + maxY) / 2
+  const scale = WORLD_W / MARK_WIDTH
+  const cx = (MARK_WIDTH - 1) / 2
+  const cy = (MARK_HEIGHT - 1) / 2
   const toWorld = (px: readonly number[]) => {
     const out = new Float32Array(px.length)
     for (let i = 0; i < px.length; i += 2) {
@@ -149,9 +90,8 @@ async function rasterizeWordmark(): Promise<Wordmark | null> {
   return {
     edge: toWorld(edgePx),
     fill: toWorld(fillPx),
-    tail: toWorld(tailPx),
     pixel: scale,
-    aspect: boxW / boxH,
+    aspect: MARK_WIDTH / MARK_HEIGHT,
   }
 }
 
@@ -201,26 +141,28 @@ function createParticleBuffers(mark: Wordmark): ParticleBuffers {
       home[o + 3] = seed
       home[o + 4] = 0
       home[o + 5] = edgeWeight
+      home[o + 6] = spare && !isEdge ? 0.12 : 1
       home[o + 7] = spare ? rand() * 0.5 : 0.2 + rand() * 0.8
 
       // Assembled and lit from the first frame.
       particles[o] = x
       particles[o + 1] = y
       particles[o + 2] = z
-      particles[o + 3] = 0.62 + 0.38 * edgeWeight
+      particles[o + 3] = (0.62 + 0.38 * edgeWeight) * (home[o + 6] ?? 1)
       particles[o + 7] = isEdge ? seed * 0.49 : 0.5 + seed * 0.49
       continue
     }
 
     if (i < LETTER_COUNT + TRAIL_COUNT) {
-      const k = pick(mark.tail)
-      home[o] = mark.tail[k] ?? 0
-      home[o + 1] = mark.tail[k + 1] ?? 0
+      // Short sparks fly off the contours; a few stretch into long rays.
+      const k = pick(mark.edge)
+      home[o] = mark.edge[k] ?? 0
+      home[o + 1] = mark.edge[k + 1] ?? 0
       home[o + 2] = front + (rand() - 0.5) * 0.1
       home[o + 3] = seed
       home[o + 4] = 1
-      home[o + 5] = 0.5 + rand() * 1.2
-      home[o + 6] = 0.35 + rand() * rand() * 2.4
+      home[o + 5] = 0.35 + rand() * 0.95
+      home[o + 6] = 0.06 + rand() ** 4 * 1.15
       home[o + 7] = rand()
       particles[o + 7] = 1 + seed * 0.999
       continue
@@ -261,7 +203,7 @@ function measureStage(canvas: HTMLCanvasElement, markAspect: number): StageLayou
   const rect = canvas.getBoundingClientRect()
   const width = Math.max(rect.width, 1)
   const height = Math.max(rect.height, 1)
-  const slot = canvas.parentElement?.querySelector('[data-hero-mark]')?.getBoundingClientRect()
+  const slot = canvas.parentElement?.querySelector("[data-hero-mark]")?.getBoundingClientRect()
   if (!slot || slot.width <= 0) {
     return { width, height, markWidth: Math.min(width * 0.8, 860), centerY: height * 0.36 }
   }
@@ -274,24 +216,33 @@ function measureStage(canvas: HTMLCanvasElement, markAspect: number): StageLayou
 }
 
 interface HyperHeroGpuProps {
-  /** Called once the first WebGPU frame is on screen, so the static wordmark can fade out. */
-  readonly onReady?: () => void
+  readonly ready: boolean
+  readonly onReadyChange: (ready: boolean) => void
 }
 
-export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
+export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const onReadyRef = useRef(onReady)
-  onReadyRef.current = onReady
+  const [animate, setAnimate] = useState(false)
+
+  useEffect(() => {
+    if (!("gpu" in navigator)) return
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)")
+    const sync = () => {
+      if (reduced.matches) onReadyChange(false)
+      setAnimate(!reduced.matches)
+    }
+    sync()
+    reduced.addEventListener("change", sync)
+    return () => reduced.removeEventListener("change", sync)
+  }, [onReadyChange])
 
   useEffect(() => {
     const canvas = canvasRef.current
-    if (!canvas) return
-    // Without WebGPU, or with reduced motion, the static wordmark in the hero stays as is.
-    if (!('gpu' in navigator)) return
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
+    if (!canvas || !animate) return
 
     let disposed = false
     let disposeGpu: (() => void) | null = null
+    const start = performance.now()
 
     const pointer = {
       x: 0.5,
@@ -324,30 +275,29 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
       pointer.targetActive = 0
     }
 
-    window.addEventListener('pointermove', onPointerMove, { passive: true })
-    document.documentElement.addEventListener('pointerleave', onPointerLeave, { passive: true })
+    window.addEventListener("pointermove", onPointerMove, { passive: true })
+    document.documentElement.addEventListener("pointerleave", onPointerLeave, { passive: true })
 
-    async function mount() {
-      if (!canvas) return
-      const mark = await rasterizeWordmark()
-      if (disposed || !mark) return
+    async function mount(target: HTMLCanvasElement) {
+      const mark = sampleWordmark()
+      if (!mark) return
 
       try {
-        const gpu = await init({ powerPreference: 'high-performance' })
+        const gpu = await init({ powerPreference: "high-performance" })
         if (disposed) {
           gpu.dispose()
           return
         }
 
-        const canvasSurface = surface(gpu, canvas, {
+        const canvasSurface = surface(gpu, target, {
           clearColor: [0, 0, 0, 1],
           dpr: Math.min(window.devicePixelRatio || 1, 2),
         })
 
         const initial = createParticleBuffers(mark)
-        const homeBuffer = storage(gpu, initial.home.byteLength, 'read')
+        const homeBuffer = storage(gpu, initial.home.byteLength, "read")
         homeBuffer.write(initial.home)
-        const particleBuffer = storage(gpu, initial.particles.byteLength, 'read-write')
+        const particleBuffer = storage(gpu, initial.particles.byteLength, "read-write")
         particleBuffer.write(initial.particles)
 
         const simPass = compute(gpu, hyperSimShader)
@@ -356,10 +306,11 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
           shader: hyperRenderShader,
           vertices: 6,
           instances: PARTICLE_COUNT,
-          blend: 'additive',
+          blend: "additive",
         })
 
-        let stage = measureStage(canvas, mark.aspect)
+        let stage = measureStage(target, mark.aspect)
+        let visible = true
         let frameIndex = 0
         let simTime = 0
         let lastTime = performance.now()
@@ -367,18 +318,18 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
         let camPitch = 0
 
         const loop = frameLoop(gpu, (f) => {
+          if (!visible) return
           const now = performance.now()
           const dt = Math.max(Math.min((now - lastTime) / 1000, 0.033), 0.001)
           lastTime = now
           simTime += dt
 
-          // The lockup can move when fonts load or the viewport changes.
-          if (frameIndex % 20 === 0) stage = measureStage(canvas, mark.aspect)
-          if (frameIndex === 2) onReadyRef.current?.()
+          if (frameIndex === 2) onReadyChange(true)
           frameIndex++
 
           const aspect = stage.width / stage.height
-          const camDist = (stage.height * FOCAL * WORLD_W) / (2 * stage.markWidth)
+          // Keep the front face aligned with the CSS slot and lightning contacts.
+          const camDist = (stage.height * FOCAL * WORLD_W) / (2 * stage.markWidth) + DEPTH / 2
           const yOffset = 1 - (2 * stage.centerY) / stage.height
           const sizeScale = Math.max(0.35, Math.min(1.6, stage.markWidth / 760))
           const markHalf = stage.markWidth / mark.aspect / stage.height
@@ -398,15 +349,15 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
 
           // Slow sway plus pointer parallax so the slab reads as 3D.
           const targetYaw =
-            0.09 * Math.sin(simTime * 0.31) + (pointer.x - 0.5) * 0.28 * pointer.active
+            0.035 * Math.sin(simTime * 0.31) + (pointer.x - 0.5) * 0.12 * pointer.active
           const targetPitch =
-            0.04 * Math.sin(simTime * 0.23) + (pointer.y - 0.5) * 0.16 * pointer.active
+            0.02 * Math.sin(simTime * 0.23) + (pointer.y - 0.5) * 0.08 * pointer.active
           camYaw += (targetYaw - camYaw) * (1 - Math.exp(-dt * 4.5))
           camPitch += (targetPitch - camPitch) * (1 - Math.exp(-dt * 4.5))
 
-          // Same surge clock as the compute shader, for the backdrop flare.
-          const surgeCycle = (((simTime / SURGE_PERIOD - 0.04) % 1) + 1) % 1
-          const flash = Math.exp(-surgeCycle * SURGE_PERIOD * 4)
+          // Let the logo settle before the first charge reaches the H.
+          const surgeAge = ((now - start) / 1000 + SURGE_PERIOD - 0.97) % SURGE_PERIOD
+          const flash = Math.exp(-surgeAge * 4)
 
           backdropEffect.set({
             u: {
@@ -446,7 +397,7 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
               aspect,
               count: PARTICLE_COUNT,
               pointer: [pointer.worldX, pointer.worldY, pointer.worldVx, pointer.worldVy],
-              state: [pointer.active, EDGE_COUNT, ARC_START, 0],
+              state: [pointer.active, EDGE_COUNT, ARC_START, surgeAge],
             },
             home: homeBuffer,
             particles: particleBuffer,
@@ -461,7 +412,20 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
           })
         })
 
+        const resize = new ResizeObserver(() => {
+          stage = measureStage(target, mark.aspect)
+        })
+        resize.observe(target)
+        const slot = target.parentElement?.querySelector("[data-hero-mark]")
+        if (slot) resize.observe(slot)
+        const observer = new IntersectionObserver(([entry]) => {
+          visible = Boolean(entry?.isIntersecting)
+        })
+        observer.observe(target)
+
         disposeGpu = () => {
+          observer.disconnect()
+          resize.disconnect()
           loop.stop()
           gpu.dispose()
         }
@@ -470,21 +434,22 @@ export function HyperHeroGpu({ onReady }: HyperHeroGpuProps) {
       }
     }
 
-    void mount()
+    void mount(canvas)
 
     return () => {
       disposed = true
-      window.removeEventListener('pointermove', onPointerMove)
-      document.documentElement.removeEventListener('pointerleave', onPointerLeave)
+      window.removeEventListener("pointermove", onPointerMove)
+      document.documentElement.removeEventListener("pointerleave", onPointerLeave)
       disposeGpu?.()
     }
-  }, [])
+  }, [animate, onReadyChange])
 
   return (
     <canvas
       ref={canvasRef}
       aria-hidden="true"
-      className="pointer-events-none absolute inset-0 h-full w-full"
+      tabIndex={-1}
+      className={`pointer-events-none absolute inset-0 h-full w-full motion-safe:transition-opacity motion-safe:duration-300 ${ready ? "opacity-100" : "opacity-0"}`}
     />
   )
 }

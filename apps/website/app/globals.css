@@ -13,8 +13,11 @@
   --color-line-strong: rgba(255, 255, 255, 0.1);
   --color-mark: #ffffff;
 
-  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-sans:
+    var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono:
+    var(--font-jetbrains), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas,
+    monospace;
   --font-display: var(--font-geist), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
@@ -97,16 +100,6 @@ body {
   color: #000000;
 }
 
-/* Subtle inline code */
-.ic {
-  font-family: var(--font-mono);
-  font-size: 0.86em;
-  background: rgba(255, 255, 255, 0.06);
-  border: 0.5px solid rgba(255, 255, 255, 0.04);
-  color: #e4e4e7;
-  padding: 0.1em 0.38em;
-}
-
 /* Shared rhythm for the comparison, starter, and registry. */
 @layer components {
   .home-sections {
@@ -141,7 +134,7 @@ body {
     text-align: center;
   }
 
-  .home-heading h2 {
+  .home-heading :is(h1, h2) {
     font-family: var(--font-display);
     font-size: clamp(1.875rem, 3.65vw, 3rem);
     font-weight: 500;
@@ -165,12 +158,42 @@ body {
     transition: color 150ms;
   }
 
-  .home-tabs button:is([aria-selected="true"], :hover, :focus-visible) {
+  .home-tabs button:is([aria-selected="true"], [aria-pressed="true"], :hover, :focus-visible) {
     color: white;
   }
 
-  .home-tabs [aria-selected="true"] {
+  .home-tabs :is([aria-selected="true"], [aria-pressed="true"]) {
     font-weight: 600;
+  }
+}
+
+.module-catalog > div {
+  box-shadow:
+    -1px 0 #ffffff10,
+    0 -1px #ffffff10;
+}
+
+.module-catalog .module-link {
+  height: 100%;
+  outline-offset: -2px;
+}
+
+@media (width < 40rem) {
+  .module-catalog .module-link {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 1rem;
+    padding: 1.5rem 0.25rem;
+    font-size: 1rem;
+  }
+
+  .module-catalog .module-link > span:first-child {
+    display: contents;
+  }
+
+  .module-catalog .link-arrow {
+    order: 1;
   }
 }
 
@@ -210,7 +233,10 @@ body {
   }
 
   .link-arrow {
-    transition: transform 200ms ease-out, opacity 200ms, color 200ms;
+    transition:
+      transform 200ms ease-out,
+      opacity 200ms,
+      color 200ms;
   }
 
   .group:is(:hover, :focus-visible) .link-arrow {
@@ -220,20 +246,37 @@ body {
 }
 
 @keyframes module-kick {
-  25% { transform: translateX(3px) skewX(-8deg); }
-  60% { transform: translateX(-1px); }
+  25% {
+    transform: translateX(3px) skewX(-8deg);
+  }
+  60% {
+    transform: translateX(-1px);
+  }
 }
 
 @keyframes module-charge {
-  0% { stroke-dashoffset: 18; }
-  15%, 65% { opacity: 1; }
-  100% { stroke-dashoffset: -82; }
+  0% {
+    stroke-dashoffset: 18;
+  }
+  15%,
+  65% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: -82;
+  }
 }
 
 @keyframes module-sparks {
-  0% { transform: scale(0.8); }
-  25% { opacity: 1; }
-  100% { transform: scale(1.35); }
+  0% {
+    transform: scale(0.8);
+  }
+  25% {
+    opacity: 1;
+  }
+  100% {
+    transform: scale(1.35);
+  }
 }
 
 /* Monochrome kinetic HYPER wordmark */
@@ -278,7 +321,12 @@ body {
 }
 .bench-fill-hyper {
   background:
-    linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, transparent 42%, rgba(4, 16, 48, 0.28) 100%),
+    linear-gradient(
+      180deg,
+      rgba(255, 255, 255, 0.34) 0%,
+      transparent 42%,
+      rgba(4, 16, 48, 0.28) 100%
+    ),
     linear-gradient(90deg, #12306e 0%, #1f5fff 36%, #6eafff 72%, #f4f8ff 100%);
   box-shadow:
     0 0 14px rgba(70, 140, 255, 0.45),
@@ -361,9 +409,6 @@ body {
   line-height: 1.75;
   color: #a1a1aa;
 }
-.md > * + * {
-  margin-top: 1.1em;
-}
 .md h1,
 .md h2,
 .md h3,
@@ -403,22 +448,6 @@ body {
   padding: 0.1em 0.35em;
   font-size: 0.86em;
   color: #f4f4f5;
-}
-.md pre {
-  border: 0.5px solid rgba(255, 255, 255, 0.045);
-  background: #070707;
-  padding: 14px 18px;
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: 12.5px;
-  line-height: 1.65;
-  color: #e4e4e7;
-}
-.md pre code {
-  background: transparent;
-  border: none;
-  padding: 0;
-  font-size: inherit;
 }
 .md blockquote {
   border-left: 1px solid rgba(255, 255, 255, 0.12);

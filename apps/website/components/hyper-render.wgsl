@@ -90,20 +90,21 @@ fn vs_main(
 
   if (strand < 0.5) {
     // Letters: contour sprites are small and crisp, fill sprites overlap into a solid.
-    basePx = mix(1.05, 1.9, step(0.5, sizeSeed)) * u.sizeScale;
-    gain = 1.7;
+    let fill = step(0.5, sizeSeed);
+    basePx = mix(1.05, 2.85, fill) * u.sizeScale;
+    gain = mix(1.7, 0.75, fill);
   } else if (strand < 1.5) {
     // Speed trails.
-    basePx = (0.6 + sizeSeed * 0.5) * u.sizeScale;
-    streakMax = 90.0;
-    streakGain = 2.2;
-    gain = 0.55;
+    basePx = max(0.65, (0.8 + sizeSeed * 0.85) * u.sizeScale);
+    streakMax = 34.0;
+    streakGain = 1.3;
+    gain = 1.12;
   } else if (strand < 2.5) {
     // Wind tunnel streaks.
     basePx = (0.7 + sizeSeed * 0.6) * u.sizeScale;
     streakMax = 120.0;
     streakGain = 2.0;
-    gain = 0.5;
+    gain = 0.28;
   } else if (strand < 3.5) {
     // Dust.
     basePx = 1.2 + sizeSeed * 1.4;

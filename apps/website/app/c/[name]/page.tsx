@@ -1,12 +1,14 @@
-import { ArrowLeft } from "lucide-react"
+import { ArrowLeft, ArrowUpRight, ChevronDown } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { CodePanel } from "@/components/code-panel"
+import { CreateCommand } from "@/components/create-command"
 import { Footer } from "@/components/footer"
 import { Letterhead } from "@/components/letterhead"
-import { loadManifests } from "@/lib/manifests"
-import { renderMarkdown } from "@/lib/markdown"
+import { moduleInfo } from "@/components/module-grid"
+import { loadManifests, type Manifest } from "@/lib/manifests"
+import { markdownBlocks } from "@/lib/markdown"
 
 interface PageProps {
   readonly params: Promise<{ readonly name: string }>
@@ -14,176 +16,177 @@ interface PageProps {
 
 export const revalidate = 300
 
-export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+async function getModule(params: PageProps["params"]) {
   const { name } = await params
   const { byName } = await loadManifests()
-  const m = byName.get(name)
-  if (!m) return { title: "Not found" }
+  const entry = byName.get(name)
+  if (!entry) notFound()
+  return entry
+}
+
+export async function generateMetadata({ params }: PageProps): Promise<Metadata> {
+  const entry = await getModule(params)
+  const { label, summary } = moduleInfo(entry)
   return {
-    title: `${m.name}`,
-    description: m.description,
-    alternates: { canonical: `https://hyperjs.ai/c/${m.name}` },
+    title: label,
+    description: summary,
+    alternates: { canonical: `https://hyperjs.ai/c/${entry.name}` },
   }
 }
 
-export async function generateStaticParams(): Promise<{ name: string }[]> {
+export async function generateStaticParams() {
   const { components } = await loadManifests()
-  return components.map((c) => ({ name: c.name }))
+  return components.map(({ name }) => ({ name }))
+}
+
+function Usage({ entry }: { readonly entry: Manifest }) {
+  if (entry.name === "agent-rules") {
+    return (
+      <p className="text-center text-sm leading-relaxed text-zinc-400">
+        Commit <code>AGENTS.md</code> and <code>.cursor/rules/hyper.md</code> so your team’s agents
+        use the same rules.
+      </p>
+    )
+  }
+
+  // Package READMEs repeat the title, install command and repository links.
+  const readme = entry.readme.replace(/\r\n?/g, "\n")
+  const usage = readme.split(/^## Usage$/m)[1] ?? readme.replace(/^# .*\n/, "")
+  const [examples] = usage.split(/^## (?:Docs|License)$/m)
+  if (!examples?.trim()) return null
+
+  return (
+    <section aria-label="Usage" className="space-y-5">
+      {markdownBlocks(examples).map((block) =>
+        typeof block === "string" ? (
+          <div
+            key={block}
+            className="md"
+            // biome-ignore lint/security/noDangerouslySetInnerHtml: rendered from bundled READMEs
+            dangerouslySetInnerHTML={{ __html: block }}
+          />
+        ) : (
+          <CodePanel
+            key={block.code}
+            filename={
+              block.lang === "ts" ? "TypeScript" : block.lang === "bash" ? "Terminal" : block.lang
+            }
+            code={block.code}
+          />
+        ),
+      )}
+    </section>
+  )
+}
+
+function ModuleDetails({ entry }: { readonly entry: Manifest }) {
+  const { name, version, registryDeps, files } = entry
+  const packages = [
+    ...Object.entries(entry.peerDeps).map(([pkg, range]) => `${pkg}@${range}`),
+    ...Object.entries(entry.optionalPeerDeps).map(([pkg, range]) => `${pkg}@${range} (optional)`),
+  ]
+  const env = Object.keys(entry.envVars ?? {})
+
+  return (
+    <details className="group border-y-[0.5px] border-white/8 text-sm text-zinc-400">
+      <summary className="flex cursor-pointer items-center gap-3 py-5 transition-colors hover:text-white">
+        Details
+        <span className="ml-auto font-mono text-xs">v{version}</span>
+        <ChevronDown className="size-4 group-open:rotate-180 motion-safe:transition-transform" />
+      </summary>
+      <dl className="grid gap-x-8 gap-y-2 pb-6 sm:grid-cols-[9rem_1fr] sm:gap-y-5 [&_dd]:mb-3 [&_dd]:text-zinc-200 sm:[&_dd]:mb-0">
+        {registryDeps.length > 0 && (
+          <>
+            <dt>Requires</dt>
+            <dd className="flex flex-wrap gap-3">
+              {registryDeps.map((dep) => (
+                <Link key={dep} href={`/c/${dep}`} className="hover:underline">
+                  {dep}
+                </Link>
+              ))}
+            </dd>
+          </>
+        )}
+        {packages.length > 0 && (
+          <>
+            <dt>Peer dependencies</dt>
+            <dd className="font-mono text-xs">{packages.join(", ")}</dd>
+          </>
+        )}
+        {env.length > 0 && (
+          <>
+            <dt>Environment</dt>
+            <dd className="font-mono text-xs">{env.join(", ")}</dd>
+          </>
+        )}
+        <dt>Files ({files.length})</dt>
+        <dd>
+          <ul className="space-y-1 font-mono text-xs leading-5 wrap-anywhere">
+            {files.map((file) => (
+              <li key={file.path}>{file.target?.replace(/^@root\//, "") ?? file.path}</li>
+            ))}
+          </ul>
+        </dd>
+        <dt>Manifest</dt>
+        <dd className="flex gap-5">
+          <a href={`/r/${name}.json`} className="inline-flex items-center gap-1 hover:underline">
+            Latest <ArrowUpRight className="size-3.5" />
+          </a>
+          <a
+            href={`/r/${name}@${version}.json`}
+            className="inline-flex items-center gap-1 hover:underline"
+          >
+            v{version} <ArrowUpRight className="size-3.5" />
+          </a>
+        </dd>
+      </dl>
+    </details>
+  )
 }
 
 export default async function ComponentPage({ params }: PageProps) {
-  const { name } = await params
-  const { byName } = await loadManifests()
-  const m = byName.get(name)
-  if (!m) notFound()
-
-  const readmeHtml = m.readme ? renderMarkdown(m.readme) : ""
-
-  const peerDeps = Object.entries(m.peerDeps)
-  const optionalPeers = Object.entries(m.optionalPeerDeps)
-  const envVars = Object.entries(m.envVars ?? {})
+  const entry = await getModule(params)
+  const { label, summary } = moduleInfo(entry)
+  const openapi = entry.name === "openapi"
 
   return (
     <main className="min-h-screen bg-black text-white">
       <Letterhead />
-
-      <section className="border-b border-white/[0.04] pt-26 pb-14 sm:pt-30 sm:pb-18">
-        <div className="mx-auto max-w-4xl px-6">
+      <article className="mx-auto max-w-3xl px-6 pt-24 pb-20 sm:pt-32 sm:pb-28">
+        <header className="home-heading">
           <Link
             href="/registry"
-            className="inline-flex items-center gap-1.5 font-mono text-xs text-zinc-500 transition-colors hover:text-white"
+            className="inline-flex items-center gap-1.5 text-sm text-zinc-400 transition-colors hover:text-white"
           >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Back to registry</span>
+            <ArrowLeft className="size-3.5" /> Registry
           </Link>
-
-          <div className="mt-6 flex flex-wrap items-baseline gap-3">
-            <h1 className="font-mono text-3xl font-medium tracking-tight text-white">{m.name}</h1>
-            <span className="font-mono text-xs text-zinc-500">v{m.version}</span>
+          <div>
+            <h1>{label}</h1>
+            <p className="mt-3 text-sm text-balance text-zinc-400 sm:text-base">{summary}</p>
           </div>
-
-          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">{m.description}</p>
-
-          <div className="mt-6 max-w-xl">
-            <CodePanel
-              filename="terminal"
-              code={`bunx hyper add ${m.name}`}
-              running={`Copies ${m.files.length} file${m.files.length === 1 ? "" : "s"} into src/hyper/${m.name}/`}
-            />
-          </div>
-        </div>
-      </section>
-
-      <section className="border-b border-white/[0.04] py-12">
-        <div className="mx-auto grid max-w-4xl grid-cols-1 gap-8 px-6 md:grid-cols-2">
-          <div className="border border-white/[0.04] bg-[#060606] p-5">
-            <h2 className="font-mono text-xs uppercase tracking-wider text-zinc-500">
-              Dependencies
-            </h2>
-            <ul className="mt-4 space-y-2.5 text-xs text-zinc-300">
-              <li>
-                <span className="text-zinc-500">registry:</span>{" "}
-                {m.registryDeps.length === 0 ? (
-                  <span className="text-zinc-600">none</span>
-                ) : (
-                  m.registryDeps.map((d, i) => (
-                    <span key={d}>
-                      {i > 0 ? ", " : ""}
-                      <Link href={`/c/${d}`} className="ic hover:text-white">
-                        {d}
-                      </Link>
-                    </span>
-                  ))
-                )}
-              </li>
-              {peerDeps.length > 0 ? (
-                <li>
-                  <span className="text-zinc-500">peers:</span>{" "}
-                  {peerDeps.map(([k, v], i) => (
-                    <span key={k}>
-                      {i > 0 ? ", " : ""}
-                      <span className="ic">
-                        {k}@{v}
-                      </span>
-                    </span>
-                  ))}
-                </li>
-              ) : null}
-              {optionalPeers.length > 0 ? (
-                <li>
-                  <span className="text-zinc-500">optional:</span>{" "}
-                  {optionalPeers.map(([k, v], i) => (
-                    <span key={k}>
-                      {i > 0 ? ", " : ""}
-                      <span className="ic">
-                        {k}@{v}
-                      </span>
-                    </span>
-                  ))}
-                </li>
-              ) : null}
-              {envVars.length > 0 ? (
-                <li>
-                  <span className="text-zinc-500">env:</span>{" "}
-                  {envVars.map(([k], i) => (
-                    <span key={k}>
-                      {i > 0 ? ", " : ""}
-                      <span className="ic">{k}</span>
-                    </span>
-                  ))}
-                </li>
-              ) : null}
-            </ul>
-          </div>
-
-          <div className="border border-white/[0.04] bg-[#060606] p-5">
-            <h2 className="font-mono text-xs uppercase tracking-wider text-zinc-500">
-              Files ({m.files.length})
-            </h2>
-            <ul className="mt-4 max-h-48 space-y-1.5 overflow-y-auto font-mono text-xs text-zinc-300">
-              {m.files.map((f) => (
-                <li key={f.path}>{f.target ? `${f.path} → ${f.target}` : f.path}</li>
-              ))}
-            </ul>
-          </div>
-        </div>
-      </section>
-
-      {readmeHtml ? (
-        <section className="border-b border-white/[0.04] py-12">
-          <div className="mx-auto max-w-4xl px-6">
-            <h2 className="mb-6 font-mono text-xs uppercase tracking-wider text-zinc-500">
-              Documentation
-            </h2>
-            <div
-              className="md"
-              // biome-ignore lint/security/noDangerouslySetInnerHtml: trusted source
-              dangerouslySetInnerHTML={{ __html: readmeHtml }}
-            />
-          </div>
-        </section>
-      ) : null}
-
-      <section className="border-b border-white/[0.04] py-10">
-        <div className="mx-auto max-w-4xl px-6">
-          <h2 className="font-mono text-xs uppercase tracking-wider text-zinc-500">Manifest</h2>
-          <ul className="mt-3 space-y-1.5 text-xs text-zinc-400">
-            <li>
-              <Link href={`/r/${m.name}.json`} className="ic hover:text-white">
-                /r/{m.name}.json
+          <CreateCommand
+            command={`bunx hyper add ${entry.name}${openapi ? " openapi-zod" : ""}`}
+            className="max-w-sm"
+          />
+          {openapi && (
+            <p className="text-sm text-zinc-400">
+              Using{" "}
+              <Link className="text-white hover:underline" href="/c/openapi-arktype">
+                ArkType
               </Link>{" "}
-              — latest
-            </li>
-            <li>
-              <Link href={`/r/${m.name}@${m.version}.json`} className="ic hover:text-white">
-                /r/{m.name}@{m.version}.json
-              </Link>{" "}
-              — immutable
-            </li>
-          </ul>
+              or{" "}
+              <Link className="text-white hover:underline" href="/c/openapi-valibot">
+                Valibot
+              </Link>
+              ?
+            </p>
+          )}
+        </header>
+        <div className="space-y-10 pt-4">
+          <Usage entry={entry} />
+          <ModuleDetails entry={entry} />
         </div>
-      </section>
-
+      </article>
       <Footer />
     </main>
   )

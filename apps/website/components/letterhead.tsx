@@ -32,6 +32,9 @@ export function Letterhead() {
         </Link>
 
         <nav className="flex items-center gap-4 text-zinc-400">
+          <Link href="/registry" className="py-2 text-sm transition-colors hover:text-white">
+            Registry
+          </Link>
           <a
             href="https://github.com/pontusab/hyper"
             target="_blank"

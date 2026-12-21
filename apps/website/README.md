@@ -5,9 +5,8 @@ side-by-side with the component registry — same Next.js app, same domain.
 
 - **Framework:** Next.js 16 (App Router) + React 19
 - **Styling:** Tailwind CSS v4, single design token set in `app/globals.css`
-- **Aesthetic:** plain text document — pure monospace, sharp corners, no
-  effects, no syntax highlighting
-- **Font:** JetBrains Mono via `next/font`
+- **Aesthetic:** black canvas, electric hero, syntax-highlighted code
+- **Font:** Inter, Geist, and JetBrains Mono via `next/font`
 
 ## Develop
 
@@ -28,16 +27,16 @@ bun --filter='@hyper/website' start
 
 The marketing page lives at `/`. The component registry lives alongside it:
 
-| route                        | what                                    | cache   |
-|------------------------------|-----------------------------------------|---------|
-| `/registry`                  | browseable component catalog (HTML)     | SWR 5m  |
-| `/c/<name>`                  | per-component page (HTML, README, deps) | SWR 5m  |
-| `/r/index.json`              | registry index (JSON, wire format)      | SWR 5m  |
-| `/r/<name>.json`             | latest manifest                         | SWR 5m  |
-| `/r/<name>@<version>.json`   | versioned manifest                      | 1y immutable |
-| `/schema.json`, `/schema/*`  | JSON Schema (hyper-config, registry-*)  | SWR 1h  |
-| `/healthz`                   | liveness probe                          | none    |
-| `/mcp`                       | JSON-RPC 2.0 MCP endpoint               | none    |
+| route                       | what                                    | cache        |
+| --------------------------- | --------------------------------------- | ------------ |
+| `/registry`                 | browseable component catalog (HTML)     | SWR 5m       |
+| `/c/<name>`                 | per-component page (HTML, README, deps) | SWR 5m       |
+| `/r/index.json`             | registry index (JSON, wire format)      | SWR 5m       |
+| `/r/<name>.json`            | latest manifest                         | SWR 5m       |
+| `/r/<name>@<version>.json`  | versioned manifest                      | 1y immutable |
+| `/schema.json`, `/schema/*` | JSON Schema (hyper-config, registry-*)  | SWR 1h       |
+| `/healthz`                  | liveness probe                          | none         |
+| `/mcp`                      | JSON-RPC 2.0 MCP endpoint               | none         |
 
 The CLI consumes `/r/*` and `/schema/*`. The MCP endpoint is what
 Cursor / Claude Desktop / any MCP-aware tool talks to when installing
@@ -63,7 +62,7 @@ apps/website/
 │   ├── layout.tsx              Font + global metadata
 │   ├── globals.css             Design tokens (Tailwind v4 @theme)
 │   ├── page.tsx                Marketing home
-│   ├── opengraph-image.tsx     OG / Twitter card (1200×630 PNG)
+│   ├── opengraph-image.png     OG / Twitter card (1200×630 PNG)
 │   ├── icon.svg                Favicon
 │   ├── registry/page.tsx       Catalog browse UI
 │   ├── c/[name]/page.tsx       Per-component page
@@ -74,10 +73,10 @@ apps/website/
 │   ├── healthz/route.ts        Liveness
 │   └── mcp/route.ts            MCP JSON-RPC endpoint (GET + POST)
 ├── components/
-│   ├── letterhead.tsx          3-line letterhead + bracketed nav
-│   ├── hero.tsx                # markdown-style heading + paragraphs
-│   ├── code-panel.tsx          Bordered <pre>; optional callout
-│   └── footer.tsx              Pipe-separated mono link strip
+│   ├── letterhead.tsx          Wordmark + Registry nav
+│   ├── hero.tsx                Electric wordmark, headline, install command
+│   ├── code-panel.tsx          Syntax-highlighted source
+│   └── footer.tsx              Get started, registry, and repo links
 ├── lib/
 │   ├── manifests.ts            loadManifests() — bundled snapshot
 │   ├── markdown.ts             Tiny README → HTML

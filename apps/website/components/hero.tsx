@@ -1,12 +1,10 @@
 "use client"
 
-import { useCallback, useState } from "react"
+import { useState } from "react"
 import { CreateCommand } from "./create-command"
 import { HeroHeadlineElectric } from "./hero-headline-electric"
-import { HyperHeroGpu, MARK_RASTER } from "./hyper-hero-gpu"
-
-/** Ink bounding box of the wordmark inside the MARK_RASTER canvas (Inter Black). */
-const MARK_BOX = { x: 297, y: 92, width: 1012, height: 218 } as const
+import { MARK_HEIGHT, MARK_PATH, MARK_WIDTH } from "./hero-mark"
+import { HyperHeroGpu } from "./hyper-hero-gpu"
 
 /**
  * Server-rendered wordmark, visible from first paint. The WebGPU particle version is drawn
@@ -15,43 +13,39 @@ const MARK_BOX = { x: 297, y: 92, width: 1012, height: 218 } as const
 function HyperWordmark({ hidden }: { readonly hidden: boolean }) {
   return (
     <svg
-      viewBox={`${MARK_BOX.x} ${MARK_BOX.y} ${MARK_BOX.width} ${MARK_BOX.height}`}
+      viewBox={`0 0 ${MARK_WIDTH} ${MARK_HEIGHT}`}
       role="img"
       aria-label="Hyper"
-      className={`h-full w-full overflow-visible transition-opacity duration-300 ${
-        hidden ? "opacity-0" : "opacity-100"
+      className={`block h-full w-full motion-safe:transition-opacity motion-safe:duration-300 ${
+        hidden ? "opacity-0 motion-safe:delay-150" : "opacity-100"
       }`}
     >
-      <text
-        transform={`matrix(1 0 ${MARK_RASTER.skew} 1 ${MARK_RASTER.width / 2} ${MARK_RASTER.height / 2})`}
-        fontSize={MARK_RASTER.fontSize}
-        fontWeight={900}
-        letterSpacing={MARK_RASTER.letterSpacing}
-        textAnchor="middle"
-        dominantBaseline="central"
-        fill="#ffffff"
-      >
-        HYPER
-      </text>
+      <defs>
+        <linearGradient id="hero-silver" x2="0" y2="1">
+          <stop stopColor="#fff" />
+          <stop offset="0.85" stopColor="#c6c9d0" />
+          <stop offset="1" stopColor="#eef1f7" />
+        </linearGradient>
+      </defs>
+      <path d={MARK_PATH} fill="url(#hero-silver)" />
     </svg>
   )
 }
 
 export function Hero() {
   const [gpuReady, setGpuReady] = useState(false)
-  const onGpuReady = useCallback(() => setGpuReady(true), [])
 
   return (
-    <section className="relative flex min-h-[110svh] flex-col items-center justify-center overflow-hidden border-b border-white/[0.04] px-6 pt-24 pb-16">
-      <HyperHeroGpu onReady={onGpuReady} />
+    <section className="relative isolate flex min-h-[110svh] flex-col items-center justify-center overflow-hidden border-b border-white/4 bg-black px-6 pt-24 pb-16">
+      <HyperHeroGpu ready={gpuReady} onReadyChange={setGpuReady} />
+      <HeroHeadlineElectric />
 
       {/* One lockup: wordmark, headline, install command */}
       <div className="relative z-10 flex w-full max-w-4xl flex-col items-center text-center">
-        <HeroHeadlineElectric />
         <div
           data-hero-mark
-          className="w-[88%] max-w-[46rem]"
-          style={{ aspectRatio: `${MARK_BOX.width} / ${MARK_BOX.height}` }}
+          className="w-[76vw] max-w-184 sm:w-[70vw]"
+          style={{ aspectRatio: `${MARK_WIDTH} / ${MARK_HEIGHT}` }}
         >
           <HyperWordmark hidden={gpuReady} />
         </div>

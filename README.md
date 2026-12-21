@@ -1,5 +1,7 @@
 <p align="center">
-  <img src="./og.svg" alt="Hyper" width="720" />
+  <a href="https://hyperjs.ai">
+    <img src="./.github/hero.png" alt="Hyper — Ship insanely fast APIs." width="100%" />
+  </a>
 </p>
 
 # Hyper
@@ -26,7 +28,7 @@ runtime.
 - **Secure by default.** HSTS (prod-only), method-override rejection, 1MB body cap, prototype-pollution guards, per-route timeouts, 32-byte secret floor on JWT/session, strict CORS wildcard rejection, CSRF double-submit, auth endpoint rate-limiting.
 - **AI-native.** Every route projects to OpenAPI 3.1, a typed RPC client, and an MCP manifest from the same definition. `hyper mcp` serves your app to any MCP-aware agent.
 - **One-setup DX.** `new Hyper().<method>(path, opts?, handler)` is the whole story — verb shortcuts for simple routes, the full `route.<method>(path).body(Schema).handle(...)` builder when you want it, plus a single polymorphic `.use()` to compose sub-apps, plugins, middleware, and ESM namespaces. Typed ctx, typed errors (`.throws({...})` / `.errors({...})`), fluent middleware.
-- **Testable in milliseconds.** `@hyper/testing` ships `app.test()`, memory stores, deterministic time, event capture, fuzz corpus, type-level helpers. All 218 framework tests run in ~170ms.
+- **Testable in milliseconds.** `@hyper/testing` ships `app.test()`, memory stores, deterministic time, event capture, fuzz corpus, type-level helpers. All 272 framework tests run in ~1.5s.
 
 ## Quick example
 
@@ -36,10 +38,8 @@ import { z } from "zod"
 
 export default new Hyper()
   .get("/health", "OK")
-  .post(
-    "/users",
-    { body: z.object({ name: z.string(), email: z.email() }) },
-    ({ body }) => ok({ id: crypto.randomUUID(), ...body }),
+  .post("/users", { body: z.object({ name: z.string(), email: z.email() }) }, ({ body }) =>
+    ok({ id: crypto.randomUUID(), ...body }),
   )
   .listen(3000)
 ```
@@ -61,10 +61,8 @@ import { z } from "zod"
 export default new Hyper({ prefix: "/users" })
   .get("/", () => ok([{ id: 1 }]))
   .get("/:id", ({ params }) => ok({ id: params.id }))
-  .post(
-    "/",
-    { body: z.object({ name: z.string() }) },
-    ({ body }) => ok({ id: crypto.randomUUID(), ...body }),
+  .post("/", { body: z.object({ name: z.string() }) }, ({ body }) =>
+    ok({ id: crypto.randomUUID(), ...body }),
   )
 ```
 
@@ -75,8 +73,8 @@ import users from "./routes/users.ts"
 import posts from "./routes/posts.ts"
 
 export default new Hyper()
-  .use(users)           // honors the sub-app's own prefix → /users/*
-  .use("/v1", posts)    // re-prefixed → /v1/posts/*
+  .use(users) // honors the sub-app's own prefix → /users/*
+  .use("/v1", posts) // re-prefixed → /v1/posts/*
   .listen(3000)
 ```
 
@@ -141,6 +139,6 @@ hyper search <query>        alias of `hyper list <query>`
 
 ## Status
 
-0.1.0 early preview. Public API may still change. 218 passing tests, security posture audited via `hyper security --check`, performance gates measured via `hyper bench --tests`.
+1.0.0. Public API is stable. 272 passing tests, security posture audited via `hyper security --check`, performance gates measured via `hyper bench --tests`.
 
 MIT licensed.

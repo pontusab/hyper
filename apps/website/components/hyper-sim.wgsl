@@ -3,8 +3,8 @@
 //   strand 0  letters  spring-bound to the letterform, present from frame one;
 //                      flashed by a travelling power surge, parted by the cursor,
 //                      a few shed into the slipstream
-//   strand 1  trails   speed lines streaming off the back of the wordmark
-//   strand 2  tunnel   right-to-left wind tunnel streaks at mixed depths
+//   strand 1  trails   sparks streaming off the letter contours
+//   strand 2  tunnel   speed lines radiating from the wordmark at mixed depths
 //   strand 3  dust     slow ambient depth particles
 //   strand 4  arcs     lightning bolts between letter edges, into the slipstream,
 //                      and from the letters to the cursor
@@ -15,12 +15,12 @@ struct SimUniforms {
   aspect: f32,
   count: u32,
   pointer: vec4f, // xy = world position on the wordmark plane, zw = world velocity
-  state: vec4f,   // x = pointer activity (0..1), y = edge particle count, z = first arc index
+  state: vec4f,   // x = pointer activity (0..1), y = edge particle count, z = first arc index, w = surge age
 }
 
 struct Home {
   a: vec4f, // xyz = home position (tunnel/dust: x = phase), w = seed
-  b: vec4f, // x = strand; letters: y = edge weight, w = shed seed; trails: y = rate, z = length, w = phase; flow: y = speed
+  b: vec4f, // x = strand; letters: y = edge weight, z = fill gain, w = shed seed; trails: y = rate, z = length, w = phase; flow: y = speed
 }
 
 struct Particle {
@@ -35,7 +35,6 @@ struct Particle {
 const TAU: f32 = 6.28318530718;
 const TUNNEL_SPAN: f32 = 6.0;
 const FRONT_Z: f32 = 0.07;
-const SURGE_PERIOD: f32 = 3.6;
 const BOLT_PARTICLES: u32 = 96u;
 const CURSOR_BOLTS: u32 = 5u;
 
@@ -95,10 +94,8 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
   let cursor = vec3f(sim.pointer.xy, FRONT_Z + 0.05);
 
   // Power surge: a front that crosses the wordmark left to right every few seconds.
-  // It starts just after load so the page opens with a strike.
-  let surgeCycle = fract(t / SURGE_PERIOD - 0.04);
-  let surgeFrontX = -2.6 + surgeCycle * SURGE_PERIOD * 9.0;
-  let surgeFlash = exp(-surgeCycle * SURGE_PERIOD * 4.0);
+  let surgeFrontX = -2.6 + sim.state.w * 9.0;
+  let surgeFlash = exp(-sim.state.w * 4.0);
 
   var p = particles[idx];
 
@@ -137,7 +134,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
       if (boltId % 4u == 0u) {
         // Discharge into the slipstream behind the letters.
         dst = src + vec3f(
-          -(0.35 + 0.9 * rnd(key + 12u)),
+          sign(src.x) * (0.25 + 0.6 * rnd(key + 12u)),
           (rnd(key + 13u) - 0.5) * 0.5,
           (rnd(key + 14u) - 0.5) * 0.3
         );
@@ -155,7 +152,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
         }
       }
       // Bolts fire far more often while a surge is passing.
-      let alive = step(rnd(key + 21u), 0.3 + 0.6 * surgeFlash);
+      let alive = step(rnd(key + 21u), 0.12 + 0.36 * surgeFlash);
       power = alive * pow(1.0 - slotFrac, 1.5);
     }
     src.z = FRONT_Z;
@@ -177,12 +174,15 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
     let rate = h.b.y;
     let len = h.b.z;
     let along = fract(h.b.w + t * rate);
-    var q = h.a.xyz - vec3f(along * len, 0.0, 0.0);
-    q.y += 0.012 * sin(along * 9.0 + seed * 30.0);
-
-    let trailLum = pow(1.0 - along, 1.6) * smoothstep(0.0, 0.04, along) * (0.25 + 0.75 * seed) * (1.0 + surgeFlash * 1.5);
+    let angle = TAU * seed;
+    let scatter = vec2f(cos(angle), sin(angle));
+    let dir = normalize(h.a.xy * vec2f(0.8, 1.5) + scatter * (0.95 - 0.65 * len) + vec2f(0.001));
+    let ray = vec3f(dir, 0.14) * len;
+    let q = h.a.xyz + ray * along;
+    let trailLum = pow(1.0 - along, 1.5) * smoothstep(0.0, 0.09, along)
+      * (0.35 + 1.1 * rnd(idx)) * (1.0 + surgeFlash);
     p.pos = vec4f(q, trailLum);
-    p.vel = vec4f(-rate * len, 0.0, 0.0, p.vel.w);
+    p.vel = vec4f(ray * rate, p.vel.w);
     particles[idx] = p;
     return;
   }
@@ -191,7 +191,9 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
   if (strand > 1.5) {
     let speed = h.b.y;
     let travel = fract(h.a.x + t * speed / (2.0 * TUNNEL_SPAN));
-    var q = vec3f(TUNNEL_SPAN - travel * 2.0 * TUNNEL_SPAN, h.a.y, h.a.z);
+    let side = select(-1.0, 1.0, idx % 2u == 0u);
+    let slope = h.a.y * 0.22;
+    var q = vec3f(side * TUNNEL_SPAN * travel, h.a.y * 0.55 + slope * TUNNEL_SPAN * travel, h.a.z);
     q.y += 0.035 * sin(t * 0.6 + seed * 40.0 + q.x * 0.8);
 
     // Streamlines bend around the cursor.
@@ -206,7 +208,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
     }
 
     p.pos = vec4f(q, flowLum);
-    p.vel = vec4f(-speed, 0.0, 0.0, p.vel.w);
+    p.vel = vec4f(vec3f(side, slope, 0.0) * speed * 0.5, p.vel.w);
     particles[idx] = p;
     return;
   }
@@ -260,7 +262,7 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
 
   if (flying) {
     let wind = vec3f(
-      -(1.8 + 2.4 * seed),
+      sign(homePos.x) * (1.8 + 2.4 * seed),
       0.35 * sin(pos.x * 2.1 + t * 0.9 + seed * 20.0),
       0.5 * cos(pos.x * 1.7 - t * 0.7 + seed * 10.0)
     );
@@ -273,8 +275,9 @@ fn cs_main(@builtin(global_invocation_id) gid: vec3u) {
 
   // Current: bright packets racing along the contours, a fast shimmer in the fill.
   let packet = smoothstep(0.3, 0.9, jag(slantX * 3.0 + homePos.y * 2.0 - t * 5.0, 977u)) * step(0.01, edge);
-  let shimmer = 0.9 + 0.1 * sin(slantX * 9.0 + t * 12.0);
-  let baseLum = mix(0.62, 1.0, clamp(edge, 0.0, 1.0));
+  let shimmer = 0.97 + 0.03 * sin(slantX * 6.0 - t * 2.4);
+  let silver = 0.62 + homePos.y * 0.2 + 0.08 * smoothstep(0.26, 0.37, -homePos.y);
+  let baseLum = mix(silver, 1.0, clamp(edge, 0.0, 1.0)) * h.b.z;
 
   var desiredLum = baseLum * shimmer + packet * 0.5 + pulse * 0.9 + cursorEnergy * 1.2 + min(length(vel) * 0.12, 0.8);
   if (flying) {
