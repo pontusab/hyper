@@ -32,9 +32,7 @@ import { mkdir, stat, writeFile } from "node:fs/promises"
 import { availableParallelism, cpus, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
-// ---------------------------------------------------------------------------
-// Load-generator child worker mode (self-invoked with TFB_LOAD_WORKER=1)
-// ---------------------------------------------------------------------------
+// Load-generator child worker mode (self-invoked with TFB_LOAD_WORKER=1).
 
 const CL_BYTES = new TextEncoder().encode("content-length:")
 
@@ -109,10 +107,7 @@ async function runLoadWorker(): Promise<void> {
   const batchBytes = new Uint8Array(reqBytes.length * pipeline)
   for (let i = 0; i < pipeline; i++) batchBytes.set(reqBytes, i * reqBytes.length)
 
-  // Calibrate exact response byte length on a single probe request so the hot
-  // TCP loop does zero per-response JS byte scanning (HTTP/1.1 Date headers
-  // are fixed 29-char RFC 7231 strings, so /plaintext and /json frames are
-  // exact constant size). Falls back to findResponseEnd if chunked.
+  // Calibrate fixed response frame size once to skip per-response scanning in the TCP loop.
   const expectedFrameBytes = await new Promise<number>((resolveProbe) => {
     let acc = new Uint8Array(0)
     Bun.connect({
@@ -251,9 +246,7 @@ if (process.env.TFB_LOAD_WORKER === "1") {
   process.exit(0)
 }
 
-// ---------------------------------------------------------------------------
 // Orchestrator
-// ---------------------------------------------------------------------------
 
 const WORKSPACE = resolve(import.meta.dir, "..")
 const CORE_INDEX = resolve(WORKSPACE, "packages/core/src/index.ts")
@@ -263,8 +256,7 @@ const APPS_DIR = join(DEPS_DIR, "apps")
 const BINS_DIR = join(BENCH_ROOT, "bins")
 
 const CPU_CORES = availableParallelism ? availableParallelism() : cpus().length
-// Split cores cleanly between servers and load generators so client never bottlenecks:
-// e.g. on 10 cores: 6 server workers + 4 load generator workers (256 total conns).
+// Split cores between servers and load generators so the client never bottlenecks.
 const SERVER_WORKERS = Number(
   process.env.TFB_SERVER_WORKERS ?? Math.max(1, Math.floor(CPU_CORES * 0.6)),
 )

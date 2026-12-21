@@ -131,9 +131,7 @@ export function resolveTarget(
       ...(expansion.warning !== undefined && { warning: expansion.warning }),
     }
   }
-  // Fallback: package-derived files start with `<componentName>/` and live
-  // under `<baseDir>/`. Hand-authored files without a target stay at the
-  // project root.
+  // Package-derived files live under `<baseDir>/`; untargeted authored files stay at project root.
   if (file.path.startsWith(`${componentName}/`)) {
     return {
       relPath: posix.join(baseDir, file.path),

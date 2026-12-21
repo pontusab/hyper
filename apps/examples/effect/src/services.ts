@@ -2,9 +2,7 @@ import { Context, DateTime, Effect, Layer, PubSub, Stream } from "effect"
 import { DuplicateTask, TaskNotFound, Unauthorized } from "./errors.ts"
 import type { Task, TaskEvent, TaskPriority, TaskStatus } from "./schemas.ts"
 
-// ---------------------------------------------------------------------------
-// Authenticated caller (injected per-request by `requireAuth` middleware)
-// ---------------------------------------------------------------------------
+// Authenticated caller (injected per-request by `requireAuth`).
 
 export interface AuthenticatedUser {
   readonly id: string
@@ -16,9 +14,7 @@ export class CurrentUser extends Context.Service<CurrentUser, AuthenticatedUser>
   "example/CurrentUser",
 ) {}
 
-// ---------------------------------------------------------------------------
-// AuthService — Effect v4 `Context.Service` with inferred `make` + `.layer`
-// ---------------------------------------------------------------------------
+// AuthService
 
 const DEMO_TOKENS: Record<string, AuthenticatedUser> = {
   "demo-member": { id: "u_ada", name: "Ada Lovelace", role: "member" },
@@ -43,9 +39,7 @@ export class AuthService extends Context.Service<AuthService>()("example/AuthSer
   static readonly layer = Layer.effect(this, this.make)
 }
 
-// ---------------------------------------------------------------------------
-// IdGenerator — swappable in tests for deterministic IDs
-// ---------------------------------------------------------------------------
+// IdGenerator (swappable in tests for deterministic IDs).
 
 export class IdGenerator extends Context.Service<IdGenerator>()("example/IdGenerator", {
   make: Effect.succeed({
@@ -55,9 +49,7 @@ export class IdGenerator extends Context.Service<IdGenerator>()("example/IdGener
   static readonly layer = Layer.effect(this, this.make)
 }
 
-// ---------------------------------------------------------------------------
-// TaskRepo — scoped Layer with Effect `DateTime` + `PubSub` live event stream
-// ---------------------------------------------------------------------------
+// TaskRepo (scoped Layer with DateTime and PubSub live event stream).
 
 export interface TaskFilter {
   readonly status?: TaskStatus | undefined
@@ -93,7 +85,7 @@ export class TaskRepo extends Context.Service<TaskRepo>()("example/TaskRepo", {
       const ids = yield* IdGenerator
       const store = new Map<string, Task>(seed.map((t) => [t.id, t]))
 
-      // Scoped PubSub — automatically shut down when `app.close()` / `serverLayer` stops
+      // Shut down PubSub automatically when the server stops.
       const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<TaskEvent>(), (ps) =>
         PubSub.shutdown(ps),
       )

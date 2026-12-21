@@ -52,9 +52,9 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
     if (Number.isFinite(declared)) {
       if (declared > max) throw payloadTooLarge(declared, max)
       if (declared === 0) return ""
-      // Known valid content-length within limit -> native req.text() fast path.
+      // Valid content-length within limit: use native req.text() fast path.
       const text = await req.text()
-      // UTF-8 max 3 bytes per UTF-16 code unit (4 for surrogate pairs, covered by Buffer.byteLength).
+      // UTF-8 uses at most 3 bytes per UTF-16 code unit (surrogates checked by byteLength).
       if (text.length * 3 > max) {
         const actual = Buffer.byteLength(text)
         if (actual > max) throw payloadTooLarge(actual, max)
@@ -71,8 +71,7 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
     let total = firstChunk.byteLength
     if (total > max) throw payloadTooLarge(total, max)
 
-    // Fast path: 99.9% of API bodies arrive in a single chunk — decode
-    // directly with the shared stateless TextDecoder (0 allocations).
+    // Single-chunk fast path: decode with the shared stateless TextDecoder.
     const second = await reader.read()
     if (second.done) {
       return UTF8_DECODER.decode(firstChunk)
@@ -111,9 +110,7 @@ export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): P
   if (text === "") return undefined
 
   const checkProto = opts.rejectProtoKeys !== false
-  // RFC 8259: only `\uXXXX` escapes can encode characters of `__proto__`,
-  // `constructor`, or `prototype`. If none of these 4 substrings appear,
-  // it is mathematically impossible for JSON.parse to emit a forbidden key.
+  // Skip reviver unless a forbidden key or `\u` escape appears in the raw text.
   const needsGuard =
     checkProto &&
     (text.includes("__proto__") ||

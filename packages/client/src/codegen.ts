@@ -39,7 +39,7 @@ export function generateClient(opts: CodegenOptions): {
   return { runtime: js, declaration: dts }
 }
 
-// --- path-to-namespace tree --------------------------------------------------
+// Path-to-namespace tree
 
 interface Leaf {
   readonly kind: "leaf"
@@ -94,7 +94,7 @@ function defaultName(method: string, path: string): string {
   return `${method.toLowerCase()}_${path.replace(/[^A-Za-z0-9]+/g, "_")}`
 }
 
-// --- emitters ---------------------------------------------------------------
+// Emitters
 
 function emitRuntime(
   root: Branch,

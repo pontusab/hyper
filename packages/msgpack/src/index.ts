@@ -68,9 +68,7 @@ export function msgpack(): Middleware {
     }
 
     return (async () => {
-      // Decode inbound body if it's msgpack. We rewrite the Request body
-      // as JSON so the rest of the stack (validators, handlers) sees the
-      // same shape regardless of wire format.
+      // Rewrite msgpack bodies to JSON so downstream validators and handlers see one shape.
       const bytes = new Uint8Array(await req.arrayBuffer())
       const decoded = decode(bytes)
       const newHeaders = new Headers(req.headers)

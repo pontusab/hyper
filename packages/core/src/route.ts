@@ -232,9 +232,7 @@ export class RouteBuilder<
     const path = this.#path
     const hasMiddleware = state.middleware.length > 0
 
-    // Direct handler binding when there is no middleware: zero extra wrapper
-    // closure frame AND lets the app route compiler detect `fn.length === 0`
-    // to skip RequestContext allocation completely.
+    // Bind directly when middleware is empty so `fn.length === 0` stays visible to the compiler.
     let handler: RouteHandler
     if (!hasMiddleware) {
       handler = fn as unknown as RouteHandler

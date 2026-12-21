@@ -194,9 +194,7 @@ export class WorkspaceStore implements AsyncDisposable {
     }
   }
 
-  // -----------------------------------------------------------------
   // Users
-  // -----------------------------------------------------------------
 
   async createUser(input: CreateUserInput): Promise<UserRecord> {
     const normalizedEmail = input.email.trim().toLowerCase()
@@ -231,9 +229,7 @@ export class WorkspaceStore implements AsyncDisposable {
     return Bun.password.verify(password, user.passwordHash)
   }
 
-  // -----------------------------------------------------------------
   // Projects
-  // -----------------------------------------------------------------
 
   listProjectsForUser(
     userId: string,
@@ -357,9 +353,7 @@ export class WorkspaceStore implements AsyncDisposable {
     return { total, byStatus, byPriority }
   }
 
-  // -----------------------------------------------------------------
   // Issues & Comments
-  // -----------------------------------------------------------------
 
   listIssues(projectId: string, filter: IssueListFilter): PageResult<IssueRecord> {
     const q = filter.search?.trim().toLowerCase()
@@ -502,9 +496,7 @@ export class WorkspaceStore implements AsyncDisposable {
     return comment
   }
 
-  // -----------------------------------------------------------------
   // Activity feed & SSE subscriptions
-  // -----------------------------------------------------------------
 
   recentActivity(limit: number, projectId?: string): readonly ActivityEvent[] {
     const filtered = projectId

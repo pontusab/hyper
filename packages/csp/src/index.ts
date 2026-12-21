@@ -88,12 +88,10 @@ export function cspPlugin(config: CspConfig = {}): HyperPlugin {
     ? `{"group":"csp","max_age":10886400,"endpoints":[{"url":"${config.reportUri}"}]}`
     : null
 
-  // Pre-serialize constant header policy once at boot so non-nonce requests
-  // do zero object cloning, Set allocation, or string joining.
+  // Pre-serialize constant CSP directives once at boot to avoid per-request allocations.
   const staticValue = useNonce ? "" : serialize(directives)
 
-  // For nonce mode, pre-serialize all static directives (everything except
-  // script-src and style-src) plus base script-src / style-src prefixes once.
+  // In nonce mode, pre-serialize static directives and script-src/style-src prefixes once.
   let nonceStaticPrefix = ""
   let scriptBase = ""
   let styleBase = ""

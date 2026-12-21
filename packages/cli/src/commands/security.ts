@@ -34,11 +34,7 @@ interface Finding {
 }
 
 export async function runSecurity(args: ParsedArgs): Promise<number> {
-  // --check is a *subcommand flag*, so tolerate both shapes:
-  //   hyper security --check [entry]
-  //   hyper security check [entry]
-  // Our arg parser treats `--check entry.ts` as `flags.check = "entry.ts"`,
-  // so a string value is equivalent to `--check true` + positional entry.
+  // Accept both `hyper security --check [entry]` and `hyper security check [entry]`.
   let check = args.flags.check === true || args.positional[0] === "check"
   const positionals = [...args.positional.filter((p) => p !== "check")]
   if (typeof args.flags.check === "string") {
@@ -147,11 +143,7 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
   // Plugin-based checks
   const plugins = cfg.plugins ?? []
 
-  // CSRF / session coverage: we walk middleware tags on every route.
-  // session() is a middleware tagged "@hyper/session"; csrfGuard() is
-  // tagged "@hyper/session:csrf". A mutating route with session but
-  // without csrf is suspicious — we raise a warn, not a fail, because
-  // bearer-token APIs legitimately use session without CSRF.
+  // Warn (not fail) on mutating session routes without CSRF, since bearer APIs may omit it.
   const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"])
   const sessionNoCsrf: string[] = []
   for (const r of app.routeList) {

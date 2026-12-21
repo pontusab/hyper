@@ -129,7 +129,7 @@ export interface TypedResponse<S extends number, B> extends Response {
   readonly __hyper?: { status: S; body: B }
 }
 
-// --- 2xx ------------------------------------------------------------------
+// 2xx helpers
 
 export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
   if (!init) {
@@ -165,7 +165,7 @@ export function noContent(init?: ResponseInit): TypedResponse<204, null> {
   return new Response(null, { ...init, status: 204, headers }) as TypedResponse<204, null>
 }
 
-// --- 3xx ------------------------------------------------------------------
+// 3xx helpers
 
 export function redirect(
   location: string,
@@ -177,7 +177,7 @@ export function redirect(
   }) as TypedResponse<301 | 302 | 303 | 307 | 308, null>
 }
 
-// --- 4xx error helpers (returned, not thrown) ----------------------------
+// 4xx error helpers (returned, not thrown)
 
 export function badRequest<B extends { code?: string } | undefined = undefined>(
   body?: B,
@@ -228,7 +228,7 @@ export function tooManyRequests<B extends { code?: string } | undefined = undefi
   return jsonResponse(429, body ?? null, init) as unknown as TypedResponse<429, B>
 }
 
-// --- Body helpers ---------------------------------------------------------
+// Body helpers
 
 export function text(body: string, init?: ResponseInit): Response {
   if (!init) {
@@ -295,7 +295,7 @@ export function stream(source: AsyncIterable<string | Uint8Array>, init?: Respon
   return new Response(readable, { ...init, status: init?.status ?? 200 })
 }
 
-// --- Internal -------------------------------------------------------------
+// Internal helpers
 
 export function jsonResponse(status: number, body: unknown, init?: ResponseInit): Response {
   if (!init) {
@@ -453,8 +453,7 @@ function isBunFile(v: object): v is BunFileLike {
 }
 
 function bunFileToResponse(file: BunFileLike): Response {
-  // Pass real Bun.file() (which extends Blob) directly to `new Response(file)`
-  // so Bun uses kernel zero-copy `sendfile` and Bun 1.5's automatic 404/403.
+  // Pass real Bun.file() directly so Bun uses zero-copy sendfile and automatic 404/403.
   if (file instanceof Blob) {
     return new Response(file, { status: 200 })
   }
@@ -464,7 +463,7 @@ function bunFileToResponse(file: BunFileLike): Response {
   return new Response(file.stream(), { status: 200, headers })
 }
 
-// Error response projection ------------------------------------------------
+// Error response projection
 
 export function errorResponse(err: HyperError): Response {
   return jsonResponse(err.status, err.toJSON())

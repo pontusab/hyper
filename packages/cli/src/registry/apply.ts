@@ -166,8 +166,7 @@ export async function applyComponents(
           (lf) => lf.path === relPath,
         )?.sha256
         const isUpdate = lockedHash === existingHash
-        // - isUpdate: matches the lockfile → user hasn't touched it → safe to overwrite as an update.
-        // - else:    user-edited file → conflict unless --force.
+        // Overwrite unmodified locked files; treat user edits as conflicts unless --force.
         if (!isUpdate && !opts.force) {
           conflicts.push({ path: relPath, component: c.name })
           continue
@@ -209,10 +208,7 @@ export async function applyComponents(
     components: componentsByName,
   }
 
-  // Collect env vars across the install. First component to declare a key
-  // wins; later components see it as "preserved" (idempotent re-runs).
-  // Components with conflicts are skipped so a half-applied install doesn't
-  // leak secrets.
+  // Skip conflicted components so partial installs never write secrets; first declaration wins.
   const conflictedNames = new Set(conflicts.map((x) => x.component))
   const envVarsToAdd: Record<string, string> = {}
   for (const c of components) {

@@ -448,9 +448,7 @@ function* enumerate<T extends RouteLike>(node: TrieNode<T>): Generator<T> {
   if (node.wildcard !== null) yield* enumerate(node.wildcard)
 }
 
-// ---------------------------------------------------------------------------
-// Pattern parsing (concrete class + null for static -> zero AOT other-value)
-// ---------------------------------------------------------------------------
+// Pattern parsing (concrete class + null for static segments for AOT).
 
 interface ParsedSegmentInfo {
   readonly isPure: boolean

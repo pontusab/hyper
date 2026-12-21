@@ -22,9 +22,7 @@ export function trpcPlugin<Ctx = unknown>(
   return {
     name: "@hyper/trpc",
     build(app) {
-      // The bridge is delivered as an HTTP handler mounted via
-      // `trpcHandler(path)` returned below. This `build` hook is a no-op
-      // but reserved for future dynamic route registration.
+      // Reserved for future dynamic route registration; bridge mounts via `trpcHandler(path)`.
       void app
     },
   }

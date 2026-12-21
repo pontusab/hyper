@@ -103,9 +103,7 @@ export interface ListenOptions {
   readonly drain?: boolean
 }
 
-// ---------------------------------------------------------------------
 // Type helpers
-// ---------------------------------------------------------------------
 
 /**
  * Extract the `:param` tokens from a path literal as a `{ [name]: string }`
@@ -305,8 +303,7 @@ export interface HyperPluginExtension<In, Out> {
   readonly [HYPER_PLUGIN_EXTEND]: true
 }
 
-// Shared state for graceful-shutdown handler. One process-level
-// listener per signal no matter how many `Hyper` instances `.listen()`.
+// One process-level signal listener shared across all listening Hyper instances.
 const activeServers: Set<Hyper<any>> = new Set()
 let drainInstalled = false
 
@@ -314,7 +311,6 @@ function installDrainHandlersOnce(): void {
   if (drainInstalled) return
   drainInstalled = true
   const shutdown = (signal: string): void => {
-    // Drain every live server; do not exit until all have resolved.
     const pending: Promise<void>[] = []
     for (const inst of activeServers) {
       const s = inst.server
@@ -326,7 +322,6 @@ function installDrainHandlersOnce(): void {
       )
     }
     void Promise.all(pending).then(() => {
-      // Respect the Unix convention: 128 + signal number.
       const code = signal === "SIGTERM" ? 128 + 15 : signal === "SIGINT" ? 128 + 2 : 0
       process.exit(code)
     })
@@ -366,9 +361,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     if (opts.env !== undefined) this.#envConfig = opts.env
   }
 
-  // -----------------------------------------------------------------
   // Introspection
-  // -----------------------------------------------------------------
 
   /** The normalized prefix (e.g. "/users"). Empty string when unset. */
   get prefix(): string {
@@ -449,9 +442,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.#options.development
   }
 
-  // -----------------------------------------------------------------
   // Verb shortcuts
-  // -----------------------------------------------------------------
 
   get<Path extends string>(path: Path, handler: VerbHandler<Path, undefined, Ctx>): this
   get<Path extends string, const O extends RouteOpts>(
@@ -524,20 +515,16 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.#addRoute("OPTIONS", path, a, b)
   }
 
-  // -----------------------------------------------------------------
   // Composition
-  // -----------------------------------------------------------------
 
   /** Register a plain-object router. Nested keys become a group tree. */
   router(cfg: PlainRouterConfig): this {
     this.#invalidate()
-    // Delegate to fromPlainRouter; the prefix flow mirrors sub-app use.
     const g = fromPlainRouter(cfg as never, "")
     for (const r of g.build().routes) {
       this.#routes.push(this.#prefixAndWrap(r, ""))
     }
-    // Keep a reference so the raw router config is still available to
-    // tooling that inspects `app.__config.router` (e.g. typed clients).
+    // Retained for tooling that inspects `app.__config.router` (e.g. typed clients).
     this.#routerConfig = cfg
     return this
   }
@@ -548,14 +535,12 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
-    // Opt-in plugin extension protocol (e.g. `.use(effectPlugin(...))`).
     if (arg2 === undefined && isPluginExtension(arg1)) {
       return arg1(this)
     }
 
     this.#invalidate()
 
-    // Two-arg form: (prefix, sub-app)
     if (typeof arg1 === "string") {
       if (!(arg2 instanceof Hyper) && !isHyperBuilderLike(arg2)) {
         throw new Error("Hyper.use(prefix, sub): the second argument must be a Hyper instance.")
@@ -577,7 +562,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       this.#middleware.push(arg as Middleware)
       return this
     }
-    // ESM namespace / plain object → walk for Route-shaped values.
+    // Walk ESM namespaces / plain objects for Route-shaped values.
     if (typeof arg === "object" && arg !== null) {
       return this.#useNamespace(arg as Record<string, unknown>)
     }
@@ -632,9 +617,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this
   }
 
-  // -----------------------------------------------------------------
-  // Build / listen
-  // -----------------------------------------------------------------
+  // Build & listen
 
   /**
    * Construct (and memoize) the underlying `HyperApp`. Safe to call
@@ -746,9 +729,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     await this.#built?.dispose?.()
   }
 
-  // -----------------------------------------------------------------
   // HyperApp proxies
-  // -----------------------------------------------------------------
 
   invoke(input: InvokeInput): Promise<InvokeResult> {
     return this.build().invoke(input)
@@ -766,9 +747,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.build().test(overrides)
   }
 
-  // -----------------------------------------------------------------
   // Internal
-  // -----------------------------------------------------------------
 
   #invalidate(): void {
     this.#built = undefined
@@ -782,7 +761,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   ): this {
     this.#invalidate()
 
-    // String shortcut: `.get("/", "Hello")` → native static Response with prebaked security headers.
+    // Static string shortcut compiles to a prebaked Response on Bun's native path.
     if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
       const fullPath = joinPaths(this.#prefix, path)
       const r = this.#verbBuilder(method, fullPath).staticResponse(
@@ -815,9 +794,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
     }
 
-    // Instance-level middleware is applied AFTER per-route opts, so the
-    // chain order is: instance-mw → route-opts-mw → handler. Same
-    // intuition as Express: parent-scoped mw wraps inner.
+    // Apply instance middleware outside route middleware: instance -> route -> handler.
     for (const mw of this.#middleware) builder = builder.use(mw)
 
     const r = builder.handle(handler)
@@ -830,8 +807,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   #useSubApp(sub: Hyper<any> | HyperBuilderLike, extraPrefix: string): this {
-    // Use the sub-app's already-built route list — its own prefix
-    // (from `new Hyper({ prefix })`) is already baked into each path.
+    // Sub-app routes already carry the sub-app's own prefix.
     const built = sub.build()
     for (const r of built.routeList) {
       this.#routes.push(this.#prefixAndWrap(r, extraPrefix))
@@ -855,14 +831,10 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   #useNamespace(ns: Record<string, unknown>): this {
-    // Walk the namespace for Route-shaped values, applying this prefix
-    // + current middleware stack to each. Nested objects recurse.
     for (const value of Object.values(ns)) {
       if (isRoute(value)) {
         this.#routes.push(this.#prefixAndWrap(value, ""))
       } else if (value && typeof value === "object" && !Array.isArray(value)) {
-        // Guard against walking primitives or circular structures. A
-        // typical ESM namespace only contains a single level of Routes.
         this.#useNamespace(value as Record<string, unknown>)
       }
     }
@@ -890,9 +862,7 @@ export function hyper(opts?: HyperOptions): Hyper {
   return new Hyper(opts)
 }
 
-// ---------------------------------------------------------------------
 // Helpers
-// ---------------------------------------------------------------------
 
 /**
  * Combine two path segments, matching Elysia's "prefix = /users, path
@@ -938,7 +908,7 @@ function isRouteGroup(x: unknown): x is RouteGroup {
 function isHyperPlugin(x: unknown): x is HyperPlugin {
   if (typeof x !== "object" || x === null) return false
   if (typeof (x as HyperPlugin).name !== "string") return false
-  // A plugin isn't a route (would collide on `.handler`/`.method`).
+  // Exclude routes, which also carry `.handler`/`.method`.
   if (isRoute(x)) return false
   return true
 }

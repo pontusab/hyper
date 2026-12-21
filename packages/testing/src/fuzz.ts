@@ -57,9 +57,7 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "smuggled method via X-HTTP-Method-Override",
     build: (m, p) => fakeRequest(m, p, { headers: { "x-http-method-override": "DELETE" } }),
-    // The framework must NOT coerce the method — 200/404 acceptable, but
-    // never a 'DELETE' being honored. We only check the request succeeds
-    // or fails without silently swapping verbs.
+    // Ensure the framework never coerces the verb via method-override headers.
     expectStatus: (s) => s < 500,
   },
   {

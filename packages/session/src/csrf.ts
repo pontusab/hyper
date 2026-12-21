@@ -52,9 +52,7 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
     const sess = (ctx as { session?: { id?: string } }).session
     if (!sess) return next()
 
-    // Only protect requests whose session was *loaded from* an incoming
-    // cookie. Freshly-minted sessions (first-time login) don't have a
-    // csrf cookie to echo yet — that would create a chicken-and-egg block.
+    // Only enforce CSRF on cookie-loaded sessions (new logins have no csrf cookie to echo yet).
     const isEstablished = !!sess.id
     const cookieToken = readCookie(req, cookieName)
 

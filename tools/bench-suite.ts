@@ -86,9 +86,7 @@ const SCENARIOS: readonly Scenario[] = [
   },
 ]
 
-// ---------------------------------------------------------------------------
 // 1. Setup isolated Hono + Elysia deps
-// ---------------------------------------------------------------------------
 
 async function ensureDeps(): Promise<void> {
   await mkdir(DEPS_DIR, { recursive: true })
@@ -132,9 +130,7 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
-// ---------------------------------------------------------------------------
 // 2. Generate equivalent server apps for every competitor
-// ---------------------------------------------------------------------------
 
 const ITEMS_CODE = `
 const ITEMS = Array.from({ length: 200 }, (_, i) => ({
@@ -307,9 +303,7 @@ console.log("READY:" + server.port)
   return out
 }
 
-// ---------------------------------------------------------------------------
 // 3. Raw TCP keep-alive pipelined HTTP/1.1 load generator (Bun.connect)
-// ---------------------------------------------------------------------------
 
 interface LoadResult {
   readonly rps: number
@@ -536,9 +530,7 @@ async function runHttpLoad(
   }
 }
 
-// ---------------------------------------------------------------------------
 // 4. Process spawning, cold-start measurement, RSS sampling, AOT build
-// ---------------------------------------------------------------------------
 
 interface ServerRun {
   readonly cmd: string[]
@@ -671,9 +663,7 @@ async function compileAot(
   return { bin, sizeMb: Math.round((s.size / (1024 * 1024)) * 10) / 10 }
 }
 
-// ---------------------------------------------------------------------------
-// 5. Pretty report printing
-// ---------------------------------------------------------------------------
+// 5. Report printing
 
 function fmtRps(n: number): string {
   return `${Math.round(n / 1000).toLocaleString()}k`
@@ -724,8 +714,7 @@ async function main(): Promise<void> {
     for (const a of apps) {
       const built = await compileAot(a.id, a.file)
       if (!built) continue
-      // One untimed launch clears macOS's one-time ad-hoc binary signature scan
-      // so coldStartMs reflects real steady-state container/CLI startup.
+      // Warm once so macOS's ad-hoc signature scan doesn't skew steady-state coldStartMs.
       const warm = Bun.spawn([built.bin], {
         env: { ...process.env, NODE_ENV: "production", PORT: "0" },
         stdout: "pipe",

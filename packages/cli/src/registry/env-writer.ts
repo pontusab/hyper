@@ -60,9 +60,7 @@ export function mergeEnvFile(
     return { merged: existing, added, preserved }
   }
 
-  // Existing body keeps its content verbatim. We strip *all* trailing
-  // newlines, then separate with exactly one blank line before the new
-  // block. Pre-empty files just get the block itself.
+  // Preserve existing body verbatim, separated from the appended block by one blank line.
   const trimmed = existing.replace(/(?:\r?\n)+$/g, "")
   const header = "# Added by `hyper add`"
   const block = `${header}\n${newLines.join("\n")}\n`
@@ -87,9 +85,7 @@ function parseEnvKeys(body: string): Set<string> {
 }
 
 function stripComment(line: string): string {
-  // A `#` only starts a comment when not inside quotes. Cheap heuristic:
-  // scan once, flipping a quote state. Good enough for the limited set of
-  // shapes a `.env.local` ever contains.
+  // Strip `#` comments outside single or double quotes.
   let inSingle = false
   let inDouble = false
   for (let i = 0; i < line.length; i++) {
@@ -109,8 +105,7 @@ const RANDOM_HEX_RE = /^\$\{random:hex:(\d+)\}$/
 const RANDOM_B64_RE = /^\$\{random:base64:(\d+)\}$/
 
 function resolveInterpolations(template: string): string {
-  // Whole-string interpolation only. Mid-string `${...}` is rare in
-  // .env.local conventions and ambiguous to escape; keep the contract small.
+  // Only interpolate whole-string `${...}` templates.
   const hex = RANDOM_HEX_RE.exec(template)
   if (hex?.[1]) {
     const n = Math.max(1, Math.min(1024, Number.parseInt(hex[1], 10)))

@@ -75,9 +75,7 @@ import type {
   SecurityDefaults,
 } from "./types.ts"
 
-// ---------------------------------------------------------------------------
-// Monomorphic runtime classes (AOT-friendly: every field initialized up front)
-// ---------------------------------------------------------------------------
+// Monomorphic runtime classes (all fields initialized up front for AOT).
 
 class BootedState {
   readonly env: Record<string, unknown>
@@ -275,9 +273,7 @@ class CompiledRoute {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Shared coarse timeout wheel (zero per-request setTimeout for >= 1000ms)
-// ---------------------------------------------------------------------------
+// Shared coarse timeout wheel (avoids per-request setTimeout for >= 1000ms).
 
 class TimeoutEntry {
   readonly deadline: number
@@ -361,9 +357,7 @@ function withTimeout<T>(promise: PromiseLike<T>, ms: number): Promise<T> {
   })
 }
 
-// ---------------------------------------------------------------------------
 // app()
-// ---------------------------------------------------------------------------
 
 export function app(config: AppConfig = {}): HyperApp {
   const security: SecurityDefaults = {
@@ -377,7 +371,7 @@ export function app(config: AppConfig = {}): HyperApp {
     hstsEnv: config.security?.hstsEnv ?? DEFAULT_SECURITY.hstsEnv,
   }
 
-  // 1. Collect & compile routes ---------------------------------------------
+  // Collect and compile routes.
   const allRoutes: Route[] = []
   if (config.routes) {
     for (let i = 0; i < config.routes.length; i++) allRoutes.push(config.routes[i]!)
@@ -421,7 +415,7 @@ export function app(config: AppConfig = {}): HyperApp {
     router.add(cr)
   }
 
-  // 2. Boot state (eager sync when no env/decorators/boot-plugins) ----------
+  // Eager sync boot when no env, decorators, or boot plugins are present.
   const hooks = new HookPlugins(plugins)
   const decorators = config.decorate ?? []
   const derives = config.derive ?? []
@@ -485,8 +479,7 @@ export function app(config: AppConfig = {}): HyperApp {
   const rejectProtoKeys = security.rejectProtoKeys
   const hasLifecycleHooks = hooks.hasBefore || hooks.hasAfter || hooks.hasOnError
 
-  // Execute a matched CompiledRoute with a warm BootedState.
-  // Returns `Response` synchronously on the sync fast path!
+  // Execute a matched CompiledRoute synchronously on the sync fast path.
   const dispatchMatched = (
     cr: CompiledRoute,
     params: Record<string, string>,
@@ -582,7 +575,7 @@ export function app(config: AppConfig = {}): HyperApp {
     return withEnv(booted.env, () => dispatchMatched(cr, params, req, https, booted))
   }
 
-  // Fallback fetch() entry point — also returns synchronously on sync routes!
+  // Fallback fetch() entry point; returns synchronously on sync routes.
   const fetch = (req: Request): Response | Promise<Response> => {
     const rawUrl = req.url
     const https = isHttpsUrl(rawUrl)
@@ -656,7 +649,7 @@ export function app(config: AppConfig = {}): HyperApp {
     return dispatchWithEnv(match.route, match.params, req, https, booted)
   }
 
-  // Build native Bun.serve({ routes }) map with compiled per-route handlers!
+  // Build native Bun.serve({ routes }) map with compiled per-route handlers.
   const routes = buildBunRoutes(
     compiledRoutes,
     fetch,
@@ -748,9 +741,7 @@ export function app(config: AppConfig = {}): HyperApp {
   return instance
 }
 
-// ---------------------------------------------------------------------------
-// Full pipeline (sync-first with async continuation only when needed)
-// ---------------------------------------------------------------------------
+// Full pipeline (sync-first with async continuation only when needed).
 
 function dispatchFull(
   cr: CompiledRoute,
@@ -765,8 +756,7 @@ function dispatchFull(
   bodyLimitBytes: number,
   rejectProtoKeys: boolean,
 ): Response | Promise<Response> {
-  // Fast sync path for routes with schemas (e.g. GET /todos/:id with Zod params/query)
-  // and zero hooks/derives/body!
+  // Sync fast path for schema routes with no hooks, derives, or body.
   if (
     !hasDerives &&
     !hooks.hasBefore &&
@@ -851,9 +841,7 @@ function dispatchFull(
     }
   }
 
-  // Sync-first lifecycle-hook fast path for input-free routes with no derives
-  // (e.g. GET /todos with `hyperLog` sync before/after hooks). Avoids allocating
-  // an async generator frame when hooks and/or handler finish synchronously.
+  // Sync-first hook fast path for input-free routes without derives (avoids async frame).
   if (!hasDerives && !cr.hasAnyInput) {
     return dispatchHooksFast(cr, params, req, https, booted, hooks, useHeaders, hstsEnv)
   }
@@ -1676,9 +1664,7 @@ async function runPipelineBody(
   return coerce(result, useHeaders)
 }
 
-// ---------------------------------------------------------------------------
-// Native Bun.serve({ routes }) compilation
-// ---------------------------------------------------------------------------
+// Native Bun.serve({ routes }) compilation.
 
 type BunRequestWithParams = Request & { readonly params?: Record<string, string> }
 
@@ -1730,7 +1716,7 @@ function buildBunRoutes(
    * 404 + security headers + method-override check.
    */
   const compileVerbHandler = (cr: CompiledRoute, isParameterized: boolean): BunRouteHandler => {
-    // Fast path 1: warm boot, no hooks/derives/env, no schemas/body
+    // Fast path 1: warm boot, no hooks/derives/env, no schemas/body.
     if (
       warmBooted !== null &&
       !hasLifecycleHooks &&
@@ -1745,7 +1731,7 @@ function buildBunRoutes(
       const mayMutateHeaders = cr.hasMiddleware
       const timeoutMs = cr.timeoutMs
 
-      // Fast path 1a: MINIMAL_SECURITY + zero-arg (0 req FFI reads, 0 allocs!)
+      // Fast path 1a: minimal security, zero-arg handler (no req FFI reads).
       if (!rejectMethodOverride && !useHeaders && hstsEnv === false && cr.zeroArg) {
         return (): Response | Promise<Response> => {
           try {
@@ -1774,7 +1760,7 @@ function buildBunRoutes(
         }
       }
 
-      // Fast path 1b: MINIMAL_SECURITY + 1-arg / parameterized (specialized at compile time)
+      // Fast path 1b: minimal security, parameterized or 1-arg handler.
       if (!rejectMethodOverride && !useHeaders && hstsEnv === false) {
         if (isParameterized) {
           return (req: Request): Response | Promise<Response> => {
@@ -1799,7 +1785,7 @@ function buildBunRoutes(
         }
       }
 
-      // Fast path 1c: Secure-by-default specialized single closures (zero runtime config branches)
+      // Fast path 1c: secure-by-default specialized closures.
       const isZeroArg = cr.zeroArg
       const checkUrl = rejectMethodOverride || hstsEnv !== false
       const canDirectPrebake = useHeaders && routeOverrides === null
@@ -1946,9 +1932,7 @@ function buildBunRoutes(
       }
     }
 
-    // Fast path 2: warm boot, single-Promise JSON POST/PUT/PATCH via native `req.json().then(...)`
-    // Avoids async generator frame allocation and double-Promise wrapping while keeping
-    // native Rust JSON parsing and zero-Promise synchronous error returns (413 / bad CT).
+    // Fast path 2: single-Promise JSON POST/PUT/PATCH via native req.json().then().
     if (
       warmBooted !== null &&
       !hasLifecycleHooks &&
@@ -1968,7 +1952,7 @@ function buildBunRoutes(
       const mayMutateHeaders = cr.hasMiddleware
       const canDirectPrebake = useHeaders && routeOverrides === null
 
-      // Fast path 2a: minimal-security single-Promise JSON POST/PUT/PATCH
+      // Fast path 2a: minimal-security JSON POST/PUT/PATCH.
       if (!checkUrl && !useHeaders) {
         const onInvalidJsonMin = (err: unknown): Response =>
           handleErrorSync(invalidJsonError(err), false, false, false)
@@ -2059,7 +2043,7 @@ function buildBunRoutes(
         }
       }
 
-      // Fast path 2b: secure-by-default single-Promise JSON POST/PUT/PATCH
+      // Fast path 2b: secure-by-default JSON POST/PUT/PATCH.
       const onInvalidJsonHttp = (err: unknown): Response =>
         handleErrorSync(invalidJsonError(err), false, useHeaders, hstsEnv)
       const onInvalidJsonHttps = (err: unknown): Response =>
@@ -2212,7 +2196,7 @@ function buildBunRoutes(
       }
     }
 
-    // General single-verb compiled path
+    // General single-verb compiled path.
     const checkUrl = rejectMethodOverride || hstsEnv !== false
     return (req: Request): Response | Promise<Response> => {
       let https = false
@@ -2299,8 +2283,7 @@ function buildBunRoutes(
       continue
     }
 
-    // Mount every verb directly onto Bun's native per-method route map.
-    // Explicit HEAD routes take precedence over implicit GET->HEAD aliasing.
+    // Mount verbs on Bun's per-method map; explicit HEAD overrides implicit GET->HEAD.
     const methodMap: Record<string, Response | BunRouteHandler> = {}
     let hasExplicitHead = false
     for (let i = 0; i < list.length; i++) {
@@ -2327,9 +2310,7 @@ function buildBunRoutes(
   return map
 }
 
-// ---------------------------------------------------------------------------
-// Finalization, error mapping & fast URL/query helpers
-// ---------------------------------------------------------------------------
+// Finalization, error mapping, and URL/query helpers.
 
 function finalizeFast(
   res: Response,
@@ -2341,7 +2322,7 @@ function finalizeFast(
 ): Response {
   if (!useHeaders) return res
 
-  // Fast path: 1 pointer comparison (`res === lastPrebakedResponse`), 0 FFI calls!
+  // Skip header writes when Response already carries prebaked headers.
   if (!mayMutateHeaders && routeOverrides === null && !https && consumePrebakedFlag(res)) {
     return res
   }
@@ -2356,7 +2337,7 @@ function finalizeSlow(
   routeOverrides: Record<string, string> | null,
 ): Response {
   if (!useHeaders) return res
-  // Only read process.env.NODE_ENV when the request is actually HTTPS!
+  // Defer reading NODE_ENV until the request is actually HTTPS.
   const needsHsts =
     https && hstsEnv !== false && (process.env.NODE_ENV ?? "development") === hstsEnv
 

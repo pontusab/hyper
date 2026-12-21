@@ -165,8 +165,7 @@ function hoistSchema(raw: JsonSchema, registry: ComponentRegistry, hintName: str
       JsonSchema,
     ][]
     if (entries.length > 0) {
-      // Phase 1: allocate deterministic names for all definitions in this bundle
-      // so mutually recursive `$defs` rewrite consistently to the final names.
+      // Allocate deterministic names first so mutually recursive `$defs` rewrite consistently.
       const nameMap = new Map<string, string>()
       const pending: { oldName: string; targetName: string; def: JsonSchema }[] = []
 

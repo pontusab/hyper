@@ -195,9 +195,7 @@ function joinPath(prefix: string, rest: string): string {
   return `${prefix}${r}`
 }
 
-// ------------------------------------------------------------------
-// Plain-object router → GroupBuilder
-// ------------------------------------------------------------------
+// Plain-object router to GroupBuilder.
 
 /**
  * A plain-object router. Nested records of routes or
