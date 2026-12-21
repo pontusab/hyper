@@ -40,9 +40,25 @@ export default new Hyper()
 - **Secure by default** — Production HSTS, body limits, prototype-pollution guards, timeouts, CSRF, and auth rate-limiting out of the box.
 - **AI- & spec-native** — Every route projects to OpenAPI 3.2, a typed RPC client, OpenTelemetry, and MCP — plus opt-in [Effect v4](https://hyperjs.ai/docs/packages/effect).
 
+## Packages
+
+Install any component directly into your repo with `hyper add <name>`:
+
+- [`@hyper/core`](https://hyperjs.ai/docs/packages/core) — Bun-native router, Standard Schema validation, typed context, and security defaults
+- [`@hyper/effect`](https://hyperjs.ai/docs/packages/effect) — Idiomatic Effect v4 integration (`function*` handlers, `effectProvide`, bottom-up DI & errors)
+- [`@hyper/openapi`](https://hyperjs.ai/docs/packages/openapi) — OpenAPI 3.1/3.2 generation & Swagger UI with Standard JSON Schema v1
+- [`@hyper/mcp`](https://hyperjs.ai/docs/packages/mcp) — Expose routes as an MCP `2025-11-25` server
+- [`@hyper/client`](https://hyperjs.ai/docs/packages/client) — End-to-end typed RPC client codegen
+- [`@hyper/auth-jwt`](https://hyperjs.ai/docs/packages/auth-jwt) & [`@hyper/session`](https://hyperjs.ai/docs/packages/session) — JWT auth, signed cookie sessions, and CSRF protection
+- [`@hyper/rate-limit`](https://hyperjs.ai/docs/packages/rate-limit) & [`@hyper/idempotency`](https://hyperjs.ai/docs/packages/idempotency) — Per-route rate limiting and idempotent mutations
+- [`@hyper/log`](https://hyperjs.ai/docs/packages/log) & [`@hyper/otel`](https://hyperjs.ai/docs/packages/otel) — Wide-event structured logging and OpenTelemetry tracing
+- [`@hyper/testing`](https://hyperjs.ai/docs/packages/testing) — In-process test runner, contract assertions, and fuzzing
+
+[Browse all 38 packages →](https://hyperjs.ai/docs/packages)
+
 ## Documentation & Examples
 
-Read the full guides, CLI reference, and 38-package catalog at **[hyperjs.ai/docs](https://hyperjs.ai/docs)**.
+Read the full guides and CLI reference at **[hyperjs.ai/docs](https://hyperjs.ai/docs)**.
 
 Explore runnable apps in [`apps/examples/`](./apps/examples) — [`workspace-api`](./apps/examples/workspace-api) (full production API), [`effect`](./apps/examples/effect) (Effect v4), [`todo`](./apps/examples/todo), and [`ai`](./apps/examples/ai).
 
