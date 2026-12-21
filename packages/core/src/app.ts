@@ -1484,6 +1484,22 @@ async function readUnknownLengthJsonBody(
 }
 
 const ASYNC_ITER: typeof Symbol.asyncIterator = Symbol.asyncIterator
+const OBJECT_PROTO: object = Object.prototype
+
+/**
+ * True when `out` is a plain object literal with no async/streaming duck-type
+ * hooks (`then`, `stream`, `Symbol.asyncIterator`). Uses `Object.getPrototypeOf`
+ * rather than reading `.constructor` so Bun AOT avoids a polymorphic property read.
+ */
+function isPlainJsonObject(out: object): boolean {
+  if (Object.getPrototypeOf(out) !== OBJECT_PROTO) return false
+  const o = out as {
+    then?: unknown
+    stream?: unknown
+    [Symbol.asyncIterator]?: unknown
+  }
+  return o.then === undefined && o.stream === undefined && o[ASYNC_ITER] === undefined
+}
 
 /**
  * Single-pass response finish for minimal-security non-string returns
@@ -1495,20 +1511,8 @@ function finishMinimalNonString(
 ): Response | Promise<Response> {
   if (out === undefined || out === null) return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
   if (typeof out === "object") {
-    const ctor = out.constructor
-    if (ctor === Array) return Response.json(out)
-    if (ctor === Object) {
-      const o = out as {
-        then?: unknown
-        stream?: unknown
-        [Symbol.asyncIterator]?: unknown
-      }
-      if (o.then === undefined && o.stream === undefined && o[ASYNC_ITER] === undefined) {
-        return Response.json(out)
-      }
-    } else if (out instanceof Response) {
-      return out
-    }
+    if (Array.isArray(out) || isPlainJsonObject(out)) return Response.json(out)
+    if (out instanceof Response) return out
   }
   if (isThenable<HandlerReturn>(out)) {
     const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
@@ -1538,18 +1542,8 @@ function finishDirectSecureNonString(
 ): Response | Promise<Response> {
   if (out === undefined || out === null) return new Response(null, INIT_NO_CONTENT_204)
   if (typeof out === "object") {
-    const ctor = out.constructor
-    if (ctor === Array) return Response.json(out, INIT_JSON_200)
-    if (ctor === Object) {
-      const o = out as {
-        then?: unknown
-        stream?: unknown
-        [Symbol.asyncIterator]?: unknown
-      }
-      if (o.then === undefined && o.stream === undefined && o[ASYNC_ITER] === undefined) {
-        return Response.json(out, INIT_JSON_200)
-      }
-    } else if (!mayMutateHeaders && out instanceof Response && consumePrebakedFlag(out)) {
+    if (Array.isArray(out) || isPlainJsonObject(out)) return Response.json(out, INIT_JSON_200)
+    if (!mayMutateHeaders && out instanceof Response && consumePrebakedFlag(out)) {
       return out
     }
   }
@@ -1668,6 +1662,184 @@ async function runPipelineBody(
 
 type BunRequestWithParams = Request & { readonly params?: Record<string, string> }
 
+/** Concrete path bucket so Bun AOT keeps `CompiledRoute` element types monomorphic. */
+class PathGroup {
+  readonly path: string
+  readonly routes: CompiledRoute[]
+  constructor(path: string, first: CompiledRoute) {
+    this.path = path
+    this.routes = [first]
+  }
+}
+
+/** Flat top-level closure for zero-arg minimal-security Bun native routes (no outer scope Box). */
+function compileZeroArgMinimalHandler(
+  fn: () => HandlerReturn | Promise<HandlerReturn>,
+  timeoutMs: number,
+): BunRouteHandler {
+  return (): Response | Promise<Response> => {
+    try {
+      const out = fn()
+      if (typeof out === "string") return new Response(out)
+      if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+        return Response.json(out)
+      }
+      return finishMinimalNonString(out, timeoutMs)
+    } catch (e) {
+      return handleErrorSync(e, false, false, false)
+    }
+  }
+}
+
+/** Flat top-level closure for 1-arg / parameterized minimal-security Bun native routes. */
+function compileMinimalHandler(
+  fn: RouteHandler,
+  staticCtx: AppContext,
+  timeoutMs: number,
+  isParameterized: boolean,
+): BunRouteHandler {
+  if (isParameterized) {
+    return (req: Request): Response | Promise<Response> => {
+      try {
+        const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
+        const out = fn(new RequestContext(req, params, staticCtx))
+        if (typeof out === "string") return new Response(out)
+        return finishMinimalNonString(out, timeoutMs)
+      } catch (e) {
+        return handleErrorSync(e, false, false, false)
+      }
+    }
+  }
+  return (req: Request): Response | Promise<Response> => {
+    try {
+      const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
+      if (typeof out === "string") return new Response(out)
+      return finishMinimalNonString(out, timeoutMs)
+    } catch (e) {
+      return handleErrorSync(e, false, false, false)
+    }
+  }
+}
+
+/** Shared secure-output completion used by top-level secure route factories. */
+function finishSecureOutput(
+  out: HandlerReturn | Promise<HandlerReturn>,
+  https: boolean,
+  useHeaders: boolean,
+  hstsEnv: string | false,
+  routeOverrides: Record<string, string> | null,
+  mayMutateHeaders: boolean,
+  timeoutMs: number,
+): Response | Promise<Response> {
+  if (useHeaders && routeOverrides === null && !https) {
+    if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+    return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
+  }
+  if (isThenable<HandlerReturn>(out)) {
+    const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
+    return p.then(
+      (v) =>
+        finalizeFast(
+          coerce(v, useHeaders),
+          https,
+          useHeaders,
+          hstsEnv,
+          routeOverrides,
+          mayMutateHeaders,
+        ),
+      (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
+    )
+  }
+  return finalizeFast(
+    coerce(out, useHeaders),
+    https,
+    useHeaders,
+    hstsEnv,
+    routeOverrides,
+    mayMutateHeaders,
+  )
+}
+
+/** Flat top-level closure for zero-arg secure-by-default Bun native routes. */
+function compileZeroArgSecureHandler(
+  fn: () => HandlerReturn | Promise<HandlerReturn>,
+  timeoutMs: number,
+  hstsEnv: string | false,
+  mayMutateHeaders: boolean,
+): BunRouteHandler {
+  return (req: Request): Response | Promise<Response> => {
+    const rawUrl = req.url
+    const https = hstsEnv !== false && isHttpsUrl(rawUrl)
+    const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+    if (bad !== null) {
+      return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
+    }
+    try {
+      const out = fn()
+      if (!https) {
+        if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+          return Response.json(out, INIT_JSON_200)
+        }
+        return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
+      }
+      return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
+    } catch (e) {
+      return handleErrorSync(e, https, true, hstsEnv)
+    }
+  }
+}
+
+/** Flat top-level closure for 1-arg / parameterized secure-by-default Bun native routes. */
+function compileSecureHandler(
+  fn: RouteHandler,
+  staticCtx: AppContext,
+  timeoutMs: number,
+  hstsEnv: string | false,
+  mayMutateHeaders: boolean,
+  isParameterized: boolean,
+): BunRouteHandler {
+  if (isParameterized) {
+    return (req: Request): Response | Promise<Response> => {
+      const rawUrl = req.url
+      const https = hstsEnv !== false && isHttpsUrl(rawUrl)
+      const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+      if (bad !== null) {
+        return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
+      }
+      try {
+        const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
+        const out = fn(new RequestContext(req, params, staticCtx))
+        if (!https) {
+          if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+          return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
+        }
+        return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
+      } catch (e) {
+        return handleErrorSync(e, https, true, hstsEnv)
+      }
+    }
+  }
+  return (req: Request): Response | Promise<Response> => {
+    const rawUrl = req.url
+    const https = hstsEnv !== false && isHttpsUrl(rawUrl)
+    const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+    if (bad !== null) {
+      return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
+    }
+    try {
+      const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
+      if (!https) {
+        if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+        return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
+      }
+      return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
+    } catch (e) {
+      return handleErrorSync(e, https, true, hstsEnv)
+    }
+  }
+}
+
 function buildBunRoutes(
   compiledRoutes: readonly CompiledRoute[],
   fetch: (req: Request) => Response | Promise<Response>,
@@ -1691,16 +1863,16 @@ function buildBunRoutes(
   rejectProtoKeys: boolean,
 ): BunRoutes {
   const map: BunRoutes = {}
-  const byPath = new Map<string, CompiledRoute[]>()
+  const groups: PathGroup[] = []
+  const groupIndex = new Map<string, number>()
   for (let i = 0; i < compiledRoutes.length; i++) {
     const cr = compiledRoutes[i]!
-    const list = byPath.get(cr.path)
-    if (list !== undefined) {
-      list.push(cr)
+    const idx = groupIndex.get(cr.path)
+    if (idx !== undefined) {
+      groups[idx]!.routes.push(cr)
     } else {
-      const fresh: CompiledRoute[] = []
-      fresh.push(cr)
-      byPath.set(cr.path, fresh)
+      groupIndex.set(cr.path, groups.length)
+      groups.push(new PathGroup(cr.path, cr))
     }
   }
 
@@ -1733,172 +1905,32 @@ function buildBunRoutes(
 
       // Fast path 1a: minimal security, zero-arg handler (no req FFI reads).
       if (!rejectMethodOverride && !useHeaders && hstsEnv === false && cr.zeroArg) {
-        return (): Response | Promise<Response> => {
-          try {
-            const out = zeroArgFn()
-            if (typeof out === "string") return new Response(out)
-            if (out !== null && typeof out === "object") {
-              const o = out as {
-                constructor?: unknown
-                then?: unknown
-                stream?: unknown
-                [Symbol.asyncIterator]?: unknown
-              }
-              if (
-                o.constructor === Object &&
-                o.then === undefined &&
-                o.stream === undefined &&
-                o[ASYNC_ITER] === undefined
-              ) {
-                return Response.json(out)
-              }
-            }
-            return finishMinimalNonString(out, timeoutMs)
-          } catch (e) {
-            return handleErrorSync(e, false, false, false)
-          }
-        }
+        return compileZeroArgMinimalHandler(zeroArgFn, timeoutMs)
       }
 
       // Fast path 1b: minimal security, parameterized or 1-arg handler.
       if (!rejectMethodOverride && !useHeaders && hstsEnv === false) {
-        if (isParameterized) {
-          return (req: Request): Response | Promise<Response> => {
-            try {
-              const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
-              const out = fn(new RequestContext(req, params, staticCtx))
-              if (typeof out === "string") return new Response(out)
-              return finishMinimalNonString(out, timeoutMs)
-            } catch (e) {
-              return handleErrorSync(e, false, false, false)
-            }
-          }
-        }
-        return (req: Request): Response | Promise<Response> => {
-          try {
-            const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
-            if (typeof out === "string") return new Response(out)
-            return finishMinimalNonString(out, timeoutMs)
-          } catch (e) {
-            return handleErrorSync(e, false, false, false)
-          }
-        }
+        return compileMinimalHandler(fn, staticCtx, timeoutMs, isParameterized)
       }
 
-      // Fast path 1c: secure-by-default specialized closures.
+      // Fast path 1c: secure-by-default specialized flat closures.
       const isZeroArg = cr.zeroArg
       const checkUrl = rejectMethodOverride || hstsEnv !== false
       const canDirectPrebake = useHeaders && routeOverrides === null
-      const finishSecureOut = (
-        out: HandlerReturn | Promise<HandlerReturn>,
-        https: boolean,
-      ): Response | Promise<Response> => {
-        if (canDirectPrebake && !https) {
-          if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-          return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-        }
-        if (isThenable<HandlerReturn>(out)) {
-          const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
-          return p.then(
-            (v) =>
-              finalizeFast(
-                coerce(v, useHeaders),
-                https,
-                useHeaders,
-                hstsEnv,
-                routeOverrides,
-                mayMutateHeaders,
-              ),
-            (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
-          )
-        }
-        return finalizeFast(
-          coerce(out, useHeaders),
-          https,
-          useHeaders,
-          hstsEnv,
-          routeOverrides,
-          mayMutateHeaders,
-        )
-      }
 
       if (isZeroArg && canDirectPrebake && rejectMethodOverride) {
-        return (req: Request): Response | Promise<Response> => {
-          const rawUrl = req.url
-          const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-          const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
-          if (bad !== null) {
-            return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-          }
-          try {
-            const out = zeroArgFn()
-            if (!https) {
-              if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-              if (out !== null && typeof out === "object") {
-                const o = out as {
-                  constructor?: unknown
-                  then?: unknown
-                  stream?: unknown
-                  [Symbol.asyncIterator]?: unknown
-                }
-                if (
-                  o.constructor === Object &&
-                  o.then === undefined &&
-                  o.stream === undefined &&
-                  o[Symbol.asyncIterator] === undefined
-                ) {
-                  return Response.json(out, INIT_JSON_200)
-                }
-              }
-              return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-            }
-            return finishSecureOut(out, true)
-          } catch (e) {
-            return handleErrorSync(e, https, true, hstsEnv)
-          }
-        }
+        return compileZeroArgSecureHandler(zeroArgFn, timeoutMs, hstsEnv, mayMutateHeaders)
       }
 
       if (!isZeroArg && canDirectPrebake && rejectMethodOverride) {
-        if (isParameterized) {
-          return (req: Request): Response | Promise<Response> => {
-            const rawUrl = req.url
-            const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-            const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
-            if (bad !== null) {
-              return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-            }
-            try {
-              const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
-              const out = fn(new RequestContext(req, params, staticCtx))
-              if (!https) {
-                if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-                return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-              }
-              return finishSecureOut(out, true)
-            } catch (e) {
-              return handleErrorSync(e, https, true, hstsEnv)
-            }
-          }
-        }
-        return (req: Request): Response | Promise<Response> => {
-          const rawUrl = req.url
-          const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-          const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
-          if (bad !== null) {
-            return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-          }
-          try {
-            const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
-            if (!https) {
-              if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-              return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-            }
-            return finishSecureOut(out, true)
-          } catch (e) {
-            return handleErrorSync(e, https, true, hstsEnv)
-          }
-        }
+        return compileSecureHandler(
+          fn,
+          staticCtx,
+          timeoutMs,
+          hstsEnv,
+          mayMutateHeaders,
+          isParameterized,
+        )
       }
 
       return (req: Request): Response | Promise<Response> => {
@@ -1925,7 +1957,15 @@ function buildBunRoutes(
                   staticCtx,
                 ),
               )
-          return finishSecureOut(out, https)
+          return finishSecureOutput(
+            out,
+            https,
+            useHeaders,
+            hstsEnv,
+            routeOverrides,
+            mayMutateHeaders,
+            timeoutMs,
+          )
         } catch (e) {
           return handleErrorSync(e, https, useHeaders, hstsEnv)
         }
@@ -2224,12 +2264,23 @@ function buildBunRoutes(
     }
   }
 
-  for (const [path, list] of byPath) {
+  for (let g = 0; g < groups.length; g++) {
+    const group = groups[g]!
+    const path = group.path
+    const list = group.routes
     if (!isBunNativePath(path)) {
       continue
     }
 
-    const allStatic = !hooks.hasPreRoute && list.length > 0 && list.every((cr) => cr.isStatic)
+    let allStatic = !hooks.hasPreRoute && list.length > 0
+    if (allStatic) {
+      for (let i = 0; i < list.length; i++) {
+        if (!list[i]!.isStatic) {
+          allStatic = false
+          break
+        }
+      }
+    }
     if (allStatic && list.length === 1 && list[0]!.staticResponse !== null) {
       map[path] = list[0]!.staticResponse
       continue

@@ -336,6 +336,7 @@ function mergeHeaders(
  * - everything else → 200 JSON (prebaked)
  */
 const ASYNC_ITER: typeof Symbol.asyncIterator = Symbol.asyncIterator
+const OBJECT_PROTO: object = Object.prototype
 
 export function coerce(value: HandlerReturn, withSecurityHeaders = true): Response {
   if (typeof value === "string") {
@@ -349,13 +350,12 @@ export function coerce(value: HandlerReturn, withSecurityHeaders = true): Respon
       : new Response(null, INIT_NO_CONTENT_204_MINIMAL)
   }
   if (typeof value === "object") {
-    const ctor = value.constructor
-    if (ctor === Array) {
+    if (Array.isArray(value)) {
       return withSecurityHeaders
         ? trackPrebaked(Response.json(value, INIT_JSON_200))
         : Response.json(value)
     }
-    if (ctor === Object) {
+    if (Object.getPrototypeOf(value) === OBJECT_PROTO) {
       const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
       if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
         return withSecurityHeaders
@@ -392,9 +392,8 @@ export function coerceMinimal(value: HandlerReturn): Response {
     return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
   }
   if (typeof value === "object") {
-    const ctor = value.constructor
-    if (ctor === Array) return Response.json(value)
-    if (ctor === Object) {
+    if (Array.isArray(value)) return Response.json(value)
+    if (Object.getPrototypeOf(value) === OBJECT_PROTO) {
       const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
       if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
         return Response.json(value)
@@ -426,9 +425,8 @@ export function coercePrebakedDirect(value: HandlerReturn): Response | null {
   if (typeof value === "string") return new Response(value, INIT_TEXT_200)
   if (value === undefined || value === null) return new Response(null, INIT_NO_CONTENT_204)
   if (typeof value === "object") {
-    const ctor = value.constructor
-    if (ctor === Array) return Response.json(value, INIT_JSON_200)
-    if (ctor === Object) {
+    if (Array.isArray(value)) return Response.json(value, INIT_JSON_200)
+    if (Object.getPrototypeOf(value) === OBJECT_PROTO) {
       const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
       if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
         return Response.json(value, INIT_JSON_200)

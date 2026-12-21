@@ -14,50 +14,71 @@
       "id": "hyper-aot",
       "name": "Hyper",
       "runtime": "Bun AOT",
-      "plaintextRps": 508926,
-      "jsonRps": 303738
+      "plaintextRps": 509561,
+      "jsonRps": 305253
+    },
+    {
+      "id": "elysia-v2",
+      "name": "Elysia v2 RC",
+      "runtime": "Bun AOT",
+      "plaintextRps": 427963,
+      "jsonRps": 276147
     },
     {
       "id": "elysia",
       "name": "Elysia",
-      "runtime": "Bun",
-      "plaintextRps": 467013,
-      "jsonRps": 280215
+      "runtime": "Bun AOT",
+      "plaintextRps": 425951,
+      "jsonRps": 244975
     },
     {
       "id": "hono",
       "name": "Hono",
-      "runtime": "Bun",
-      "plaintextRps": 389988,
-      "jsonRps": 237754
+      "runtime": "Bun AOT",
+      "plaintextRps": 391783,
+      "jsonRps": 243452
     },
     {
       "id": "fastify",
       "name": "Fastify",
       "runtime": "Node",
-      "plaintextRps": 186470,
-      "jsonRps": 120056
+      "plaintextRps": 208589,
+      "jsonRps": 120976
     },
     {
       "id": "koa",
       "name": "Koa",
       "runtime": "Node",
-      "plaintextRps": 135658,
-      "jsonRps": 81739
+      "plaintextRps": 126931,
+      "jsonRps": 81942
     },
     {
       "id": "express",
       "name": "Express",
       "runtime": "Node",
-      "plaintextRps": 31092,
-      "jsonRps": 26550
+      "plaintextRps": 31270,
+      "jsonRps": 26885
     },
     {
       "id": "nest",
       "name": "Nest",
       "runtime": "Node",
-      "plaintextRps": 24798,
-      "jsonRps": 20672
+      "plaintextRps": 25623,
+      "jsonRps": 21167
+    },
+    {
+      "id": "gin",
+      "name": "Gin",
+      "runtime": "Go",
+      "plaintextRps": 225547,
+      "jsonRps": 119455
+    },
+    {
+      "id": "laravel",
+      "name": "Laravel",
+      "runtime": "PHP",
+      "plaintextRps": 3285,
+      "jsonRps": 2992
     }
   ]
 }

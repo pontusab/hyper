@@ -11,13 +11,16 @@
  *      - Load: 256 concurrent HTTP/1.1 keep-alive connections, pipeline depth 1
  *
  * Competitors (identical multi-worker process pool on the exact same machine):
- *   - Hyper   (Bun 1.5 AOT via `bun compile --production --trim`)
- *   - Elysia  (Bun 1.5)
- *   - Hono    (Bun 1.5)
- *   - Fastify (Node.js)
- *   - Koa     (Node.js)
- *   - Express (Node.js)
- *   - Nest    (Node.js, @nestjs/core + @nestjs/platform-express)
+ *   - Hyper        (Bun 1.5 AOT via `bun compile --production --trim`)
+ *   - Elysia v2 RC (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@rc`)
+ *   - Elysia       (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@latest`)
+ *   - Hono         (Bun 1.5 AOT via `bun compile --production --trim`)
+ *   - Gin          (Go, release binary, GOMAXPROCS=1 per worker)
+ *   - Fastify      (Node.js)
+ *   - Koa          (Node.js)
+ *   - Express      (Node.js)
+ *   - Nest         (Node.js, @nestjs/core + @nestjs/platform-express)
+ *   - Laravel      (PHP, Laravel Octane + FrankenPHP, 1 worker)
  *
  * Note on macOS vs Linux SO_REUSEPORT:
  *   On Linux, SO_REUSEPORT distributes connections across workers bound to one port.
@@ -28,7 +31,7 @@
  *   parallel client processes.
  */
 
-import { mkdir, stat, writeFile } from "node:fs/promises"
+import { chmod, mkdir, stat, writeFile } from "node:fs/promises"
 import { availableParallelism, cpus, tmpdir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -124,8 +127,9 @@ async function runLoadWorker(): Promise<void> {
           acc = merged
           const end = findResponseEnd(acc, 0, acc.length)
           if (end > 0) {
+            const statusLine = new TextDecoder().decode(acc.subarray(0, 12))
             s.end()
-            resolveProbe(end)
+            resolveProbe(statusLine === "HTTP/1.1 200" ? end : -1)
           }
         },
         error() {
@@ -264,6 +268,7 @@ const LOAD_WORKERS = Number(process.env.TFB_LOAD_WORKERS ?? Math.max(1, CPU_CORE
 const TOTAL_CONNS = Number(process.env.TFB_CONNS ?? 256)
 const DURATION_MS = Number(process.env.TFB_DURATION_MS ?? 5000)
 const WARMUP_MS = Number(process.env.TFB_WARMUP_MS ?? 1200)
+const TRIALS = Math.max(1, Number(process.env.TFB_TRIALS ?? 1))
 
 const PLAINTEXT_REQ = "GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
 const JSON_REQ = "GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
@@ -329,6 +334,29 @@ async function ensureDeps(): Promise<void> {
       throw new Error(`bun install failed:\n${await new Response(proc.stderr).text()}`)
     }
   }
+
+  // Install Elysia v2 RC in its own isolated dir so it coexists with Elysia 1.x.
+  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
+  if (!(await exists(join(elysiaV2Dir, "node_modules/elysia/package.json")))) {
+    console.log("Installing Elysia v2 RC (elysia@rc) into isolated temp dir...")
+    await mkdir(elysiaV2Dir, { recursive: true })
+    await writeFile(
+      join(elysiaV2Dir, "package.json"),
+      JSON.stringify({
+        name: "hyper-tfb-elysia-v2",
+        private: true,
+        dependencies: { elysia: "rc" },
+      }),
+    )
+    const proc = Bun.spawn(["bun", "install", "--no-progress"], {
+      cwd: elysiaV2Dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await proc.exited) !== 0) {
+      throw new Error(`bun install elysia@rc failed:\n${await new Response(proc.stderr).text()}`)
+    }
+  }
 }
 
 interface FrameworkSpec {
@@ -337,6 +365,25 @@ interface FrameworkSpec {
   readonly runtime: string
   readonly cmd: string[]
   readonly cwd?: string
+  readonly env?: Record<string, string>
+  readonly readyMode?: "stdout" | "http"
+}
+
+async function whichBin(name: string): Promise<string | null> {
+  const dirs = (process.env.PATH ?? "").split(":")
+  for (const dir of dirs) {
+    if (!dir) continue
+    const candidate = join(dir, name)
+    if (await exists(candidate)) return candidate
+  }
+  return null
+}
+
+function getFreePort(): number {
+  const srv = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() })
+  const port = srv.port!
+  srv.stop(true)
+  return port
 }
 
 /**
@@ -359,12 +406,6 @@ async function resolveRealNode(): Promise<{ bin: string; version: string }> {
 }
 
 async function generateCompetitors(nodeBin: string): Promise<FrameworkSpec[]> {
-  const elysiaBun = join(DEPS_DIR, "node_modules/elysia/dist/bun/index.js")
-  const elysiaEntry = (await exists(elysiaBun))
-    ? elysiaBun
-    : join(DEPS_DIR, "node_modules/elysia/dist/index.js")
-  const honoEntry = join(DEPS_DIR, "node_modules/hono/dist/index.js")
-
   // 1. Hyper (Bun 1.5 AOT — TechEmpower spec: dynamic /plaintext and /json handlers)
   const hyperFile = join(APPS_DIR, "hyper.ts")
   await writeFile(
@@ -408,12 +449,12 @@ console.log("READY:" + server.port)
     throw new Error(`bun compile failed:\n${await new Response(compileProc.stderr).text()}`)
   }
 
-  // 2. Elysia (Bun 1.5 — official TechEmpower handler style)
-  const elysiaFile = join(APPS_DIR, "elysia.ts")
+  // 2. Elysia (Bun 1.5 AOT — official TechEmpower handler style)
+  const elysiaFile = join(DEPS_DIR, "elysia-app.ts")
   await writeFile(
     elysiaFile,
     `
-import { Elysia } from ${JSON.stringify(elysiaEntry)}
+import { Elysia } from "elysia"
 const PORT = Number(process.env.PORT ?? 0)
 const server = new Elysia()
   .get("/plaintext", () => "Hello, World!")
@@ -422,13 +463,24 @@ const server = new Elysia()
 console.log("READY:" + server.server!.port)
 `,
   )
+  const elysiaBin = join(BINS_DIR, "elysia-aot")
+  console.log("Compiling Elysia with Bun 1.5 AOT (`bun compile --production --trim`)...")
+  const elysiaCompile = Bun.spawn(
+    ["bun", "compile", "--production", "--trim", `--outfile=${elysiaBin}`, elysiaFile],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await elysiaCompile.exited) !== 0) {
+    throw new Error(
+      `bun compile elysia failed:\n${await new Response(elysiaCompile.stderr).text()}`,
+    )
+  }
 
-  // 3. Hono (Bun 1.5 — official TechEmpower handler style)
-  const honoFile = join(APPS_DIR, "hono.ts")
+  // 3. Hono (Bun 1.5 AOT — official TechEmpower handler style)
+  const honoFile = join(DEPS_DIR, "hono-app.ts")
   await writeFile(
     honoFile,
     `
-import { Hono } from ${JSON.stringify(honoEntry)}
+import { Hono } from "hono"
 const PORT = Number(process.env.PORT ?? 0)
 const h = new Hono()
 h.get("/plaintext", (c) => c.text("Hello, World!"))
@@ -437,6 +489,15 @@ const server = Bun.serve({ port: PORT, hostname: "127.0.0.1", fetch: h.fetch })
 console.log("READY:" + server.port)
 `,
   )
+  const honoBin = join(BINS_DIR, "hono-aot")
+  console.log("Compiling Hono with Bun 1.5 AOT (`bun compile --production --trim`)...")
+  const honoCompile = Bun.spawn(
+    ["bun", "compile", "--production", "--trim", `--outfile=${honoBin}`, honoFile],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await honoCompile.exited) !== 0) {
+    throw new Error(`bun compile hono failed:\n${await new Response(honoCompile.stderr).text()}`)
+  }
 
   // 4. Fastify (Node.js — official TechEmpower handler style)
   const fastifyFile = join(APPS_DIR, "fastify.mjs")
@@ -533,15 +594,307 @@ console.log("READY:" + srv.address().port)
 `,
   )
 
-  return [
+  // 2b. Elysia v2 RC (Bun 1.5 AOT — resolves package `aot` export condition)
+  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
+  const elysiaV2File = join(elysiaV2Dir, "elysia-v2-app.ts")
+  await writeFile(
+    elysiaV2File,
+    `
+import { Elysia } from "elysia"
+const PORT = Number(process.env.PORT ?? 0)
+const server = new Elysia()
+  .get("/plaintext", () => "Hello, World!")
+  .get("/json", () => ({ message: "Hello, World!" }))
+  .listen({ port: PORT, hostname: "127.0.0.1" })
+console.log("READY:" + server.server!.port)
+`,
+  )
+  const elysiaV2Bin = join(BINS_DIR, "elysia-v2-aot")
+  console.log("Compiling Elysia v2 RC with Bun 1.5 AOT (`bun compile --production --trim`)...")
+  const elysiaV2Compile = Bun.spawn(
+    ["bun", "compile", "--production", "--trim", `--outfile=${elysiaV2Bin}`, elysiaV2File],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await elysiaV2Compile.exited) !== 0) {
+    throw new Error(
+      `bun compile elysia-v2 failed:\n${await new Response(elysiaV2Compile.stderr).text()}`,
+    )
+  }
+
+  const specs: FrameworkSpec[] = [
     { id: "hyper-aot", name: "Hyper", runtime: "Bun AOT", cmd: [hyperBin] },
-    { id: "elysia", name: "Elysia", runtime: "Bun", cmd: ["bun", "run", elysiaFile] },
-    { id: "hono", name: "Hono", runtime: "Bun", cmd: ["bun", "run", honoFile] },
+    { id: "elysia-v2", name: "Elysia v2 RC", runtime: "Bun AOT", cmd: [elysiaV2Bin] },
+    { id: "elysia", name: "Elysia", runtime: "Bun AOT", cmd: [elysiaBin] },
+    { id: "hono", name: "Hono", runtime: "Bun AOT", cmd: [honoBin] },
     { id: "fastify", name: "Fastify", runtime: "Node", cmd: [nodeBin, fastifyFile], cwd: DEPS_DIR },
     { id: "koa", name: "Koa", runtime: "Node", cmd: [nodeBin, koaFile], cwd: DEPS_DIR },
     { id: "express", name: "Express", runtime: "Node", cmd: [nodeBin, expressFile], cwd: DEPS_DIR },
     { id: "nest", name: "Nest", runtime: "Node", cmd: [nodeBin, nestFile], cwd: DEPS_DIR },
   ]
+
+  // 8. Gin (Go — release mode, GOMAXPROCS=1 per worker for 1-worker parity)
+  const goBin = await whichBin("go")
+  if (goBin) {
+    const ginDir = join(APPS_DIR, "gin-app")
+    const ginBin = join(BINS_DIR, "gin-tfb")
+    await mkdir(ginDir, { recursive: true })
+    await writeFile(
+      join(ginDir, "main.go"),
+      `package main
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+
+	"github.com/gin-gonic/gin"
+)
+
+type Message struct {
+	Message string \`json:"message"\`
+}
+
+func main() {
+	gin.SetMode(gin.ReleaseMode)
+	r := gin.New()
+	r.GET("/plaintext", func(c *gin.Context) {
+		c.String(http.StatusOK, "Hello, World!")
+	})
+	r.GET("/json", func(c *gin.Context) {
+		c.JSON(http.StatusOK, Message{Message: "Hello, World!"})
+	})
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "0"
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("READY:%d\\n", ln.Addr().(*net.TCPAddr).Port)
+	_ = http.Serve(ln, r)
+}
+`,
+    )
+    if (!(await exists(ginBin))) {
+      console.log("Compiling Gin (Go) with `go build`...")
+      if (!(await exists(join(ginDir, "go.mod")))) {
+        const initProc = Bun.spawn([goBin, "mod", "init", "gin-tfb"], {
+          cwd: ginDir,
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        if ((await initProc.exited) !== 0) {
+          throw new Error(`go mod init failed:\n${await new Response(initProc.stderr).text()}`)
+        }
+        const getProc = Bun.spawn([goBin, "get", "github.com/gin-gonic/gin@latest"], {
+          cwd: ginDir,
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        if ((await getProc.exited) !== 0) {
+          throw new Error(`go get gin failed:\n${await new Response(getProc.stderr).text()}`)
+        }
+      }
+      const buildProc = Bun.spawn([goBin, "build", "-o", ginBin, "."], {
+        cwd: ginDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      if ((await buildProc.exited) !== 0) {
+        throw new Error(`go build gin failed:\n${await new Response(buildProc.stderr).text()}`)
+      }
+    }
+    specs.push({
+      id: "gin",
+      name: "Gin",
+      runtime: "Go",
+      cmd: [ginBin],
+      env: { GOMAXPROCS: "1" },
+    })
+  }
+
+  // 9. Laravel (PHP — Laravel Octane + FrankenPHP worker mode, 1 worker)
+  const phpBin = await whichBin("php")
+  const composerBin = await whichBin("composer")
+  if (phpBin && composerBin && process.platform === "darwin" && process.arch === "arm64") {
+    const frankenBin = join(BINS_DIR, "frankenphp")
+    if (!(await exists(frankenBin))) {
+      console.log("Downloading FrankenPHP static binary for Laravel Octane...")
+      const res = await fetch(
+        "https://github.com/php/frankenphp/releases/download/v1.14.2/frankenphp-mac-arm64",
+      )
+      if (!res.ok) {
+        throw new Error(`Failed to download FrankenPHP: HTTP ${res.status}`)
+      }
+      await writeFile(frankenBin, new Uint8Array(await res.arrayBuffer()))
+      await chmod(frankenBin, 0o755)
+    }
+
+    const laravelDir = join(APPS_DIR, "laravel-app")
+    if (!(await exists(join(laravelDir, "vendor/laravel/octane/composer.json")))) {
+      console.log("Setting up Laravel + Octane (FrankenPHP) in isolated temp dir...")
+      if (!(await exists(join(laravelDir, "artisan")))) {
+        const createProc = Bun.spawn(
+          [
+            composerBin,
+            "create-project",
+            "laravel/laravel",
+            laravelDir,
+            "--no-interaction",
+            "--no-progress",
+            "--prefer-dist",
+            "--ignore-platform-req=php",
+          ],
+          { stdout: "pipe", stderr: "pipe" },
+        )
+        if ((await createProc.exited) !== 0) {
+          throw new Error(
+            `composer create-project laravel failed:\n${await new Response(createProc.stderr).text()}`,
+          )
+        }
+      }
+      const reqProc = Bun.spawn(
+        [
+          composerBin,
+          "require",
+          "laravel/octane",
+          "--no-interaction",
+          "--no-progress",
+          "--ignore-platform-req=php",
+        ],
+        { cwd: laravelDir, stdout: "pipe", stderr: "pipe" },
+      )
+      if ((await reqProc.exited) !== 0) {
+        throw new Error(
+          `composer require laravel/octane failed:\n${await new Response(reqProc.stderr).text()}`,
+        )
+      }
+      await Bun.spawn([composerBin, "dump-autoload", "--optimize", "--no-interaction"], {
+        cwd: laravelDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      }).exited
+    }
+
+    // Register bare /plaintext and /json routes (without session/CSRF web middleware)
+    // and warm Laravel's route & config caches for production parity.
+    await writeFile(
+      join(laravelDir, "routes/api.php"),
+      `<?php
+use Illuminate\\Support\\Facades\\Route;
+
+Route::get('/plaintext', fn () => response('Hello, World!', 200, ['Content-Type' => 'text/plain']));
+Route::get('/json', fn () => response()->json(['message' => 'Hello, World!']));
+`,
+    )
+    await writeFile(
+      join(laravelDir, "bootstrap/app.php"),
+      `<?php
+use Illuminate\\Foundation\\Application;
+use Illuminate\\Foundation\\Configuration\\Exceptions;
+use Illuminate\\Foundation\\Configuration\\Middleware;
+
+return Application::configure(basePath: dirname(__DIR__))
+    ->withRouting(
+        api: __DIR__.'/../routes/api.php',
+        apiPrefix: '',
+    )
+    ->withMiddleware(function (Middleware $middleware): void {})
+    ->withExceptions(function (Exceptions $exceptions): void {})
+    ->create();
+`,
+    )
+    if (!(await exists(join(laravelDir, "public/frankenphp-worker.php")))) {
+      await Bun.spawn(
+        [
+          frankenBin,
+          "php-cli",
+          "artisan",
+          "octane:install",
+          "--server=frankenphp",
+          "--no-interaction",
+        ],
+        { cwd: laravelDir, stdout: "pipe", stderr: "pipe" },
+      ).exited
+    }
+
+    const laravelPublic = join(laravelDir, "public")
+    const laravelCaddyfile = join(laravelDir, "Caddyfile.bench")
+    await writeFile(
+      laravelCaddyfile,
+      `{
+\tadmin off
+\tauto_https off
+\tpersist_config off
+\tfrankenphp {
+\t\tnum_threads 2
+\t\tphp_ini opcache.enable 1
+\t\tphp_ini opcache.validate_timestamps 0
+\t\tphp_ini opcache.jit tracing
+\t\tphp_ini opcache.jit_buffer_size 128M
+\t\tphp_ini opcache.memory_consumption 256
+\t\tphp_ini opcache.interned_strings_buffer 32
+\t\tworker {
+\t\t\tfile "{$APP_PUBLIC_PATH}/frankenphp-worker.php"
+\t\t\tnum 1
+\t\t}
+\t}
+}
+
+http://127.0.0.1:{$PORT} {
+\troute {
+\t\troot * "{$APP_PUBLIC_PATH}"
+\t\tphp_server {
+\t\t\tindex frankenphp-worker.php
+\t\t\ttry_files {path} frankenphp-worker.php
+\t\t}
+\t}
+}
+`,
+    )
+
+    const laravelProdEnv = {
+      ...process.env,
+      APP_ENV: "production",
+      APP_DEBUG: "false",
+      OCTANE_SERVER: "frankenphp",
+    }
+    await Bun.spawn([frankenBin, "php-cli", "artisan", "route:cache"], {
+      cwd: laravelDir,
+      env: laravelProdEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exited
+    await Bun.spawn([frankenBin, "php-cli", "artisan", "config:cache"], {
+      cwd: laravelDir,
+      env: laravelProdEnv,
+      stdout: "pipe",
+      stderr: "pipe",
+    }).exited
+
+    specs.push({
+      id: "laravel",
+      name: "Laravel",
+      runtime: "PHP",
+      cwd: laravelDir,
+      readyMode: "http",
+      env: {
+        APP_ENV: "production",
+        APP_DEBUG: "false",
+        OCTANE_SERVER: "frankenphp",
+        APP_BASE_PATH: laravelDir,
+        APP_PUBLIC_PATH: laravelPublic,
+        MAX_REQUESTS: "10000000",
+        GOMAXPROCS: "1",
+      },
+      cmd: [frankenBin, "run", "--config", laravelCaddyfile],
+    })
+  }
+
+  return specs
 }
 
 async function spawnWorkerPool(
@@ -552,13 +905,30 @@ async function spawnWorkerPool(
   const ports: number[] = []
 
   const starts = Array.from({ length: count }, async () => {
+    const fixedPort = spec.readyMode === "http" ? getFreePort() : 0
     const proc = Bun.spawn(spec.cmd, {
       cwd: spec.cwd ?? WORKSPACE,
-      env: { ...process.env, NODE_ENV: "production", PORT: "0" },
+      env: { ...process.env, NODE_ENV: "production", PORT: String(fixedPort), ...spec.env },
       stdout: "pipe",
       stderr: "pipe",
     })
     procs.push(proc)
+
+    if (spec.readyMode === "http") {
+      const deadline = Date.now() + 20_000
+      while (Date.now() < deadline) {
+        try {
+          const res = await fetch(`http://127.0.0.1:${fixedPort}/plaintext`)
+          if (res.status === 200) return fixedPort
+        } catch {
+          // Server still booting.
+        }
+        await Bun.sleep(100)
+      }
+      const err = await new Response(proc.stderr).text()
+      const out = await new Response(proc.stdout).text()
+      throw new Error(`${spec.name} worker timed out on port ${fixedPort}:\n${out}\n${err}`)
+    }
 
     const reader = proc.stdout.getReader()
     const dec = new TextDecoder()
@@ -588,17 +958,31 @@ async function spawnWorkerPool(
 
 async function verifyEndpoints(spec: FrameworkSpec, port: number): Promise<void> {
   const pt = await fetch(`http://127.0.0.1:${port}/plaintext`)
+  const ptType = pt.headers.get("content-type")?.toLowerCase() ?? ""
   const ptBody = await pt.text()
-  if (pt.status !== 200 || ptBody !== "Hello, World!") {
+  if (pt.status !== 200 || !ptType.includes("text/plain") || ptBody !== "Hello, World!") {
     throw new Error(
-      `${spec.name} /plaintext failed: status=${pt.status} body=${JSON.stringify(ptBody)}`,
+      `${spec.name} /plaintext failed: status=${pt.status} type=${JSON.stringify(ptType)} body=${JSON.stringify(ptBody)}`,
     )
   }
   const js = await fetch(`http://127.0.0.1:${port}/json`)
+  const jsType = js.headers.get("content-type")?.toLowerCase() ?? ""
   const jsBody = (await js.json()) as { message?: string }
-  if (js.status !== 200 || jsBody.message !== "Hello, World!") {
-    throw new Error(`${spec.name} /json failed: status=${js.status} body=${JSON.stringify(jsBody)}`)
+  if (
+    js.status !== 200 ||
+    !jsType.includes("application/json") ||
+    jsBody.message !== "Hello, World!"
+  ) {
+    throw new Error(
+      `${spec.name} /json failed: status=${js.status} type=${JSON.stringify(jsType)} body=${JSON.stringify(jsBody)}`,
+    )
   }
+}
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 === 1 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
 }
 
 async function runDistributedLoad(
@@ -664,8 +1048,14 @@ async function main(): Promise<void> {
     const { procs, ports } = await spawnWorkerPool(spec, SERVER_WORKERS)
     try {
       await verifyEndpoints(spec, ports[0]!)
-      const plaintextRps = await runDistributedLoad(ports, PLAINTEXT_REQ, 16)
-      const jsonRps = await runDistributedLoad(ports, JSON_REQ, 1)
+      const plaintextTrials: number[] = []
+      const jsonTrials: number[] = []
+      for (let t = 0; t < TRIALS; t++) {
+        plaintextTrials.push(await runDistributedLoad(ports, PLAINTEXT_REQ, 16))
+        jsonTrials.push(await runDistributedLoad(ports, JSON_REQ, 1))
+      }
+      const plaintextRps = median(plaintextTrials)
+      const jsonRps = median(jsonTrials)
       results.push({
         id: spec.id,
         name: spec.name,
@@ -688,7 +1078,7 @@ async function main(): Promise<void> {
   const express = results.find((r) => r.id === "express")!
   const fastify = results.find((r) => r.id === "fastify")!
 
-  console.log("\n=== TechEmpower PlainText (GET /plaintext, c=256, pipeline=16) ===")
+  console.log(`\n=== TechEmpower PlainText (GET /plaintext, c=${TOTAL_CONNS}, pipeline=16) ===`)
   for (const r of byPlaintext) {
     const barLen = Math.max(1, Math.round((r.plaintextRps / byPlaintext[0]!.plaintextRps) * 40))
     console.log(
@@ -697,7 +1087,7 @@ async function main(): Promise<void> {
   }
 
   const byJson = [...results].sort((a, b) => b.jsonRps - a.jsonRps)
-  console.log("\n=== TechEmpower JSON (GET /json, c=256, pipeline=1) ===")
+  console.log(`\n=== TechEmpower JSON (GET /json, c=${TOTAL_CONNS}, pipeline=1) ===`)
   for (const r of byJson) {
     const barLen = Math.max(1, Math.round((r.jsonRps / byJson[0]!.jsonRps) * 40))
     console.log(

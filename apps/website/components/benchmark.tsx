@@ -321,7 +321,7 @@ export function Benchmark() {
           return (
             <div
               key={entry.id}
-              className="grid grid-cols-[4rem_1fr_5.75rem] items-center gap-3 sm:grid-cols-[164px_1fr_116px] sm:gap-5"
+              className="grid grid-cols-[5.5rem_1fr_5.75rem] items-center gap-3 sm:grid-cols-[204px_1fr_116px] sm:gap-5"
             >
               <div className="flex items-baseline gap-2 truncate">
                 <span
