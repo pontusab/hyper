@@ -98,4 +98,45 @@ describe("@hyper/dev-mcp", () => {
     )
     expect(res.status).toBe(404)
   })
+
+  test("handles IPv6 loopback host, rejects non-loopback hosts, bad versions, and accepts notifications", async () => {
+    const ipv6Ok = await a.fetch(
+      new Request("http://[::1]:3000/.hyper/mcp", {
+        method: "POST",
+        headers: { host: "[::1]:3000", "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(ipv6Ok.status).toBe(200)
+
+    const remoteDenied = await a.fetch(
+      new Request("http://evil.example.com/.hyper/mcp", {
+        method: "POST",
+        headers: { host: "evil.example.com", "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(remoteDenied.status).toBe(403)
+
+    const badVer = await a.fetch(
+      new Request("http://local/.hyper/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "mcp-protocol-version": "1999-01-01",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(badVer.status).toBe(400)
+
+    const notif = await a.fetch(
+      new Request("http://local/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled" }),
+      }),
+    )
+    expect(notif.status).toBe(202)
+  })
 })

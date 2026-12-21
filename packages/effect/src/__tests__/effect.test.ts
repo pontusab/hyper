@@ -567,6 +567,38 @@ describe("@hyper/effect — Effect Schema & OpenAPI", () => {
       title: { type: "string" },
       done: { type: "boolean" },
     })
+
+    // Recursive Effect v4 Schema.suspend hoists $defs to components.schemas with valid pointers
+    interface TreeNode {
+      readonly label: string
+      readonly children: readonly TreeNode[]
+    }
+    const TreeNodeSchema = Schema.Struct({
+      label: Schema.String,
+      children: Schema.Array(Schema.suspend((): Schema.Codec<TreeNode> => TreeNodeSchema)),
+    })
+    const recApp = hyperEffect().post(
+      "/trees",
+      { body: TreeNodeSchema, meta: { name: "trees.create" } },
+      ({ body }) => Effect.succeed(body),
+    )
+    const recDoc = generateOpenAPI(recApp.build(), {
+      title: "Recursive Effect API",
+      version: "1.0.0",
+      openapiVersion: "3.2.0",
+    })
+    const recJson = JSON.stringify(recDoc)
+    expect(recJson).not.toContain("#/$defs/")
+    expect(recJson).not.toContain('"$schema"')
+    expect(recDoc.components?.schemas).toBeDefined()
+    const bodyRef = (
+      (recDoc.paths["/trees"] as Record<string, unknown>).post as {
+        requestBody: { content: { "application/json": { schema: { $ref?: string } } } }
+      }
+    ).requestBody.content["application/json"].schema.$ref
+    expect(bodyRef?.startsWith("#/components/schemas/")).toBe(true)
+    const key = bodyRef!.slice("#/components/schemas/".length)
+    expect(recDoc.components?.schemas?.[key]).toBeDefined()
   })
 })
 

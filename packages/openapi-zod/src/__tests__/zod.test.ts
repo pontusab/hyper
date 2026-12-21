@@ -73,4 +73,38 @@ describe("@hyper/openapi-zod", () => {
     expect(js.properties).toEqual({ email: { type: "string", format: "email" } })
     expect(js["x-target"]).toBe("draft-2020-12")
   })
+
+  test("evaluates Zod v3 defaultValue thunks, omits defaulted fields from required, and detects Zod v4 mini", () => {
+    const objWithDefault = {
+      _def: {
+        typeName: "ZodObject",
+        shape: () => ({
+          id: { _def: { typeName: "ZodString" }, parse: () => "" },
+          role: {
+            _def: {
+              typeName: "ZodDefault",
+              innerType: { _def: { typeName: "ZodString" }, parse: () => "" },
+              defaultValue: () => "member",
+            },
+            parse: () => "member",
+          },
+        }),
+      },
+      parse: () => ({}),
+    }
+    expect(zodConverter.toJsonSchema(objWithDefault)).toEqual({
+      type: "object",
+      properties: {
+        id: { type: "string" },
+        role: { type: "string", default: "member" },
+      },
+      required: ["id"],
+    })
+
+    const zodMiniLike = {
+      _zod: { def: { type: "number" } },
+    }
+    expect(zodConverter.canHandle(zodMiniLike)).toBe(true)
+    expect(zodConverter.toJsonSchema(zodMiniLike)).toEqual({ type: "number" })
+  })
 })

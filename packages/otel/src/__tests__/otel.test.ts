@@ -54,5 +54,22 @@ describe("@hyper/otel", () => {
     expect(ended[0]?.attrs["http.request.method"]).toBe("GET")
     expect(ended[0]?.attrs["http.route"]).toBe("/t")
     expect(ended[0]?.attrs["url.full"]).toBe("http://local/t")
+    expect(ended[0]?.attrs["http.response.status_code"]).toBe(200)
+
+    const r404 = route
+      .get("/missing")
+      .use(otel({ tracer }))
+      .handle(() => new Response("nope", { status: 404 }))
+    const r500 = route
+      .get("/boom")
+      .use(otel({ tracer }))
+      .handle(() => new Response("fail", { status: 500 }))
+    const b = app({ routes: [r404, r500] })
+    await b.fetch(new Request("http://local/missing"))
+    await b.fetch(new Request("http://local/boom"))
+    expect(ended[1]?.attrs["http.response.status_code"]).toBe(404)
+    expect(ended[1]?.status).toBe(1)
+    expect(ended[2]?.attrs["http.response.status_code"]).toBe(500)
+    expect(ended[2]?.status).toBe(2)
   })
 })

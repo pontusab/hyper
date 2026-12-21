@@ -2,9 +2,10 @@
  * SchemaConverter — the pluggable boundary.
  *
  * A converter inspects a Standard Schema value and returns an OpenAPI
- * JSON Schema fragment. The base @hyper/openapi package ships a
- * `fallbackConverter` that just emits `type: object`. Integrations like
- * `@hyper/openapi-zod` / `-valibot` / `-arktype` extend this.
+ * JSON Schema fragment. The base @hyper/openapi package ships
+ * `standardJsonSchemaConverter` (automatic for Zod v4+, Effect v4, ArkType v2.1+)
+ * and `fallbackConverter` (`{ type: "object" }`). Integrations like
+ * `@hyper/openapi-zod` / `-valibot` / `-arktype` extend this for older versions.
  */
 
 import type { StandardSchemaV1 } from "@hyper/core"
@@ -27,16 +28,21 @@ interface StandardJsonSchemaLike {
   }
 }
 
+function isPlainRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v)
+}
+
 function isStandardJsonSchema(s: unknown): s is StandardJsonSchemaLike {
   if (!s || (typeof s !== "object" && typeof s !== "function")) return false
-  const std = (s as { "~standard"?: Record<string, unknown> })["~standard"]
-  if (!std || typeof std !== "object") return false
-  const js = std.jsonSchema as Record<string, unknown> | undefined
-  return Boolean(js && typeof js === "object" && typeof js.input === "function")
+  const std = (s as { "~standard"?: unknown })["~standard"]
+  if (!isPlainRecord(std) || std.version !== 1) return false
+  const js = std.jsonSchema
+  return isPlainRecord(js) && typeof js.input === "function"
 }
 
 /** Strip top-level `$schema` so fragments embed cleanly inside OpenAPI 3.1 / 3.2 documents. */
 export function stripJsonSchemaDialect(schema: JsonSchema): JsonSchema {
+  if (!isPlainRecord(schema)) return { type: "object" }
   if (!("$schema" in schema)) return schema
   const { $schema: _ignored, ...rest } = schema
   return rest
@@ -52,15 +58,15 @@ export const standardJsonSchemaConverter: SchemaConverter = {
   canHandle: isStandardJsonSchema,
   toJsonSchema: (s) => {
     const std = (s as StandardJsonSchemaLike)["~standard"].jsonSchema
-    try {
-      return stripJsonSchemaDialect(std.input({ target: "draft-2020-12" }))
-    } catch {
+    for (const target of ["draft-2020-12", "openapi-3.0"] as const) {
       try {
-        return stripJsonSchemaDialect(std.input({ target: "openapi-3.0" }))
+        const out = std.input({ target })
+        if (isPlainRecord(out)) return stripJsonSchemaDialect(out)
       } catch {
-        return { type: "object" }
+        // Try next supported JSON Schema target.
       }
     }
+    return { type: "object" }
   },
 }
 
@@ -80,8 +86,10 @@ export function firstConverter(
 }
 
 /**
- * Detect a Standard Schema value — gives us a baseline fall-through.
+ * Detect a Standard Schema v1 value (supports both object and callable schemas like ArkType).
  */
 export function isStandardSchema(x: unknown): x is StandardSchemaV1 {
-  return Boolean(x && typeof x === "object" && "~standard" in (x as Record<string, unknown>))
+  if (!x || (typeof x !== "object" && typeof x !== "function")) return false
+  const std = (x as { "~standard"?: unknown })["~standard"]
+  return isPlainRecord(std) && std.version === 1 && typeof std.validate === "function"
 }

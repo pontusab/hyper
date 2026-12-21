@@ -49,11 +49,10 @@ export function otel(config: OtelConfig = {}): Middleware {
       const dt = performance.now() - t0
       recorder.record(path, dt)
       if (span !== undefined) {
-        if (out instanceof Response) {
-          span.setAttribute("http.response.status_code", out.status)
-        }
+        const status = out instanceof Response ? out.status : 200
+        span.setAttribute("http.response.status_code", status)
         span.setAttribute("http.duration_ms", dt)
-        span.setStatus({ code: 1 })
+        span.setStatus(status >= 500 ? { code: 2, message: `HTTP ${status}` } : { code: 1 })
         span.end()
       }
       return out

@@ -130,9 +130,11 @@ export interface OpenAPIManifestConfig {
   readonly jsonSchemaDialect?: string
 }
 
+const CORE_PATH_PARAM = /:([A-Za-z0-9_]+)/g
+
 function openApiPath(path: string): string {
   // Convert Bun `:param` to OpenAPI `{param}`
-  return path.replace(/:([A-Za-z0-9_]+)/g, "{$1}")
+  return path.replace(CORE_PATH_PARAM, "{$1}")
 }
 
 export function toOpenAPI(
@@ -146,15 +148,24 @@ export function toOpenAPI(
   for (const r of routes) {
     if (r.meta.internal) continue
     const p = openApiPath(r.path)
+    const parameters: OpenAPIParam[] = []
+    const seen = new Set<string>()
+    for (const m of r.path.matchAll(CORE_PATH_PARAM)) {
+      const name = m[1]!
+      if (seen.has(name)) continue
+      seen.add(name)
+      parameters.push({ name, in: "path", required: true })
+    }
     const operation: OpenAPIOperation = {
       ...(r.meta.name !== undefined && { operationId: r.meta.name }),
       ...(r.meta.summary !== undefined && { summary: r.meta.summary }),
       ...(r.meta.description !== undefined && { description: r.meta.description }),
       ...(r.meta.tags !== undefined && { tags: r.meta.tags }),
       ...(r.meta.deprecated && { deprecated: true }),
+      ...(parameters.length > 0 && { parameters }),
       ...(r.body !== undefined && {
         requestBody: {
-          content: { "application/json": { schema: { $ref: "#/components/schemas/Body" } } },
+          content: { "application/json": { schema: { type: "object" } } },
         },
       }),
       responses: {

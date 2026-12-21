@@ -85,19 +85,35 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
             headers: { "content-type": "application/json" },
           })
         }
+        const headerVersion = req.headers.get("mcp-protocol-version")
+        if (headerVersion !== null && !SUPPORTED_MCP_PROTOCOLS.has(headerVersion)) {
+          return new Response(
+            JSON.stringify({
+              jsonrpc: "2.0",
+              id: null,
+              error: {
+                code: -32600,
+                message: `unsupported MCP-Protocol-Version: ${headerVersion}`,
+              },
+            }),
+            { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
+          )
+        }
         return req
           .json()
           .catch(() => null)
           .then((body) => {
-            const rpc = body as JsonRpc | null
-            if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
-              return json({
-                jsonrpc: "2.0",
-                id: null,
-                error: { code: -32600, message: "bad request" },
-              })
+            if (!isValidJsonRpc(body)) {
+              return new Response(
+                JSON.stringify({
+                  jsonrpc: "2.0",
+                  id: null,
+                  error: { code: -32600, message: "bad request" },
+                }),
+                { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
+              )
             }
-            return handle(rpc, tools)
+            return handle(body, tools)
           })
       },
       before({ req }) {
@@ -155,6 +171,18 @@ interface JsonRpc {
 const LATEST_MCP_PROTOCOL_VERSION = "2025-11-25"
 const SUPPORTED_MCP_PROTOCOLS = new Set(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
 
+function isValidJsonRpc(v: unknown): v is JsonRpc {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false
+  const obj = v as Record<string, unknown>
+  if (obj.jsonrpc !== "2.0" || typeof obj.method !== "string" || obj.method.length === 0) {
+    return false
+  }
+  if ("id" in obj && obj.id !== null && typeof obj.id !== "string" && typeof obj.id !== "number") {
+    return false
+  }
+  return true
+}
+
 function negotiateProtocolVersion(params: unknown): string {
   const requested =
     params && typeof params === "object"
@@ -167,17 +195,25 @@ function negotiateProtocolVersion(params: unknown): string {
 }
 
 async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response> {
+  if (!("id" in rpc) && rpc.method.startsWith("notifications/")) {
+    return new Response(null, { status: 202 })
+  }
   switch (rpc.method) {
-    case "initialize":
-      return json({
-        jsonrpc: "2.0",
-        id: rpc.id ?? null,
-        result: {
-          protocolVersion: negotiateProtocolVersion(rpc.params),
-          capabilities: { tools: {} },
-          serverInfo: { name: "hyper-dev", version: "0.0.0" },
+    case "initialize": {
+      const protocolVersion = negotiateProtocolVersion(rpc.params)
+      return json(
+        {
+          jsonrpc: "2.0",
+          id: rpc.id ?? null,
+          result: {
+            protocolVersion,
+            capabilities: { tools: {} },
+            serverInfo: { name: "hyper-dev", version: "0.0.0" },
+          },
         },
-      })
+        { "mcp-protocol-version": protocolVersion },
+      )
+    }
     case "notifications/initialized":
       return new Response(null, { status: 202 })
     case "ping":
@@ -199,8 +235,11 @@ async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response
         },
       })
     case "tools/call": {
-      const p = rpc.params as { name: string; arguments?: Record<string, unknown> } | undefined
-      if (!p?.name) {
+      const p =
+        rpc.params && typeof rpc.params === "object"
+          ? (rpc.params as { name?: unknown; arguments?: Record<string, unknown> })
+          : undefined
+      if (typeof p?.name !== "string" || p.name.length === 0) {
         return json({
           jsonrpc: "2.0",
           id: rpc.id ?? null,
@@ -245,14 +284,24 @@ async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response
   }
 }
 
-function json(o: unknown): Response {
+function json(o: unknown, extraHeaders?: Record<string, string>): Response {
   return new Response(JSON.stringify(o), {
-    headers: { "content-type": "application/json; charset=utf-8" },
+    headers: { "content-type": "application/json; charset=utf-8", ...extraHeaders },
   })
 }
 
+function extractHostName(rawHost: string): string {
+  const trimmed = rawHost.trim()
+  if (trimmed.startsWith("[")) {
+    const close = trimmed.indexOf("]")
+    return close > 1 ? trimmed.slice(1, close) : trimmed
+  }
+  const colon = trimmed.indexOf(":")
+  return colon < 0 ? trimmed : trimmed.slice(0, colon)
+}
+
 function isLocal(req: Request, allowed: Set<string>): boolean {
-  const host = req.headers.get("host")?.split(":")[0] ?? ""
+  const host = extractHostName(req.headers.get("host") ?? "")
   if (allowed.has(host)) return true
   // When behind a proxy / inside Bun.serve, fall back to x-forwarded-for.
   const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()

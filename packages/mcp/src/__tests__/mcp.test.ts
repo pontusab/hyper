@@ -139,6 +139,7 @@ describe("@hyper/mcp", () => {
     )
     const initLatestBody = (await initLatest.json()) as { result: { protocolVersion: string } }
     expect(initLatestBody.result.protocolVersion).toBe("2025-11-25")
+    expect(initLatest.headers.get("mcp-protocol-version")).toBe("2025-11-25")
 
     const initCompat = await srv.handle(
       new Request("http://local", {
@@ -154,6 +155,7 @@ describe("@hyper/mcp", () => {
     )
     const initCompatBody = (await initCompat.json()) as { result: { protocolVersion: string } }
     expect(initCompatBody.result.protocolVersion).toBe("2025-03-26")
+    expect(initCompat.headers.get("mcp-protocol-version")).toBe("2025-03-26")
 
     const notif = await srv.handle(
       new Request("http://local", {
@@ -164,6 +166,15 @@ describe("@hyper/mcp", () => {
     )
     expect(notif.status).toBe(202)
 
+    const cancelled = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled" }),
+      }),
+    )
+    expect(cancelled.status).toBe(202)
+
     const ping = await srv.handle(
       new Request("http://local", {
         method: "POST",
@@ -172,5 +183,114 @@ describe("@hyper/mcp", () => {
       }),
     )
     expect(((await ping.json()) as { result: unknown }).result).toEqual({})
+  })
+
+  test("rejects malformed JSON-RPC, unsupported MCP-Protocol-Version, and invalid tools/call params", async () => {
+    const a = buildApp()
+    const srv = mcpServer(a)
+
+    for (const badBody of [
+      "null",
+      "123",
+      "[]",
+      "{}",
+      '{"jsonrpc":"1.0","method":"ping"}',
+      '{"jsonrpc":"2.0","method":""}',
+      '{"jsonrpc":"2.0","id":{},"method":"ping"}',
+    ]) {
+      const res = await srv.handle(
+        new Request("http://local", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: badBody,
+        }),
+      )
+      expect(res.status).toBe(400)
+      const json = (await res.json()) as { error: { code: number } }
+      expect(json.error.code).toBe(-32600)
+    }
+
+    const badVer = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "mcp-protocol-version": "2099-01-01",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(badVer.status).toBe(400)
+
+    const missingTool = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: {} }),
+      }),
+    )
+    expect(((await missingTool.json()) as { error: { code: number } }).error.code).toBe(-32602)
+
+    // Object result includes structuredContent; array result omits it per MCP spec
+    const objCall = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 10,
+          method: "tools/call",
+          params: { name: "users.create", arguments: {} },
+        }),
+      }),
+    )
+    const objBody = (await objCall.json()) as { result: { structuredContent?: unknown } }
+    expect(objBody.result.structuredContent).toEqual({ id: "u2" })
+
+    const arrCall = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 11,
+          method: "tools/call",
+          params: { name: "users.list", arguments: {} },
+        }),
+      }),
+    )
+    const arrBody = (await arrCall.json()) as { result: { structuredContent?: unknown } }
+    expect(arrBody.result.structuredContent).toBeUndefined()
+  })
+
+  test("pressure test: 200 concurrent mixed JSON-RPC requests", async () => {
+    const a = buildApp()
+    const srv = mcpServer(a)
+    const results = await Promise.all(
+      Array.from({ length: 200 }, (_, i) => {
+        const mode = i % 4
+        const body =
+          mode === 0
+            ? { jsonrpc: "2.0", id: i, method: "ping" }
+            : mode === 1
+              ? { jsonrpc: "2.0", id: i, method: "tools/list" }
+              : mode === 2
+                ? { jsonrpc: "2.0", id: i, method: "tools/call", params: { name: "users.create" } }
+                : { jsonrpc: "2.0", method: "notifications/initialized" }
+        return srv.handle(
+          new Request("http://local", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "mcp-protocol-version": "2025-11-25",
+            },
+            body: JSON.stringify(body),
+          }),
+        )
+      }),
+    )
+    for (let i = 0; i < results.length; i++) {
+      expect(results[i]!.status).toBe(i % 4 === 3 ? 202 : 200)
+    }
   })
 })

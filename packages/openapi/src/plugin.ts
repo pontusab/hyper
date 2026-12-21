@@ -6,8 +6,7 @@
  * cache headers for the spec URL.
  */
 
-import type { HyperApp, HyperPlugin, InvokeInput, Route } from "@hyper/core"
-import type { SchemaConverter } from "./converter.ts"
+import type { HyperApp, HyperPlugin } from "@hyper/core"
 import { type GenerateConfig, type OpenAPIDoc, generate } from "./generate.ts"
 import { type SwaggerHtmlOptions, swaggerHtml } from "./swagger.ts"
 
@@ -57,8 +56,3 @@ export function openapiHandlers(
     docs: () => new Response(html, DOCS_INIT),
   }
 }
-
-// Unused but exported for TypeScript — keeps the type dep alive.
-export type _InvokeInput = InvokeInput
-export type _Route = Route
-export type _SchemaConverter = SchemaConverter

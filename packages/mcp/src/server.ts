@@ -1,10 +1,12 @@
 /**
- * Minimal MCP server — JSON-RPC 2.0 over HTTP POST / stdio pipes.
+ * Minimal MCP server — JSON-RPC 2.0 over Streamable HTTP POST.
  *
- * We implement the subset needed for tools:
- *   - initialize
+ * Implements the MCP tool surface (protocol versions 2024-11-05 through 2025-11-25):
+ *   - initialize (with protocol version negotiation & MCP-Protocol-Version header)
+ *   - notifications/* (202 Accepted)
+ *   - ping
  *   - tools/list
- *   - tools/call
+ *   - tools/call (with structuredContent for object outputs)
  *
  * Anything declared with `meta.mcp = { description }` becomes a tool.
  * Tool invocation funnels through the shared `app.invoke()` path so
@@ -65,6 +67,18 @@ export interface McpServerConfig {
   readonly info?: { name: string; version: string }
 }
 
+function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false
+  const obj = v as Record<string, unknown>
+  if (obj.jsonrpc !== "2.0" || typeof obj.method !== "string" || obj.method.length === 0) {
+    return false
+  }
+  if ("id" in obj && obj.id !== null && typeof obj.id !== "string" && typeof obj.id !== "number") {
+    return false
+  }
+  return true
+}
+
 export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const manifest = cfg.manifest ?? app.toMCPManifest()
   const byName = new Map(manifest.tools.map((t) => [t.name, t]))
@@ -79,7 +93,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const callTool = async (name: string, args: unknown): Promise<unknown> => {
     const tool = byName.get(name)
     if (!tool) throw rpcError(-32601, `unknown tool: ${name}`)
-    const input = (args ?? {}) as {
+    const input = (args && typeof args === "object" ? args : {}) as {
       params?: Record<string, string>
       query?: Record<string, unknown>
       body?: unknown
@@ -104,23 +118,62 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
         405,
       )
     }
-    let msg: JsonRpcRequest
+
+    const headerVersion = req.headers.get("mcp-protocol-version")
+    if (headerVersion !== null && !SUPPORTED_PROTOCOL_SET.has(headerVersion)) {
+      return json(
+        {
+          jsonrpc: "2.0",
+          id: null,
+          error: {
+            code: -32600,
+            message: `unsupported MCP-Protocol-Version: ${headerVersion}`,
+          },
+        },
+        400,
+      )
+    }
+
+    let raw: unknown
     try {
-      msg = (await req.json()) as JsonRpcRequest
+      raw = await req.json()
     } catch {
       return json(
         { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } },
         400,
       )
     }
+    if (!isValidJsonRpc(raw)) {
+      return json(
+        { jsonrpc: "2.0", id: null, error: { code: -32600, message: "invalid request" } },
+        400,
+      )
+    }
+    const msg = raw
+
+    // Per JSON-RPC 2.0 & MCP Streamable HTTP: notifications receive 202 Accepted with no body.
+    if (!("id" in msg) && msg.method.startsWith("notifications/")) {
+      return new Response(null, { status: 202 })
+    }
+
     try {
       switch (msg.method) {
-        case "initialize":
-          return rpcOk(msg.id ?? null, {
-            protocolVersion: negotiateProtocolVersion(msg.params),
-            serverInfo,
-            capabilities: { tools: {} },
-          })
+        case "initialize": {
+          const protocolVersion = negotiateProtocolVersion(msg.params)
+          return json(
+            {
+              jsonrpc: "2.0",
+              id: msg.id ?? null,
+              result: {
+                protocolVersion,
+                serverInfo,
+                capabilities: { tools: {} },
+              },
+            },
+            200,
+            { "mcp-protocol-version": protocolVersion },
+          )
+        }
         case "notifications/initialized":
           return new Response(null, { status: 202 })
         case "ping":
@@ -130,7 +183,13 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
             tools: listedTools,
           })
         case "tools/call": {
-          const params = (msg.params ?? {}) as { name: string; arguments?: unknown }
+          const params =
+            msg.params && typeof msg.params === "object"
+              ? (msg.params as { name?: unknown; arguments?: unknown })
+              : undefined
+          if (typeof params?.name !== "string" || params.name.length === 0) {
+            return rpcErr(msg.id ?? null, -32602, "missing tool name")
+          }
           if (cfg.authorize) {
             const ok = await cfg.authorize({ toolName: params.name, req })
             if (!ok) {
@@ -191,6 +250,8 @@ function rpcErr(
   return json(body, 200)
 }
 
-function json(body: unknown, status: number): Response {
-  return status === 200 ? Response.json(body) : Response.json(body, { status })
+function json(body: unknown, status: number, headers?: Record<string, string>): Response {
+  return status === 200 && !headers
+    ? Response.json(body)
+    : Response.json(body, { status, ...(headers && { headers }) })
 }

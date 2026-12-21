@@ -162,6 +162,7 @@ export {
 } from "./projection.ts"
 export type {
   ClientManifest,
+  CoreOpenAPIVersion,
   MCPManifest,
   MCPTool,
   OpenAPIManifest,

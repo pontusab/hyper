@@ -40,6 +40,9 @@ describe("projection", () => {
     expect(doc.paths["/users/{id}"]!.get?.operationId).toBe("getUser")
     expect(doc.paths["/users/{id}"]!.get?.summary).toBe("Get user")
     expect(doc.paths["/users/{id}"]!.get?.description).toBe("Fetch user by id.")
+    expect(doc.paths["/users/{id}"]!.get?.parameters).toEqual([
+      { name: "id", in: "path", required: true },
+    ])
 
     const doc32 = b.toOpenAPI({ title: "Test", version: "2.0.0", openapiVersion: "3.2.0" })
     expect(doc32.openapi).toBe("3.2.0")

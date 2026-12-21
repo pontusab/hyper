@@ -1,30 +1,16 @@
 /**
- * @hyper/openapi-zod — SchemaConverter that understands Zod v3 and v4.
+ * @hyper/openapi-zod — SchemaConverter for Zod v3 and v4 (including zod/v4-mini).
  *
  *   import { zodConverter } from "@hyper/openapi-zod"
  *   openapiHandlers(app, { converters: [zodConverter] })
  *
- * Detection:
- *  - Zod schemas expose `_def.typeName` (v3) or `_def.type` (v4).
- *  - We sniff structurally so Zod isn't required at import-time.
- *
- * This converter does not rely on `zod-to-json-schema`; it walks `_def`
- * directly for the subset of types we care about (object / array / string
- * / number / boolean / enum / union / optional / nullable / default).
+ * Prefers Zod v4's native Standard JSON Schema v1 (`~standard.jsonSchema`,
+ * preserving formats, regexes, min/max constraints, etc.) and falls back to
+ * structural `_def` / `_zod.def` walking for Zod v3 without pulling Zod in at
+ * import-time.
  */
 
-import type { JsonSchema, SchemaConverter } from "@hyper/openapi"
-
-interface ZodLike {
-  readonly _def: ZodDef
-  readonly parse?: (...a: unknown[]) => unknown
-  readonly safeParse?: (...a: unknown[]) => unknown
-  readonly "~standard"?: {
-    readonly jsonSchema?: {
-      readonly input?: (opts: { readonly target: string }) => JsonSchema
-    }
-  }
-}
+import { type JsonSchema, type SchemaConverter, standardJsonSchemaConverter } from "@hyper/openapi"
 
 interface ZodDef {
   readonly typeName?: string
@@ -32,11 +18,23 @@ interface ZodDef {
   readonly [k: string]: unknown
 }
 
+interface ZodLike {
+  readonly _def?: ZodDef
+  readonly _zod?: { readonly def?: ZodDef }
+  readonly parse?: (...a: unknown[]) => unknown
+  readonly safeParse?: (...a: unknown[]) => unknown
+}
+
+function getDef(s: ZodLike): ZodDef | undefined {
+  return s._def ?? s._zod?.def
+}
+
 function isZod(s: unknown): s is ZodLike {
   if (!s || typeof s !== "object") return false
-  const x = s as { _def?: unknown; parse?: unknown; safeParse?: unknown }
-  if (!x._def || typeof x._def !== "object") return false
-  return typeof x.parse === "function" || typeof x.safeParse === "function"
+  const x = s as ZodLike
+  const def = getDef(x)
+  if (!def || typeof def !== "object") return false
+  return typeof x.parse === "function" || typeof x.safeParse === "function" || "_zod" in x
 }
 
 function defName(def: ZodDef): string | undefined {
@@ -44,7 +42,8 @@ function defName(def: ZodDef): string | undefined {
 }
 
 function toJson(schema: ZodLike): JsonSchema {
-  const def = schema._def
+  const def = getDef(schema)
+  if (!def) return {}
   const name = defName(def)
   switch (name) {
     case "ZodString":
@@ -83,8 +82,16 @@ function toJson(schema: ZodLike): JsonSchema {
       for (const [k, v] of Object.entries(shape)) {
         const inner = toJson(v)
         properties[k] = inner
-        const innerName = defName(v._def)
-        if (innerName !== "ZodOptional" && innerName !== "optional") required.push(k)
+        const vDef = getDef(v)
+        const innerName = vDef ? defName(vDef) : undefined
+        if (
+          innerName !== "ZodOptional" &&
+          innerName !== "optional" &&
+          innerName !== "ZodDefault" &&
+          innerName !== "default"
+        ) {
+          required.push(k)
+        }
       }
       return {
         type: "object",
@@ -107,7 +114,10 @@ function toJson(schema: ZodLike): JsonSchema {
     case "ZodDefault":
     case "default": {
       const inner = (def as { innerType: ZodLike }).innerType
-      return { ...toJson(inner), default: (def as { defaultValue?: unknown }).defaultValue }
+      const rawDefault = (def as { defaultValue?: unknown }).defaultValue
+      const defaultValue =
+        typeof rawDefault === "function" ? (rawDefault as () => unknown)() : rawDefault
+      return { ...toJson(inner), default: defaultValue }
     }
     case "ZodUnion":
     case "union": {
@@ -122,22 +132,8 @@ function toJson(schema: ZodLike): JsonSchema {
 export const zodConverter: SchemaConverter = {
   name: "zod",
   canHandle: isZod,
-  toJsonSchema: (s) => {
-    const z = s as ZodLike
-    // Prefer Zod v4's native Standard JSON Schema v1 (preserves minLength, format, pattern, etc.)
-    const stdInput = z["~standard"]?.jsonSchema?.input
-    if (typeof stdInput === "function") {
-      try {
-        const out = stdInput({ target: "draft-2020-12" })
-        if ("$schema" in out) {
-          const { $schema: _ignored, ...rest } = out
-          return rest
-        }
-        return out
-      } catch {
-        // Fall back to structural `_def` walker below.
-      }
-    }
-    return toJson(z)
-  },
+  toJsonSchema: (s) =>
+    standardJsonSchemaConverter.canHandle(s)
+      ? standardJsonSchemaConverter.toJsonSchema(s)
+      : toJson(s as ZodLike),
 }
