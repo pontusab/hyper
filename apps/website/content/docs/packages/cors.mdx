@@ -1,0 +1,41 @@
+---
+title: "@hyper/cors"
+description: Strict, zero-config-safe CORS plugin with pre-compiled O(1) allow-lists and preflight short-circuiting.
+---
+
+`@hyper/cors` enforces explicit origin allow-lists by default, refuses `origin: "*"` unless `allowAnyOrigin: true` is opted into, and always rejects `credentials: true` combined with wildcard origins.
+
+## Install
+
+```bash title="Terminal"
+hyper add cors
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { corsPlugin } from "@hyper/cors"
+
+export default new Hyper()
+  .use(
+    corsPlugin({
+      origin: ["https://app.example.com", "https://admin.example.com"],
+      credentials: true,
+      maxAge: 600,
+    }),
+  )
+  .get("/health", () => ok({ ok: true }))
+```
+
+## Options
+
+| Option           | Default                                        | Description                                                                           |
+| ---------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `origin`         | Required                                       | Explicit `string[]` (compiled to a `Set`), predicate `(origin) => boolean`, or `"*"`. |
+| `methods`        | `GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS` | Allowed HTTP verbs.                                                                   |
+| `headers`        | `content-type, authorization, x-request-id`    | Allowed request headers.                                                              |
+| `credentials`    | `false`                                        | Sets `Access-Control-Allow-Credentials: true` (disallowed with `"*"`).                |
+| `exposeHeaders`  | `undefined`                                    | Response headers exposed to browser scripts.                                          |
+| `maxAge`         | `600`                                          | Preflight cache duration in seconds.                                                  |
+| `allowAnyOrigin` | `false`                                        | Required explicit acknowledgment to enable `origin: "*"`.                             |

@@ -1,0 +1,42 @@
+---
+title: agent-rules
+description: Drop AGENTS.md and .cursor/rules/hyper.md into your repository so coding agents write idiomatic Hyper code.
+---
+
+`agent-rules` is a registry module that installs project-level instructions for AI coding assistants (Cursor, Claude Code, Codex, and agents reading `AGENTS.md`). It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
+
+## Install
+
+```bash title="Terminal"
+bunx hyper add agent-rules
+```
+
+This writes two files to your project root:
+
+| File                     | Target                                                       |
+| ------------------------ | ------------------------------------------------------------ |
+| `AGENTS.md`              | Project-wide conventions read by coding agents               |
+| `.cursor/rules/hyper.md` | Scoped Cursor rule for `src/**/*.ts` and `src/hyper/**/*.ts` |
+
+## What it teaches agents
+
+- **Route authoring** — Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>().handle(...)` when composing reusable route modules.
+- **Default export auto-serving** — Default-export `new Hyper()` so `bun src/app.ts` and `hyper build` serve automatically without manual `.listen()` boilerplate.
+- **Typed context & plugins** — Wire shared dependencies with `.decorate()` and augment `AppContext` via `declare module "@hyper/core"`.
+- **Response helpers** — Return `ok()`, `created()`, `notFound()`, and `createError()` so responses project cleanly to OpenAPI, MCP, and typed clients.
+- **Registry workflow** — Use `hyper add`, `hyper diff`, and `hyper update` instead of hand-editing vendored components or importing `@usehyper/*` directly.
+- **Testing** — Test routes directly against `app.fetch(new Request(...))` or `@hyper/testing` without binding sockets.
+
+## Keep rules up to date
+
+Commit both `AGENTS.md` and `.cursor/rules/hyper.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
+
+```bash title="Terminal"
+bunx hyper diff agent-rules
+bunx hyper update agent-rules
+```
+
+<Callout title="Pair with @hyper/dev-mcp">
+  Combine `agent-rules` with [`@hyper/dev-mcp`](/docs/packages/dev-mcp) so coding agents both follow
+  Hyper conventions and can inspect routes, recent requests, and replay calls live while developing.
+</Callout>

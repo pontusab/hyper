@@ -1,0 +1,65 @@
+---
+title: "@hyper/static"
+description: Zero-copy static file and SPA server plugin powered by Bun.file() with Range, ETag 304, and precompressed sidecar support.
+---
+
+`@hyper/static` serves files and single-page apps directly from disk via `Bun.file()` (OS `sendfile`, zero JS buffer copies). It runs in `preRoute` so static assets short-circuit before dynamic routing while unmatched paths fall through cleanly to your API routes.
+
+## Install
+
+```bash title="Terminal"
+hyper add static
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { staticPlugin } from "@hyper/static"
+
+export default new Hyper()
+  .use(
+    staticPlugin({
+      root: "./public",
+      prefix: "/assets",
+      maxAge: 31536000,
+      immutable: true,
+      precompressed: true,
+    }),
+  )
+  .get("/api/health", () => ok({ ok: true }))
+```
+
+For single-page applications, enable `spa: true` so client-side routes without file extensions fall back to `index.html`:
+
+```ts title="src/app.ts"
+export default new Hyper().use(
+  staticPlugin({
+    root: "./dist",
+    spa: true,
+  }),
+)
+```
+
+## Options
+
+| Option          | Default        | Description                                                                           |
+| --------------- | -------------- | ------------------------------------------------------------------------------------- |
+| `root`          | Required       | Sandboxed directory on disk to serve files from.                                      |
+| `prefix`        | `"/"`          | URL mount prefix (e.g. `"/assets"`).                                                  |
+| `index`         | `"index.html"` | Directory index file(s), or `false` to disable.                                       |
+| `spa`           | `false`        | `true` falls back to `index.html` for non-asset routes, or specify a custom path.     |
+| `dotfiles`      | `"deny"`       | Policy for dotfile segments (`"deny"` → `403`, `"ignore"` → fall through, `"allow"`). |
+| `etag`          | `true`         | Emits fast `size-mtime` weak ETags and responds `304` to `If-None-Match`.             |
+| `lastModified`  | `true`         | Emits `Last-Modified` and responds `304` to `If-Modified-Since`.                      |
+| `maxAge`        | `0`            | Sets `Cache-Control: public, max-age=<n>` in seconds.                                 |
+| `immutable`     | `false`        | Appends `, immutable` to `Cache-Control`.                                             |
+| `cacheControl`  | `undefined`    | Explicit `Cache-Control` string or `(relativePath) => string \| undefined` hook.      |
+| `precompressed` | `false`        | Serves `.zst`, `.br`, or `.gz` sidecars based on `Accept-Encoding`.                   |
+| `range`         | `true`         | Supports HTTP `Range` (`206 Partial Content`) via `Bun.file().slice()`.               |
+| `headers`       | `undefined`    | Extra response headers added to every static response.                                |
+
+<Callout title="Path traversal protection" tone="info">
+  Paths containing null bytes, backslashes, or `..` segments that escape `root` are rejected with
+  `400` / `403`. Dotfiles like `.env` and `.git` are denied by default.
+</Callout>

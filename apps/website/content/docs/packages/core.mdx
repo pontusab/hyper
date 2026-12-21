@@ -1,0 +1,42 @@
+---
+title: "@hyper/core"
+description: Core HTTP runtime, Bun.serve({ routes }) compiler, Standard Schema validation, security defaults, and response helpers.
+---
+
+`@hyper/core` is the runtime foundation of every Hyper app. It compiles verb chains, route builders, and sub-apps onto `Bun.serve({ routes })`.
+
+## Install
+
+```bash title="Terminal"
+hyper add core
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, created, notFound, ok } from "@hyper/core"
+import { z } from "zod"
+
+export default new Hyper()
+  .get("/health", "ok")
+  .get("/users/:id", ({ params }) =>
+    params.id === "1" ? ok({ id: "1" }) : notFound({ message: "Not found" }),
+  )
+  .post("/users", { body: z.object({ email: z.string().email() }) }, ({ body }) =>
+    created({ id: crypto.randomUUID(), email: body.email }),
+  )
+```
+
+## Primary exports
+
+| Export                                                                | Purpose                                                                                                              |
+| --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `Hyper` / `hyper(opts?)`                                              | Chainable app builder with `.get()`, `.post()`, `.use()`, `.decorate()`, `.derive()`, `.listen()`.                   |
+| `app(config)`                                                         | Low-level immutable app compiler returning `HyperApp` (`fetch`, `routes`, `invoke`, `test`).                         |
+| `route.<verb>(path)`                                                  | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.throws()`, `.meta()`, `.handle()`. |
+| `group(prefix)` / `resource(...)`                                     | Modular route groups and REST resource builders.                                                                     |
+| `ok`, `created`, `noContent`, `text`, `html`, `sse`, `stream`, `file` | Zero-allocation prebaked response helpers.                                                                           |
+| `HyperError` / `createError` / `asHyperError`                         | Structured wire errors with `status`, `code`, `why`, `fix`.                                                          |
+| `onStart`, `onSuccess`, `onError`, `onFinish`                         | Non-wrapping lifecycle middleware helpers.                                                                           |
+| `DEFAULT_SECURITY` / `MINIMAL_SECURITY`                               | Opt-out security baselines.                                                                                          |
+| `parseEnv` / `secret`                                                 | Boot-time environment validation and log redaction markers.                                                          |

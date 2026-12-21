@@ -1,0 +1,49 @@
+---
+title: "@hyper/openapi"
+description: OpenAPI 3.1 document serializer, pluggable Standard Schema converter interface, and Swagger UI handlers.
+---
+
+`@hyper/openapi` projects your Hyper route table, schemas, `.throws()` contracts, and `.deprecated()` metadata into an OpenAPI 3.1 JSON document plus ready-to-mount Swagger UI HTML.
+
+## Install
+
+```bash title="Terminal"
+hyper add openapi
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { openapiHandlers } from "@hyper/openapi"
+import { zodConverter } from "@hyper/openapi-zod"
+import { z } from "zod"
+
+const api = new Hyper().post(
+  "/users",
+  { body: z.object({ email: z.string().email() }), meta: { summary: "Create user" } },
+  ({ body }) => ok({ email: body.email }),
+)
+
+const oa = openapiHandlers(api.build(), {
+  title: "Acme API",
+  version: "1.0.0",
+  specUrl: "/openapi.json",
+  converters: [zodConverter],
+})
+
+api.get("/openapi.json", oa.spec)
+api.get("/docs", oa.docs)
+
+export default api
+```
+
+## Exports
+
+| Export                                 | Purpose                                                                            |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| `openapiHandlers(app, config)`         | Returns `{ spec, docs, doc }` route handlers for JSON spec + Swagger UI.           |
+| `openapiPlugin(config)`                | Plugin mounting spec and Swagger UI endpoints automatically.                       |
+| `generate(app, config)`                | Pure function returning the `OpenAPIDoc` object.                                   |
+| `swaggerHtml(opts)`                    | Renders standalone Swagger UI HTML pointing at `specUrl`.                          |
+| `firstConverter` / `fallbackConverter` | Composes multiple `SchemaConverter` implementations (`zod`, `valibot`, `arktype`). |

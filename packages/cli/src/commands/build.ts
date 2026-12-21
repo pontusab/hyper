@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, resolve } from "node:path"
 import { type ParsedArgs, isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
@@ -87,6 +87,20 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     const outfile = explicitOutfile ? resolve(process.cwd(), explicitOutfile) : defaultOut
     await mkdir(dirname(outfile), { recursive: true })
 
+    const bootEntry = join(absOut, ".hyper-aot-entry.ts")
+    const entryImport = JSON.stringify(entry)
+    await writeFile(
+      bootEntry,
+      `import mod from ${entryImport}\n` +
+        `if (mod && typeof mod === "object") {\n` +
+        `  if ("listen" in mod && typeof mod.listen === "function" && !("server" in mod && mod.server)) {\n` +
+        `    mod.listen()\n` +
+        `  } else if ("fetch" in mod && typeof mod.fetch === "function" && !("server" in mod)) {\n` +
+        `    Bun.serve({ port: Number(process.env.PORT ?? 3000), ...(mod as Record<string, unknown>) } as Parameters<typeof Bun.serve>[0])\n` +
+        `  }\n` +
+        `}\n`,
+    )
+
     const compileArgs = ["compile", "--production", `--outfile=${outfile}`]
     if (trim) compileArgs.push("--trim")
     if (noCompileRuntime) compileArgs.push("--no-compile-runtime")
@@ -95,9 +109,14 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     if (aotRecordOrder) compileArgs.push("--aot-record-order")
     if (explain === true) compileArgs.push("--explain")
     else if (typeof explain === "string") compileArgs.push(`--explain=${explain}`)
-    compileArgs.push(entry)
+    compileArgs.push(bootEntry)
 
-    const code = await runSpawn("bun", compileArgs)
+    let code: number
+    try {
+      code = await runSpawn("bun", compileArgs)
+    } finally {
+      await rm(bootEntry, { force: true })
+    }
     if (code !== 0) return code
     artifacts = [outfile]
   } else {

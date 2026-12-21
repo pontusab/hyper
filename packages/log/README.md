@@ -6,8 +6,6 @@ One log event per request, attached to `ctx.log`. Pluggable drains (stdout, file
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add log
 ```

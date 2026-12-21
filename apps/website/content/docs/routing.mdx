@@ -1,0 +1,125 @@
+---
+title: Routing
+description: Chainable verb methods, typed path parameters, static responses, route builders, and sub-app composition.
+---
+
+## Verb methods
+
+`new Hyper()` exposes `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.head()`, and `.options()`. Every method mutates the builder and returns `this`.
+
+```ts title="src/app.ts"
+import { Hyper, created, noContent, ok } from "@hyper/core"
+
+const api = new Hyper()
+  .get("/health", "ok")
+  .get("/users/:id", ({ params }) => ok({ id: params.id }))
+  .post("/users", () => created({ id: "u_1" }))
+  .delete("/users/:id", () => noContent())
+```
+
+Passing a string literal as the second argument (like `.get("/health", "ok")`) registers a static `Response` directly on `Bun.serve({ routes })` with zero JS handler execution per request.
+
+## Path parameter inference
+
+`:param` tokens are inferred at the type level directly from the path literal:
+
+```ts title="src/routes/registry.ts"
+import { Hyper } from "@hyper/core"
+
+const api = new Hyper()
+  // params: { org: string; repo: string }
+  .get("/orgs/:org/repos/:repo", ({ params }) => ({
+    org: params.org,
+    repo: params.repo,
+  }))
+  // Delimiters like `@` and `.` terminate param names:
+  // params: { name: string; version: string }
+  .get("/r/:name@:version.json", ({ params }) => params)
+```
+
+To coerce or validate params (for example numeric IDs or UUIDs), pass a `params` Standard Schema in the options object — see [Validation](/docs/validation).
+
+## Sub-apps & prefixes
+
+Mount modular `Hyper` instances with a constructor `prefix` or a two-argument `.use(prefix, sub)`:
+
+```ts title="src/routes/users.ts"
+import { Hyper, ok } from "@hyper/core"
+
+export const users = new Hyper()
+  .get("/", () => ok([]))
+  .get("/:id", ({ params }) => ok({ id: params.id }))
+```
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { users } from "./routes/users"
+
+export default new Hyper().use("/api/v1/users", users)
+```
+
+## Standalone `route.<verb>` builders
+
+For larger codebases or plain-object RPC routers, declare routes as immutable values with `route` and compose them via `.use()` or `.router()`:
+
+```ts title="src/routes/posts.ts"
+import { ok, route } from "@hyper/core"
+import { z } from "zod"
+
+export const listPosts = route
+  .get("/posts")
+  .query(z.object({ limit: z.coerce.number().default(20) }))
+  .meta({ name: "posts.list", summary: "List recent posts" })
+  .handle(({ query }) => ok({ limit: query.limit, items: [] }))
+
+export const getPost = route
+  .get("/posts/:id")
+  .params(z.object({ id: z.string().uuid() }))
+  .handle(({ params }) => ok({ id: params.id }))
+```
+
+Mount individual routes, arrays of routes, `group("/prefix")`, or an entire ESM namespace:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import * as posts from "./routes/posts"
+
+export default new Hyper().use(posts)
+```
+
+## Polymorphic `.use()`
+
+| Argument                      | Behavior                                                             |
+| ----------------------------- | -------------------------------------------------------------------- |
+| `(prefix, subApp)`            | Mounts all routes and middleware of `subApp` under `prefix`.         |
+| `subApp` (`Hyper`)            | Merges `subApp` using its own `prefix`.                              |
+| `Route` or `Route[]`          | Appends standalone `route.<verb>` handlers.                          |
+| `GroupBuilder` / `RouteGroup` | Flattens a `group("/prefix")` tree into the app.                     |
+| `HyperPlugin`                 | Installs lifecycle hooks (`preRoute`, `before`, `after`, `onError`). |
+| `Middleware` function         | Appends route middleware to routes registered on this instance.      |
+| ESM namespace object          | Recursively collects all exported `Route` values.                    |
+
+## Server options
+
+Bun natively serves `export default new Hyper(...)` on `process.env.PORT ?? 3000` with zero `.listen()` call. Pass server options directly to `new Hyper({ ... })` (or call `.listen(...)` when starting programmatically):
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+
+export default new Hyper({
+  port: 3000,
+  hostname: "0.0.0.0",
+  idleTimeout: 10,
+  reusePort: true,
+}).get("/health", "ok")
+```
+
+| Option               | Default                                   | Notes                                                   |
+| -------------------- | ----------------------------------------- | ------------------------------------------------------- |
+| `port`               | `process.env.PORT ?? 3000`                | Listening port.                                         |
+| `hostname`           | `"0.0.0.0"` in prod, `"localhost"` in dev | Bind address.                                           |
+| `idleTimeout`        | `10`                                      | Bun `idleTimeout` in seconds.                           |
+| `maxRequestBodySize` | `security.bodyLimitBytes` (`1 MB`)        | Enforced natively by `Bun.serve`.                       |
+| `reusePort`          | `false`                                   | Enables `SO_REUSEPORT` for multi-worker scaling.        |
+| `http2` / `tls`      | `undefined`                               | Native HTTP/2 + TLS pass-through to `Bun.serve`.        |
+| `drain`              | `true`                                    | Traps `SIGTERM`/`SIGINT` and drains in-flight requests. |

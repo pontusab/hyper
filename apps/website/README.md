@@ -23,20 +23,35 @@ bun --filter='@hyper/website' build
 bun --filter='@hyper/website' start
 ```
 
+## Button lighting
+
+`public/studio-small-08.r16f` is a 128×64 linear luminance map derived from
+[Poly Haven's Studio Small 08](https://polyhaven.com/a/studio_small_08) (CC0).
+The buttons share this local texture; they don't fetch a panorama at runtime.
+To regenerate it from `apps/website` with ImageMagick 7 (HDRI):
+
+```sh
+curl -fsS https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/studio_small_08_1k.hdr |
+  magick hdr:- -colorspace LinearGray -filter box -resize '128x64!' \
+    -virtual-pixel horizontal-tile -blur 0x1.15 -set colorspace Gray \
+    -define quantum:format=floating-point -endian LSB -depth 16 gray:public/studio-small-08.r16f
+```
+
 ## Routes
 
 The marketing page lives at `/`. The component registry lives alongside it:
 
-| route                       | what                                    | cache        |
-| --------------------------- | --------------------------------------- | ------------ |
-| `/registry`                 | browseable component catalog (HTML)     | SWR 5m       |
-| `/c/<name>`                 | per-component page (HTML, README, deps) | SWR 5m       |
-| `/r/index.json`             | registry index (JSON, wire format)      | SWR 5m       |
-| `/r/<name>.json`            | latest manifest                         | SWR 5m       |
-| `/r/<name>@<version>.json`  | versioned manifest                      | 1y immutable |
-| `/schema.json`, `/schema/*` | JSON Schema (hyper-config, registry-*)  | SWR 1h       |
-| `/healthz`                  | liveness probe                          | none         |
-| `/mcp`                      | JSON-RPC 2.0 MCP endpoint               | none         |
+| route                       | what                                   | cache        |
+| --------------------------- | -------------------------------------- | ------------ |
+| `/docs`                     | developer documentation (MDX, SSG)     | static       |
+| `/docs/packages`            | browseable package directory (HTML)    | static       |
+| `/docs/packages/<name>`     | per-package documentation (MDX, SSG)   | static       |
+| `/r/index.json`             | registry index (JSON, wire format)     | SWR 5m       |
+| `/r/<name>.json`            | latest manifest                        | SWR 5m       |
+| `/r/<name>@<version>.json`  | versioned manifest                     | 1y immutable |
+| `/schema.json`, `/schema/*` | JSON Schema (hyper-config, registry-*) | SWR 1h       |
+| `/healthz`                  | liveness probe                         | none         |
+| `/mcp`                      | JSON-RPC 2.0 MCP endpoint              | none         |
 
 The CLI consumes `/r/*` and `/schema/*`. The MCP endpoint is what
 Cursor / Claude Desktop / any MCP-aware tool talks to when installing

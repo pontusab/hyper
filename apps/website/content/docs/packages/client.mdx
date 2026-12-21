@@ -1,0 +1,41 @@
+---
+title: "@hyper/client"
+description: Typed RPC client runtime, fetchTransport, codegen, SSE subscriptions, and TanStack Query adapters.
+---
+
+`@hyper/client` powers generated typed clients (`hyper client <out>`) and also exposes a lightweight runtime client for calling Hyper APIs from browsers, Bun, or Node.
+
+## Install
+
+```bash title="Terminal"
+hyper add client
+```
+
+## Usage
+
+```ts title="src/api-client.ts"
+import { createClient, fetchTransport, subscribe } from "@hyper/client"
+
+const client = createClient(
+  fetchTransport({
+    baseUrl: "https://api.example.com",
+    headers: { "x-api-version": "2026-01" },
+  }),
+)
+
+const user = await client.call({
+  method: "GET",
+  path: "/users/:id",
+  params: { id: "u_1" },
+})
+```
+
+## Exports
+
+| Export                             | Entrypoint                     | Purpose                                                                   |
+| ---------------------------------- | ------------------------------ | ------------------------------------------------------------------------- |
+| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller with `:param` interpolation (`applyPathParams`).         |
+| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, and custom `fetch`.  |
+| `generateClient`                   | `@hyper/client`                | Programmatic code generator (`client.ts` + `client.d.ts`, `resultTypes`). |
+| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                  |
+| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings.                                        |

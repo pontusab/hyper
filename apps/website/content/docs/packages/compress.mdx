@@ -1,0 +1,39 @@
+---
+title: "@hyper/compress"
+description: Content-negotiated Zstd, Brotli, and gzip response compression middleware using Bun's native zlib.
+---
+
+`@hyper/compress` negotiates `Accept-Encoding` (`zstd` → `br` → `gzip`), skips already-compressed or binary payloads, and always emits `Vary: Accept-Encoding`.
+
+## Install
+
+```bash title="Terminal"
+hyper add compress
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { compress } from "@hyper/compress"
+
+export default new Hyper()
+  .use(
+    compress({
+      threshold: 1024,
+      zstd: true,
+      brotli: true,
+    }),
+  )
+  .get("/data", () => ok({ items: Array.from({ length: 200 }, (_, i) => i) }))
+```
+
+## Options
+
+| Option      | Default                            | Description                                        |
+| ----------- | ---------------------------------- | -------------------------------------------------- |
+| `threshold` | `1024`                             | Minimum response size in bytes before compressing. |
+| `zstd`      | `true`                             | Prefer `zstd` when advertised by the client.       |
+| `brotli`    | `true`                             | Fall back to `br` when `zstd` is unavailable.      |
+| `types`     | `text/*`, JSON, JS, XML, SVG, WASM | Extra MIME prefixes to treat as compressible.      |
+| `level`     | `{ zstd: 3, brotli: 5, gzip: 6 }`  | Per-codec compression levels.                      |

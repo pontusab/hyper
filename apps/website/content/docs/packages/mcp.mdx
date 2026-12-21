@@ -1,0 +1,43 @@
+---
+title: "@hyper/mcp"
+description: Model Context Protocol server and surface auditor that exposes opt-in Hyper routes as agent tools.
+---
+
+`@hyper/mcp` serves routes annotated with `meta.mcp` over the Model Context Protocol, routing tool calls through `app.invoke()` so validation, auth, and `HyperError` `why`/`fix` payloads stay identical to HTTP.
+
+## Install
+
+```bash title="Terminal"
+hyper add mcp
+```
+
+## Usage
+
+```ts title="src/mcp.ts"
+import { Hyper, ok } from "@hyper/core"
+import { auditMcp, formatAuditHuman, mcpServer } from "@hyper/mcp"
+import { z } from "zod"
+
+const api = new Hyper().get(
+  "/orders/:id",
+  {
+    params: z.object({ id: z.string() }),
+    meta: { name: "orders.get", mcp: { description: "Fetch an order by ID" } },
+  },
+  ({ params }) => ok({ id: params.id, status: "paid" }),
+)
+
+const built = api.build()
+console.log(formatAuditHuman(auditMcp(built)))
+
+const mcp = mcpServer(built)
+Bun.serve({ port: 5174, fetch: mcp.handle })
+```
+
+## Exports
+
+| Export                     | Purpose                                                                                          |
+| -------------------------- | ------------------------------------------------------------------------------------------------ |
+| `mcpServer(app, config?)`  | Creates an MCP HTTP handler (`{ handle }`) serving `initialize`, `tools/list`, and `tools/call`. |
+| `auditMcp(app)`            | Produces an `AuditReport` flagging unauthenticated mutations or missing descriptions.            |
+| `formatAuditHuman(report)` | Formats an `AuditReport` for terminal/CI output (`hyper mcp --audit`).                           |

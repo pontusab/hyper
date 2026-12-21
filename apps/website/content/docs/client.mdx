@@ -1,0 +1,72 @@
+---
+title: Typed Client
+description: Generate zero-runtime-bloat typed TypeScript clients from your Hyper route graph, or use fetchTransport directly.
+---
+
+Hyper projects your declared route schemas and return types into a standalone typed client (`client.ts` + `client.d.ts`) that runs in browsers, Node, Bun, and edge workers.
+
+## Generate a typed client
+
+Add the client runtime or install `@hyper/client`, then generate from your app entrypoint:
+
+```bash title="Terminal"
+hyper add client
+hyper client ./src/generated/client src/app.ts --baseUrl https://api.example.com
+```
+
+This writes `client.ts` and `client.d.ts` with typed methods for every route:
+
+```ts title="web/src/api.ts"
+import { createApi } from "./generated/client"
+
+export const api = createApi({
+  baseUrl: "https://api.example.com",
+  headers: () => ({ authorization: `Bearer ${getToken()}` }),
+})
+
+const user = await api.users.get({ params: { id: "u_1" } })
+```
+
+## Result-typed errors (`--result-types`)
+
+Pass `--result-types` to return discriminated `{ ok: true; data } | { ok: false; error }` objects instead of throwing on non-2xx responses:
+
+```bash title="Terminal"
+hyper client ./src/generated/client src/app.ts --result-types
+```
+
+```ts title="web/src/users.ts"
+const result = await api.users.create({ body: { email: "ada@example.com" } })
+
+if (!result.ok) {
+  console.error(result.error.status, result.error.code, result.error.fix)
+} else {
+  console.log(result.data.id)
+}
+```
+
+## Low-level `createClient` & `fetchTransport`
+
+Use `createClient` with `fetchTransport` when you want custom retries, headers, or an injected `fetch` implementation (for example `app.fetch` in tests):
+
+```ts title="src/client.ts"
+import { createClient, fetchTransport } from "@hyper/client"
+
+const client = createClient(
+  fetchTransport({
+    baseUrl: "http://localhost:3000",
+    headers: { "x-api-version": "2026-01" },
+  }),
+)
+
+const res = await client.call({
+  method: "GET",
+  path: "/users/:id",
+  params: { id: "42" },
+})
+```
+
+## SSE subscriptions & TanStack Query
+
+- **Server-Sent Events**: `import { subscribe } from "@hyper/client"` wraps `EventSource` / streaming `fetch` with typed event payloads and automatic abort cleanup.
+- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` generates type-safe query keys and options from generated client endpoints.

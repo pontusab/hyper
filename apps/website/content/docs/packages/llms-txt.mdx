@@ -1,0 +1,51 @@
+---
+title: "@hyper/llms-txt"
+description: Auto-generates and pre-renders /llms.txt and /llms-full.txt Markdown documentation from your Hyper route graph at boot.
+---
+
+`@hyper/llms-txt` introspects your app's `routeList` once at boot (`plugin.build`) and pre-renders both `/llms.txt` (concise `llmstxt.org` index) and `/llms-full.txt` (complete reference with tags, validation annotations, error codes, and route examples) into cached UTF-8 byte buffers with `xxHash3` ETags.
+
+## Install
+
+```bash title="Terminal"
+hyper add llms-txt
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { llmsTxtPlugin } from "@hyper/llms-txt"
+
+export default new Hyper()
+  .use(
+    llmsTxtPlugin({
+      title: "Acme API",
+      description: "Production billing and customer API.",
+      baseUrl: "https://api.acme.dev",
+      auth: "Pass `Authorization: Bearer <token>` on `/v1/*` routes.",
+      links: [{ title: "OpenAPI Spec", url: "https://api.acme.dev/openapi.json" }],
+    }),
+  )
+  .get("/v1/users", { meta: { name: "List users", tags: ["Users"] } }, () => ok([]))
+```
+
+## Exports & options
+
+| Export                             | Purpose                                                                             |
+| ---------------------------------- | ----------------------------------------------------------------------------------- |
+| `llmsTxtPlugin(config?)`           | Pre-renders `/llms.txt` and `/llms-full.txt` at boot and serves them in `preRoute`. |
+| `generateLlmsTxt(routes, config?)` | Pure Markdown generator returning `{ index, full }` strings.                        |
+
+| Option         | Default                | Description                                                                 |
+| -------------- | ---------------------- | --------------------------------------------------------------------------- |
+| `title`        | `"API Documentation"`  | H1 heading rendered at the top of both documents.                           |
+| `description`  | `undefined`            | Blockquote summary rendered under the H1.                                   |
+| `baseUrl`      | `undefined`            | Public API base URL shown to AI agents and used for resource links.         |
+| `auth`         | `undefined`            | Authentication instructions section.                                        |
+| `path`         | `"/llms.txt"`          | URL path serving the concise index.                                         |
+| `fullPath`     | `"/llms-full.txt"`     | URL path serving the complete reference, or `false` to disable.             |
+| `links`        | `undefined`            | Additional `{ title, url, description? }` resource links.                   |
+| `sections`     | `undefined`            | Custom `{ title, content }` Markdown sections appended to the output.       |
+| `filter`       | All non-internal       | Optional `(route) => boolean` predicate (`meta.internal` is always hidden). |
+| `cacheControl` | `"public, max-age=60"` | `Cache-Control` response header value.                                      |

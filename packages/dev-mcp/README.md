@@ -4,8 +4,6 @@ Dev-mode app-as-MCP server — exposes `/.hyper/mcp` with introspection + replay
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add dev-mcp
 ```

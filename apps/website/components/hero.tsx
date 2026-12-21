@@ -5,6 +5,7 @@ import { CreateCommand } from "./create-command"
 import { HeroHeadlineElectric } from "./hero-headline-electric"
 import { MARK_HEIGHT, MARK_PATH, MARK_WIDTH } from "./hero-mark"
 import { HyperHeroGpu } from "./hyper-hero-gpu"
+import { MetallicButton } from "./metallic-button"
 
 /**
  * Server-rendered wordmark, visible from first paint. The WebGPU particle version is drawn
@@ -60,6 +61,23 @@ export function Hero() {
         </p>
 
         <CreateCommand className="mt-8 max-w-xs" />
+
+        <div className="mt-3 grid w-full max-w-xs grid-cols-2 gap-2.5">
+          <MetallicButton
+            href="/docs"
+            variant="primary"
+            className="h-10 font-mono text-xs tracking-[0.03em]"
+          >
+            Documentation
+          </MetallicButton>
+          <MetallicButton
+            href="/docs/packages"
+            variant="secondary"
+            className="h-10 font-mono text-xs tracking-[0.03em]"
+          >
+            Packages
+          </MetallicButton>
+        </div>
       </div>
     </section>
   )

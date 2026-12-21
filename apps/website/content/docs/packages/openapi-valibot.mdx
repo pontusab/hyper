@@ -1,0 +1,30 @@
+---
+title: "@hyper/openapi-valibot"
+description: Lightweight Valibot SchemaConverter plugin for @hyper/openapi.
+---
+
+`@hyper/openapi-valibot` converts Valibot schema trees (`object`, `string`, `number`, `boolean`, `array`, `literal`, `picklist`, `enum`, `optional`, `nullish`, `nullable`) directly into JSON Schema for OpenAPI 3.1.
+
+## Install
+
+```bash title="Terminal"
+hyper add openapi-valibot
+```
+
+## Usage
+
+```ts title="src/openapi.ts"
+import { openapiHandlers } from "@hyper/openapi"
+import { valibotConverter } from "@hyper/openapi-valibot"
+import { api } from "./app"
+
+export const oa = openapiHandlers(api.build(), {
+  title: "Orders API",
+  version: "1.0.0",
+  converters: [valibotConverter],
+})
+```
+
+| Export             | Type              | Description                                                              |
+| ------------------ | ----------------- | ------------------------------------------------------------------------ |
+| `valibotConverter` | `SchemaConverter` | Detects Valibot `kind: "schema"` nodes and projects them to JSON Schema. |

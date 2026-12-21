@@ -1,0 +1,39 @@
+---
+title: "@hyper/basic-auth"
+description: Constant-time HTTP Basic Authentication middleware immune to username timing side-channels.
+---
+
+`@hyper/basic-auth` protects internal endpoints, metrics scrapes, and staging previews using HTTP Basic Authentication. Static passwords are pre-hashed with SHA-256 at boot and compared via `timingSafeEqual` on every request — including unknown usernames — preventing timing-based user enumeration.
+
+## Install
+
+```bash title="Terminal"
+hyper add basic-auth
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { basicAuth } from "@hyper/basic-auth"
+
+export default new Hyper()
+  .use(
+    basicAuth({
+      username: "admin",
+      password: process.env.ADMIN_PASSWORD!,
+      realm: "Internal Dashboard",
+    }),
+  )
+  .get("/metrics", ({ ctx }) => ok({ user: ctx.basicUser }))
+```
+
+## Options
+
+| Option     | Default        | Description                                                                     |
+| ---------- | -------------- | ------------------------------------------------------------------------------- |
+| `username` | `undefined`    | Single static username (paired with `password`).                                |
+| `password` | `undefined`    | Single static password (paired with `username`).                                |
+| `users`    | `undefined`    | Static map of `{ [username]: password }`.                                       |
+| `verify`   | `undefined`    | Custom sync or async `(username, password, req) => boolean` verifier.           |
+| `realm`    | `"Restricted"` | Challenge realm sent in `WWW-Authenticate: Basic realm="...", charset="UTF-8"`. |

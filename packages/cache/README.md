@@ -4,8 +4,6 @@ SWR + ETag + stampede protection for Hyper routes.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add cache
 ```

@@ -6,16 +6,18 @@ const groups = [
   {
     title: "Framework",
     links: [
+      ["Docs", "/docs"],
+      ["Packages", "/docs/packages"],
       ["Benchmarks", "/#benchmarks"],
       ["Examples", "/#examples"],
-      ["Registry", "/registry"],
     ],
   },
   {
     title: "For agents",
     links: [
-      ["Agent rules", "/c/agent-rules"],
-      ["MCP server", "/c/mcp"],
+      ["Agent rules", "/docs/packages/agent-rules"],
+      ["llms.txt", "/llms.txt"],
+      ["llms-full.txt", "/llms-full.txt"],
       ["Registry MCP", "/mcp"],
     ],
   },

@@ -1,0 +1,69 @@
+---
+title: Security Defaults
+description: Six default security headers, 1 MB body cap, prototype-pollution guard, method-override rejection, and audit checks.
+---
+
+Every `Hyper` instance ships with `DEFAULT_SECURITY` enabled. Security protections are opt-out, never opt-in.
+
+## Default response headers
+
+Applied to every response unless explicitly overridden per route or disabled in `security`:
+
+| Header                         | Default value                                                              |
+| ------------------------------ | -------------------------------------------------------------------------- |
+| `x-content-type-options`       | `nosniff`                                                                  |
+| `x-frame-options`              | `DENY`                                                                     |
+| `referrer-policy`              | `strict-origin-when-cross-origin`                                          |
+| `cross-origin-opener-policy`   | `same-origin`                                                              |
+| `cross-origin-resource-policy` | `same-origin`                                                              |
+| `permissions-policy`           | `camera=(), microphone=(), geolocation=(), interest-cohort=()`             |
+| `strict-transport-security`    | `max-age=15552000; includeSubDomains` (HTTPS + `NODE_ENV=production` only) |
+
+The `server` header is suppressed by default (`serverHeader: false`).
+
+## Request boundary protections
+
+| Guard                  | Default            | Behavior                                                                                                               |
+| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `bodyLimitBytes`       | `1_048_576` (1 MB) | Enforced by both `Bun.serve({ maxRequestBodySize })` and the JSON parser. Oversized payloads return `413`.             |
+| `rejectProtoKeys`      | `true`             | Rejects JSON keys named `__proto__`, `constructor`, or `prototype` with `400` (`PrototypePollutionError`).             |
+| `rejectMethodOverride` | `true`             | Rejects `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `?_method=` smuggling attempts with `400`. |
+| `requestTimeoutMs`     | `30_000` (30 s)    | Aborts stalled handlers and returns `504`. Set to `0` to disable for long-lived streams.                               |
+
+## Overriding defaults
+
+Override individual fields with `.security(...)` or constructor options:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+
+export default new Hyper({
+  security: {
+    bodyLimitBytes: 5 * 1024 * 1024, // 5 MB for upload endpoints
+    requestTimeoutMs: 60_000,
+  },
+}).get("/health", "ok")
+```
+
+### Behind a trusted edge proxy (`MINIMAL_SECURITY`)
+
+If an edge proxy (Cloudflare, Envoy, nginx) already sets response headers, enforces timeouts, and blocks method overrides, pass `MINIMAL_SECURITY` to strip per-request header overhead while keeping `bodyLimitBytes` and `rejectProtoKeys` active:
+
+```ts title="src/app.ts"
+import { Hyper, MINIMAL_SECURITY } from "@hyper/core"
+
+export default new Hyper({ security: MINIMAL_SECURITY }).get("/health", "ok")
+```
+
+## Static security audit
+
+Run `hyper security --check` in CI to catch disabled guards, short JWT/session secrets (`< 32` bytes), wildcard CORS with credentials, or unauthenticated MCP mutations:
+
+```bash title="Terminal"
+hyper security --check
+```
+
+<Callout title="CORS, CSP & CSRF" tone="note">
+  For browser-facing APIs, add `@hyper/cors`, `@hyper/csp`, and `@hyper/session` (`csrfGuard()`) via
+  `hyper add cors csp session`.
+</Callout>

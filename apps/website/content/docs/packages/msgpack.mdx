@@ -1,0 +1,38 @@
+---
+title: "@hyper/msgpack"
+description: Content-negotiated MessagePack binary encoding/decoding middleware and standalone codec.
+---
+
+`@hyper/msgpack` transparently switches responses to compact `application/msgpack` when clients send `Accept: application/msgpack` and decodes inbound `Content-Type: application/msgpack` payloads with zero Promise overhead on standard JSON requests.
+
+## Install
+
+```bash title="Terminal"
+hyper add msgpack
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { msgpack } from "@hyper/msgpack"
+
+export default new Hyper()
+  .use(msgpack())
+  .get("/metrics", () => ok({ cpu: 0.42, memMb: 128, up: true }))
+```
+
+## Direct codec exports
+
+```ts title="src/codec.ts"
+import { CONTENT_TYPE, decode, encode } from "@hyper/msgpack"
+
+const bytes = encode({ hello: "world", count: 42 })
+const value = decode(bytes)
+```
+
+| Export                            | Purpose                                                                 |
+| --------------------------------- | ----------------------------------------------------------------------- |
+| `msgpack()`                       | Content-negotiated middleware preserving HTTP status codes and headers. |
+| `encode(value)` / `decode(bytes)` | Standalone MessagePack encoder and decoder.                             |
+| `CONTENT_TYPE`                    | `"application/msgpack"`.                                                |

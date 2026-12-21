@@ -4,7 +4,7 @@ ArkType `SchemaConverter` for `@hyper/openapi`.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm. `arktype` is added to your `package.json` automatically as a peer dependency.
+`arktype` is added to your `package.json` automatically as a peer dependency.
 
 ```bash
 bunx hyper add openapi openapi-arktype

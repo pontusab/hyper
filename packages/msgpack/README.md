@@ -4,8 +4,6 @@ MessagePack wire format for Hyper — content-negotiated encode/decode.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add msgpack
 ```

@@ -1,0 +1,46 @@
+---
+title: "@hyper/auth-jwt"
+description: HS256/RS256 JWT verification middleware and plugin with strict minimum secret enforcement.
+---
+
+`@hyper/auth-jwt` verifies `Authorization: Bearer <token>` headers and attaches verified claims to `ctx.user`.
+
+## Install
+
+```bash title="Terminal"
+hyper add auth-jwt
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { authJwtPlugin } from "@hyper/auth-jwt"
+
+export default new Hyper()
+  .use(
+    authJwtPlugin({
+      secret: process.env.JWT_SECRET!,
+      issuer: "https://auth.example.com",
+      audience: "api",
+    }),
+  )
+  .get("/me", ({ ctx }) => ok({ user: ctx.user }))
+```
+
+For per-route enforcement instead of app-wide auth, pass `authJwt({ secret })` to `.use(...)` on a sub-app or individual `route.<verb>`.
+
+## Exports & options
+
+| Export                                     | Purpose                                                              |
+| ------------------------------------------ | -------------------------------------------------------------------- |
+| `authJwt(config)`                          | Route middleware returning `401` on missing/invalid/expired tokens.  |
+| `authJwtPlugin(config)`                    | App-wide `HyperPlugin` running verification in the request pipeline. |
+| `verifyJwt(token, opts)` / `verifyJwtSync` | Standalone token verification helpers.                               |
+| `compileJwtVerifier(opts)`                 | Pre-compiles key material once for hot-path verification.            |
+| `validateJwtSecret(secret)`                | Asserts secret length is at least `MIN_JWT_SECRET_BYTES` (`32`).     |
+
+<Callout title="Secret length guard" tone="warn">
+  Secrets shorter than 32 bytes throw at boot with a `why`/`fix` error. Pass `allowShortSecret:
+  true` only in local test fixtures.
+</Callout>

@@ -31,18 +31,15 @@ Open `src/app.ts`:
 import { Hyper, ok } from "@hyper/core"
 import { z } from "zod"
 
-export default new Hyper()
-  .post("/users", { body: z.object({ name: z.string() }) }, ({ body }) =>
-    ok({ id: crypto.randomUUID(), name: body.name }),
-  )
-  .listen(Number(process.env.PORT ?? 3000))
+export default new Hyper().post("/users", { body: z.object({ name: z.string() }) }, ({ body }) =>
+  ok({ id: crypto.randomUUID(), name: body.name }),
+)
 ```
 
-Save the file. `bun --hot` reloads in place via `server.reload`, so open
-connections stay up. During `hyper dev`, `hyper openapi`, `hyper bench`,
-or `hyper routes` the `HYPER_SKIP_LISTEN` environment flag prevents the
-socket from being bound — the CLI still introspects the chain via
-`.build()`.
+Save the file. `bun --hot` serves the default export directly (defaulting to
+`PORT ?? 3000`) and reloads in place via `server.reload`, so open
+connections stay up. Importing `src/app.ts` inside tests or CLI commands
+never binds a socket — `.fetch()` and `.build()` work in-process.
 
 ## Multi-file apps
 
@@ -61,10 +58,8 @@ export default new Hyper({ prefix: "/users" })
 import { Hyper } from "@hyper/core"
 import users from "./routes/users.ts"
 
-export default new Hyper()
-  .use(users) // routes land at /users/*
-  // .use("/v1", users) // re-prefix → /v1/users/*
-  .listen(3000)
+export default new Hyper().use(users) // routes land at /users/*
+// .use("/v1", users) // re-prefix → /v1/users/*
 ```
 
 The same `.use()` accepts plugins, middleware, raw `Route` values,

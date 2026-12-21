@@ -1,5 +1,5 @@
 ---
-description: How to write Hyper routes, plugins, and middleware in this repo
+description: How to write idiomatic Hyper routes, plugins, middleware, and tests in this repo
 globs:
   - src/hyper/**/*.ts
   - src/**/*.ts
@@ -8,14 +8,9 @@ alwaysApply: true
 
 # Hyper rules
 
-This project uses [Hyper](https://hyperjs.ai), a Bun-first API framework whose
-source code lives in this repository at `src/hyper/<component>/`. Imports use
-the `@hyper/*` alias (mapped via `tsconfig.json` `paths`).
+This project uses [Hyper](https://hyperjs.ai), a Bun-first API framework whose components live in `src/hyper/<component>/` and import via `@hyper/*`.
 
 ## Authoring routes
-
-Two equivalent styles. Prefer the chain API for app composition; prefer the
-builder for routes you want to attach middleware/decorators/types to.
 
 ### Chain API (preferred for top-level apps)
 
@@ -24,17 +19,16 @@ import { Hyper, ok } from "@hyper/core"
 import { z } from "zod"
 
 export default new Hyper()
-  .get("/health", "OK")
+  .get("/health", "ok")
   .post("/users", { body: z.object({ name: z.string(), email: z.email() }) }, ({ body }) =>
     ok({ id: crypto.randomUUID(), ...body }),
   )
-  .listen(3000)
 ```
 
-### Route builder (preferred when you need typed responses + middleware)
+### Route builder (preferred for reusable route modules)
 
 ```ts
-import { ok, route, notFound } from "@hyper/core"
+import { notFound, ok, route } from "@hyper/core"
 import { z } from "zod"
 
 const UserParams = z.object({ id: z.string() })
@@ -51,34 +45,25 @@ export const getUser = route
 
 ## Composing apps with `.use()`
 
-`.use()` is polymorphic. It accepts:
-
-- A sub-`Hyper` instance — its prefix is honored
-- A `HyperApp` from `app({...})`
-- A raw `Route` value or array of routes
-- A plugin returned by a plugin factory (`hyperLog(...)`, `cors(...)`, etc.)
-- A plain middleware (object with `start`/`success`/`error`/`finish`)
+`.use()` accepts sub-`Hyper` instances, `HyperApp`, `Route` / `Route[]`, plugins (`hyperLog()`, `corsPlugin()`, `staticPlugin()`, `timingPlugin()`, `webhookPlugin()`, `healthPlugin()`, `cronPlugin()`, `llmsTxtPlugin()`), and route middleware (`rateLimit()`, `apiKey()`, `basicAuth()`, `etag()`, `circuitBreaker()`, `contextStorage()`).
 
 ```ts
 import { Hyper } from "@hyper/core"
+import { corsPlugin } from "@hyper/cors"
 import { hyperLog } from "@hyper/log"
-import { cors } from "@hyper/cors"
 import users from "./routes/users.ts"
 import posts from "./routes/posts.ts"
 
 export default new Hyper()
   .use(hyperLog({ service: "api" }))
-  .use(cors({ origin: ["https://example.com"] }))
-  .use(users) // honors `users`'s own prefix
-  .use("/v1", posts) // re-prefix
-  .listen(3000)
+  .use(corsPlugin({ origin: ["https://example.com"] }))
+  .use(users)
+  .use("/v1", posts)
 ```
 
 ## Decorating context
 
-Use `.decorate()` (or `decorate: [...]` in `app({...})`) to attach typed
-services to `ctx`. Always extend `AppContext` via module augmentation so
-handlers see the right types.
+Use `.decorate()` for static services (DB pools, clients) and augment `AppContext`:
 
 ```ts
 import { Hyper } from "@hyper/core"
@@ -93,37 +78,9 @@ declare module "@hyper/core" {
 export default new Hyper().decorate(() => ({ db }))
 ```
 
-## Response helpers
+## Response helpers & errors
 
-Always return through helpers — they project to OpenAPI/MCP/client-types
-correctly. Never `new Response()` directly.
-
-```ts
-import {
-  ok,
-  created,
-  accepted,
-  noContent,
-  badRequest,
-  unauthorized,
-  forbidden,
-  notFound,
-  conflict,
-  unprocessable,
-  tooManyRequests,
-  redirect,
-  html,
-  text,
-  sse,
-  stream,
-  file,
-} from "@hyper/core"
-```
-
-## Errors
-
-Throw `HyperError` for typed errors — they project to the route's `errors`
-union and serialize consistently.
+Always return through helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `tooManyRequests`, `redirect`, `html`, `text`, `sse`, `stream`, `file`) and throw typed errors with `createError()`:
 
 ```ts
 import { createError } from "@hyper/core"
@@ -131,32 +88,17 @@ import { createError } from "@hyper/core"
 throw createError({ status: 409, code: "duplicate_email", message: "Email already in use" })
 ```
 
-## Validation
+## Adding components
 
-Body / params / query schemas are Standard Schema-compatible: Zod, Valibot,
-ArkType all work. Schemas declared on a route project to OpenAPI input
-schemas automatically.
+Use the `hyper` CLI to add capabilities rather than writing boilerplate by hand:
 
-## Secure-by-default — do NOT disable lightly
+- Security: `hyper add auth-jwt api-key basic-auth session cors csp rate-limit ip-filter webhook`
+- Performance: `hyper add static cache compress etag timing circuit-breaker idempotency msgpack`
+- Operations & AI: `hyper add log otel health cron context-storage proxy openapi openapi-zod mcp dev-mcp llms-txt`
 
-Hyper sets these for every response unless explicitly turned off:
+## Verification
 
-- `x-content-type-options: nosniff`
-- `x-frame-options: DENY`
-- `referrer-policy: strict-origin-when-cross-origin`
-- `strict-transport-security` (production only)
-- 1MB body cap
-- prototype-pollution guards on JSON bodies
-- per-route timeouts
-
-Auth endpoints default to rate-limiting via `@hyper/rate-limit`. JWT secrets
-must be ≥32 bytes (`@hyper/auth-jwt` will refuse to start otherwise).
-
-## Testing
-
-Use `@hyper/testing` — `app.test()`, `call()`, memory stores, deterministic
-clocks. Tests should run against `app.fetch(new Request(...))` directly,
-no network.
+Always run `bun check` and `bun test` after edits. Test routes directly against `app.fetch(new Request(...))` with zero network sockets:
 
 ```ts
 import { describe, expect, test } from "bun:test"
@@ -169,22 +111,3 @@ describe("users", () => {
   })
 })
 ```
-
-## File layout convention
-
-```
-src/
-  hyper/                 # Hyper framework source (managed by `hyper` CLI)
-    core/                # @hyper/core
-    log/                 # @hyper/log
-    cors/                # @hyper/cors
-    ...
-  app.ts                 # entrypoint; default-exports a Hyper instance or HyperApp
-  routes/                # sub-app modules (preferred over inline routes)
-  schemas/               # Zod / Valibot schemas
-```
-
-`src/hyper/` is owned by the registry — do not edit by hand unless you intend
-to fork that component (and accept that `hyper update` will conflict). Run
-`hyper diff` to inspect drift between your local copy and the upstream
-registry.

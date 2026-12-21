@@ -1,0 +1,45 @@
+---
+title: "@hyper/api-key"
+description: Constant-time API key and Bearer token authentication middleware with SHA-256 static hashing, scopes, and TTL caching.
+---
+
+`@hyper/api-key` extracts keys from `Authorization: Bearer <key>` and custom headers (`x-api-key` by default), validates static keys via pre-hashed SHA-256 digests with `timingSafeEqual` or an async `verify` callback, enforces key prefixes and scopes, and populates `ctx.apiKey`.
+
+## Install
+
+```bash title="Terminal"
+hyper add api-key
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { apiKey } from "@hyper/api-key"
+
+export default new Hyper()
+  .use(
+    apiKey({
+      prefix: "sk_live_",
+      scopes: ["read:models"],
+      cacheTtlMs: 30_000,
+      verify: async (key) => lookupApiKeyInDb(key),
+    }),
+  )
+  .get("/v1/models", ({ ctx }) => ok({ caller: ctx.apiKey?.id }))
+```
+
+## Options
+
+| Option            | Default         | Description                                                                           |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------- |
+| `keys`            | `undefined`     | Static key list (`string[]`) or `Record<string, ApiKeyInfo>` pre-hashed at boot.      |
+| `verify`          | `undefined`     | Dynamic `(key, req) => ApiKeyInfo \| boolean \| null` callback (sync or async).       |
+| `headers`         | `["x-api-key"]` | Header names inspected for the API key.                                               |
+| `bearer`          | `true`          | Accept `Authorization: Bearer <key>`.                                                 |
+| `queryParam`      | `undefined`     | Optional query parameter name (disabled by default to avoid leaking secrets in URLs). |
+| `prefix`          | `undefined`     | Rejects keys not starting with this prefix before hitting `verify`.                   |
+| `scopes`          | `undefined`     | Required scopes that the verified key must carry (`403 Forbidden` if missing).        |
+| `cacheTtlMs`      | `0`             | In-memory TTL cache for `verify` results, keyed by SHA-256 digest (never plaintext).  |
+| `cacheMaxEntries` | `1000`          | Upper bound on cached verification entries.                                           |
+| `realm`           | `"api"`         | Realm emitted in the `WWW-Authenticate: Bearer` challenge header.                     |

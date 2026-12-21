@@ -1,0 +1,86 @@
+---
+title: Build & Deploy
+description: Compile single-file AOT binaries with Bun 1.5, scale across CPU cores with reusePort, and deploy in minimal containers.
+---
+
+## AOT production build
+
+`hyper build` inspects the route graph, emits `route-graph.json`, and compiles your application with Bun's AOT bundler:
+
+```bash title="Terminal"
+hyper build src/app.ts --bundle --minify --strict
+```
+
+Inspect the emitted route graph and optimization report before shipping:
+
+```bash title="Terminal"
+hyper build src/app.ts --explain
+```
+
+| Artifact                  | Purpose                                                                     |
+| ------------------------- | --------------------------------------------------------------------------- |
+| `dist/app.js` (or binary) | Bundled production entrypoint with unused framework code trimmed.           |
+| `dist/route-graph.json`   | Machine-readable route manifest used by OpenAPI, client gen, and MCP audit. |
+
+## Multi-core scaling (`reusePort`)
+
+In production Linux containers, spawn one Bun worker per CPU core sharing the same port via `SO_REUSEPORT`:
+
+```ts title="src/cluster.ts"
+import { availableParallelism } from "node:os"
+
+const workers = Math.max(1, availableParallelism())
+
+for (let i = 0; i < workers; i++) {
+  Bun.spawn(["bun", "run", "dist/app.js"], {
+    env: { ...process.env, HYPER_REUSE_PORT: "1" },
+    stdout: "inherit",
+    stderr: "inherit",
+  })
+}
+```
+
+Enable `reusePort` directly on `new Hyper({ ... })`:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+
+export default new Hyper({
+  port: Number(process.env.PORT ?? 3000),
+  hostname: "0.0.0.0",
+  reusePort: process.env.HYPER_REUSE_PORT === "1",
+}).get("/health", "ok")
+```
+
+## Graceful shutdown
+
+Compiled binaries (`hyper build`) and programmatic `.listen()` calls install `SIGTERM` and `SIGINT` handlers by default (`drain: true`):
+
+1. Stops accepting new connections via `server.stop(false)`.
+2. Waits for in-flight requests to finish.
+3. Disposes every decorated resource implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()`.
+
+## Minimal Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM oven/bun:1.5-alpine AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bunx hyper build src/app.ts --bundle --minify
+
+FROM oven/bun:1.5-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+COPY --from=build /app/dist ./dist
+EXPOSE 3000
+USER bun
+CMD ["bun", "run", "dist/app.js"]
+```
+
+<Callout title="Production checklist">
+  Run `hyper env --check` and `hyper security --check` in your CI pipeline before building the
+  container image.
+</Callout>

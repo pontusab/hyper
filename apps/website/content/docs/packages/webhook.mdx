@@ -1,0 +1,55 @@
+---
+title: "@hyper/webhook"
+description: Zero-dependency HMAC webhook signature verification for Stripe, GitHub, Slack, Standard Webhooks (Svix), and custom providers.
+---
+
+`@hyper/webhook` verifies incoming webhook signatures against the exact raw request body bytes using constant-time `timingSafeEqual`, supports multi-secret rotation, enforces replay-attack timestamp windows, and exposes `ctx.webhook`.
+
+## Install
+
+```bash title="Terminal"
+hyper add webhook
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { webhookPlugin } from "@hyper/webhook"
+
+export default new Hyper()
+  .use(
+    webhookPlugin({
+      path: "/webhooks/stripe",
+      provider: "stripe",
+      secret: [process.env.STRIPE_WEBHOOK_SECRET!, process.env.STRIPE_WEBHOOK_SECRET_PREV!],
+      toleranceSec: 300,
+    }),
+  )
+  .post("/webhooks/stripe", ({ ctx }) => {
+    const event = ctx.webhook?.json<{ type: string }>()
+    return ok({ received: event?.type })
+  })
+```
+
+## Built-in providers
+
+| Provider     | Headers verified                                                       | Replay protection    |
+| ------------ | ---------------------------------------------------------------------- | -------------------- |
+| `"stripe"`   | `stripe-signature` (`t=...,v1=...`, HMAC-SHA256 hex)                   | Yes (`toleranceSec`) |
+| `"github"`   | `x-hub-signature-256` (`sha256=...`, HMAC-SHA256 hex)                  | —                    |
+| `"slack"`    | `x-slack-signature` (`v0=...`) + `x-slack-request-timestamp`           | Yes (`toleranceSec`) |
+| `"standard"` | `webhook-id`/`timestamp`/`signature` (Standard Webhooks / Svix)        | Yes (`toleranceSec`) |
+| `"hmac"`     | Custom `header`, `prefix`, `algorithm` (`sha256`/`sha512`), `encoding` | —                    |
+
+## Options
+
+| Option         | Default             | Description                                                                  |
+| -------------- | ------------------- | ---------------------------------------------------------------------------- |
+| `provider`     | `"hmac"`            | Provider preset (`"stripe"`, `"github"`, `"slack"`, `"standard"`, `"hmac"`). |
+| `secret`       | Required            | Single signing secret or array of secrets for zero-downtime key rotation.    |
+| `toleranceSec` | `300`               | Max allowed clock skew / replay window in seconds (`0` disables).            |
+| `header`       | `"x-signature-256"` | Signature header name (for `provider: "hmac"`).                              |
+| `prefix`       | `""`                | Optional prefix stripped before decoding (for `provider: "hmac"`).           |
+| `algorithm`    | `"sha256"`          | `"sha256"` or `"sha512"` (for `provider: "hmac"`).                           |
+| `encoding`     | `"hex"`             | `"hex"` or `"base64"` (for `provider: "hmac"`).                              |

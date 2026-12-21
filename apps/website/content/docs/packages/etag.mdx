@@ -1,0 +1,36 @@
+---
+title: "@hyper/etag"
+description: Ultra-fast xxHash3 ETag generation and RFC 9110 conditional 304 Not Modified middleware.
+---
+
+`@hyper/etag` hashes response bodies with Bun's native SIMD `xxHash3` and handles RFC 9110 `If-None-Match` validation to return `304 Not Modified` without needing a server-side cache store. Existing handler-provided `ETag` headers are respected without re-hashing.
+
+## Install
+
+```bash title="Terminal"
+hyper add etag
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { etag } from "@hyper/etag"
+
+export default new Hyper()
+  .use(etag())
+  .get("/config", () => ok({ version: 1, region: "eu-north-1" }))
+```
+
+## Exports & options
+
+| Export                                | Purpose                                                                  |
+| ------------------------------------- | ------------------------------------------------------------------------ |
+| `etag(config?)` / `etagMiddleware`    | Middleware computing `ETag` on `GET`/`HEAD` and returning `304` hits.    |
+| `matchesIfNoneMatch(header, etagVal)` | RFC 9110 weak comparison helper supporting `*` and comma-separated tags. |
+
+| Option            | Default               | Description                                                                  |
+| ----------------- | --------------------- | ---------------------------------------------------------------------------- |
+| `weak`            | `true`                | Emits weak ETags (`W/"..."`). Pass `false` for strong ETags (`"..."`).       |
+| `minBytes`        | `0`                   | Minimum body size in bytes before hashing.                                   |
+| `retainedHeaders` | RFC 9110 default list | Response headers preserved on `304` (`cache-control`, `etag`, `vary`, etc.). |

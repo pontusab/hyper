@@ -1,0 +1,48 @@
+---
+title: "@hyper/timing"
+description: High-precision Server-Timing header plugin and middleware powered by Bun.nanoseconds().
+---
+
+`@hyper/timing` records sub-microsecond request and operation spans using `Bun.nanoseconds()` and emits standard `Server-Timing` headers visible natively in Chrome, Safari, and Firefox DevTools. Both the plugin and middleware preserve Hyper's zero-Promise sync fast path.
+
+## Install
+
+```bash title="Terminal"
+hyper add timing
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { timingPlugin } from "@hyper/timing"
+
+export default new Hyper()
+  .use(timingPlugin({ crossOrigin: true }))
+  .get("/users", async ({ ctx }) => {
+    ctx.timing?.start("auth", "Verify session")
+    // ...
+    ctx.timing?.end("auth")
+
+    const users = await ctx.timing?.measure("db", () => queryUsers(), "Postgres query")
+    return ok({ users })
+  })
+```
+
+For per-route timing, attach `timing()` as route middleware instead of the app-wide plugin.
+
+## Exports & options
+
+| Export               | Purpose                                                                    |
+| -------------------- | -------------------------------------------------------------------------- |
+| `timingPlugin(cfg?)` | App-wide `HyperPlugin` attaching `ctx.timing` and writing `Server-Timing`. |
+| `timing(cfg?)`       | Route-level `Middleware` variant.                                          |
+
+| Option             | Default   | Description                                                               |
+| ------------------ | --------- | ------------------------------------------------------------------------- |
+| `total`            | `true`    | Automatically appends total request duration (`total;dur=...`).           |
+| `totalName`        | `"total"` | Metric token name for total duration.                                     |
+| `totalDescription` | `"Total"` | Optional description attached to total duration.                          |
+| `precision`        | `2`       | Number of decimal places for millisecond values.                          |
+| `enabled`          | `true`    | Boolean or `(req: Request) => boolean` predicate to gate timing headers.  |
+| `crossOrigin`      | `false`   | Sets `Timing-Allow-Origin` (`true` → `"*"` or an explicit origin string). |

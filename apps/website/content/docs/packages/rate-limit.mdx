@@ -1,0 +1,40 @@
+---
+title: "@hyper/rate-limit"
+description: Sliding-window rate limiting middleware, SQLite store, and automatic auth-endpoint protection plugin.
+---
+
+`@hyper/rate-limit` caps request throughput per key (IP or custom extractor), emits `429 Too Many Requests` with `Retry-After`, and provides `authRateLimitPlugin` to automatically guard routes marked `meta.authEndpoint = true`.
+
+## Install
+
+```bash title="Terminal"
+hyper add rate-limit
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { authRateLimitPlugin, rateLimit } from "@hyper/rate-limit"
+import { sqliteRateLimit } from "@hyper/rate-limit/sqlite"
+
+export default new Hyper()
+  .use(
+    rateLimit({
+      window: "1m",
+      limit: 120,
+      store: sqliteRateLimit({ path: "./.hyper/ratelimit.sqlite" }),
+    }),
+  )
+  .use(authRateLimitPlugin({ window: "1m", limit: 5 }))
+  .post("/login", { meta: { authEndpoint: true } }, () => ok({ ok: true }))
+```
+
+## Exports
+
+| Export                                           | Entrypoint                 | Purpose                                                                               |
+| ------------------------------------------------ | -------------------------- | ------------------------------------------------------------------------------------- |
+| `rateLimit({ window, limit, store?, key? })`     | `@hyper/rate-limit`        | Route/app rate-limit middleware.                                                      |
+| `authRateLimitPlugin({ window, limit, store? })` | `@hyper/rate-limit`        | Automatically rate-limits routes with `meta.authEndpoint = true` in isolated buckets. |
+| `memoryLimiter()`                                | `@hyper/rate-limit`        | In-memory limiter store (default).                                                    |
+| `sqliteRateLimit({ path? })`                     | `@hyper/rate-limit/sqlite` | WAL-mode `bun:sqlite` store persistent across restarts.                               |

@@ -4,8 +4,6 @@ tRPC bridge — mount tRPC into Hyper, or convert a tRPC router into Hyper route
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add trpc
 ```

@@ -4,7 +4,7 @@ Zod (v3 + v4) `SchemaConverter` for `@hyper/openapi`.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm. `zod` is added to your `package.json` automatically as a peer dependency.
+`zod` is added to your `package.json` automatically as a peer dependency.
 
 ```bash
 bunx hyper add openapi openapi-zod

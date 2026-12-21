@@ -1,0 +1,116 @@
+---
+title: Context & Responses
+description: Handler arguments, return coercion, response helpers, cookies, streaming, SSE, and zero-copy files.
+---
+
+## Handler context
+
+Every handler receives a single typed object:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+
+new Hyper().get("/inspect/:id", ({ req, url, params, query, body, headers, cookies, ctx }) => {
+  const session = cookies().get("sid")
+  return ok({
+    method: req.method,
+    pathname: url.pathname,
+    id: params.id,
+    session,
+    query,
+    body,
+    headers,
+    requestId: ctx.requestId,
+  })
+})
+```
+
+| Property  | Type              | Description                                                    |
+| --------- | ----------------- | -------------------------------------------------------------- |
+| `req`     | `Request`         | Native Web/Bun `Request` instance.                             |
+| `url`     | `URL`             | Parsed request URL (lazy-constructed only when accessed).      |
+| `params`  | `Inferred`        | Typed `:param` map (or validated `params` schema output).      |
+| `query`   | `Inferred`        | Parsed query object (or validated `query` schema output).      |
+| `body`    | `Inferred`        | Parsed JSON/text body (or validated `body` schema output).     |
+| `headers` | `Inferred`        | Request headers (or validated `headers` schema output).        |
+| `cookies` | `() => CookieMap` | Lazy accessor for Bun's native `CookieMap`.                    |
+| `ctx`     | `AppContext`      | Decorated and derived context values (db, logger, user, etc.). |
+
+## Return value coercion
+
+Handlers return values rather than calling `res.send()`. Hyper coerces return values automatically:
+
+| Returned value                          | HTTP response                                                            |
+| --------------------------------------- | ------------------------------------------------------------------------ |
+| `Response`                              | Passed through directly (with security headers applied unless prebaked). |
+| Plain object / array / number / boolean | `200 OK` JSON (`application/json; charset=utf-8`).                       |
+| `string`                                | `200 OK` plain text (`text/plain; charset=utf-8`).                       |
+| `null` / `undefined`                    | `204 No Content`.                                                        |
+| `Bun.file(...)`                         | Streamed directly via Bun's zero-copy `sendfile`.                        |
+
+## Response helpers
+
+Import explicit helpers from `@hyper/core` to set status codes and headers while keeping TypeScript return inference exact:
+
+```ts title="src/routes/users.ts"
+import {
+  accepted,
+  badRequest,
+  conflict,
+  created,
+  forbidden,
+  html,
+  noContent,
+  notFound,
+  ok,
+  redirect,
+  text,
+  tooManyRequests,
+  unauthorized,
+  unprocessable,
+} from "@hyper/core"
+```
+
+| Helper                   | Status | Default Content-Type              |
+| ------------------------ | ------ | --------------------------------- |
+| `ok(data, init?)`        | `200`  | `application/json; charset=utf-8` |
+| `created(data, init?)`   | `201`  | `application/json; charset=utf-8` |
+| `accepted(data, init?)`  | `202`  | `application/json; charset=utf-8` |
+| `noContent(init?)`       | `204`  | —                                 |
+| `redirect(url, status?)` | `302`  | `Location` header                 |
+| `text(body, init?)`      | `200`  | `text/plain; charset=utf-8`       |
+| `html(body, init?)`      | `200`  | `text/html; charset=utf-8`        |
+| `badRequest(body?)`      | `400`  | `application/json; charset=utf-8` |
+| `unauthorized(body?)`    | `401`  | `application/json; charset=utf-8` |
+| `forbidden(body?)`       | `403`  | `application/json; charset=utf-8` |
+| `notFound(body?)`        | `404`  | `application/json; charset=utf-8` |
+| `conflict(body?)`        | `409`  | `application/json; charset=utf-8` |
+| `unprocessable(body?)`   | `422`  | `application/json; charset=utf-8` |
+| `tooManyRequests(body?)` | `429`  | `application/json; charset=utf-8` |
+
+## Streaming, SSE, and static files
+
+```ts title="src/routes/media.ts"
+import { Hyper, file, sse, stream } from "@hyper/core"
+
+export const media = new Hyper()
+  .get("/events", () =>
+    sse(async function* () {
+      for (let i = 0; i < 3; i++) {
+        yield { event: "tick", data: { step: i } }
+      }
+    }),
+  )
+  .get("/export", () =>
+    stream(
+      async function* () {
+        yield "id,name\n"
+        yield "1,alice\n"
+      },
+      { contentType: "text/csv; charset=utf-8" },
+    ),
+  )
+  .get("/logo.png", () => file("./public/logo.png"))
+```
+
+`file(path)` delegates to `Bun.file(path)` so Bun handles range requests, MIME detection, kernel `sendfile`, and missing-file `404` responses natively.

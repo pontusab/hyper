@@ -1,0 +1,37 @@
+---
+title: "@hyper/idempotency"
+description: RFC-aligned Idempotency-Key middleware with in-flight locking, response replay, and SQLite persistence.
+---
+
+`@hyper/idempotency` protects mutating endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) against client retries by hashing `Idempotency-Key + method + path + body`, serializing concurrent duplicates (`409`), and replaying cached responses with `Idempotent-Replayed: true`.
+
+## Install
+
+```bash title="Terminal"
+hyper add idempotency
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, created } from "@hyper/core"
+import { idempotency } from "@hyper/idempotency"
+import { sqliteIdempotency } from "@hyper/idempotency/sqlite"
+
+export default new Hyper()
+  .use(
+    idempotency({
+      store: sqliteIdempotency({ path: "./.hyper/idempotency.sqlite" }),
+      ttlMs: 24 * 60 * 60 * 1000,
+    }),
+  )
+  .post("/charges", () => created({ chargeId: crypto.randomUUID() }))
+```
+
+## Options
+
+| Option    | Default                              | Description                                                                                    |
+| --------- | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `store`   | `memoryStore()`                      | `IdempotencyStore` implementation (`sqliteIdempotency({ path })` for single-node persistence). |
+| `ttlMs`   | `86_400_000` (24 h)                  | Replay retention window in milliseconds.                                                       |
+| `methods` | `["POST", "PUT", "PATCH", "DELETE"]` | HTTP methods inspected for `Idempotency-Key`.                                                  |

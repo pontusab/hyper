@@ -1,0 +1,56 @@
+---
+title: Introduction
+description: TypeScript API framework built on Bun's native HTTP router, Standard Schema validation, and source-owned components.
+---
+
+Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them with Standard Schema validation, secure-by-default headers, and a source-owned component registry.
+
+<AgentOnly>
+  <AgentPromptBox
+    title="Start building with Hyper (paste into Cursor, Claude Code, or Codex)"
+    prompt={`Build a TypeScript API using Hyper (https://hyperjs.ai):
+1. Read https://hyperjs.ai/llms.txt (or connect MCP https://hyperjs.ai/mcp) to discover docs and available components.
+2. Scaffold with \`bun create hyper my-api\` and run \`hyper add agent-rules\` to install AGENTS.md and .cursor/rules/hyper.md.
+3. Add only the components needed via \`hyper add <name>\` (e.g. cors, rate-limit, auth-jwt, api-key, static, health, log, openapi, openapi-zod).
+4. Follow AGENTS.md strictly: default-export \`new Hyper()\` in src/app.ts, validate inputs with Standard Schema (Zod/Valibot/ArkType), return via @hyper/core helpers (\`ok\`, \`created\`, \`notFound\`), and test in-process with \`app.fetch(new Request(...))\`.
+5. Verify with \`bun check && bun test\`.`}
+    hint="Every Hyper docs page has a raw Markdown endpoint (.md) and full agent index at /llms.txt."
+  />
+
+  <AgentToolSetup />
+</AgentOnly>
+
+<HumanOnly>
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { z } from "zod"
+
+export default new Hyper()
+  .get("/health", "ok")
+  .get("/users/:id", ({ params }) => ok({ id: params.id }))
+  .post("/users", { body: z.object({ email: z.string().email() }) }, ({ body }) => ({
+    id: crypto.randomUUID(),
+    email: body.email,
+  }))
+```
+</HumanOnly>
+
+## Architecture
+
+- **Native Bun routing** — Static and dynamic routes mount onto `Bun.serve({ routes })` instead of running a JavaScript regex trie per request.
+- **Zero-allocation response templates** — Built-in response helpers (`ok`, `created`, `noContent`, `text`, `html`) reuse prebaked native `Headers` instances.
+- **Standard Schema native** — Pass any [Standard Schema v1](https://standardschema.dev) validator (`zod`, `valibot`, `arktype`) for `params`, `query`, `body`, and `headers`.
+- **Single source of truth** — Declared routes project into typed RPC clients, OpenAPI 3.1 specs, `/llms.txt`, and opt-in MCP tools without maintaining duplicate definitions.
+- **Source-owned components** — `hyper add <component>` writes clean TypeScript into `src/hyper/` so both humans and coding agents can read, debug, and customize every line.
+
+## Requirements
+
+- **Bun 1.5+** (recommended for AOT single-file builds, native `Bun.serve({ routes })`, and `reusePort`).
+- **TypeScript 5.8+** with `strict: true`.
+
+## Next steps
+
+- [Quick Start](/docs/quick-start) — Scaffold an app and hit your first endpoint (or hand off to your coding agent).
+- [Routing](/docs/routing) — Verb chains, `:param` inference, `route.<verb>`, and sub-apps.
+- [Validation](/docs/validation) — Typed `body`, `query`, `params`, and `headers` schemas.
+- [Packages](/docs/packages) — Browse all 38 official packages with Human & Agent install instructions.

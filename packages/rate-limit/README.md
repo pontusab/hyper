@@ -4,8 +4,6 @@ Token-bucket rate limiting for Hyper. In-memory + pluggable stores.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add rate-limit
 ```

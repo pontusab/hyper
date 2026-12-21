@@ -1,0 +1,92 @@
+---
+title: Auth & Sessions
+description: Verify JWTs, manage cookie sessions with SQLite or memory stores, enforce CSRF tokens, and rate-limit auth routes.
+---
+
+Hyper ships composable auth, session, and rate-limit modules via the registry (`hyper add auth-jwt session rate-limit`) or workspace packages.
+
+## JWT authentication (`@hyper/auth-jwt`)
+
+Verify `Authorization: Bearer <token>` headers and populate `ctx.user` (or your custom claim type):
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { authJwtPlugin } from "@hyper/auth-jwt"
+
+export default new Hyper()
+  .use(
+    authJwtPlugin({
+      secret: process.env.JWT_SECRET!, // minimum 32 bytes
+    }),
+  )
+  .get("/me", ({ ctx }) => ok({ user: ctx.user }))
+```
+
+For per-route verification instead of app-wide auth, attach `authJwt({ secret })` as route middleware.
+
+<Callout title="Minimum secret length" tone="warn">
+  Both `@hyper/auth-jwt` and `@hyper/session` reject secrets shorter than 32 bytes
+  (`MIN_JWT_SECRET_BYTES` / `MIN_SESSION_SECRET_BYTES`) at boot unless `allowShortSecret: true` is
+  explicitly set for local tests.
+</Callout>
+
+## Cookie sessions & CSRF (`@hyper/session`)
+
+Use `session()` with `sqliteSessions({ path })` (backed by `bun:sqlite`) or `memorySessions()`, paired with `csrfGuard()` for cookie-authenticated mutations:
+
+```ts title="src/app.ts"
+import { Hyper, noContent, ok } from "@hyper/core"
+import { csrfGuard, session, sqliteSessions } from "@hyper/session"
+
+export default new Hyper()
+  .use(
+    session({
+      secret: process.env.SESSION_SECRET!,
+      store: sqliteSessions({ path: "./.hyper/sessions.sqlite" }),
+      cookieName: "sid",
+      ttlMs: 7 * 24 * 60 * 60 * 1000,
+      rolling: true,
+      sameSite: "Lax",
+    }),
+  )
+  .use(csrfGuard())
+  .post("/login", async ({ ctx }) => {
+    await ctx.session.regenerate()
+    ctx.session.set("userId", "u_1")
+    return ok({ signedIn: true })
+  })
+  .post("/logout", async ({ ctx }) => {
+    await ctx.session.destroy()
+    return noContent()
+  })
+```
+
+| Session option | Default                     | Description                                                             |
+| -------------- | --------------------------- | ----------------------------------------------------------------------- |
+| `secret`       | Required                    | Signing key (minimum 32 bytes).                                         |
+| `store`        | `memorySessions()`          | Session store (`sqliteSessions({ path })` for single-node persistence). |
+| `cookieName`   | `"hyper_sid"`               | Cookie name sent with `HttpOnly` flag.                                  |
+| `ttlMs`        | `86_400_000` (24 h)         | Session expiration duration.                                            |
+| `rolling`      | `false`                     | Extends expiry on active requests.                                      |
+| `secure`       | `NODE_ENV === "production"` | Restricts cookie to HTTPS.                                              |
+| `sameSite`     | `"Lax"`                     | Cookie `SameSite` policy (`"Strict"`, `"Lax"`, `"None"`).               |
+
+## Rate limiting (`@hyper/rate-limit`)
+
+Protect public endpoints and login routes with `rateLimit()` or `authRateLimitPlugin()`:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { authRateLimitPlugin, rateLimit, sqliteRateLimit } from "@hyper/rate-limit"
+
+export default new Hyper()
+  .use(
+    rateLimit({
+      window: "1m",
+      limit: 120,
+      store: sqliteRateLimit({ path: "./.hyper/ratelimit.sqlite" }),
+    }),
+  )
+  .use(authRateLimitPlugin({ window: "1m", limit: 5 }))
+  .get("/health", () => ok({ ok: true }))
+```

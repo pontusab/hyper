@@ -1,0 +1,54 @@
+---
+title: "@hyper/proxy"
+description: Zero-buffering streaming HTTP reverse proxy and API gateway plugin powered by Bun's native fetch().
+---
+
+`@hyper/proxy` streams request and response bodies directly to upstream services using Bun's native `fetch()`, strips RFC 9110 hop-by-hop headers, appends `X-Forwarded-*` headers, enforces timeouts (`504 Gateway Timeout`), and locks the target origin against SSRF.
+
+## Install
+
+```bash title="Terminal"
+hyper add proxy
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { proxyPlugin } from "@hyper/proxy"
+
+export default new Hyper()
+  .use(
+    proxyPlugin({
+      prefix: "/api/billing",
+      target: "https://billing.internal:8080",
+      stripPrefix: true,
+      timeoutMs: 10_000,
+    }),
+  )
+  .get("/health", () => ok({ ok: true }))
+```
+
+For per-route forwarding, use the standalone `proxy()` helper inside any handler:
+
+```ts title="src/app.ts"
+import { proxy } from "@hyper/proxy"
+
+const forward = proxy({ target: "https://upstream.internal" })
+app.get("/reports/*", ({ req }) => forward(req))
+```
+
+## Options
+
+| Option             | Default     | Description                                                                      |
+| ------------------ | ----------- | -------------------------------------------------------------------------------- |
+| `target`           | Required    | Absolute `http:` or `https:` upstream origin/base URL.                           |
+| `prefix`           | Required\*  | URL prefix matched by `proxyPlugin` in `preRoute`.                               |
+| `stripPrefix`      | `false`     | Removes `prefix` from the forwarded pathname before sending upstream.            |
+| `rewritePath`      | Identity    | Custom `(pathname, req) => string` path rewriter.                                |
+| `timeoutMs`        | `30000`     | Upstream abort timeout in ms (`0` disables; returns `504` on timeout).           |
+| `forwardedHeaders` | `true`      | Sets `X-Forwarded-Host`, `X-Forwarded-Proto`, and appends `X-Forwarded-For`.     |
+| `redirect`         | `"manual"`  | `fetch()` redirect mode (defaults to `"manual"` so clients follow 3xx directly). |
+| `headers`          | `undefined` | Static extra headers injected into every upstream request.                       |
+| `onRequest`        | `undefined` | Hook `(headers, req, targetUrl) => void` to customize outgoing headers.          |
+| `onResponse`       | `undefined` | Hook `(headers, res, req) => void` to customize upstream response headers.       |

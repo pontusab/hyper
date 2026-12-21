@@ -1,0 +1,31 @@
+---
+title: "@usehyper/cli"
+description: CLI for scaffolding projects, running hot-reload dev servers, AOT builds, codegen, audits, and managing source-owned registry components.
+---
+
+`@usehyper/cli` provides the `hyper` executable for local development, production AOT builds, OpenAPI/client/MCP projection, and registry operations.
+
+## Install
+
+```bash title="Terminal"
+bun add -d @usehyper/cli
+# or run without installing:
+bunx hyper --help
+```
+
+## Key commands
+
+```bash title="Terminal"
+hyper init api
+hyper dev src/app.ts
+hyper build src/app.ts --bundle --minify --strict
+hyper routes src/app.ts
+hyper security --check
+hyper env --check
+hyper client ./src/client src/app.ts --result-types
+hyper openapi ./openapi.json
+hyper mcp src/app.ts --audit
+hyper add auth-jwt rate-limit log
+```
+
+See the full [CLI Reference](/docs/cli) for every command and flag.

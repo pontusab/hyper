@@ -362,6 +362,16 @@ describe("Hyper — .listen() / real Bun.serve", () => {
       else process.env.NODE_ENV = prevEnv
     }
   })
+
+  test("default-export shape is Bun auto-serve compatible without .listen()", () => {
+    const app = new Hyper({ port: 4123, reusePort: true }).get("/health", "ok")
+    expect(Object.hasOwn(app, "fetch")).toBe(true)
+    expect(typeof app.fetch).toBe("function")
+    expect("stop" in app).toBe(false)
+    expect(app.port).toBe(4123)
+    expect(app.reusePort).toBe(true)
+    expect(app.routes["/health"]).toBeDefined()
+  })
 })
 
 // ---------------------------------------------------------------------

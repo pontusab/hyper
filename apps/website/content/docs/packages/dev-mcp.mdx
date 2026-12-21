@@ -1,0 +1,38 @@
+---
+title: "@hyper/dev-mcp"
+description: Development-only MCP server mounted at /.hyper/mcp for live route inspection, request history, and in-process replay.
+---
+
+`@hyper/dev-mcp` lets coding agents inspect your running dev server's routes, recent requests, errors, and invoke handlers directly over MCP — while compiling down to a no-op in production.
+
+## Install
+
+```bash title="Terminal"
+hyper add dev-mcp
+# or
+bun add -d @hyper/dev-mcp
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { devMcpPlugin } from "@hyper/dev-mcp"
+
+export default new Hyper()
+  .use(devMcpPlugin())
+  .get("/users/:id", ({ params }) => ok({ id: params.id }))
+```
+
+## Built-in dev tools
+
+| Tool              | Purpose                                                                           |
+| ----------------- | --------------------------------------------------------------------------------- |
+| `list_routes`     | Lists registered public routes, methods, and schema metadata.                     |
+| `recent_requests` | Returns recent recorded requests, statuses, and durations from `DevRecorder`.     |
+| `invoke_route`    | Invokes a route handler in-process via `app.invoke()` without leaving the server. |
+
+<Callout title="Zero production footprint">
+  `devMcpPlugin()` automatically becomes a no-op when `NODE_ENV === "production"` unless `enabled:
+  true` is passed explicitly, and `hyper build` strips it during AOT trimming.
+</Callout>

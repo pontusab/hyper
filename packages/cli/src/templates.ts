@@ -24,7 +24,6 @@ const MINIMAL_APP = `import { Hyper, ok } from "@hyper/core"
 export default new Hyper()
   .get("/health", () => ok({ ok: true }))
   .get("/hello/:name", ({ params }) => ok({ hello: params.name }))
-  .listen(Number(process.env.PORT ?? 3000))
 `
 
 const MINIMAL_TSCONFIG = `{
@@ -87,7 +86,6 @@ const getUser = route
 export default new Hyper()
   .use(hyperLog({ service: "my-hyper-app" }))
   .use([health, listUsers, getUser])
-  .listen(Number(process.env.PORT ?? 3000))
 `
 
 const HEALTH_TEST = `import { describe, expect, test } from "bun:test"

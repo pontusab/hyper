@@ -1,0 +1,42 @@
+---
+title: "@hyper/csp"
+description: Strict Content-Security-Policy plugin with JSON-API defaults, per-response nonces, and report-only rollout support.
+---
+
+`@hyper/csp` defaults to a lockdown policy tailored for JSON APIs (`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests`) and supports per-request nonces for HTML responses.
+
+## Install
+
+```bash title="Terminal"
+hyper add csp
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, html } from "@hyper/core"
+import { cspPlugin } from "@hyper/csp"
+
+export default new Hyper()
+  .use(
+    cspPlugin({
+      nonce: true,
+      directives: {
+        "default-src": ["'self'"],
+        "script-src": ["'self'"],
+      },
+      reportUri: "/csp-report",
+    }),
+  )
+  .get("/", ({ ctx }) => html(`<script nonce="${ctx.cspNonce}">console.log("ok")</script>`))
+```
+
+## Options
+
+| Option       | Default             | Description                                                                                           |
+| ------------ | ------------------- | ----------------------------------------------------------------------------------------------------- |
+| `directives` | Strict API lockdown | Directive map merged over defaults.                                                                   |
+| `nonce`      | `false`             | Mints a cryptographic per-response nonce on `ctx.cspNonce` and appends `'nonce-...'` to `script-src`. |
+| `reportOnly` | `false`             | Emits `Content-Security-Policy-Report-Only` instead of enforcing.                                     |
+| `reportUri`  | `undefined`         | Adds `report-uri` directive and `Report-To` endpoint header.                                          |
+| `headers`    | `undefined`         | Optional overrides for `permissionsPolicy`, `referrerPolicy`, `COEP`, `COOP`, and `CORP`.             |

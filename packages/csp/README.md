@@ -4,8 +4,6 @@ Content-Security-Policy + sibling headers (CSP, CORP, COEP, COOP, Report-To) for
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add csp
 ```

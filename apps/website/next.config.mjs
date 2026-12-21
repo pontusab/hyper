@@ -16,6 +16,32 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: join(__dirname, "../.."),
+  async redirects() {
+    return [
+      {
+        source: "/registry",
+        destination: "/docs/packages",
+        permanent: true,
+      },
+      {
+        source: "/c/:name",
+        destination: "/docs/packages/:name",
+        permanent: true,
+      },
+    ]
+  },
+  async rewrites() {
+    return [
+      {
+        source: "/docs.md",
+        destination: "/api/docs-md",
+      },
+      {
+        source: "/docs/:path*.md",
+        destination: "/api/docs-md/:path*",
+      },
+    ]
+  },
   turbopack: {
     rules: {
       "*.wgsl": wgslTurbopackRule({ minify: true }),

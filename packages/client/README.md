@@ -4,8 +4,6 @@ Typed RPC client + codegen for Hyper apps. Optional TanStack Query bindings at `
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add client
 ```

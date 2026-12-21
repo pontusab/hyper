@@ -1,0 +1,39 @@
+---
+title: "@hyper/otel"
+description: OpenTelemetry request tracing middleware and built-in per-route SLO latency histograms.
+---
+
+`@hyper/otel` records per-route latency into a built-in `SloRecorder` and emits HTTP spans (`http.method`, `http.route`, `http.url`, `http.duration_ms`) whenever an OpenTelemetry `Tracer` is supplied.
+
+## Install
+
+```bash title="Terminal"
+hyper add otel
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { SloRecorder, otel } from "@hyper/otel"
+import { trace } from "@opentelemetry/api"
+
+const recorder = new SloRecorder()
+
+export default new Hyper()
+  .use(
+    otel({
+      tracer: trace.getTracer("billing-api"),
+      recorder,
+    }),
+  )
+  .get("/health", () => ok({ ok: true }))
+```
+
+## Exports
+
+| Export                         | Purpose                                                            |
+| ------------------------------ | ------------------------------------------------------------------ |
+| `otel({ tracer?, recorder? })` | Sync-fast-path middleware recording duration and emitting spans.   |
+| `SloRecorder`                  | Lightweight per-route latency histogram and SLO threshold tracker. |
+| `SloTarget`                    | Type definition for per-route p95/p99 latency targets.             |

@@ -1,0 +1,113 @@
+---
+title: Databases
+description: Wire bun:sql, Drizzle, or Prisma into ctx via .decorate(), trace queries with wrapQueries, and close pools cleanly.
+---
+
+Database clients belong in `.decorate()` so pools are initialized once at boot, strongly typed on `ctx`, and drained cleanly on shutdown via `Symbol.asyncDispose`.
+
+## `bun:sql` (built-in Postgres / SQLite / MySQL)
+
+```ts title="src/db.ts"
+import { SQL } from "bun"
+
+export function createDb(url: string) {
+  const sql = new SQL(url)
+  return {
+    sql,
+    async [Symbol.asyncDispose]() {
+      await sql.close()
+    },
+  }
+}
+```
+
+```ts title="src/app.ts"
+import { Hyper, notFound, ok } from "@hyper/core"
+import { createDb } from "./db"
+
+export default new Hyper()
+  .decorate(() => ({
+    db: createDb(process.env.DATABASE_URL!),
+  }))
+  .get("/users/:id", async ({ params, ctx }) => {
+    const [user] = await ctx.db.sql`
+      SELECT id, email FROM users WHERE id = ${params.id} LIMIT 1
+    `
+    return user ? ok(user) : notFound({ message: "User not found" })
+  })
+```
+
+## Drizzle ORM
+
+```ts title="src/db.ts"
+import { SQL } from "bun"
+import { drizzle } from "drizzle-orm/bun-sql"
+import * as schema from "./schema"
+
+export function createDrizzle(url: string) {
+  const client = new SQL(url)
+  const db = drizzle({ client, schema })
+  return {
+    db,
+    async [Symbol.asyncDispose]() {
+      await client.close()
+    },
+  }
+}
+```
+
+## Prisma
+
+```ts title="src/db.ts"
+import { PrismaClient } from "@prisma/client"
+
+export function createPrisma() {
+  const prisma = new PrismaClient()
+  return {
+    prisma,
+    async [Symbol.asyncDispose]() {
+      await prisma.$disconnect()
+    },
+  }
+}
+```
+
+## Query timing in wide-event logs (`wrapQueries`)
+
+Wrap any database client with `wrapQueries` from `@hyper/log` to record query counts, slow queries, and total DB duration inside each request's wide-event log:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { hyperLog, wrapQueries } from "@hyper/log"
+import { SQL } from "bun"
+
+const sql = new SQL(process.env.DATABASE_URL!)
+
+export default new Hyper()
+  .use(hyperLog({ service: "api" }))
+  .derive(({ ctx }) => ({
+    db: wrapQueries(sql, { logger: ctx.log, name: "postgres" }),
+  }))
+  .get("/users", async ({ ctx }) => {
+    const rows = await ctx.db`SELECT id, email FROM users LIMIT 50`
+    return ok(rows)
+  })
+```
+
+## Testing with `app.test()`
+
+Swap the production database decorator for `memoryDb()` or a test container inside `app.test()` without modifying `src/app.ts`:
+
+```ts title="test/users.test.ts"
+import { expect, test } from "bun:test"
+import { memoryDb } from "@hyper/testing"
+import api from "../src/app"
+
+test("returns users from test db", async () => {
+  const clone = api.build().test({
+    decorate: [() => ({ db: memoryDb() })],
+  })
+  const res = await clone.fetch(new Request("http://test/health"))
+  expect(res.status).toBe(200)
+})
+```

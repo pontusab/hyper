@@ -1,0 +1,123 @@
+---
+title: Quick Start
+description: Scaffold a Hyper project, run the dev server, or set up your coding agent in one command.
+---
+
+<AgentOnly>
+## Bootstrap with a coding agent
+
+Give your agent Hyper's official project rules (`AGENTS.md` + `.cursor/rules/hyper.md`) and registry access so it writes idiomatic Hyper code from the first commit.
+
+<AgentPromptBox
+  title="Quick Start agent prompt"
+  prompt={`Initialize a new Hyper API project and verify it end-to-end:
+1. Run \`bun create hyper my-api\` and \`cd my-api\`.
+2. Run \`hyper add agent-rules\` to install AGENTS.md and .cursor/rules/hyper.md.
+3. Read AGENTS.md and https://hyperjs.ai/docs/quick-start.md.
+4. Keep \`export default new Hyper()\` in src/app.ts (do not call \`.listen()\`), validate route inputs with Zod/Valibot/ArkType, and return via @hyper/core helpers (\`ok\`, \`created\`, \`notFound\`).
+5. Add any needed packages with \`hyper add <name>\` (never hand-roll CORS, auth, rate limiting, static serving, or webhook verification).
+6. Write tests against \`app.fetch(new Request(...))\` and verify everything passes with \`bun check && bun test\`.`}
+  hint="Switch between Human and Agent at any time — your selection is saved automatically."
+/>
+
+## Connect your coding agent
+
+<AgentToolSetup />
+
+## Agent checklist & best practices
+
+1. **Always install `agent-rules` first** — `hyper add agent-rules` drops `AGENTS.md` (read by Cursor, Claude Code, Codex, Copilot) and `.cursor/rules/hyper.md` into the repo root.
+2. **Use `hyper add <component>`** — Browse components via `https://hyperjs.ai/llms.txt` or MCP tool `listComponents` on `https://hyperjs.ai/mcp`.
+3. **Never call `.listen()` in `src/app.ts`** — Export `export default new Hyper()` so Bun auto-serves and `bun test` imports the app without binding ports.
+4. **Always use response helpers & schemas** — `ok()`, `created()`, `notFound()`, and `createError()` plus Standard Schema inputs keep OpenAPI, MCP, `llms.txt`, and typed clients in sync.
+5. **Verify before finishing** — Run `bun check`, `bun test`, and `hyper routes`.
+
+</AgentOnly>
+
+<HumanOnly>
+## Create a project
+
+<CreateCommand command="bun create hyper my-api" />
+
+Start the server in watch mode:
+
+```bash title="Terminal"
+cd my-api
+bun run dev
+```
+
+Verify the running server:
+
+```bash title="Terminal"
+curl http://localhost:3000/health
+```
+
+## Add to an existing Bun project
+
+Initialize Hyper in an existing Bun repository and add core plus your validator (for example `zod`):
+
+```bash title="Terminal"
+bunx hyper init
+hyper add core
+bun add zod
+```
+
+Create `src/app.ts`:
+
+```ts title="src/app.ts"
+import { Hyper, created, notFound, ok } from "@hyper/core"
+import { z } from "zod"
+
+const items = new Map<string, { id: string; name: string }>()
+
+export default new Hyper()
+  .get("/health", "ok")
+  .get("/items/:id", ({ params }) => {
+    const item = items.get(params.id)
+    return item ? ok(item) : notFound({ message: "Item not found" })
+  })
+  .post("/items", { body: z.object({ name: z.string().min(1) }) }, ({ body }) => {
+    const id = crypto.randomUUID()
+    const item = { id, name: body.name }
+    items.set(id, item)
+    return created(item)
+  })
+```
+
+Run it directly with Bun (Bun serves `export default new Hyper()` natively on `PORT ?? 3000`):
+
+```bash title="Terminal"
+bun --watch src/app.ts
+```
+
+## Add coding agent rules
+
+Working with Cursor, Claude Code, or Codex? Install Hyper's rules into your repo so agents follow every convention automatically:
+
+```bash title="Terminal"
+hyper add agent-rules
+```
+
+</HumanOnly>
+
+## Project layout
+
+```text title="Directory layout"
+my-api/
+├── AGENTS.md             # Conventions for coding agents (from `hyper add agent-rules`)
+├── src/
+│   ├── app.ts            # Hyper instance & entrypoint
+│   ├── routes/           # Modular route builders or sub-apps
+│   └── hyper/            # Source-owned components from `hyper add`
+├── test/
+│   └── app.test.ts       # In-process tests using app.fetch()
+├── hyper.config.json     # Registry config
+├── hyper.lock.json       # Pinned versions & checksums
+├── package.json
+└── tsconfig.json
+```
+
+<Callout title="Test isolation">
+  Because `src/app.ts` exports the `Hyper` instance without calling `.listen()`, importing it in
+  `bun test` never binds a port — `app.fetch()` runs completely in-process.
+</Callout>

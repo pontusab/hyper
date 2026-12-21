@@ -1,0 +1,47 @@
+---
+title: "@hyper/log"
+description: Wide-event structured request logger with automatic secret redaction, pluggable drains, and database query timing.
+---
+
+`@hyper/log` emits one structured JSON wide event per request onto `ctx.log`, automatically carries `x-request-id`, redacts secrets, and wraps DB clients via `wrapQueries`.
+
+## Install
+
+```bash title="Terminal"
+hyper add log
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { hyperLog, stdoutDrain, wrapQueries } from "@hyper/log"
+import { SQL } from "bun"
+
+const sql = new SQL(process.env.DATABASE_URL!)
+
+export default new Hyper()
+  .use(
+    hyperLog({
+      service: "billing-api",
+      drain: stdoutDrain(),
+    }),
+  )
+  .derive(({ ctx }) => ({
+    db: wrapQueries(sql, { logger: ctx.log, name: "postgres" }),
+  }))
+  .get("/invoices", async ({ ctx }) => {
+    ctx.log.set({ tenant: "acme" })
+    const rows = await ctx.db`SELECT id, total FROM invoices LIMIT 20`
+    return ok(rows)
+  })
+```
+
+## Exports
+
+| Export                                                     | Purpose                                                             |
+| ---------------------------------------------------------- | ------------------------------------------------------------------- |
+| `hyperLog(config)`                                         | Plugin attaching `ctx.log` and emitting one wide event per request. |
+| `wrapQueries(client, opts)`                                | Wraps a DB client to record query count and duration on `ctx.log`.  |
+| `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests).        |
+| `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.        |

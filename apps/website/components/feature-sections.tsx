@@ -28,8 +28,7 @@ export default new Hyper()
     const user = { id: crypto.randomUUID(), ...body }
     users.set(user.id, user)
     return created(user)
-  })
-  .listen(Number(process.env.PORT ?? 3000))`,
+  })`,
   },
   Run: {
     filename: "terminal",
@@ -92,8 +91,7 @@ const docs = openapiHandlers(api.build(), { title: "Users API", version: "1.0.0"
 export default new Hyper()
   .use(api)
   .get("/openapi.json", ({ req }) => docs.spec(req))
-  .get("/docs", ({ req }) => docs.docs(req))
-  .listen(3000)`,
+  .get("/docs", ({ req }) => docs.docs(req))`,
   },
   MCP: {
     filename: "src/mcp.ts",

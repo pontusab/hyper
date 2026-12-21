@@ -1,0 +1,62 @@
+---
+title: MCP
+description: Expose selected Hyper routes as Model Context Protocol tools with explicit opt-in and security auditing.
+---
+
+Routes are **never** exposed over MCP by default. Annotate individual routes with `meta.mcp` to publish them as MCP tools backed by the exact same validation, auth, and `app.invoke()` pipeline as HTTP.
+
+## Opt-in tool declaration
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { z } from "zod"
+
+export const api = new Hyper()
+  .get(
+    "/orders/:id",
+    {
+      params: z.object({ id: z.string() }),
+      meta: {
+        name: "orders.get",
+        mcp: { description: "Fetch an order by ID" },
+      },
+    },
+    ({ params }) => ok({ id: params.id, status: "paid" }),
+  )
+  // Not annotated with meta.mcp -> HTTP only, invisible to MCP clients
+  .delete("/orders/:id", ({ params }) => ok({ deleted: params.id }))
+```
+
+## Mount the MCP server
+
+Add `@hyper/mcp` via `hyper add mcp` and serve `mcpServer(app).handle`:
+
+```ts title="src/mcp.ts"
+import { mcpServer } from "@hyper/mcp"
+import { api } from "./app"
+
+const mcp = mcpServer(api.build())
+
+Bun.serve({
+  port: 5174,
+  fetch: mcp.handle,
+})
+```
+
+## Audit the MCP surface before shipping
+
+Run `hyper mcp --audit` to print every exposed tool, its HTTP verb, input schema, and whether auth or destructive-mutation guards are attached:
+
+```bash title="Terminal"
+hyper mcp src/app.ts --audit
+hyper mcp src/app.ts --manifest > mcp-manifest.json
+```
+
+<Callout title="Actionable tool errors">
+  When an MCP-exposed route throws a `HyperError`, its `code`, `why`, and `fix` fields are forwarded
+  in the MCP error payload so calling agents can self-correct without guessing.
+</Callout>
+
+## Local development MCP (`@hyper/dev-mcp`)
+
+During development, `@hyper/dev-mcp` exposes live route tables, recent request/response recordings, and schema metadata to coding agents connected to your local dev server. Install it only in development environments (`devDependencies`).

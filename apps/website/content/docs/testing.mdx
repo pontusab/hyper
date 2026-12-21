@@ -1,0 +1,92 @@
+---
+title: Testing
+description: Test Hyper apps in-process with app.fetch(), @hyper/testing helpers, fake clocks, and scoped test clones.
+---
+
+Hyper routes run completely in-process with `bun test` — no bound sockets, no supertest, no background server orchestration.
+
+## Direct `app.fetch()` tests
+
+```ts title="test/app.test.ts"
+import { describe, expect, test } from "bun:test"
+import { Hyper, ok } from "@hyper/core"
+
+const api = new Hyper().get("/users/:id", ({ params }) => ok({ id: params.id }))
+
+describe("users", () => {
+  test("GET /users/:id returns 200", async () => {
+    const res = await api.fetch(new Request("http://test/users/42"))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ id: "42" })
+  })
+})
+```
+
+## `@hyper/testing` helpers
+
+Install `@hyper/testing` as a dev dependency (or add via `hyper add testing`):
+
+```ts title="test/orders.test.ts"
+import { describe, expect, test } from "bun:test"
+import { assertResponse, call, useTestClock } from "@hyper/testing"
+import api from "../src/app"
+
+describe("orders", () => {
+  test("creates an order for an authenticated user", async () => {
+    const res = await call(api, "POST", "/orders", {
+      json: { sku: "pro-seat", qty: 2 },
+      auth: "Bearer test-token",
+    })
+
+    await assertResponse(res).hasStatus(201).hasJson({ sku: "pro-seat", qty: 2 })
+  })
+
+  test("expires tokens deterministically", () => {
+    const clock = useTestClock(Date.parse("2026-01-01T00:00:00Z"))
+    clock.advance(60_000)
+    expect(clock.now()).toBe(Date.parse("2026-01-01T00:01:00Z"))
+  })
+})
+```
+
+| Helper                                              | Purpose                                                                         |
+| --------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `call(app, method, path, init?)`                    | Sends a typed request (`json`, `query`, `auth`, `cookie`) to `app.fetch()`.     |
+| `fakeRequest(method, path, init?)`                  | Builds a `Request` with JSON/form serialization, cookies, and auth headers.     |
+| `assertResponse(res)`                               | Fluent matchers: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`.  |
+| `asUser(id \| user)`                                | Produces a `{ user }` context stub for `app.invoke()` / `mockCtx` tests.        |
+| `useTestClock(start?)` / `advanceTime(ms)`          | Deterministic clock for TTL, rate-limit, and session tests.                     |
+| `memoryDb()` / `memoryKv()` / `memoryRateLimiter()` | In-memory test doubles with zero external I/O.                                  |
+| `captureEvents(app)`                                | Captures structured log and lifecycle events emitted during a test.             |
+| `mockPlugin(name, hooks)`                           | Replaces a production plugin in `app.test(...)`.                                |
+| `snapshotManifest(app)`                             | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift. |
+
+## Scoped clones with `app.test()`
+
+Create an isolated clone of your built app with overridden env vars, decorators, or swapped plugins without mutating the production singleton:
+
+```ts title="test/billing.test.ts"
+import { test, expect } from "bun:test"
+import { memoryDb } from "@hyper/testing"
+import api from "../src/app"
+
+test("uses in-memory db override", async () => {
+  const testApp = api.build().test({
+    env: { NODE_ENV: "test" },
+    decorate: [() => ({ db: memoryDb() })],
+    plugins: { skip: ["otel"] },
+  })
+
+  const res = await testApp.fetch(new Request("http://test/health"))
+  expect(res.status).toBe(200)
+})
+```
+
+## CLI test modes
+
+```bash title="Terminal"
+bun test                 # Standard fast unit & integration tests
+hyper test --types       # Type-level route & client assertions
+hyper test --fuzz        # Property-based fuzzing against route schemas
+hyper test --aot         # Verify compiled AOT binary passes the test suite
+```

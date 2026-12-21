@@ -1,0 +1,30 @@
+---
+title: "@hyper/openapi-zod"
+description: Zero-dependency Zod v3 and v4 SchemaConverter plugin for @hyper/openapi.
+---
+
+`@hyper/openapi-zod` structurally inspects Zod v3 (`_def.typeName`) and Zod v4 (`_def.type`) schemas directly without requiring `zod-to-json-schema`.
+
+## Install
+
+```bash title="Terminal"
+hyper add openapi-zod
+```
+
+## Usage
+
+```ts title="src/openapi.ts"
+import { openapiHandlers } from "@hyper/openapi"
+import { zodConverter } from "@hyper/openapi-zod"
+import { api } from "./app"
+
+export const oa = openapiHandlers(api.build(), {
+  title: "Users API",
+  version: "1.0.0",
+  converters: [zodConverter],
+})
+```
+
+| Export         | Type              | Description                                                                                                       |
+| -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `zodConverter` | `SchemaConverter` | Converts Zod v3/v4 objects, arrays, primitives, enums, unions, optionals, nullables, and defaults to JSON Schema. |

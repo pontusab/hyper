@@ -1,0 +1,44 @@
+---
+title: "@hyper/cache"
+description: Stale-while-revalidate response caching with auto weak ETags, 304 responses, single-flight stampede protection, and SQLite persistence.
+---
+
+`@hyper/cache` caches `GET`/`HEAD` responses keyed by method and URL, handles `If-None-Match` → `304 Not Modified`, and collapses concurrent refreshes into a single in-flight call.
+
+## Install
+
+```bash title="Terminal"
+hyper add cache
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { cache } from "@hyper/cache"
+import { sqliteCache } from "@hyper/cache/sqlite"
+
+const store = sqliteCache({
+  path: "./.hyper/cache.sqlite",
+  maxEntries: 50_000,
+})
+
+export default new Hyper()
+  .use(
+    cache({
+      maxAge: 60,
+      staleWhileRevalidate: 300,
+      store,
+    }),
+  )
+  .get("/catalog", () => ok({ generatedAt: Date.now() }))
+```
+
+## Options
+
+| Option                 | Default           | Description                                                                            |
+| ---------------------- | ----------------- | -------------------------------------------------------------------------------------- |
+| `maxAge`               | Required          | Fresh window in seconds (`Cache-Control: public, max-age=...`).                        |
+| `staleWhileRevalidate` | `0`               | Stale grace window in seconds while refreshing in the background.                      |
+| `store`                | `memoryCache()`   | Custom `CacheStore` or `sqliteCache({ path, maxEntries })` from `@hyper/cache/sqlite`. |
+| `methods`              | `["GET", "HEAD"]` | HTTP methods eligible for caching.                                                     |

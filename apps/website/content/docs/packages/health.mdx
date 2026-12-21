@@ -1,0 +1,53 @@
+---
+title: "@hyper/health"
+description: Kubernetes-grade /healthz, /livez, and /readyz probes with parallel dependency checks, timeouts, caching, and graceful drain mode.
+---
+
+`@hyper/health` serves `/livez`, `/readyz`, and `/healthz` probes directly in `preRoute`, executes dependency checks in parallel with per-check timeouts, optionally caches check results to absorb probe storms, and exposes `ctx.health` for zero-downtime draining.
+
+## Install
+
+```bash title="Terminal"
+hyper add health
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { healthPlugin } from "@hyper/health"
+
+export default new Hyper()
+  .use(
+    healthPlugin({
+      cacheMs: 2_000,
+      timeoutMs: 3_000,
+      checks: {
+        postgres: async () => {
+          await db`SELECT 1`
+        },
+        redis: async () => {
+          await redis.ping()
+        },
+      },
+    }),
+  )
+  .post("/admin/drain", ({ ctx }) => {
+    ctx.health?.setDraining(true)
+    return ok({ draining: true })
+  })
+```
+
+When `setDraining(true)` is called during rolling deploys, `/readyz` immediately flips to `503 Service Unavailable` (`status: "draining"`) while `/livez` continues returning `200 OK` until in-flight traffic completes.
+
+## Options
+
+| Option          | Default      | Description                                                                         |
+| --------------- | ------------ | ----------------------------------------------------------------------------------- |
+| `path`          | `"/healthz"` | Combined health report path, or `false` to disable.                                 |
+| `livenessPath`  | `"/livez"`   | Fast zero-check liveness probe path, or `false` to disable.                         |
+| `readinessPath` | `"/readyz"`  | Dependency + drain-aware readiness probe path, or `false` to disable.               |
+| `checks`        | `{}`         | Named check functions returning `void`, `boolean`, or `{ ok, message?, details? }`. |
+| `timeoutMs`     | `3000`       | Per-check timeout in milliseconds.                                                  |
+| `cacheMs`       | `0`          | Cache check results for N ms to shield databases from aggressive probes.            |
+| `exposeErrors`  | `true`       | Include error messages on failed checks in JSON responses.                          |

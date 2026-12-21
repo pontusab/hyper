@@ -8,7 +8,12 @@
  *
  *   export default new Hyper()
  *     .get("/", () => "Hello Hyper")
- *     .listen(3000)
+ *
+ * `Hyper` exposes an own `fetch` function property along with `routes`,
+ * `port`, `hostname`, `idleTimeout`, and `maxRequestBodySize`, so Bun
+ * natively auto-serves the default export (`bun src/app.ts` / `bun --hot`)
+ * without calling `.listen()`. `.listen()` remains available for explicit
+ * programmatic startup.
  *
  * The chain class is additive — everything still lowers to the existing
  * `Route`/`HyperApp` primitives, so plugins, openapi projection,
@@ -58,6 +63,22 @@ export interface HyperOptions {
   readonly env?: EnvConfigLike
   /** Optional name — surfaces in banner, logs, and error messages. */
   readonly name?: string
+  /** Port for Bun default-export serving & `.listen()`. Default: Number(process.env.PORT ?? 3000). */
+  readonly port?: number
+  /** Bind hostname. Default: "0.0.0.0" in production, "localhost" in dev. */
+  readonly hostname?: string
+  /** Bun.serve idleTimeout (seconds). Default: 10. */
+  readonly idleTimeout?: number
+  /** Bun.serve development flag. */
+  readonly development?: boolean
+  /** Enable HTTP/2 in Bun.serve (typically paired with `tls`). */
+  readonly http2?: boolean
+  /** TLS certificate/key options for HTTPS & HTTP/2. */
+  readonly tls?: import("bun").TLSOptions
+  /** Enable SO_REUSEPORT for multi-process scaling. */
+  readonly reusePort?: boolean
+  /** Native Bun.serve maxRequestBodySize in bytes. Defaults to security.bodyLimitBytes. */
+  readonly maxRequestBodySize?: number
 }
 
 /** Options for `.listen()`. */
@@ -354,9 +375,58 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.build().routes
   }
 
-  /** fetch-compatible entry point for any Bun/edge/workers adapter. */
-  get fetch(): (req: Request) => Response | Promise<Response> {
-    return this.build().fetch
+  /**
+   * Own function property (not a prototype getter) so `export default new Hyper()`
+   * is natively auto-served by Bun (`bun src/app.ts`, `bun --hot src/app.ts`)
+   * without calling `.listen()`.
+   */
+  readonly fetch: (req: Request) => Response | Promise<Response> = (req) =>
+    (this.#built ?? this.build()).fetch(req)
+
+  /** Listening port for Bun default-export serving & `.listen()`. */
+  get port(): number {
+    return this.#options.port ?? Number(process.env.PORT ?? 3000)
+  }
+
+  /** Bind hostname for Bun default-export serving & `.listen()`. */
+  get hostname(): string {
+    return (
+      this.#options.hostname ?? (process.env.NODE_ENV === "production" ? "0.0.0.0" : "localhost")
+    )
+  }
+
+  /** Bun.serve idleTimeout (seconds). */
+  get idleTimeout(): number {
+    return this.#options.idleTimeout ?? 10
+  }
+
+  /** Bun.serve maxRequestBodySize (bytes). */
+  get maxRequestBodySize(): number {
+    return (
+      this.#options.maxRequestBodySize ??
+      this.#securityOverrides.bodyLimitBytes ??
+      DEFAULT_BODY_LIMIT_BYTES
+    )
+  }
+
+  /** Bun.serve SO_REUSEPORT option. */
+  get reusePort(): boolean | undefined {
+    return this.#options.reusePort
+  }
+
+  /** Bun.serve HTTP/2 option. */
+  get http2(): boolean | undefined {
+    return this.#options.http2
+  }
+
+  /** Bun.serve TLS options. */
+  get tls(): import("bun").TLSOptions | undefined {
+    return this.#options.tls
+  }
+
+  /** Bun.serve development flag. */
+  get development(): boolean | undefined {
+    return this.#options.development
   }
 
   // -----------------------------------------------------------------
@@ -561,24 +631,43 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   /**
-   * Boot a real `Bun.serve` unless `process.env.HYPER_SKIP_LISTEN` is
-   * set. Returns `this` so the chain can still be exported cleanly:
-   *
-   *   export default new Hyper().get("/", () => "hi").listen(3000)
+   * Populated only while a live server is bound via `.listen()`. Kept off
+   * the prototype so Bun's native default-export server auto-serves
+   * `export default new Hyper()...` instead of mistaking it for an already-
+   * running `Bun.Server`, while preventing double-binding when `.listen()`
+   * was explicitly called.
    */
-  listen(portOrOpts?: number | ListenOptions): this {
+  declare stop?: (drain?: boolean) => Promise<void>
+
+  /**
+   * Boot a real `Bun.serve` unless `process.env.HYPER_SKIP_LISTEN` is
+   * set. Returns `this` (with `.stop()` attached) so the chain can still
+   * be exported cleanly:
+   *
+   *   export default new Hyper().get("/", () => "hi")
+   */
+  listen(portOrOpts?: number | ListenOptions): this & { stop(drain?: boolean): Promise<void> } {
     const built = this.build()
 
-    if (process.env.HYPER_SKIP_LISTEN) return this
+    if (process.env.HYPER_SKIP_LISTEN) {
+      return this as this & { stop(drain?: boolean): Promise<void> }
+    }
 
     const opts: ListenOptions =
       typeof portOrOpts === "number" ? { port: portOrOpts } : (portOrOpts ?? {})
     const isProd = process.env.NODE_ENV === "production"
-    const port = opts.port ?? Number(process.env.PORT ?? 3000)
-    const hostname = opts.hostname ?? (isProd ? "0.0.0.0" : "localhost")
-    const idleTimeout = opts.idleTimeout ?? 10
+    const port = opts.port ?? this.#options.port ?? Number(process.env.PORT ?? 3000)
+    const hostname = opts.hostname ?? this.#options.hostname ?? (isProd ? "0.0.0.0" : "localhost")
+    const idleTimeout = opts.idleTimeout ?? this.#options.idleTimeout ?? 10
     const maxRequestBodySize =
-      opts.maxRequestBodySize ?? this.#securityOverrides.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES
+      opts.maxRequestBodySize ??
+      this.#options.maxRequestBodySize ??
+      this.#securityOverrides.bodyLimitBytes ??
+      DEFAULT_BODY_LIMIT_BYTES
+    const development = opts.development ?? this.#options.development
+    const http2 = opts.http2 ?? this.#options.http2
+    const tls = opts.tls ?? this.#options.tls
+    const reusePort = opts.reusePort ?? this.#options.reusePort
     const bannerOn = opts.banner ?? !isProd
     const drainOn = opts.drain !== false
 
@@ -589,11 +678,13 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       fetch: built.fetch,
       idleTimeout,
       maxRequestBodySize,
-      ...(opts.development !== undefined ? { development: opts.development } : {}),
-      ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
-      ...(opts.tls !== undefined ? { tls: opts.tls } : {}),
-      ...(opts.reusePort !== undefined ? { reusePort: opts.reusePort } : {}),
+      ...(development !== undefined ? { development } : {}),
+      ...(http2 !== undefined ? { http2 } : {}),
+      ...(tls !== undefined ? { tls } : {}),
+      ...(reusePort !== undefined ? { reusePort } : {}),
     } as Parameters<typeof Bun.serve>[0])
+
+    this.stop = (drain = true) => this.close(drain)
 
     if (bannerOn) {
       const n = built.routeList.length
@@ -610,15 +701,16 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       installDrainHandlersOnce()
     }
 
-    return this
+    return this as this & { stop(drain?: boolean): Promise<void> }
   }
 
   /**
    * Stop the live server. `drain` (default true) waits for in-flight
    * requests; pass `false` to immediately force-close.
    */
-  async stop(drain = true): Promise<void> {
+  async close(drain = true): Promise<void> {
     const s = this.#server
+    delete this.stop
     if (!s) return
     activeServers.delete(this)
     this.#server = undefined

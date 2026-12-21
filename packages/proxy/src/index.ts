@@ -1,0 +1,224 @@
+/**
+ * @hyper/proxy — zero-buffering streaming HTTP reverse proxy for Hyper.
+ *
+ * Streams request and response bodies directly through Bun's native `fetch()`,
+ * strips RFC 9110 hop-by-hop headers, appends `X-Forwarded-*` headers,
+ * enforces upstream timeouts (`504 Gateway Timeout`) and clean `502 Bad Gateway`
+ * errors, and locks upstream origins against SSRF.
+ */
+
+import type { HyperPlugin } from "@hyper/core"
+
+export interface ProxyConfig {
+  /** Upstream origin or base URL (e.g. `"https://api.internal:8080"`). */
+  readonly target: string
+  /** Optional path rewrite transform applied before appending to `target`. */
+  readonly rewritePath?: (pathname: string, req: Request) => string
+  /** Upstream request timeout in ms. `0` disables. Default: `30_000`. */
+  readonly timeoutMs?: number
+  /** Forward `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For`. Default: `true`. */
+  readonly forwardedHeaders?: boolean
+  /** Redirect handling. Default: `"manual"` (so browsers follow 3xx directly). */
+  readonly redirect?: RequestRedirect
+  /** Extra headers set on every upstream request. */
+  readonly headers?: Readonly<Record<string, string>>
+  /** Hook to inspect or mutate outgoing upstream request headers. */
+  readonly onRequest?: (headers: Headers, req: Request, targetUrl: URL) => void
+  /** Hook to inspect or mutate incoming upstream response headers. */
+  readonly onResponse?: (headers: Headers, res: Response, req: Request) => void
+  /** Custom fetch implementation (useful for unit tests or custom TLS agents). */
+  readonly fetcher?: (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+}
+
+export interface ProxyPluginConfig extends ProxyConfig {
+  /** URL path prefix matched in `preRoute` (e.g. `"/api/v2"`). */
+  readonly prefix: string
+  /** Strip `prefix` from the forwarded pathname before sending upstream. Default: `false`. */
+  readonly stripPrefix?: boolean
+}
+
+const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
+  "connection",
+  "keep-alive",
+  "proxy-authenticate",
+  "proxy-authorization",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+])
+
+function stripHopByHop(headers: Headers): void {
+  const connection = headers.get("connection")
+  if (connection !== null) {
+    for (const token of connection.split(",")) {
+      const name = token.trim().toLowerCase()
+      if (name) headers.delete(name)
+    }
+  }
+  for (const name of HOP_BY_HOP_HEADERS) {
+    headers.delete(name)
+  }
+}
+
+function validateTarget(target: string): URL {
+  let url: URL
+  try {
+    url = new URL(target)
+  } catch {
+    throw new Error(
+      `@hyper/proxy: invalid target URL "${target}". ` +
+        'Fix: provide an absolute http(s) URL such as `"https://api.internal:8080"`.',
+    )
+  }
+  if (url.protocol !== "http:" && url.protocol !== "https:") {
+    throw new Error(
+      `@hyper/proxy: unsupported protocol "${url.protocol}" in target "${target}". ` +
+        "Why: reverse proxying only permits http: and https: upstreams to prevent SSRF.",
+    )
+  }
+  return url
+}
+
+function normalizePrefix(prefix: string): string {
+  if (!prefix || prefix === "/") return "/"
+  let p = prefix.startsWith("/") ? prefix : `/${prefix}`
+  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1)
+  return p
+}
+
+function extractPathname(rawUrl: string): string {
+  const schemeEnd = rawUrl.indexOf("://")
+  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
+  if (pathStart === -1) return "/"
+  const qIdx = rawUrl.indexOf("?", pathStart)
+  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
+}
+
+/**
+ * Create a standalone streaming proxy function usable in any Hyper route handler.
+ */
+export function proxy(config: ProxyConfig): (req: Request) => Promise<Response> {
+  const baseTarget = validateTarget(config.target)
+  const basePath = baseTarget.pathname === "/" ? "" : baseTarget.pathname.replace(/\/+$/, "")
+  const timeoutMs = config.timeoutMs ?? 30_000
+  const forwardedHeaders = config.forwardedHeaders ?? true
+  const redirect = config.redirect ?? "manual"
+  const rewritePath = config.rewritePath
+  const extraHeaders = config.headers ? Object.entries(config.headers) : []
+  const onRequest = config.onRequest
+  const onResponse = config.onResponse
+  const fetcher = config.fetcher ?? fetch
+
+  return async (req: Request): Promise<Response> => {
+    const incomingUrl = new URL(req.url)
+    const rewritten = rewritePath ? rewritePath(incomingUrl.pathname, req) : incomingUrl.pathname
+    const normalizedPath = rewritten.startsWith("/") ? rewritten : `/${rewritten}`
+
+    const upstreamUrl = new URL(baseTarget.origin)
+    upstreamUrl.pathname = `${basePath}${normalizedPath}`
+    upstreamUrl.search = incomingUrl.search
+
+    // Guard against path-rewrite origin escapes.
+    if (upstreamUrl.origin !== baseTarget.origin) {
+      return new Response('{"error":"bad_gateway","code":"origin_mismatch"}', {
+        status: 502,
+        headers: { "content-type": "application/json" },
+      })
+    }
+
+    const outHeaders = new Headers(req.headers)
+    stripHopByHop(outHeaders)
+    outHeaders.set("host", upstreamUrl.host)
+
+    if (forwardedHeaders) {
+      if (!outHeaders.has("x-forwarded-host")) outHeaders.set("x-forwarded-host", incomingUrl.host)
+      if (!outHeaders.has("x-forwarded-proto")) {
+        outHeaders.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""))
+      }
+      const realIp = req.headers.get("x-real-ip")
+      if (realIp) {
+        const prev = outHeaders.get("x-forwarded-for")
+        outHeaders.set("x-forwarded-for", prev ? `${prev}, ${realIp}` : realIp)
+      }
+    }
+
+    for (let i = 0; i < extraHeaders.length; i++) {
+      const pair = extraHeaders[i]!
+      outHeaders.set(pair[0], pair[1])
+    }
+
+    onRequest?.(outHeaders, req, upstreamUrl)
+
+    const method = req.method
+    const hasBody = method !== "GET" && method !== "HEAD" && req.body !== null
+    const signal =
+      timeoutMs > 0 ? AbortSignal.any([req.signal, AbortSignal.timeout(timeoutMs)]) : req.signal
+
+    let upstreamRes: Response
+    try {
+      upstreamRes = await fetcher(upstreamUrl, {
+        method,
+        headers: outHeaders,
+        redirect,
+        signal,
+        ...(hasBody && { body: req.body }),
+      })
+    } catch (err) {
+      const isTimeout = err instanceof DOMException && err.name === "TimeoutError"
+      return new Response(
+        JSON.stringify({
+          error: isTimeout ? "gateway_timeout" : "bad_gateway",
+        }),
+        {
+          status: isTimeout ? 504 : 502,
+          headers: { "content-type": "application/json" },
+        },
+      )
+    }
+
+    const resHeaders = new Headers(upstreamRes.headers)
+    stripHopByHop(resHeaders)
+    onResponse?.(resHeaders, upstreamRes, req)
+
+    return new Response(method === "HEAD" ? null : upstreamRes.body, {
+      status: upstreamRes.status,
+      statusText: upstreamRes.statusText,
+      headers: resHeaders,
+    })
+  }
+}
+
+/**
+ * Hyper plugin that proxies requests matching `prefix` directly in `preRoute`.
+ */
+export function proxyPlugin(config: ProxyPluginConfig): HyperPlugin {
+  const prefix = normalizePrefix(config.prefix)
+  const prefixWithSlash = prefix === "/" ? "/" : `${prefix}/`
+  const stripPrefix = config.stripPrefix ?? false
+  const userRewrite = config.rewritePath
+
+  const forward = proxy({
+    ...config,
+    rewritePath(pathname, req) {
+      let nextPath = pathname
+      if (stripPrefix && prefix !== "/") {
+        nextPath = pathname.slice(prefix.length) || "/"
+      }
+      return userRewrite ? userRewrite(nextPath, req) : nextPath
+    },
+  })
+
+  return {
+    name: "@hyper/proxy",
+    request: {
+      preRoute({ req }) {
+        const pathname = extractPathname(req.url)
+        if (prefix === "/" || pathname === prefix || pathname.startsWith(prefixWithSlash)) {
+          return forward(req)
+        }
+        return undefined
+      },
+    },
+  }
+}

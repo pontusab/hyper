@@ -1,0 +1,51 @@
+---
+title: "@hyper/session"
+description: Signed HttpOnly cookie sessions with SQLite persistence and double-submit CSRF protection.
+---
+
+`@hyper/session` manages server-backed sessions via HMAC-signed cookies (`HttpOnly`, `SameSite`, HTTPS-aware `Secure`) and includes `csrfGuard()` for double-submit CSRF verification on state-changing verbs.
+
+## Install
+
+```bash title="Terminal"
+hyper add session
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, noContent, ok } from "@hyper/core"
+import { csrfGuard, session } from "@hyper/session"
+import { sqliteSessions } from "@hyper/session/sqlite"
+
+export default new Hyper()
+  .use(
+    session({
+      secret: process.env.SESSION_SECRET!, // >= 32 bytes
+      store: sqliteSessions({ path: "./.hyper/sessions.sqlite" }),
+      cookieName: "sid",
+      ttlMs: 7 * 24 * 60 * 60 * 1000,
+      rolling: true,
+    }),
+  )
+  .use(csrfGuard())
+  .post("/login", async ({ ctx }) => {
+    await ctx.session.regenerate()
+    ctx.session.set("userId", "u_1")
+    return ok({ signedIn: true })
+  })
+  .post("/logout", async ({ ctx }) => {
+    await ctx.session.destroy()
+    return noContent()
+  })
+```
+
+## Exports
+
+| Export                                               | Entrypoint              | Purpose                                                                        |
+| ---------------------------------------------------- | ----------------------- | ------------------------------------------------------------------------------ |
+| `session(config)`                                    | `@hyper/session`        | Attaches `ctx.session` (`get`, `set`, `destroy`, `regenerate`).                |
+| `csrfGuard()`                                        | `@hyper/session`        | Rejects mutating requests missing a matching `x-csrf-token` header with `403`. |
+| `memorySessions()`                                   | `@hyper/session`        | In-memory store for tests and ephemeral apps.                                  |
+| `sqliteSessions({ path? })`                          | `@hyper/session/sqlite` | Persistent WAL-mode `bun:sqlite` session store.                                |
+| `validateSessionSecret` / `MIN_SESSION_SECRET_BYTES` | `@hyper/session`        | Enforces 32-byte minimum secret length unless `allowShortSecret: true`.        |

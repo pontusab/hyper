@@ -16,13 +16,21 @@ function TwitterIcon() {
   )
 }
 
-export function Letterhead() {
+export function Letterhead({ bordered = false }: { readonly bordered?: boolean } = {}) {
   return (
-    <header className="fixed inset-x-0 top-0 z-50">
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-20 mask-b-from-50% bg-black/85 backdrop-blur-md"
-      />
+    <header
+      className={
+        bordered
+          ? "fixed inset-x-0 top-0 z-50 border-b border-white/6 bg-black/92 backdrop-blur-md"
+          : "fixed inset-x-0 top-0 z-50"
+      }
+    >
+      {bordered ? null : (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 -z-10 h-20 mask-b-from-50% bg-black/85 backdrop-blur-md"
+        />
+      )}
       <div className="flex h-16 w-full items-center justify-between px-6 sm:px-8">
         <Link
           href="/"
@@ -32,8 +40,11 @@ export function Letterhead() {
         </Link>
 
         <nav className="flex items-center gap-4 text-zinc-400">
-          <Link href="/registry" className="py-2 text-sm transition-colors hover:text-white">
-            Registry
+          <Link href="/docs" className="py-2 text-sm transition-colors hover:text-white">
+            Docs
+          </Link>
+          <Link href="/docs/packages" className="py-2 text-sm transition-colors hover:text-white">
+            Packages
           </Link>
           <a
             href="https://github.com/pontusab/hyper"

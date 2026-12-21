@@ -4,8 +4,6 @@ Model Context Protocol (MCP) adapter for Hyper — turn any Hyper app into an MC
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add mcp
 ```

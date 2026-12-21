@@ -1,0 +1,75 @@
+---
+title: OpenAPI
+description: Emit OpenAPI 3.1 JSON specs and serve Swagger UI directly from declared routes and Standard Schema validators.
+---
+
+`@hyper/openapi` converts your Hyper route table and Standard Schema inputs into an OpenAPI 3.1 document without maintaining separate YAML files or decorators.
+
+## Install
+
+```bash title="Terminal"
+hyper add openapi openapi-zod
+# or openapi-valibot / openapi-arktype
+```
+
+## Serve `/openapi.json` and `/docs`
+
+Use `openapiHandlers(app, config)` to mount the JSON specification and interactive Swagger UI:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { openapiHandlers } from "@hyper/openapi"
+import { zodConverter } from "@hyper/openapi-zod"
+import { z } from "zod"
+
+const api = new Hyper().post(
+  "/users",
+  {
+    body: z.object({ email: z.string().email() }),
+    meta: { summary: "Create user", tags: ["users"] },
+  },
+  ({ body }) => ok({ id: crypto.randomUUID(), email: body.email }),
+)
+
+const oa = openapiHandlers(api.build(), {
+  title: "Acme API",
+  version: "1.0.0",
+  specUrl: "/openapi.json",
+  converters: [zodConverter],
+})
+
+api.get("/openapi.json", oa.spec)
+api.get("/docs", oa.docs)
+
+export default api
+```
+
+## Static spec generation via CLI
+
+Export `openapi.json` during CI or release builds without running the server:
+
+```bash title="Terminal"
+hyper openapi ./openapi.json
+```
+
+## Schema converters
+
+| Schema library | Converter package        | Export             |
+| -------------- | ------------------------ | ------------------ |
+| Zod            | `@hyper/openapi-zod`     | `zodConverter`     |
+| Valibot        | `@hyper/openapi-valibot` | `valibotConverter` |
+| ArkType        | `@hyper/openapi-arktype` | `arktypeConverter` |
+
+If your app mixes schema libraries across sub-apps, pass multiple converters in the `converters` array; `@hyper/openapi` picks the first matching converter per schema.
+
+## Route metadata fields
+
+Annotate routes via `meta` to enrich the generated spec:
+
+| `meta` field  | OpenAPI mapping                                                                    |
+| ------------- | ---------------------------------------------------------------------------------- |
+| `name`        | `operationId`                                                                      |
+| `summary`     | `summary`                                                                          |
+| `description` | `description`                                                                      |
+| `tags`        | `tags`                                                                             |
+| `deprecated`  | `deprecated: true` + `Sunset` response header when using `.deprecated({ sunset })` |

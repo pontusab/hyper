@@ -4,8 +4,6 @@ Signed-cookie session middleware for Hyper. Pluggable stores.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add session
 ```

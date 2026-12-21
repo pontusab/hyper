@@ -4,7 +4,7 @@ OpenAPI 3.1 serializer + Swagger UI for Hyper. Pluggable `SchemaConverter`.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm. Pair `openapi` with a converter for your validation library:
+Pair `openapi` with a converter for your validation library:
 
 ```bash
 bunx hyper add openapi openapi-zod

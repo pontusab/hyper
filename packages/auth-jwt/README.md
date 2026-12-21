@@ -4,8 +4,6 @@ JWT auth plugin for Hyper — bearer-token verification, typed `ctx.user`, role/
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add auth-jwt
 ```

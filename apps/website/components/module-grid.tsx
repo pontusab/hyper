@@ -1,6 +1,7 @@
 import { ArrowUpRight } from "lucide-react"
 import Link from "next/link"
-import { type IndexEntry, loadManifests } from "@/lib/manifests"
+import { loadManifests } from "@/lib/manifests"
+import { MetallicButton } from "./metallic-button"
 
 const featured = [
   {
@@ -147,6 +148,111 @@ const modules = [
     summary: "Connect Hyper routes and tRPC routers.",
     path: "M3 4H10V11H3ZM18 17H25V24H18ZM10 8H20V13M17 10L20 13L23 10M18 21H8V16M5 19L8 16L11 19",
   },
+  {
+    name: "cli",
+    label: "CLI",
+    category: "Tools",
+    summary: "Run dev servers, inspect routes, and compile AOT binaries.",
+    path: "M3 5H25V23H3ZM7 10L11 14L7 18M13 18H20",
+  },
+  {
+    name: "create-hyper",
+    label: "create-hyper",
+    category: "Tools",
+    summary: "Scaffold a new Hyper project in one command.",
+    path: "M15 2L5 15H13L11 26L23 12H15Z",
+  },
+  {
+    name: "api-key",
+    label: "API keys",
+    category: "Security",
+    summary: "Authenticate API keys and bearer tokens in constant time.",
+    path: "M3 6H25V22H3ZM7 11H12V17H7ZM12 14H21M18 14V17M21 14V16",
+  },
+  {
+    name: "basic-auth",
+    label: "Basic auth",
+    category: "Security",
+    summary: "Protect endpoints with constant-time HTTP Basic auth.",
+    path: "M9 12V7L12 4H16L19 7V12M5 12H23V24H5ZM14 16V20M12 16H16",
+  },
+  {
+    name: "circuit-breaker",
+    label: "Circuit breaker",
+    category: "Performance",
+    summary: "Fail fast and isolate unhealthy upstream routes.",
+    path: "M2 15H8L10 13L12 15L10 17L8 15M11 14L19 7M18 15L20 13L22 15L20 17L18 15M22 15H26M14 3V6M14 21V24",
+  },
+  {
+    name: "context-storage",
+    label: "Context storage",
+    category: "Tools",
+    summary: "Access request context and UUIDv7 request IDs anywhere.",
+    path: "M3 4H25V24H3ZM8 9H20V19H8ZM12 14H16M14 12V16M3 4L8 9M25 4L20 9M3 24L8 19M25 24L20 19",
+  },
+  {
+    name: "cron",
+    label: "Cron jobs",
+    category: "Tools",
+    summary: "Run scheduled tasks with bitmask matching and overlap guards.",
+    path: "M9 3H19L25 9V19L19 25H9L3 19V9ZM14 7V14L19 17M14 23V25M23 14H25M3 14H5",
+  },
+  {
+    name: "etag",
+    label: "ETag",
+    category: "Performance",
+    summary: "Generate xxHash3 ETags and serve 304 Not Modified.",
+    path: "M4 4H14L25 15L15 25L4 14ZM9 9H11V11H9ZM13 15L17 11M15 18L19 14",
+  },
+  {
+    name: "health",
+    label: "Health checks",
+    category: "Tools",
+    summary: "Expose /healthz, /livez, and /readyz probes with drain mode.",
+    path: "M6 4H22L25 7V21L22 24H6L3 21V7ZM6 15H10L12 10L15 20L18 13L20 15H22",
+  },
+  {
+    name: "ip-filter",
+    label: "IP filter",
+    category: "Security",
+    summary: "Enforce pre-compiled IPv4 and IPv6 CIDR allow/deny lists.",
+    path: "M3 5H25L17 14V23L11 20V14ZM7 2H11M17 2H21",
+  },
+  {
+    name: "llms-txt",
+    label: "llms.txt",
+    category: "AI",
+    summary: "Pre-render /llms.txt and /llms-full.txt from your routes.",
+    path: "M4 3H18L24 9V25H4ZM17 3V10H24M11 12L12 15L15 16L12 17L11 20L10 17L7 16L10 15ZM17 15H21M17 19H21",
+  },
+  {
+    name: "proxy",
+    label: "Reverse proxy",
+    category: "API",
+    summary: "Stream HTTP requests to upstream services with zero buffering.",
+    path: "M2 14H10L16 8H24M21 5L25 8L21 11M10 14L16 20H24M21 17L25 20L21 23M10 9V19",
+  },
+  {
+    name: "static",
+    label: "Static files",
+    category: "Performance",
+    summary: "Serve files and SPAs via Bun.file() with Range and 304 support.",
+    path: "M3 6H11L14 9H25V23H3ZM7 14H17M7 18H13M20 14V19",
+  },
+  {
+    name: "timing",
+    label: "Server-Timing",
+    category: "Performance",
+    summary: "Report sub-microsecond spans via Server-Timing headers.",
+    path: "M11 2H17M14 2V5M21 7L24 4M9 5H19L24 10V19L19 24H9L4 19V10ZM14 15L19 10M14 15H10",
+  },
+  {
+    name: "webhook",
+    label: "Webhooks",
+    category: "Security",
+    summary: "Verify Stripe, GitHub, Slack, and Svix HMAC signatures.",
+    path: "M14 3L17 6L14 9L11 6ZM6 18L9 21L6 24L3 21ZM22 18L25 21L22 24L19 21ZM12 8L7 18M16 8L21 18M9 21H19",
+  },
   ...["ArkType", "Valibot", "Zod"].map((library) => ({
     name: `openapi-${library.toLowerCase()}`,
     label: `OpenAPI · ${library}`,
@@ -156,17 +262,7 @@ const modules = [
   })),
 ]
 
-export function moduleInfo(entry: Pick<IndexEntry, "name" | "title" | "description">) {
-  return (
-    modules.find((item) => item.name === entry.name) ?? {
-      name: entry.name,
-      label: entry.title ?? entry.name,
-      summary: entry.description,
-      category: "Tools",
-      path: "M14 2L25 8V20L14 26L3 20V8ZM3 8L14 14L25 8M14 14V26",
-    }
-  )
-}
+export const PACKAGES_CATALOG = modules
 
 function ModuleIcon({ path }: { readonly path: string }) {
   return (
@@ -205,7 +301,7 @@ export function ModuleCard({
 }) {
   return (
     <Link
-      href={`/c/${name}`}
+      href={`/docs/packages/${name}`}
       className="module-link group flex flex-col gap-5 bg-black p-4 text-sm text-zinc-200 transition-colors hover:bg-surface focus-visible:bg-surface sm:gap-7 sm:p-6 lg:gap-8 lg:p-8 lg:text-base"
     >
       <span className="flex items-center justify-between">
@@ -230,10 +326,10 @@ export async function ModuleGrid() {
       <div className="home-heading">
         <h2>Batteries included.</h2>
         <Link
-          href="/registry"
+          href="/docs/packages"
           className="group inline-flex items-center gap-1 py-1 text-sm text-zinc-400 transition-colors hover:text-white"
         >
-          Browse registry <ArrowUpRight className="link-arrow size-3.5" />
+          Browse packages <ArrowUpRight className="link-arrow size-3.5" />
         </Link>
       </div>
       <div className="grid grid-cols-2 gap-px bg-white/6 md:grid-cols-4">
@@ -242,6 +338,15 @@ export async function ModuleGrid() {
           .map(({ name, label, path }) => (
             <ModuleCard key={name} name={name} label={label} path={path} />
           ))}
+      </div>
+      <div className="mt-8 flex justify-center">
+        <MetallicButton
+          href="/docs/packages"
+          variant="primary"
+          className="h-10 px-6 font-mono text-xs tracking-[0.04em]"
+        >
+          Explore all {PACKAGES_CATALOG.length} packages
+        </MetallicButton>
       </div>
     </section>
   )

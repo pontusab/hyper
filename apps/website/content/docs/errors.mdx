@@ -1,0 +1,96 @@
+---
+title: Error Handling
+description: Structured HyperError payloads, agent-actionable why/fix fields, declared error contracts, and custom error hooks.
+---
+
+Hyper separates **contract errors** (returned via helpers like `notFound()`) from **thrown errors** (`HyperError`). Every uncaught error is normalized at the boundary into a consistent JSON envelope without leaking internal stack traces.
+
+## Throwing `HyperError`
+
+Use `createError` (or `new HyperError(...)`) to attach an HTTP status, machine-readable `code`, and optional `why` / `fix` guidance:
+
+```ts title="src/routes/billing.ts"
+import { Hyper, createError, ok } from "@hyper/core"
+
+export const billing = new Hyper().post("/charges", async ({ ctx }) => {
+  const customer = await ctx.billing.findCustomer()
+  if (!customer) {
+    throw createError({
+      status: 404,
+      code: "customer_not_found",
+      message: "Customer record does not exist",
+      why: "No billing profile is linked to the authenticated account.",
+      fix: "Create a customer via POST /customers before charging.",
+    })
+  }
+  return ok({ charged: true })
+})
+```
+
+Wire response emitted to clients:
+
+```json title="404 JSON response"
+{
+  "error": {
+    "status": 404,
+    "code": "customer_not_found",
+    "message": "Customer record does not exist",
+    "why": "No billing profile is linked to the authenticated account.",
+    "fix": "Create a customer via POST /customers before charging."
+  }
+}
+```
+
+### `HyperErrorInit` fields
+
+| Field     | Type                      | Wire output? | Description                                                               |
+| --------- | ------------------------- | ------------ | ------------------------------------------------------------------------- |
+| `status`  | `number`                  | Yes          | HTTP status code (defaults to `500`).                                     |
+| `message` | `string`                  | Yes          | Human-readable error summary.                                             |
+| `code`    | `string`                  | Yes          | Stable machine code (e.g. `"email_exists"`).                              |
+| `why`     | `string`                  | Yes          | Caller-safe explanation of why the request failed.                        |
+| `fix`     | `string`                  | Yes          | Concrete recovery instruction (also surfaced in MCP tool errors).         |
+| `links`   | `readonly string[]`       | Yes          | Documentation or troubleshooting URLs.                                    |
+| `details` | `Record<string, unknown>` | Yes          | Structured metadata (secrets are redacted in logs).                       |
+| `cause`   | `unknown`                 | **No**       | Preserved on `Error.cause` for server logs, stripped from HTTP responses. |
+
+## Declaring route error contracts with `.throws()`
+
+On `route.<verb>` builders, declare expected error statuses with `.throws()` so OpenAPI specs and generated clients include typed error branches:
+
+```ts title="src/routes/users.ts"
+import { ok, route } from "@hyper/core"
+import { z } from "zod"
+
+export const getUser = route
+  .get("/users/:id")
+  .throws({
+    404: z.object({ code: z.literal("user_not_found"), message: z.string() }),
+  })
+  .handle(({ params }) => ok({ id: params.id }))
+```
+
+## Observing errors
+
+Use the `onError` middleware helper or a plugin's `request.onError` hook to report errors to logs, Sentry, or OpenTelemetry without changing wire serialization:
+
+```ts title="src/plugins/error-reporter.ts"
+import { asHyperError, type HyperPlugin } from "@hyper/core"
+
+export const errorReporter: HyperPlugin = {
+  name: "error-reporter",
+  request: {
+    onError({ error, req }) {
+      const err = asHyperError(error)
+      if (err.status >= 500) {
+        console.error(req.method, new URL(req.url).pathname, err.status, err.cause ?? err)
+      }
+    },
+  },
+}
+```
+
+<Callout title="Unknown errors">
+  Plain `Error` instances and non-Error throws are converted by `asHyperError()` into `500 Internal
+  Server Error` with `cause` kept out of the HTTP body.
+</Callout>

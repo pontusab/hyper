@@ -1,0 +1,30 @@
+---
+title: "@hyper/openapi-arktype"
+description: Zero-dependency ArkType v2 SchemaConverter plugin for @hyper/openapi.
+---
+
+`@hyper/openapi-arktype` structurally detects ArkType v2 schemas and delegates to their native `.toJsonSchema()` method without requiring ArkType as a runtime dependency.
+
+## Install
+
+```bash title="Terminal"
+hyper add openapi-arktype
+```
+
+## Usage
+
+```ts title="src/openapi.ts"
+import { openapiHandlers } from "@hyper/openapi"
+import { arktypeConverter } from "@hyper/openapi-arktype"
+import { api } from "./app"
+
+export const oa = openapiHandlers(api.build(), {
+  title: "Inventory API",
+  version: "1.0.0",
+  converters: [arktypeConverter],
+})
+```
+
+| Export             | Type              | Description                                                          |
+| ------------------ | ----------------- | -------------------------------------------------------------------- |
+| `arktypeConverter` | `SchemaConverter` | Detects ArkType v2 schemas via `toJsonSchema` and emits JSON Schema. |

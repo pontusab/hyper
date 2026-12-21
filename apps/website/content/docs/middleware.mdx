@@ -1,0 +1,126 @@
+---
+title: Middleware & Lifecycle
+description: Route middleware, static decoration, per-request derivation, plugin hooks, and graceful resource disposal.
+---
+
+Hyper separates three concerns so hot paths stay fast and types stay exact:
+
+1. **`.decorate()`** — Constructed once at boot (database pools, caches, loggers).
+2. **`.derive()`** — Runs once per request to compute typed per-request context (authenticated user, request ID).
+3. **`.use(middleware | plugin)`** — Wraps route execution or hooks into the full request lifecycle.
+
+## Static decoration & per-request derivation
+
+Both `.decorate()` and `.derive()` widen the `Ctx` type parameter on the returned `Hyper` instance:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { SQL } from "bun"
+
+const api = new Hyper()
+  .decorate(() => ({
+    db: new SQL(process.env.DATABASE_URL!),
+  }))
+  .derive(({ req }) => ({
+    requestId: req.headers.get("x-request-id") ?? crypto.randomUUID(),
+  }))
+  .get("/users", async ({ ctx }) => {
+    // ctx.db is SQL; ctx.requestId is string
+    const rows = await ctx.db`SELECT id, email FROM users LIMIT 50`
+    return ok({ requestId: ctx.requestId, rows })
+  })
+```
+
+### Automatic shutdown with `Symbol.asyncDispose`
+
+Any decorated object implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()` is automatically closed when the server drains on `SIGTERM`/`SIGINT` or `api.stop()`.
+
+```ts title="src/db.ts"
+import { SQL } from "bun"
+
+export function createDb(url: string) {
+  const sql = new SQL(url)
+  return {
+    sql,
+    async [Symbol.asyncDispose]() {
+      await sql.close()
+    },
+  }
+}
+```
+
+## Route middleware
+
+Middleware has the signature `({ ctx, input, req, path, params, next }) => Response | Promise<Response>`. Call `next()` to run the rest of the chain, or return a response early to short-circuit.
+
+```ts title="src/middleware/timing.ts"
+import { type Middleware } from "@hyper/core"
+
+export const serverTiming: Middleware = async ({ next }) => {
+  const start = performance.now()
+  const res = await next()
+  if (res instanceof Response) {
+    res.headers.set("server-timing", `app;dur=${(performance.now() - start).toFixed(2)}`)
+  }
+  return res
+}
+```
+
+Attach middleware globally via `.use(mw)` or on individual routes via `route.get(...).use(mw)`:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { serverTiming } from "./middleware/timing"
+
+export default new Hyper().use(serverTiming).get("/ping", () => ({ pong: true }))
+```
+
+### Lifecycle middleware helpers
+
+For non-wrapping hooks, `@hyper/core` exports four lightweight helpers:
+
+| Helper          | Fires                                      | Arguments                           |
+| --------------- | ------------------------------------------ | ----------------------------------- |
+| `onStart(fn)`   | Before `next()`                            | `{ ctx, input, req, path, params }` |
+| `onSuccess(fn)` | After `next()` resolves                    | `{ ctx, output, req }`              |
+| `onError(fn)`   | When `next()` throws (rethrows after `fn`) | `{ ctx, error, req }`               |
+| `onFinish(fn)`  | Always after `next()` settles              | `{ ctx, output?, error?, req }`     |
+
+## Plugins
+
+Plugins (`HyperPlugin`) hook into app-wide request stages, including `preRoute` before route matching:
+
+```ts title="src/plugins/cors-gate.ts"
+import type { HyperPlugin } from "@hyper/core"
+
+export const healthGate: HyperPlugin = {
+  name: "health-gate",
+  request: {
+    preRoute({ req }) {
+      if (req.method === "OPTIONS") {
+        return new Response(null, { status: 204 })
+      }
+      return undefined
+    },
+    before({ ctx, req }) {
+      ctx.startedAt = performance.now()
+    },
+    after({ res, ctx }) {
+      const ms = performance.now() - Number(ctx.startedAt ?? 0)
+      res.headers.set("x-response-time", `${ms.toFixed(2)}ms`)
+    },
+    onError({ error, req }) {
+      console.error(`[${req.method} ${req.url}]`, error)
+    },
+  },
+}
+```
+
+| Hook                                          | Timing                            | Can short-circuit?        |
+| --------------------------------------------- | --------------------------------- | ------------------------- |
+| `build(app)`                                  | Once when `app()` finalizes       | No                        |
+| `context(env)`                                | Once at boot to extend `ctx`      | No                        |
+| `request.preRoute({ req })`                   | Before route lookup               | Yes — return a `Response` |
+| `request.before({ req, ctx, route })`         | After route match, before handler | Throw `HyperError`        |
+| `request.after({ req, ctx, res, route })`     | After handler produces `Response` | Mutate headers            |
+| `request.onError({ req, ctx, error, route })` | When a route or middleware throws | Observe/log               |

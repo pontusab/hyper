@@ -1,0 +1,47 @@
+---
+title: "@hyper/context-storage"
+description: AsyncLocalStorage request context propagation and sortable UUIDv7 X-Request-Id middleware.
+---
+
+`@hyper/context-storage` wraps each request in Node/Bun's `AsyncLocalStorage` so deep service functions, repositories, and log helpers can read the current `ctx`, `req`, and `requestId` without prop-drilling. It also generates sortable UUIDv7 request IDs via `Bun.randomUUIDv7()` and propagates `X-Request-Id`.
+
+## Install
+
+```bash title="Terminal"
+hyper add context-storage
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { contextStorage, getContext, getRequestId } from "@hyper/context-storage"
+
+async function audit(action: string) {
+  return {
+    action,
+    requestId: getRequestId(),
+    hasContext: Boolean(getContext()),
+  }
+}
+
+export default new Hyper().use(contextStorage()).get("/audit", async () => ok(await audit("read")))
+```
+
+## Exports & options
+
+| Export                             | Purpose                                                                          |
+| ---------------------------------- | -------------------------------------------------------------------------------- |
+| `contextStorage(config?)`          | Middleware creating the `AsyncLocalStorage` scope and attaching `ctx.requestId`. |
+| `getContext<C>()`                  | Returns the active `AppContext` (throws outside an active request).              |
+| `tryGetContext<C>()`               | Safe variant returning `undefined` outside a request.                            |
+| `getRequest()` / `tryGetRequest()` | Returns the active `Request`.                                                    |
+| `getRequestId()`                   | Returns the active request ID string, or `undefined`.                            |
+
+| Option              | Default                    | Description                                                               |
+| ------------------- | -------------------------- | ------------------------------------------------------------------------- |
+| `headerName`        | `"x-request-id"`           | Incoming and outgoing header name for the request ID.                     |
+| `honorIncoming`     | `true`                     | Reuses valid incoming header values (sanitized against header injection). |
+| `setResponseHeader` | `true`                     | Echoes the request ID on the HTTP response.                               |
+| `generateId`        | `() => Bun.randomUUIDv7()` | Custom request ID generator.                                              |
+| `maxIdLength`       | `128`                      | Maximum accepted length for incoming request ID headers.                  |

@@ -1,0 +1,50 @@
+---
+title: "@hyper/subscribe"
+description: Unified async-generator subscription routes projecting to Server-Sent Events (SSE), MCP, and tRPC.
+---
+
+`@hyper/subscribe` defines streaming routes from a standard `async function*` generator, handling client aborts via `AbortSignal` and projecting to HTTP SSE out of the box.
+
+## Install
+
+```bash title="Terminal"
+hyper add subscribe
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { subscribe } from "@hyper/subscribe"
+
+const ticker = subscribe(
+  "/events/ticks",
+  async function* ({ signal }) {
+    let i = 0
+    while (!signal.aborted && i < 10) {
+      yield { event: "tick", id: String(i), data: { step: i++ } }
+      await Bun.sleep(1000)
+    }
+  },
+  { name: "events.ticks", description: "Stream periodic heartbeat events" },
+)
+
+export default new Hyper().use(ticker)
+```
+
+## Testing subscriptions with `collect()`
+
+```ts title="test/subscribe.test.ts"
+import { expect, test } from "bun:test"
+import { collect } from "@hyper/subscribe"
+
+test("collects bounded events", async () => {
+  const events = await collect(async function* () {
+    yield { data: 1 }
+    yield { data: 2 }
+    yield { data: 3 }
+  }, 2)
+
+  expect(events).toHaveLength(2)
+})
+```

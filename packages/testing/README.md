@@ -4,8 +4,6 @@ Testing helpers for Hyper apps — `call`, matchers, memory stores, fuzz.
 
 ## Install
 
-Components are installed as source into your repo, not pulled from npm:
-
 ```bash
 bunx hyper add testing
 ```

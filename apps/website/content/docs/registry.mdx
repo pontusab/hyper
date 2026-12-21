@@ -1,0 +1,66 @@
+---
+title: Registry
+description: Add source-owned TypeScript components into src/hyper/, inspect local diffs, and update cleanly with version pinning.
+---
+
+Instead of hiding middleware and infrastructure behind opaque `node_modules` packages, the Hyper registry copies clean TypeScript source files straight into your repository (`src/hyper/`). You can read, debug, type-check, and modify every line.
+
+## Add components
+
+```bash title="Terminal"
+hyper add auth-jwt rate-limit cors log
+```
+
+Browse available modules from the CLI or on the [Packages](/docs/packages) page:
+
+```bash title="Terminal"
+hyper list
+hyper search sqlite
+```
+
+## Track changes & update
+
+Hyper records installed component versions and checksums in `hyper.json`.
+
+```bash title="Terminal"
+# See your local edits compared to the upstream registry source
+hyper diff auth-jwt
+
+# Pull upstream updates without silently clobbering local modifications
+hyper update auth-jwt
+```
+
+## Version pinning
+
+Pin a component to a specific registry version in `hyper.json` or via `@version`:
+
+```bash title="Terminal"
+hyper add session@1.0.0
+```
+
+```json title="hyper.json"
+{
+  "$schema": "https://hyperjs.ai/schema/hyper.json",
+  "outDir": "src/hyper",
+  "components": {
+    "auth-jwt": { "version": "1.0.0" },
+    "session": { "version": "1.0.0" },
+    "rate-limit": { "version": "1.0.0" }
+  }
+}
+```
+
+## Available component categories
+
+| Category            | Components                                                                                          |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| Auth & Security     | `auth-jwt`, `api-key`, `basic-auth`, `session`, `cors`, `csp`, `rate-limit`, `ip-filter`, `webhook` |
+| Performance & Data  | `static`, `cache`, `compress`, `etag`, `timing`, `circuit-breaker`, `idempotency`, `msgpack`        |
+| Operations & Tools  | `log`, `otel`, `health`, `cron`, `context-storage`, `testing`                                       |
+| Contracts, API & AI | `openapi`, `client`, `proxy`, `subscribe`, `trpc`, `mcp`, `dev-mcp`, `llms-txt`, `agent-rules`      |
+
+<Callout title="Source ownership">
+  Every component installed with `hyper add` lives as readable TypeScript in `src/hyper/`, mapped to
+  `@hyper/*` via `tsconfig.json`. Inspect diffs with `hyper diff` and pull updates with `hyper
+  update`.
+</Callout>

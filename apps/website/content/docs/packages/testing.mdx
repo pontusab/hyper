@@ -1,0 +1,56 @@
+---
+title: "@hyper/testing"
+description: In-process HTTP test helpers, fluent response assertions, fake clocks, memory doubles, event capture, and route fuzzing.
+---
+
+`@hyper/testing` tests Hyper apps directly against `app.fetch()` inside `bun test` with zero open sockets or mock servers.
+
+## Install
+
+```bash title="Terminal"
+hyper add testing
+# or
+bun add -d @hyper/testing
+```
+
+## Usage
+
+```ts title="test/users.test.ts"
+import { describe, expect, test } from "bun:test"
+import { assertResponse, call, memoryDb, snapshotManifest, useTestClock } from "@hyper/testing"
+import api from "../src/app"
+
+describe("users", () => {
+  test("creates a user and returns 201", async () => {
+    const testApp = api.build().test({
+      decorate: [() => ({ db: memoryDb() })],
+    })
+
+    const res = await call(testApp, "POST", "/users", {
+      json: { email: "ada@example.com" },
+    })
+
+    await assertResponse(res)
+      .hasStatus(201)
+      .hasHeader("x-content-type-options", "nosniff")
+      .hasJson({ email: "ada@example.com" })
+  })
+
+  test("advances test clock deterministically", () => {
+    const clock = useTestClock(0)
+    clock.advance(5_000)
+    expect(clock.now()).toBe(5_000)
+  })
+})
+```
+
+## Primary exports
+
+| Export                                          | Purpose                                                                                                 |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`).                |
+| `assertResponse(res)`                           | Fluent chain: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`, `.hasText()`, `.isError()`. |
+| `asUser(id \| user)` / `mockCtx` / `mockPlugin` | Stubs for authenticated context and plugin replacement in `app.test()`.                                 |
+| `useTestClock` / `advanceTime`                  | Deterministic clock override for TTL and expiry tests.                                                  |
+| `memoryDb` / `memoryKv` / `memoryRateLimiter`   | Fast in-memory test doubles.                                                                            |
+| `captureEvents` / `snapshotManifest`            | Wide-event log capture and OpenAPI/MCP/client contract snapshots.                                       |

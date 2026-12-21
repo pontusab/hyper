@@ -1,0 +1,255 @@
+/**
+ * @hyper/health — Kubernetes & load-balancer health probe plugin for Hyper.
+ *
+ * Mounts `/livez`, `/readyz`, and `/healthz` in `preRoute`:
+ *   - `/livez`   — zero-alloc fast liveness check (200 while event loop is alive)
+ *   - `/readyz`  — runs dependency checks in parallel; returns 503 if failing or draining
+ *   - `/healthz` — full status report with per-check latencies, uptime, and drain state
+ *
+ * Features per-check timeouts, optional result caching (`cacheMs`) to shield
+ * databases from probe storms, and `ctx.health.setDraining(true)` for graceful
+ * rolling deploys.
+ */
+
+import type { HyperPlugin } from "@hyper/core"
+
+export type HealthCheckFn = () =>
+  | void
+  | boolean
+  | { readonly ok: boolean; readonly message?: string; readonly details?: unknown }
+  | Promise<
+      | void
+      | boolean
+      | { readonly ok: boolean; readonly message?: string; readonly details?: unknown }
+    >
+
+export interface HealthCheckResult {
+  readonly status: "pass" | "fail"
+  readonly durationMs: number
+  readonly message?: string
+  readonly details?: unknown
+}
+
+export interface HealthReport {
+  readonly status: "ok" | "degraded" | "draining"
+  readonly uptimeMs: number
+  readonly timestamp: string
+  readonly checks: Readonly<Record<string, HealthCheckResult>>
+}
+
+export interface HealthConfig {
+  /** Combined health endpoint path. Set `false` to disable. Default: `"/healthz"`. */
+  readonly path?: string | false
+  /** Liveness probe path. Set `false` to disable. Default: `"/livez"`. */
+  readonly livenessPath?: string | false
+  /** Readiness probe path. Set `false` to disable. Default: `"/readyz"`. */
+  readonly readinessPath?: string | false
+  /** Named dependency checks executed in parallel for readiness & health. */
+  readonly checks?: Readonly<Record<string, HealthCheckFn>>
+  /** Timeout per check in milliseconds. Default: `3000`. */
+  readonly timeoutMs?: number
+  /** Cache check results for N ms to prevent probe storms. Default: `0` (no cache). */
+  readonly cacheMs?: number
+  /** Include error messages in failed check responses. Default: `true`. */
+  readonly exposeErrors?: boolean
+}
+
+export interface HealthController {
+  readonly draining: boolean
+  setDraining(draining: boolean): void
+  registerCheck(name: string, fn: HealthCheckFn): void
+  removeCheck(name: string): void
+  runChecks(): Promise<HealthReport>
+}
+
+declare module "@hyper/core" {
+  interface AppContext {
+    readonly health?: HealthController
+  }
+}
+
+const JSON_HEADERS_OK: ResponseInit = {
+  status: 200,
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  },
+}
+
+const JSON_HEADERS_FAIL: ResponseInit = {
+  status: 503,
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "no-store",
+  },
+}
+
+function extractPathname(rawUrl: string): string {
+  const schemeEnd = rawUrl.indexOf("://")
+  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
+  if (pathStart === -1) return "/"
+  const qIdx = rawUrl.indexOf("?", pathStart)
+  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
+}
+
+async function runSingleCheck(
+  fn: HealthCheckFn,
+  timeoutMs: number,
+  exposeErrors: boolean,
+): Promise<HealthCheckResult> {
+  const startNs = Bun.nanoseconds()
+  let timer: ReturnType<typeof setTimeout> | null = null
+  try {
+    const work = Promise.resolve().then(() => fn())
+    const outcome =
+      timeoutMs > 0
+        ? await Promise.race([
+            work,
+            new Promise<never>((_resolve, reject) => {
+              timer = setTimeout(
+                () => reject(new Error(`Timed out after ${timeoutMs}ms`)),
+                timeoutMs,
+              )
+              if (typeof timer.unref === "function") timer.unref()
+            }),
+          ])
+        : await work
+
+    const durationMs = Number(((Bun.nanoseconds() - startNs) / 1_000_000).toFixed(2))
+    if (outcome === false) {
+      return { status: "fail", durationMs }
+    }
+    if (outcome && typeof outcome === "object" && "ok" in outcome) {
+      return {
+        status: outcome.ok ? "pass" : "fail",
+        durationMs,
+        ...(outcome.message !== undefined && { message: outcome.message }),
+        ...(outcome.details !== undefined && { details: outcome.details }),
+      }
+    }
+    return { status: "pass", durationMs }
+  } catch (err) {
+    const durationMs = Number(((Bun.nanoseconds() - startNs) / 1_000_000).toFixed(2))
+    const message = exposeErrors ? (err instanceof Error ? err.message : String(err)) : undefined
+    return {
+      status: "fail",
+      durationMs,
+      ...(message !== undefined && { message }),
+    }
+  } finally {
+    if (timer !== null) clearTimeout(timer)
+  }
+}
+
+export function createHealthController(config: HealthConfig = {}): HealthController {
+  const startedAt = Date.now()
+  const timeoutMs = config.timeoutMs ?? 3_000
+  const cacheMs = config.cacheMs ?? 0
+  const exposeErrors = config.exposeErrors ?? true
+  const checkMap = new Map<string, HealthCheckFn>(Object.entries(config.checks ?? {}))
+
+  let draining = false
+  let cachedReport: HealthReport | null = null
+  let cachedAt = 0
+
+  const runChecks = async (): Promise<HealthReport> => {
+    const now = Date.now()
+    if (!draining && cacheMs > 0 && cachedReport !== null && now - cachedAt < cacheMs) {
+      return cachedReport
+    }
+
+    const entries = [...checkMap.entries()]
+    const results = await Promise.all(
+      entries.map(
+        async ([name, fn]) => [name, await runSingleCheck(fn, timeoutMs, exposeErrors)] as const,
+      ),
+    )
+
+    const checks: Record<string, HealthCheckResult> = {}
+    let allOk = true
+    for (let i = 0; i < results.length; i++) {
+      const [name, res] = results[i]!
+      checks[name] = res
+      if (res.status !== "pass") allOk = false
+    }
+
+    const status: HealthReport["status"] = draining ? "draining" : allOk ? "ok" : "degraded"
+    const report: HealthReport = {
+      status,
+      uptimeMs: now - startedAt,
+      timestamp: new Date(now).toISOString(),
+      checks,
+    }
+
+    if (!draining && cacheMs > 0) {
+      cachedReport = report
+      cachedAt = now
+    }
+    return report
+  }
+
+  return {
+    get draining(): boolean {
+      return draining
+    },
+    setDraining(val: boolean): void {
+      draining = val
+      cachedReport = null
+    },
+    registerCheck(name: string, fn: HealthCheckFn): void {
+      checkMap.set(name, fn)
+      cachedReport = null
+    },
+    removeCheck(name: string): void {
+      checkMap.delete(name)
+      cachedReport = null
+    },
+    runChecks,
+  }
+}
+
+/**
+ * Hyper plugin serving `/livez`, `/readyz`, and `/healthz` probes via `preRoute`
+ * and exposing `ctx.health` for graceful draining.
+ */
+export function healthPlugin(config: HealthConfig = {}): HyperPlugin {
+  const healthPath = config.path === undefined ? "/healthz" : config.path
+  const livenessPath = config.livenessPath === undefined ? "/livez" : config.livenessPath
+  const readinessPath = config.readinessPath === undefined ? "/readyz" : config.readinessPath
+  const controller = createHealthController(config)
+  const startedAt = Date.now()
+
+  return {
+    name: "@hyper/health",
+    context() {
+      return { health: controller }
+    },
+    request: {
+      preRoute({ req }) {
+        if (req.method !== "GET" && req.method !== "HEAD") return undefined
+        const pathname = extractPathname(req.url)
+
+        if (livenessPath !== false && pathname === livenessPath) {
+          const body =
+            req.method === "HEAD"
+              ? null
+              : JSON.stringify({ status: "ok", uptimeMs: Date.now() - startedAt })
+          return new Response(body, JSON_HEADERS_OK)
+        }
+
+        if (
+          (readinessPath !== false && pathname === readinessPath) ||
+          (healthPath !== false && pathname === healthPath)
+        ) {
+          return controller.runChecks().then((report) => {
+            const ok = report.status === "ok"
+            const body = req.method === "HEAD" ? null : JSON.stringify(report)
+            return new Response(body, ok ? JSON_HEADERS_OK : JSON_HEADERS_FAIL)
+          })
+        }
+
+        return undefined
+      },
+    },
+  }
+}

@@ -2,63 +2,56 @@
 
 Guidance for AI coding agents working in this repository.
 
-This project uses [Hyper](https://hyperjs.ai), a Bun-first API framework. The
-framework source is **vendored into this repo** under `src/hyper/<component>/`
-and managed by the `hyper` CLI — components are installed from a registry and
-copied directly into the project, not pulled in as npm dependencies. You own
-the code; you can edit it freely; `hyper update` will pull upstream changes
-when you ask for them.
+This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framework. Framework components live directly in this repository under `src/hyper/<component>/` and are managed with the `hyper` CLI.
 
 ## Quick orientation
 
-- `src/app.ts` — entrypoint. Default-exports a `Hyper` instance or `HyperApp`.
-- `src/hyper/core/` — framework runtime. Imports as `@hyper/core`.
-- `src/hyper/<plugin>/` — installable plugins (log, cors, auth-jwt, …). Each is
-  imported as `@hyper/<plugin>`.
-- `package.json` has **no `@usehyper/*` deps** — everything ships via the
-  registry.
-- `hyper.config.json` — the registry config (URL, baseDir, alias).
-- `hyper.lock.json` — pins each installed component's version + per-file hash.
+- `src/app.ts` — entrypoint; default-exports a `Hyper` instance (`export default new Hyper()...`). Bun auto-serves default exports without `.listen()`.
+- `src/hyper/core/` — framework runtime, imported as `@hyper/core`.
+- `src/hyper/<component>/` — installed components (`cors`, `auth-jwt`, `static`, `timing`, `webhook`, `health`, `cron`, etc.), imported as `@hyper/<component>`.
+- `hyper.config.json` — registry configuration (`url`, `baseDir`, `alias`).
+- `hyper.lock.json` — pinned component versions and per-file checksums.
 
-## When you write code
+## Coding conventions
 
-1. Import from `@hyper/<component>` — never `@usehyper/<component>`.
-2. Always return through Hyper's response helpers (`ok`, `created`, `notFound`, …).
-3. Always declare schemas (`body`, `params`, `query`) — they project to
-   OpenAPI/MCP/client types automatically.
-4. Use `.decorate()` for typed services on `ctx`. Augment `AppContext` via
-   `declare module "@hyper/core"`.
-5. For protected routes, chain `.auth()` from `@hyper/auth-jwt`.
-6. Never weaken the secure-by-default headers without an explicit reason.
+1. Import Hyper modules from `@hyper/<component>` (never `@usehyper/<component>`).
+2. Always return responses through `@hyper/core` helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `html`, `text`, `sse`, `stream`, `file`).
+3. Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`zod`, `valibot`, `arktype`) so routes project automatically to OpenAPI, MCP, `llms.txt`, and typed clients.
+4. Attach shared services via `.decorate()` and augment `AppContext` via `declare module "@hyper/core" { interface AppContext { ... } }`.
+5. Keep secure-by-default headers, body limits, prototype-pollution guards, and timeouts enabled unless explicitly asked to adjust them.
+6. Use `.ts` extensions on relative imports (`from "./routes/users.ts"`).
+7. Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>()` for modular route files.
 
-## When you install components
+## Installing & managing components
 
-Use the CLI, not edits:
+Always use the `hyper` CLI instead of hand-writing component boilerplate:
 
 ```bash
-hyper add cors
-hyper add auth-jwt
-hyper add openapi openapi-zod
-hyper diff log              # inspect drift
-hyper update log            # bump to latest registry version
-hyper add --info session    # show readme/files/deps without installing
+hyper add cors rate-limit log
+hyper add auth-jwt session api-key basic-auth webhook ip-filter
+hyper add static cache compress etag timing circuit-breaker
+hyper add health cron context-storage proxy
+hyper add openapi openapi-zod mcp dev-mcp llms-txt
+hyper diff <component>       # inspect local changes vs upstream
+hyper update <component>     # pull upstream updates safely
+hyper add --info <component> # inspect files, deps, and docs before adding
 ```
 
-The CLI rewrites `@hyper/*` imports to whatever alias is configured in
-`hyper.config.json`. Do not hand-edit the `paths` mapping.
+## Verification commands
 
-## When you debug or extend
+Run these before finishing changes:
 
-- `hyper routes` — print the route graph
-- `hyper openapi` — emit OpenAPI 3.1
-- `hyper client out.ts` — emit a typed RPC client
-- `hyper mcp` — serve the app's routes over MCP for AI introspection
-- `hyper bench --tests` — measure per-route latency
+```bash
+bun check        # TypeScript typecheck
+bun test         # in-process route tests via app.fetch(new Request(...))
+hyper routes     # inspect compiled route table
+```
 
-## Style
+## External documentation & MCP
 
-- Imports use `.ts` extensions (`from "./schemas.ts"`) — `verbatimModuleSyntax`
-  is on.
-- Prefer the chain API (`new Hyper().get(...)`) for top-level apps; prefer
-  the builder (`route.get(...).body(...).handle(...)`) for sub-app modules.
-- Tests run via `bun test` against `app.fetch(new Request(...))` — no network.
+- Full docs index for agents: `https://hyperjs.ai/llms.txt`
+- Complete docs bundle: `https://hyperjs.ai/llms-full.txt`
+- Any docs page as raw Markdown: `https://hyperjs.ai/docs/<slug>.md`
+- Hosted registry MCP server: `https://hyperjs.ai/mcp`
+
+> Using Claude Code? Claude reads `AGENTS.md` automatically, or you can reference it from `CLAUDE.md` with `@AGENTS.md`.

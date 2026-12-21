@@ -1,0 +1,37 @@
+---
+title: "@hyper/trpc"
+description: Two-way bridge for mounting tRPC routers inside Hyper or converting tRPC procedures into native Hyper routes.
+---
+
+`@hyper/trpc` bridges existing tRPC routers with Hyper apps without requiring `@trpc/server` at import time.
+
+## Install
+
+```bash title="Terminal"
+hyper add trpc
+```
+
+## Usage
+
+Mount an existing tRPC router inside a Hyper app, or convert its procedures directly into Hyper `Route` definitions:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { trpcHandler, trpcToHyper } from "@hyper/trpc"
+import { appRouter } from "./trpc/router"
+
+// Option 1: Mount as a Hyper POST handler at /trpc/:proc
+const bridged = new Hyper().post("/trpc/:proc", trpcHandler(appRouter))
+
+// Option 2: Project tRPC procedures into native Hyper routes
+export default new Hyper().use(trpcToHyper(appRouter, { prefix: "/rpc" }))
+```
+
+## Exports
+
+| Export                       | Purpose                                                                            |
+| ---------------------------- | ---------------------------------------------------------------------------------- |
+| `trpcHandler(router, opts?)` | Adapts a tRPC router into a Hyper route handler.                                   |
+| `trpcToHyper(router, opts?)` | Converts a tRPC router's procedures into an array of native Hyper `Route` objects. |
+| `sharedCtxMiddleware`        | Shares Hyper `ctx` fields (auth, db, logger) across tRPC procedures.               |
+| `trpcPlugin(router, opts?)`  | Registers the tRPC bridge as a `HyperPlugin`.                                      |

@@ -1,0 +1,56 @@
+---
+title: "@hyper/circuit-breaker"
+description: Zero-allocation 3-state circuit breaker middleware and standalone executor to prevent cascading failures.
+---
+
+`@hyper/circuit-breaker` isolates unhealthy upstreams using a classic 3-state (`closed` → `open` → `half-open`) state machine with zero background timers and a zero-Promise sync fast path on healthy routes.
+
+## Install
+
+```bash title="Terminal"
+hyper add circuit-breaker
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { circuitBreaker } from "@hyper/circuit-breaker"
+
+export default new Hyper()
+  .use(
+    circuitBreaker({
+      failureThreshold: 5,
+      windowMs: 60_000,
+      resetTimeoutMs: 30_000,
+    }),
+  )
+  .get("/upstream", async () => ok(await fetchUpstream()))
+```
+
+Use `createCircuitBreaker()` directly to guard arbitrary service calls or inspect `.state` and `.stats()`:
+
+```ts title="src/billing.ts"
+import { createCircuitBreaker } from "@hyper/circuit-breaker"
+
+export const stripeBreaker = createCircuitBreaker({
+  failureThreshold: 3,
+  resetTimeoutMs: 15_000,
+  onStateChange: (from, to) => console.warn(`stripe breaker: ${from} -> ${to}`),
+})
+
+export const charge = () => stripeBreaker.execute(() => callStripe())
+```
+
+## Options
+
+| Option              | Default                      | Description                                                   |
+| ------------------- | ---------------------------- | ------------------------------------------------------------- |
+| `failureThreshold`  | `5`                          | Failures within `windowMs` that trip the breaker to `"open"`. |
+| `windowMs`          | `60000`                      | Rolling failure counting window in milliseconds.              |
+| `resetTimeoutMs`    | `30000`                      | Cooldown before transitioning from `"open"` to `"half-open"`. |
+| `halfOpenMaxProbes` | `1`                          | Concurrent probe requests allowed while `"half-open"`.        |
+| `successThreshold`  | `1`                          | Consecutive probe successes required to close the breaker.    |
+| `isFailure`         | `(res) => res.status >= 500` | Classifies returned `Response` objects as failures.           |
+| `fallback`          | `503` JSON + `Retry-After`   | Custom fallback handler invoked while the circuit is open.    |
+| `onStateChange`     | `undefined`                  | Lifecycle callback `(from, to, stats) => void`.               |

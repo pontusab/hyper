@@ -1,0 +1,188 @@
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
+import { DOCS_NAV, FLAT_DOCS, normalizeSlug } from "./docs"
+
+const DOCS_DIR = join(process.cwd(), "content", "docs")
+const SITE_URL = "https://hyperjs.ai"
+
+interface ParsedMdx {
+  readonly title: string
+  readonly description: string
+  readonly body: string
+}
+
+function parseFrontmatter(source: string): ParsedMdx {
+  const normalized = source.replace(/\r\n?/g, "\n")
+  if (!normalized.startsWith("---\n")) {
+    return { title: "", description: "", body: normalized.trim() }
+  }
+  const endIdx = normalized.indexOf("\n---\n", 4)
+  if (endIdx === -1) {
+    return { title: "", description: "", body: normalized.trim() }
+  }
+  const fm = normalized.slice(4, endIdx)
+  const body = normalized.slice(endIdx + 5).trim()
+  let title = ""
+  let description = ""
+  for (const line of fm.split("\n")) {
+    const colon = line.indexOf(":")
+    if (colon === -1) continue
+    const key = line.slice(0, colon).trim()
+    const val = line
+      .slice(colon + 1)
+      .trim()
+      .replace(/^["']|["']$/g, "")
+    if (key === "title") title = val
+    else if (key === "description") description = val
+  }
+  return { title, description, body }
+}
+
+/**
+ * Converts MDX custom components into clean, token-efficient Markdown
+ * suitable for LLM ingestion and clipboard copying.
+ */
+function mdxToCleanMarkdown(source: string): string {
+  const { title, description, body } = parseFrontmatter(source)
+
+  let cleaned = body
+    // Expand <CreateCommand command="..." /> into a plain bash fence.
+    .replace(
+      /<CreateCommand\s+command="([^"]+)"\s*\/>/g,
+      (_m, cmd: string) => `\`\`\`bash\n${cmd}\n\`\`\``,
+    )
+    .replace(/<CreateCommand\s*\/>/g, "```bash\nbun create hyper app\n```")
+    // Convert <AgentPromptBox title="..." prompt={`...`} ... /> or string prompt
+    .replace(
+      /<AgentPromptBox[\s\S]*?prompt=\{?[`"]([\s\S]*?)[`"]\}?[\s\S]*?\/>/g,
+      (_m, prompt: string) => `\`\`\`text\n${prompt.trim()}\n\`\`\``,
+    )
+    // Expand <AgentToolSetup /> into concise setup instructions.
+    .replace(
+      /<AgentToolSetup\s*\/>/g,
+      [
+        "```bash",
+        "# Install Hyper agent rules (AGENTS.md + .cursor/rules/hyper.md)",
+        "bunx hyper add agent-rules",
+        "",
+        "# Connect Hyper's hosted registry MCP server",
+        "claude mcp add --transport http hyper https://hyperjs.ai/mcp",
+        "```",
+      ].join("\n"),
+    )
+    // Unwrap <HumanOnly> and <AgentOnly> tags cleanly.
+    .replace(/<\/?(?:HumanOnly|AgentOnly)>/g, "")
+    // Convert <Callout title="..." ...>...</Callout> into a Markdown blockquote.
+    .replace(
+      /<Callout(?:\s+[^>]*?title="([^"]+)"[^>]*)?[^>]*>([\s\S]*?)<\/Callout>/g,
+      (_m, calloutTitle: string | undefined, inner: string) => {
+        const text = inner
+          .trim()
+          .split("\n")
+          .map((l) => l.trim())
+          .filter(Boolean)
+          .join(" ")
+        return calloutTitle ? `> **${calloutTitle}**: ${text}` : `> ${text}`
+      },
+    )
+    // Strip code fence title="..." metadata attributes for clean raw Markdown.
+    .replace(/```(\w+)\s+title="[^"]+"/g, "```$1")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
+
+  const header: string[] = []
+  if (title) header.push(`# ${title}`)
+  if (description) header.push("", `> ${description}`)
+  if (header.length > 0) {
+    cleaned = `${header.join("\n")}\n\n${cleaned}`
+  }
+  return `${cleaned}\n`
+}
+
+export async function readDocMarkdown(slugParts?: readonly string[]): Promise<string | null> {
+  const slug = normalizeSlug(slugParts)
+  const exists = FLAT_DOCS.some((d) => d.slug === slug)
+  if (!exists) return null
+
+  const file = slug === "" ? "index.mdx" : `${slug}.mdx`
+  try {
+    const raw = await readFile(join(DOCS_DIR, file), "utf8")
+    return mdxToCleanMarkdown(raw)
+  } catch {
+    return null
+  }
+}
+
+export function docMarkdownHref(slug: string): string {
+  return slug === "" ? "/docs.md" : `/docs/${slug}.md`
+}
+
+export async function buildLlmsTxt(): Promise<string> {
+  const lines: string[] = [
+    "# Hyper",
+    "",
+    "> Bun-first, AI-native TypeScript API framework compiled onto Bun.serve({ routes }) with Standard Schema validation, secure-by-default headers, and source-owned components.",
+    "",
+    "## Quick start for coding agents",
+    "",
+    "- Scaffold a new project: `bun create hyper my-api`",
+    "- Install agent instructions (`AGENTS.md` + `.cursor/rules/hyper.md`): `hyper add agent-rules`",
+    "- Add any component into `src/hyper/<name>/`: `hyper add <name>`",
+    "- Hosted registry MCP server (JSON-RPC 2.0): `https://hyperjs.ai/mcp`",
+    "- Complete docs bundle in a single file: `https://hyperjs.ai/llms-full.txt`",
+    "- Every documentation page is available as clean Markdown by appending `.md` to its URL.",
+    "",
+    "## Core conventions",
+    "",
+    "- Default-export `new Hyper()` in `src/app.ts` so Bun auto-serves without calling `.listen()`.",
+    "- Always return through `@hyper/core` response helpers (`ok`, `created`, `notFound`, `noContent`, etc.).",
+    "- Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`zod`, `valibot`, `arktype`).",
+    "- Verify changes with `bun check && bun test` using in-process `app.fetch(new Request(...))` tests.",
+  ]
+
+  for (const group of DOCS_NAV) {
+    lines.push("", `## ${group.title}`, "")
+    for (const item of group.items) {
+      const mdPath = docMarkdownHref(item.slug)
+      const file = item.slug === "" ? "index.mdx" : `${item.slug}.mdx`
+      let desc = ""
+      try {
+        const raw = await readFile(join(DOCS_DIR, file), "utf8")
+        desc = parseFrontmatter(raw).description
+      } catch {
+        // Ignore missing description
+      }
+      lines.push(
+        desc
+          ? `- [${item.title}](${SITE_URL}${mdPath}): ${desc}`
+          : `- [${item.title}](${SITE_URL}${mdPath})`,
+      )
+    }
+  }
+
+  return `${lines.join("\n")}\n`
+}
+
+export async function buildLlmsFullTxt(): Promise<string> {
+  const sections: string[] = [
+    "# Hyper — Complete Documentation",
+    "",
+    "> Complete Markdown documentation for Hyper and all official packages. Source index: https://hyperjs.ai/llms.txt",
+  ]
+
+  for (const item of FLAT_DOCS) {
+    const slugParts = item.slug === "" ? [] : item.slug.split("/")
+    const md = await readDocMarkdown(slugParts)
+    if (!md) continue
+    sections.push(
+      "",
+      "---",
+      "",
+      `<!-- Source: ${SITE_URL}${docMarkdownHref(item.slug)} -->`,
+      "",
+      md.trim(),
+    )
+  }
+
+  return `${sections.join("\n")}\n`
+}
