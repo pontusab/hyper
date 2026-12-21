@@ -173,7 +173,7 @@ interface RegistryComponent {
     path: string // "<name>/<rel>" (or any relative path for hand-authored)
     contents: string // verbatim, with imports normalized to "@hyper/*"
     sha256: string // SHA-256 of `contents`
-    target?: string // optional override: "@base/<rel>", "@root/<rel>", "@cursor/<rel>", "~/<rel>"
+    target?: string // optional override: "@base/<rel>", "@root/<rel>", "@grok/<rel>", "~/<rel>"
   }>
   envVars?: Record<string, string> // appended to .env.local on install
   docs?: string // markdown printed after install
@@ -213,15 +213,15 @@ schema, so editors validate the JSON automatically.
 ### Per-file `target`
 
 Each `files[]` entry can declare exactly where it lands in the user's
-project. Useful for editor rules (`.cursor/rules/*.md`), root-level
+project. Useful for agent rules (`.grok/rules/*.md`), root-level
 configs (`AGENTS.md`), or anything that doesn't belong under `baseDir`.
 
-| placeholder     | expands to                 | example use                           |
-| --------------- | -------------------------- | ------------------------------------- |
-| `@base/<rel>`   | `<baseDir>/<rel>`          | non-default location for source files |
-| `@root/<rel>`   | `<rel>`                    | `AGENTS.md`, `.gitignore`             |
-| `@cursor/<rel>` | `.cursor/<rel>`            | `.cursor/rules/hyper.md`              |
-| `~/<rel>`       | `<rel>` (alias of `@root`) | shorthand                             |
+| placeholder   | expands to                 | example use                           |
+| ------------- | -------------------------- | ------------------------------------- |
+| `@base/<rel>` | `<baseDir>/<rel>`          | non-default location for source files |
+| `@root/<rel>` | `<rel>`                    | `AGENTS.md`, `.gitignore`             |
+| `@grok/<rel>` | `.grok/<rel>`              | `.grok/rules/hyper.md`                |
+| `~/<rel>`     | `<rel>` (alias of `@root`) | shorthand                             |
 
 If `target` is omitted, paths starting with `<componentName>/` go under
 `<baseDir>/`; everything else is a project-root drop. Files with
@@ -278,9 +278,9 @@ that mirrors `RegistryComponent` plus per-file overrides:
   "description": "…",
   "files": [
     { "path": "AGENTS.md", "target": "@root/AGENTS.md" },
-    { "path": ".cursor/rules/hyper.md", "target": "@root/.cursor/rules/hyper.md" }
+    { "path": ".grok/rules/hyper.md", "target": "@root/.grok/rules/hyper.md" }
   ],
-  "docs": "Files installed: AGENTS.md, .cursor/rules/hyper.md"
+  "docs": "Files installed: AGENTS.md, .grok/rules/hyper.md"
 }
 ```
 
@@ -296,15 +296,14 @@ that mirrors `RegistryComponent` plus per-file overrides:
 | `previewComponent` | `{name}` | manifest minus file contents (lightweight) |
 | `getReadme`        | `{name}` | just the README markdown                   |
 
-Wire it into Cursor / Claude Desktop:
+Wire it into Grok Build or Claude Code:
 
-```json
-// ~/.cursor/mcp.json
-{
-  "mcpServers": {
-    "hyper": { "url": "https://hyperjs.ai/mcp" }
-  }
-}
+```bash
+# Grok Build
+grok mcp add --transport http hyper https://hyperjs.ai/mcp
+
+# Claude Code
+claude mcp add --transport http hyper https://hyperjs.ai/mcp
 ```
 
 Now any AI agent can browse + install Hyper components conversationally

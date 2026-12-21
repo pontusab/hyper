@@ -93,7 +93,7 @@ describe("hyper add", () => {
     })
   })
 
-  test("agent-rules drops .cursor/rules + AGENTS.md at project root, NOT under baseDir", async () => {
+  test("agent-rules drops .grok/rules + AGENTS.md at project root, NOT under baseDir", async () => {
     const dir = await setupProject()
     await withCwd(dir, async () => {
       const code = await runAdd({
@@ -102,7 +102,7 @@ describe("hyper add", () => {
         flags: {},
       })
       expect(code).toBe(0)
-      const rules = await readFile(join(dir, ".cursor/rules/hyper.md"), "utf8")
+      const rules = await readFile(join(dir, ".grok/rules/hyper.md"), "utf8")
       expect(rules).toContain("Hyper rules")
       const agents = await readFile(join(dir, "AGENTS.md"), "utf8")
       expect(agents).toContain("AGENTS.md")

@@ -7,10 +7,10 @@ Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them
 
 <AgentOnly>
   <AgentPromptBox
-    title="Start building with Hyper (paste into Cursor, Claude Code, or Codex)"
+    title="Start building with Hyper (paste into Grok Build, Claude Code, or Codex)"
     prompt={`Build a TypeScript API using Hyper (https://hyperjs.ai):
 1. Read https://hyperjs.ai/llms.txt (or connect MCP https://hyperjs.ai/mcp) to discover docs and available components.
-2. Scaffold with \`bun create hyper my-api\` and run \`hyper add agent-rules\` to install AGENTS.md and .cursor/rules/hyper.md.
+2. Scaffold with \`bun create hyper my-api\` and run \`hyper add agent-rules\` to install AGENTS.md and .grok/rules/hyper.md.
 3. Add only the components needed via \`hyper add <name>\` (e.g. cors, rate-limit, auth-jwt, api-key, static, health, log, openapi, openapi-zod).
 4. Follow AGENTS.md strictly: default-export \`new Hyper()\` in src/app.ts, validate inputs with Standard Schema (Zod/Valibot/ArkType), return via @hyper/core helpers (\`ok\`, \`created\`, \`notFound\`), and test in-process with \`app.fetch(new Request(...))\`.
 5. Verify with \`bun check && bun test\`.`}

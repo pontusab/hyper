@@ -14,7 +14,7 @@ export interface RegistryFile {
   readonly sha256: string
   /**
    * Optional override for where this file lands in the user's project.
-   * Placeholders: `@base/...`, `@root/...`, `@cursor/...`, `~/...`.
+   * Placeholders: `@base/...`, `@root/...`, `@grok/...`, `~/...`.
    * See `tools/registry-types.ts` for full semantics.
    */
   readonly target?: string

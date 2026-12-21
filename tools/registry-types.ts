@@ -23,7 +23,7 @@ export interface RegistryFile {
    * Supports a small set of placeholders, expanded at install time:
    *   `@base/<rel>`     -> `<baseDir>/<rel>`         (default for component source)
    *   `@root/<rel>`     -> `<rel>`                   (project root, e.g. AGENTS.md)
-   *   `@cursor/<rel>`   -> `.cursor/<rel>`           (editor rules)
+   *   `@grok/<rel>`     -> `.grok/<rel>`             (Grok Build rules)
    *   `~/<rel>`         -> `<rel>`                   (project root; alias of @root)
    *
    * Anything else is treated as a literal project-relative path. Unknown

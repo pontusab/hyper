@@ -54,7 +54,7 @@ The marketing page lives at `/`. The component registry lives alongside it:
 | `/mcp`                      | JSON-RPC 2.0 MCP endpoint              | none         |
 
 The CLI consumes `/r/*` and `/schema/*`. The MCP endpoint is what
-Cursor / Claude Desktop / any MCP-aware tool talks to when installing
+Grok Build / Claude Code / any MCP-aware tool talks to when installing
 components conversationally.
 
 ## Manifest source

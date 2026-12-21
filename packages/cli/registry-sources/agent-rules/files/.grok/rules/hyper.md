@@ -1,11 +1,3 @@
----
-description: How to write idiomatic Hyper routes, plugins, middleware, and tests in this repo
-globs:
-  - src/hyper/**/*.ts
-  - src/**/*.ts
-alwaysApply: true
----
-
 # Hyper rules
 
 This project uses [Hyper](https://hyperjs.ai), a Bun-first API framework whose components live in `src/hyper/<component>/` and import via `@hyper/*`.

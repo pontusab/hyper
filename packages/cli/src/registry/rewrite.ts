@@ -5,7 +5,7 @@
  *
  * 1. `resolveTarget(file, name, baseDir)` decides where a manifest file
  *    lands in the user's project. Honors per-file `target` placeholders
- *    (`@base/`, `@root/`, `@cursor/`, `~/`) and falls back to
+ *    (`@base/`, `@root/`, `@grok/`, `~/`) and falls back to
  *    `<baseDir>/<componentName>/<rel>` for package-derived files or the
  *    project root for hand-authored ones.
  *
@@ -110,7 +110,7 @@ export interface ResolvedTarget {
  * Resolve a manifest file to a project-relative install path.
  *
  * Honors per-file `target` overrides with a small set of placeholders
- * (`@base`, `@root`, `@cursor`, `~`). Unrecognized `@<word>/` prefixes are
+ * (`@base`, `@root`, `@grok`, `~`). Unrecognized `@<word>/` prefixes are
  * passed through verbatim with a warning. Falls back to today's behavior
  * when no `target` is set:
  *
@@ -157,13 +157,13 @@ function expandPlaceholder(target: string, baseDir: string): PlaceholderExpansio
   if (target === "@base") return { path: baseDir }
   if (target.startsWith("@root/")) return { path: target.slice("@root/".length) }
   if (target.startsWith("~/")) return { path: target.slice(2) }
-  if (target.startsWith("@cursor/"))
-    return { path: posix.join(".cursor", target.slice("@cursor/".length)) }
+  if (target.startsWith("@grok/"))
+    return { path: posix.join(".grok", target.slice("@grok/".length)) }
   // Unknown placeholder — pass through, warn the caller.
   if (/^@[a-z][a-z0-9_-]*\//i.test(target)) {
     return {
       path: target,
-      warning: `Unknown target placeholder in "${target}" — writing to literal path. Known placeholders: @base, @root, @cursor, ~`,
+      warning: `Unknown target placeholder in "${target}" — writing to literal path. Known placeholders: @base, @root, @grok, ~`,
     }
   }
   return { path: target }

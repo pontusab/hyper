@@ -90,7 +90,7 @@ their source into your repo:
 ```bash
 hyper init my-app --template api      # scaffolds + installs core + log
 hyper add cors auth-jwt session       # transitive registry deps resolved
-hyper add agent-rules                 # AI-agent guidance (.cursor/rules + AGENTS.md)
+hyper add agent-rules                 # AI-agent guidance (.grok/rules + AGENTS.md)
 hyper diff log                        # inspect drift between local + registry
 hyper update                          # bump installed components
 hyper list                            # browse the catalog

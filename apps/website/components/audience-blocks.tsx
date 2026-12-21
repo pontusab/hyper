@@ -1,6 +1,6 @@
 "use client"
 
-import { Check, Copy, Sparkles, Terminal } from "lucide-react"
+import { Check, Copy, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { AudienceToggle, useAudience } from "./audience-context"
 
@@ -70,8 +70,7 @@ export function AgentPromptBox({
   return (
     <div className="my-6 overflow-hidden border border-[#4f8fff]/25 bg-bg-deep">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/6 bg-white/[0.02] px-4 py-2.5">
-        <span className="inline-flex items-center gap-2 font-mono text-[11px] tracking-[0.06em] text-zinc-200 uppercase">
-          <Sparkles className="h-3.5 w-3.5 text-[#4f8fff]" />
+        <span className="font-mono text-[11px] tracking-[0.06em] text-zinc-200 uppercase">
           {title}
         </span>
         <CopyButton text={prompt} label="Copy prompt" copiedLabel="Copied prompt" />
@@ -90,24 +89,22 @@ export function AgentPromptBox({
 
 const AGENT_TOOL_TABS = [
   {
-    id: "cursor",
-    label: "Cursor",
+    id: "grok-build",
+    label: "Grok Build",
     command: "bunx hyper add agent-rules",
-    note: "Installs AGENTS.md and .cursor/rules/hyper.md, plus add the hosted registry MCP in ~/.cursor/mcp.json:",
-    snippetTitle: "~/.cursor/mcp.json",
-    snippet: `{
-  "mcpServers": {
-    "hyper": { "url": "https://hyperjs.ai/mcp" }
-  }
-}`,
+    note: "Installs AGENTS.md and .grok/rules/hyper.md, and connects the hosted registry MCP server:",
+    snippetTitle: "Terminal",
+    snippet: `bunx hyper add agent-rules
+grok mcp add --transport http hyper https://hyperjs.ai/mcp`,
   },
   {
     id: "claude",
     label: "Claude Code",
     command: "claude mcp add --transport http hyper https://hyperjs.ai/mcp",
-    note: "Claude Code reads AGENTS.md automatically (or import it from CLAUDE.md with @AGENTS.md). Also install project rules:",
+    note: "Claude Code reads AGENTS.md automatically (or import it from CLAUDE.md with @AGENTS.md). Install rules and MCP:",
     snippetTitle: "Terminal",
-    snippet: `bunx hyper add agent-rules`,
+    snippet: `bunx hyper add agent-rules
+claude mcp add --transport http hyper https://hyperjs.ai/mcp`,
   },
   {
     id: "codex",
@@ -122,7 +119,7 @@ https://hyperjs.ai/mcp             # JSON-RPC 2.0 registry MCP`,
 ] as const
 
 export function AgentToolSetup() {
-  const [activeId, setActiveId] = useState<(typeof AGENT_TOOL_TABS)[number]["id"]>("cursor")
+  const [activeId, setActiveId] = useState<(typeof AGENT_TOOL_TABS)[number]["id"]>("grok-build")
   const active = AGENT_TOOL_TABS.find((t) => t.id === activeId) ?? AGENT_TOOL_TABS[0]
 
   return (
@@ -173,7 +170,7 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
     return [
       "Scaffold a new Hyper API project and set up agent best practices:",
       "1. Run `bun create hyper my-api` and enter the project directory.",
-      "2. Run `hyper add agent-rules` so AGENTS.md and .cursor/rules/hyper.md are present.",
+      "2. Run `hyper add agent-rules` so AGENTS.md and .grok/rules/hyper.md are present.",
       `3. Read ${mdUrl} and AGENTS.md before editing routes.`,
       "4. Keep `export default new Hyper()` in src/app.ts, validate inputs with Standard Schema, return via @hyper/core helpers (`ok`, `created`, `notFound`), and verify with `bun check && bun test`.",
     ].join("\n")
@@ -189,7 +186,7 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
   if (pkgName === "agent-rules") {
     return [
       "Install Hyper's official coding agent rules in this repository:",
-      "1. Run `hyper add agent-rules` to install AGENTS.md and .cursor/rules/hyper.md.",
+      "1. Run `hyper add agent-rules` to install AGENTS.md and .grok/rules/hyper.md.",
       `2. Read ${mdUrl} and AGENTS.md, then follow those conventions for all routes, plugins, validation, and tests.`,
       "3. Verify the project passes `bun check && bun test`.",
     ].join("\n")
@@ -209,7 +206,7 @@ export function PackagesAudienceBar() {
   const catalogPrompt = [
     "Discover and install Hyper components for this project:",
     "1. Read https://hyperjs.ai/llms.txt (or call `listComponents` / `searchComponent` on MCP server https://hyperjs.ai/mcp).",
-    "2. Ensure `hyper add agent-rules` is installed so AGENTS.md and .cursor/rules/hyper.md are present.",
+    "2. Ensure `hyper add agent-rules` is installed so AGENTS.md and .grok/rules/hyper.md are present.",
     "3. Install needed components with `hyper add <name>` and verify with `bun check && bun test`.",
   ].join("\n")
 
@@ -256,10 +253,7 @@ export function PackageSetupCard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/6 bg-white/[0.015] px-4 py-2.5">
         <div className="inline-flex items-center gap-2 font-mono text-[11px] tracking-[0.06em] text-zinc-300 uppercase">
           {audience === "agent" ? (
-            <>
-              <Sparkles className="h-3.5 w-3.5 text-[#4f8fff]" />
-              <span>Agent instructions</span>
-            </>
+            <span>Agent instructions</span>
           ) : (
             <>
               <Terminal className="h-3.5 w-3.5 text-zinc-400" />
@@ -274,7 +268,7 @@ export function PackageSetupCard({
         <div className="p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">
-              Paste into Cursor, Claude Code, or Codex — preference is saved across all docs.
+              Paste into Grok Build, Claude Code, or Codex — preference is saved across all docs.
             </span>
             <CopyButton text={agentPrompt} label="Copy prompt" copiedLabel="Copied prompt" />
           </div>

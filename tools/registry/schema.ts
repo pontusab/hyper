@@ -84,7 +84,7 @@ export const REGISTRY_ITEM_SCHEMA = {
           target: {
             type: "string",
             description:
-              "Optional override for where this file lands. Placeholders: @base/, @root/, @cursor/, ~/.",
+              "Optional override for where this file lands. Placeholders: @base/, @root/, @grok/, ~/.",
           },
         },
         required: ["path", "contents", "sha256"],

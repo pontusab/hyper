@@ -6,7 +6,6 @@ import { usePathname } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import type { DocNavGroup } from "@/lib/docs"
 import { PACKAGE_ICON_PATHS } from "@/lib/package-icons"
-import { AudienceToggle } from "./audience-context"
 
 function PackageSvgIcon({ name, active }: { readonly name: string; readonly active: boolean }) {
   const d = PACKAGE_ICON_PATHS[name] ?? PACKAGE_ICON_PATHS.core!
@@ -162,10 +161,6 @@ function NavGroups({
 }) {
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between border-b border-white/6 pb-4">
-        <span className="font-mono text-[10px] tracking-[0.1em] text-zinc-500 uppercase">Mode</span>
-        <AudienceToggle size="sm" />
-      </div>
       <nav aria-label="Documentation" className="space-y-6">
         {groups.map((group) => (
           <SidebarGroup

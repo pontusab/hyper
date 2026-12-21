@@ -1,9 +1,9 @@
 ---
 title: agent-rules
-description: Drop AGENTS.md and .cursor/rules/hyper.md into your repository so coding agents write idiomatic Hyper code.
+description: Drop AGENTS.md and .grok/rules/hyper.md into your repository so coding agents write idiomatic Hyper code.
 ---
 
-`agent-rules` is a registry module that installs project-level instructions for AI coding assistants (Cursor, Claude Code, Codex, and agents reading `AGENTS.md`). It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
+`agent-rules` is a registry module that installs project-level instructions for AI coding assistants (Grok Build, Claude Code, Codex, and agents reading `AGENTS.md`). It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
 
 ## Install
 
@@ -13,10 +13,10 @@ bunx hyper add agent-rules
 
 This writes two files to your project root:
 
-| File                     | Target                                                       |
-| ------------------------ | ------------------------------------------------------------ |
-| `AGENTS.md`              | Project-wide conventions read by coding agents               |
-| `.cursor/rules/hyper.md` | Scoped Cursor rule for `src/**/*.ts` and `src/hyper/**/*.ts` |
+| File                   | Target                                                        |
+| ---------------------- | ------------------------------------------------------------- |
+| `AGENTS.md`            | Project-wide conventions read by Grok Build and coding agents |
+| `.grok/rules/hyper.md` | Scoped Grok Build rule for Hyper routes and conventions       |
 
 ## What it teaches agents
 
@@ -29,7 +29,7 @@ This writes two files to your project root:
 
 ## Keep rules up to date
 
-Commit both `AGENTS.md` and `.cursor/rules/hyper.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
+Commit both `AGENTS.md` and `.grok/rules/hyper.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
 
 ```bash title="Terminal"
 bunx hyper diff agent-rules

@@ -8,9 +8,9 @@
  *   previewComponent{name}  — manifest minus file contents (lightweight).
  *   getReadme       {name}  — just the README markdown.
  *
- *   GET — returns a help payload listing the tools and a snippet for
- *         `~/.cursor/mcp.json`. Useful for sanity-checking the endpoint in a
- *         browser.
+ *   GET — returns a help payload listing the tools and setup snippets for
+ *         Grok Build and Claude Code. Useful for sanity-checking the endpoint
+ *         in a browser.
  *   POST — JSON-RPC: `initialize`, `tools/list`, `tools/call`.
  */
 
@@ -136,9 +136,9 @@ export async function GET(): Promise<Response> {
       methods: ["initialize", "tools/list", "tools/call"],
       tools: tools.map((t) => ({ name: t.name, description: t.description })),
       snippet: {
-        "~/.cursor/mcp.json": {
-          mcpServers: { hyper: { url: "https://hyperjs.ai/mcp" } },
-        },
+        grokBuild: "grok mcp add --transport http hyper https://hyperjs.ai/mcp",
+        claudeCode: "claude mcp add --transport http hyper https://hyperjs.ai/mcp",
+        "~/.grok/config.toml": '[mcp_servers.hyper]\nurl = "https://hyperjs.ai/mcp"',
       },
     }),
     { headers: { "content-type": "application/json" } },

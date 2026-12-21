@@ -136,7 +136,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   if (!installRan) console.log("  bun install")
   console.log("  bun run dev")
   console.log("")
-  console.log("  # for AI agents (Cursor / Claude Code), drop in agent rules:")
+  console.log("  # for AI agents (Grok Build / Claude Code), drop in agent rules:")
   console.log("  bunx hyper add agent-rules")
   console.log("")
   console.log("  # for AI tools to discover this registry, point them at:")

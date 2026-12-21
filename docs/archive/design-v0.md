@@ -119,7 +119,7 @@ Explicit targets in [§12](#12-runtime-architecture--performance). We publish nu
 
 ### 2.2 AI-native
 
-Every route is optionally an MCP tool. `hyper dev` exposes the running app as a local MCP server so Cursor/Claude Code can introspect routes, schemas, recent requests, and invoke your code with real context. Errors carry `why` (root cause) and `fix` (action) fields that LLMs act on. Wide-event logs persist as NDJSON for agent replay.
+Every route is optionally an MCP tool. `hyper dev` exposes the running app as a local MCP server so Grok Build/Claude Code can introspect routes, schemas, recent requests, and invoke your code with real context. Errors carry `why` (root cause) and `fix` (action) fields that LLMs act on. Wide-event logs persist as NDJSON for agent replay.
 
 This isn't marketing. Each of these is a concrete runtime or build-time feature referenced in specific sections below.
 
@@ -1096,7 +1096,7 @@ One wide event per request. Accumulated context. One log line emitted at the end
 
 ### 10.4 Local NDJSON drain for agents
 
-In dev, evlog writes one NDJSON line per request to `.hyper/logs/<date>.ndjson`. Cursor / Claude Code can tail or read this file directly — every request is fully described, errors include `why`/`fix`, and the log id lets agents replay the specific request via the dev MCP server.
+In dev, evlog writes one NDJSON line per request to `.hyper/logs/<date>.ndjson`. Grok Build / Claude Code can tail or read this file directly — every request is fully described, errors include `why`/`fix`, and the log id lets agents replay the specific request via the dev MCP server.
 
 ---
 
@@ -1402,7 +1402,7 @@ Each template is just a preconfigured `app({ plugins: [...] })`. Users see what'
 
 ### 16.1 NDJSON wide-event logs
 
-`hyper dev` writes every request's wide event (via evlog, if installed) to `.hyper/logs/<date>.ndjson`. Cursor / Claude Code / other agents tail this file directly. Every event includes:
+`hyper dev` writes every request's wide event (via evlog, if installed) to `.hyper/logs/<date>.ndjson`. Grok Build / Claude Code / other agents tail this file directly. Every event includes:
 
 - `requestId` (UUID, returned in `X-Request-Id` response header)
 - `method`, `path`, `route` (template), `status`, `duration`
