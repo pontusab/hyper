@@ -17,9 +17,7 @@ type GetLog = () => LogBuilder | undefined
 interface AiModelLike {
   readonly modelId?: string
   readonly provider?: string
-  // biome-ignore lint/suspicious/noExplicitAny: AI SDK provider types vary
   doGenerate?: (...args: any[]) => Promise<any>
-  // biome-ignore lint/suspicious/noExplicitAny: AI SDK provider types vary
   doStream?: (...args: any[]) => Promise<any>
 }
 
@@ -29,9 +27,7 @@ export function wrapAiModel<M extends AiModelLike>(model: M, getLog: GetLog): M 
     modelId: model.modelId,
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: see above
   const wrap = (fn: (...a: any[]) => Promise<any>, kind: "generate" | "stream") => {
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic dispatch
     return async (...args: any[]) => {
       const start = performance.now()
       const log = getLog()
@@ -70,11 +66,9 @@ export function wrapAiModel<M extends AiModelLike>(model: M, getLog: GetLog): M 
     get(target, prop, receiver) {
       const v = Reflect.get(target, prop, receiver)
       if (prop === "doGenerate" && typeof v === "function") {
-        // biome-ignore lint/suspicious/noExplicitAny: see file header
         return wrap(v as (...a: any[]) => Promise<any>, "generate")
       }
       if (prop === "doStream" && typeof v === "function") {
-        // biome-ignore lint/suspicious/noExplicitAny: see file header
         return wrap(v as (...a: any[]) => Promise<any>, "stream")
       }
       return v

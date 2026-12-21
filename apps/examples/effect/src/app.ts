@@ -5,16 +5,12 @@ import { tasks } from "./routes/tasks.ts"
 import { AppLive, TaskRepo } from "./services.ts"
 
 export const api = hyperEffect({ trace: true })
-  // Static zero-overhead shortcut (runs directly on Bun.serve's native fast path)
   .get("/health", "OK")
-  // Direct generator handler
   .get("/stats", function* () {
     const repo = yield* TaskRepo
     return ok(yield* repo.stats())
   })
-  // Mount modular `/tasks` sub-app — requirements & error tags flow bottom-up
   .use("/tasks", tasks)
-  // Autocompletes `TaskNotFound` & `DuplicateTask` and types `e` automatically!
   .catchTags({
     TaskNotFound: (e) => ({
       status: 404,
@@ -31,11 +27,8 @@ export const api = hyperEffect({ trace: true })
       fix: "Choose a distinct title or update the existing task.",
     }),
   })
-  // Provide the root Layer — `.build()` / `.listen()` / `serveEffect()` fail to
-  // compile if any service yielded by any route or sub-app is missing!
   .provide(AppLive)
 
-/** OpenAPI 3.2 spec + Swagger UI projected automatically via Standard JSON Schema v1. */
 const docs = openapiHandlers(api.build(), {
   title: "Hyper + Effect Task API",
   version: "1.0.0",
@@ -44,5 +37,4 @@ const docs = openapiHandlers(api.build(), {
 
 api.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => docs.docs(req))
 
-// Bun auto-serve compatible (`bun --hot src/app.ts`)
 export default api

@@ -10,11 +10,9 @@
 import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
-// biome-ignore lint/suspicious/noExplicitAny: Bun.sql is a template tag with many shapes
 type BunSql = (strings: TemplateStringsArray, ...values: any[]) => Promise<unknown>
 
 export function wrapBunSql(sql: BunSql, getLog: GetLog): BunSql {
-  // biome-ignore lint/suspicious/noExplicitAny: see above
   return ((strings: TemplateStringsArray, ...values: any[]): Promise<unknown> => {
     const start = performance.now()
     const log = getLog()

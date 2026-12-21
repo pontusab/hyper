@@ -1273,4 +1273,23 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     expect(txFail.status).toBe(404)
     expect(events).toEqual(["begin", "commit", "begin", "rollback"])
   })
+
+  test("parent .use(effectProvide) also protects static routes on mounted EffectHyper sub-apps", async () => {
+    const withCookieAuth = effectProvide(CurrentUser, function* ({ cookies, url }) {
+      const sid = cookies().get("sid")
+      if (!sid) return yield* new ForbiddenAction({ action: url.pathname })
+      return { id: sid, role: "member" }
+    })
+
+    const sub = hyperEffect().get("/ping", "sub-pong")
+    const root = hyperEffect().use("/pub", sub).use(withCookieAuth).use("/priv", sub).build()
+
+    expect(await (await root.fetch(new Request("http://local/pub/ping"))).text()).toBe("sub-pong")
+    expect((await root.fetch(new Request("http://local/priv/ping"))).status).toBe(403)
+    const authed = await root.fetch(
+      new Request("http://local/priv/ping", { headers: { cookie: "sid=u_9" } }),
+    )
+    expect(authed.status).toBe(200)
+    expect(await authed.text()).toBe("sub-pong")
+  })
 })

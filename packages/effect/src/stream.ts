@@ -1,11 +1,4 @@
-/**
- * Effect `Stream` → HTTP streaming & Server-Sent Events responses.
- *
- * Both helpers return an `Effect.Effect<Response, never, R>` that captures
- * the active Effect `Context<R>` (so the stream can use services from your
- * Layers!) and automatically interrupts the underlying Effect fiber when
- * the HTTP client disconnects or cancels the stream.
- */
+/** Effect `Stream` → HTTP streaming and Server-Sent Events with disconnect interruption. */
 
 import { Cause, Context, Effect, Exit, Option, Stream } from "effect"
 import { HyperRequest } from "./services.ts"
@@ -20,6 +13,22 @@ export interface EffectSseEvent<T = unknown> {
   readonly retry?: number | undefined
 }
 
+function safeClose(controller: ReadableStreamDefaultController<Uint8Array>): void {
+  try {
+    controller.close()
+  } catch {
+    // Stream already closed or cancelled by consumer.
+  }
+}
+
+function safeError(controller: ReadableStreamDefaultController<Uint8Array>, err: unknown): void {
+  try {
+    controller.error(err)
+  } catch {
+    // Stream already closed or cancelled by consumer.
+  }
+}
+
 function runStreamToReadable<A, E, R>(
   source: Stream.Stream<A, E, R>,
   ctx: Context.Context<R>,
@@ -32,11 +41,7 @@ function runStreamToReadable<A, E, R>(
       const reqOpt = Context.getOption(ctx as Context.Context<never>, HyperRequest)
       const signal = Option.isSome(reqOpt) ? reqOpt.value.signal : undefined
       if (signal?.aborted) {
-        try {
-          controller.close()
-        } catch {
-          // Already closed.
-        }
+        safeClose(controller)
         return
       }
 
@@ -49,40 +54,22 @@ function runStreamToReadable<A, E, R>(
 
       const onAbort = (): void => {
         fiber.interruptUnsafe()
-        try {
-          controller.close()
-        } catch {
-          // Already closed/cancelled.
-        }
+        safeClose(controller)
       }
-      if (signal !== undefined) {
-        signal.addEventListener("abort", onAbort, { once: true })
-      }
+      signal?.addEventListener("abort", onAbort, { once: true })
 
       cleanup = () => {
-        if (signal !== undefined) {
-          signal.removeEventListener("abort", onAbort)
-        }
+        signal?.removeEventListener("abort", onAbort)
         fiber.interruptUnsafe()
       }
 
       fiber.addObserver((exit) => {
-        if (signal !== undefined) {
-          signal.removeEventListener("abort", onAbort)
-        }
+        signal?.removeEventListener("abort", onAbort)
         cleanup = undefined
         if (Exit.isSuccess(exit) || Cause.hasInterruptsOnly(exit.cause)) {
-          try {
-            controller.close()
-          } catch {
-            // Stream already closed/cancelled by consumer.
-          }
+          safeClose(controller)
         } else {
-          try {
-            controller.error(Cause.squash(exit.cause))
-          } catch {
-            // Stream already closed/cancelled by consumer.
-          }
+          safeError(controller, Cause.squash(exit.cause))
         }
       })
     },
@@ -93,11 +80,7 @@ function runStreamToReadable<A, E, R>(
   })
 }
 
-/**
- * Convert an Effect `Stream<string | Uint8Array, E, R>` into a streaming HTTP
- * `Response`. Automatically interrupts the stream fiber if the client cancels
- * or `req.signal` aborts.
- */
+/** Convert an Effect `Stream<string | Uint8Array, E, R>` into a streaming HTTP `Response`. */
 export function effectStream<E, R>(
   source: Stream.Stream<string | Uint8Array, E, R>,
   init?: ResponseInit,
@@ -110,11 +93,7 @@ export function effectStream<E, R>(
   })
 }
 
-/**
- * Convert an Effect `Stream<EffectSseEvent, E, R>` into a Server-Sent Events
- * (`text/event-stream`) HTTP `Response`. Automatically interrupts the stream
- * fiber on client disconnect or `req.signal` abort.
- */
+/** Convert an Effect `Stream<EffectSseEvent, E, R>` into a Server-Sent Events `Response`. */
 export function effectSse<E, R>(
   source: Stream.Stream<EffectSseEvent<unknown>, E, R>,
   init?: ResponseInit,

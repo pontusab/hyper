@@ -9,7 +9,6 @@ import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
 
-// biome-ignore lint/suspicious/noExplicitAny: Prisma extension is dynamic by design
 export function prismaLogExtension(getLog: GetLog): any {
   return {
     name: "@hyper/log",
@@ -22,9 +21,7 @@ export function prismaLogExtension(getLog: GetLog): any {
       }: {
         model?: string
         operation: string
-        // biome-ignore lint/suspicious/noExplicitAny: Prisma next
         query: (args: any) => Promise<unknown>
-        // biome-ignore lint/suspicious/noExplicitAny: Prisma args
         args: any
       }): Promise<unknown> => {
         const start = performance.now()

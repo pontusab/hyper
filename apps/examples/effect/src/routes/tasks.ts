@@ -6,13 +6,6 @@ import { requireAuth } from "../middleware.ts"
 import { CreateTaskBody, ListTasksQuery, TaskParams, UpdateTaskBody } from "../schemas.ts"
 import { CurrentUser, TaskRepo } from "../services.ts"
 
-/**
- * Modular `/tasks` sub-app — zero manual service or error annotations!
- *
- * Services (`TaskRepo | AuthService`) and typed errors (`TaskNotFound |
- * DuplicateTask | Unauthorized | ForbiddenAction`) are inferred bottom-up and
- * verified when mounted into the root app.
- */
 export const tasks = hyperEffect()
   .get(
     "/events",
@@ -44,7 +37,6 @@ export const tasks = hyperEffect()
       return ok(yield* repo.findById(params.id))
     },
   )
-  // Everything registered below requires auth and has `CurrentUser` provided & typed!
   .use(requireAuth)
   .post(
     "/",

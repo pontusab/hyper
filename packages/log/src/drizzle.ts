@@ -17,9 +17,7 @@ type GetLog = () => LogBuilder | undefined
  * Works against any object exposing an `execute(query)` or similar.
  */
 interface ExecutableDb {
-  // biome-ignore lint/suspicious/noExplicitAny: user's drizzle instance
   execute?: (q: unknown, ...rest: any[]) => Promise<unknown>
-  // biome-ignore lint/suspicious/noExplicitAny: user's drizzle instance
   run?: (q: unknown, ...rest: any[]) => Promise<unknown>
 }
 
@@ -28,7 +26,6 @@ export function wrapDrizzle<Db extends ExecutableDb>(db: Db, getLog: GetLog): Db
     const start = performance.now()
     const log = getLog()
     try {
-      // biome-ignore lint/suspicious/noExplicitAny: dynamic dispatch
       const out = await (db[method] as any).call(db, q, ...rest)
       log
         ?.child("db.query")
@@ -46,11 +43,9 @@ export function wrapDrizzle<Db extends ExecutableDb>(db: Db, getLog: GetLog): Db
   }
   const patched = { ...db }
   if (typeof db.execute === "function") {
-    // biome-ignore lint/suspicious/noExplicitAny: preserving user's types
     ;(patched as any).execute = (q: unknown, ...rest: any[]) => hook("execute", q, rest)
   }
   if (typeof db.run === "function") {
-    // biome-ignore lint/suspicious/noExplicitAny: preserving user's types
     ;(patched as any).run = (q: unknown, ...rest: any[]) => hook("run", q, rest)
   }
   return patched as Db

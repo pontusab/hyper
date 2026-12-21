@@ -20,8 +20,6 @@ export type HttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "HEAD" | 
  * value and silently accepts garbage, `interface AppContext {}` enforces
  * the augmented shape in consumer code.
  */
-// biome-ignore lint/suspicious/noEmptyInterface: augmentable declaration-merging surface
-// biome-ignore lint/complexity/noBannedTypes: interface is the correct primitive here
 export interface AppContext {}
 
 /** A per-route example — surfaced to OpenAPI, MCP few-shot, client JSDoc, tests. */
@@ -76,8 +74,6 @@ export interface RouteMeta {
  * Named error codes catalog per route. Augmentable via declaration
  * merging (same pattern as {@link AppContext}).
  */
-// biome-ignore lint/suspicious/noEmptyInterface: augmentable declaration-merging surface
-// biome-ignore lint/complexity/noBannedTypes: interface is the correct primitive here
 export interface ErrorRegistry {}
 
 /** The shape returned from every parsing step — Standard Schema aligned. */

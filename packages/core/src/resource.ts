@@ -21,7 +21,6 @@ type HandlerFn<P, B> = (args: {
   body: B
   req: Request
   url: URL
-  // biome-ignore lint/suspicious/noExplicitAny: ctx is user-augmented
   ctx: any
 }) => Promise<HandlerReturn> | HandlerReturn
 

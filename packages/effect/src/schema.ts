@@ -1,14 +1,4 @@
-/**
- * Effect Schema integration for Hyper.
- *
- *  - `effectSchema(schema)` — adapts an Effect `Schema` into a `StandardSchemaV1`
- *    so it works anywhere in `@hyper/core` (routes, `new Hyper()`, `env()`).
- *  - `effectSchemaConverter` — `@hyper/openapi`-compatible `SchemaConverter`
- *    powered by Effect's built-in `Schema.toJsonSchemaDocument`.
- *  - `toStandardSchema(input)` — internal/public helper that passes through
- *    existing `StandardSchemaV1` schemas untouched and wraps raw Effect Schemas
- *    once at route registration time (zero per-request overhead).
- */
+/** Effect Schema ↔ Standard Schema + OpenAPI JSON Schema adapters. */
 
 import { type StandardSchemaV1, isStandardSchema } from "@hyper/core"
 import { Schema } from "effect"
@@ -104,13 +94,7 @@ export interface EffectOpenApiConverter {
   readonly toJsonSchema: (s: unknown) => Record<string, unknown>
 }
 
-/**
- * OpenAPI 3.1 `SchemaConverter` for Effect `Schema` (both raw Effect Schemas
- * and `effectSchema(...)`-wrapped Standard Schemas).
- *
- * Pass `[effectSchemaConverter]` in `openapiHandlers(app, { converters: [...] })`
- * when generating an OpenAPI 3.1 document.
- */
+/** OpenAPI 3.1/3.2 `SchemaConverter` for Effect `Schema` values. */
 export const effectSchemaConverter: EffectOpenApiConverter = {
   name: "effect-schema",
   canHandle(s: unknown): boolean {

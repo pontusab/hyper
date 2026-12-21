@@ -1,11 +1,4 @@
-/**
- * Request-scoped Effect services provided automatically to Effect handlers
- * and middleware when `provideRequestContext` is enabled (the default).
- *
- * Inside any `Effect.gen` — including deep domain services called by a route
- * handler — you can `yield* HyperRequest`, `yield* HyperContext`, or
- * `yield* HyperHandlerContext` without prop-drilling.
- */
+/** Request-scoped Effect services provided per request when `provideRequestContext` is enabled. */
 
 import type { AppContext, InternalHandlerCtx } from "@hyper/core"
 import { Context } from "effect"

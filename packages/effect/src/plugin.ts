@@ -1,47 +1,4 @@
-/**
- * `@hyper/effect` plugin & native `EffectHyper` fluent builder.
- *
- * Idiomatic Effect v4 + Hyper API:
- *
- *   import { ok, created } from "@hyper/core"
- *   import { effectProvide, hyperEffect } from "@hyper/effect"
- *
- *   // Zero-generic request-scoped service middleware
- *   const requireAuth = effectProvide(CurrentUser, function* ({ req }) {
- *     const auth = yield* AuthService
- *     return yield* auth.verify(req.headers.get("authorization"))
- *   })
- *
- *   // Modular sub-app — services (`RMissing`) and errors (`E`) inferred bottom-up!
- *   const tasks = hyperEffect()
- *     .get("/", { query: ListTasksQuery }, function* ({ query }) {
- *       const repo = yield* TaskRepo
- *       return ok(yield* repo.list(query))
- *     })
- *     .use(requireAuth)
- *     .post("/", { body: CreateTaskBody }, function* ({ body }) {
- *       const repo = yield* TaskRepo
- *       const user = yield* CurrentUser
- *       return created(yield* repo.create({ ...body, ownerId: user.id }))
- *     })
- *
- *   // Root app — `.provide(AppLive)` satisfies all requirements; `.build()` /
- *   // `.listen()` / `serveEffect()` fail at compile time if any service is missing.
- *   export default hyperEffect({ trace: true })
- *     .get("/health", "OK")
- *     .use("/tasks", tasks)
- *     .catchTags({
- *       TaskNotFound: (e) => ({ status: 404, code: "task_not_found", message: e.id }),
- *     })
- *     .provide(AppLive)
- *
- * Performance guarantees:
- *  - Apps that do not use `@hyper/effect` pay ZERO runtime cost.
- *  - Plain Hyper routes & static string shortcuts compile to Bun's native fast path.
- *  - `function*` handlers are wrapped once at registration time via `Effect.fnUntraced`.
- *  - Sync Effect handlers execute via `fiber.pollUnsafe()` with ZERO Promise allocation.
- *  - Async Effect handlers allocate one Promise and interrupt their fiber on abort.
- */
+/** `@hyper/effect` plugin & fluent `EffectHyper` builder with bottom-up `R` / `E` inference. */
 
 import {
   type AppContext,
@@ -112,7 +69,6 @@ export interface EffectRouteOpts<
   readonly body?: B
   readonly headers?: H
   readonly meta?: RouteMeta
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous route middleware list
   readonly use?: readonly (Middleware<any, any> | EffectMiddleware<any, any, any, any, any>)[]
   readonly throws?: Record<number, EffectOrStandardSchema>
   readonly errors?: Record<string, EffectOrStandardSchema>
@@ -120,17 +76,14 @@ export interface EffectRouteOpts<
 
 /** Extract services provided (`RProvides`) by an `EffectMiddleware`. */
 export type ExtractMiddlewareProvides<M> =
-  // biome-ignore lint/suspicious/noExplicitAny: contravariant middleware parameters
   M extends EffectMiddleware<any, any, any, infer P, any> ? P : never
 
 /** Extract services required (`RReq`) by an `EffectMiddleware`. */
 export type ExtractMiddlewareRequirements<M> =
-  // biome-ignore lint/suspicious/noExplicitAny: contravariant middleware parameters
   M extends EffectMiddleware<any, any, infer RReq, any, any> ? RReq : never
 
 /** Extract typed errors (`E`) from an `EffectMiddleware`. */
 export type ExtractMiddlewareError<M> =
-  // biome-ignore lint/suspicious/noExplicitAny: contravariant middleware parameters
   M extends EffectMiddleware<any, any, any, any, infer E> ? E : never
 
 /** Services injected per-route via `opts.use: [effectMiddleware]`. */
@@ -154,26 +107,21 @@ export type RouteMiddlewareErrors<Opts> = Opts extends {
   ? ExtractMiddlewareError<M>
   : never
 
-/** Any return value accepted by an `EffectHyper` route handler (Effect, generator, or plain). */
+/** Any return value accepted by an `EffectHyper` route handler (`Effect`, `function*`, or plain). */
 export type EffectAnyHandlerReturn =
-  // biome-ignore lint/suspicious/noExplicitAny: R and E are inferred bottom-up via Ret
   | Effect.Effect<NonEffectHandlerReturn, any, any>
-  // biome-ignore lint/suspicious/noExplicitAny: Effect v4 yieldable generator protocol
   | Generator<Effect.Effect<any, any, any>, NonEffectHandlerReturn, any>
   | NonEffectHandlerReturn
   | Promise<NonEffectHandlerReturn>
 
 /** Extract required services (`R`, excluding built-in request services) from any handler return. */
 export type ExtractHandlerRequirements<Ret> = Exclude<
-  // biome-ignore lint/suspicious/noExplicitAny: infer R from Effect return
   Ret extends Effect.Effect<any, any, infer R>
     ? R
-    : // biome-ignore lint/suspicious/noExplicitAny: infer R from yielded Effect union
-      Ret extends Generator<infer Eff, any, any>
+    : Ret extends Generator<infer Eff, any, any>
       ? [Eff] extends [never]
         ? never
-        : // biome-ignore lint/suspicious/noExplicitAny: distribute across yielded Effects
-          Eff extends Effect.Effect<any, any, infer R>
+        : Eff extends Effect.Effect<any, any, infer R>
           ? R
           : never
       : never,
@@ -199,10 +147,7 @@ export type EffectVerbHandler<
   Opts extends EffectRouteOpts | undefined = undefined,
   Ctx extends AppContext = AppContext,
   Ret extends EffectAnyHandlerReturn = EffectAnyHandlerReturn,
-> =
-  | ((ctx: EffectVerbCtx<Path, Opts, Ctx>) => Ret)
-  // biome-ignore lint/suspicious/noExplicitAny: R and E inferred directly from Effect
-  | Effect.Effect<HandlerReturn, any, any>
+> = ((ctx: EffectVerbCtx<Path, Opts, Ctx>) => Ret) | Effect.Effect<HandlerReturn, any, any>
 
 /** Typed error map whose known `_tag` keys autocomplete and infer `e` from `E`. */
 export type TypedEffectErrorMap<E> = {
@@ -210,7 +155,6 @@ export type TypedEffectErrorMap<E> = {
     Extract<E, { readonly _tag: K }>
   >
 } & {
-  // biome-ignore lint/suspicious/noExplicitAny: allow mapping additional runtime tags
   readonly [tag: string]: EffectErrorMapper<any> | undefined
 }
 
@@ -218,10 +162,7 @@ export type TypedEffectErrorMap<E> = {
 export interface EffectPluginOptions<R = never, E = unknown, Scoped extends boolean = false> {
   /** Root Effect `Layer` providing services to route handlers and middleware. */
   readonly layer?: Layer.Layer<R, E, never> | undefined
-  /**
-   * Caller-managed `ManagedRuntime`. When provided, Hyper reuses it directly
-   * and will NOT dispose it on `app.close()`.
-   */
+  /** Caller-managed `ManagedRuntime` (reused directly, NOT disposed on `app.close()`). */
   readonly runtime?: ManagedRuntime.ManagedRuntime<R, E> | undefined
   /** Map Effect tagged error `_tag` names to HTTP statuses, `HyperError`, or `Response`. */
   readonly errors?: EffectErrorMap | undefined
@@ -237,21 +178,13 @@ export interface EffectPluginOptions<R = never, E = unknown, Scoped extends bool
   readonly interruptOnAbort?: boolean | undefined
   /** Wrap each Effect request in `Effect.withSpan("METHOD /path")`. Default: `false`. */
   readonly trace?: boolean | undefined
-  /**
-   * Wrap each Effect request in `Effect.scoped(...)` so route handlers can use
-   * `Effect.acquireRelease` / `Effect.addFinalizer` directly without manually
-   * calling `Effect.scoped(...)`. Default: `false`.
-   */
+  /** Wrap each Effect request in `Effect.scoped(...)` for per-request `acquireRelease`. Default: `false`. */
   readonly scoped?: Scoped | undefined
-  /**
-   * Build the `Layer` eagerly during `plugin.build()` on boot instead of
-   * lazily on the first Effect route call. Default: `false`.
-   */
+  /** Build the `Layer` eagerly during `plugin.build()` instead of lazily on first request. Default: `false`. */
   readonly eager?: boolean | undefined
 }
 
 interface SharedEffectConfig {
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous tag mappers
   errorMap: Record<string, EffectErrorMapper<any>>
   onError: ((error: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined) | undefined
   onDefect:
@@ -266,8 +199,12 @@ interface SharedEffectConfig {
 function makeRunOpts(cfg: SharedEffectConfig, routePath: string): RunEffectOptions {
   return {
     errors: cfg.errorMap,
-    onError: cfg.onError,
-    onDefect: cfg.onDefect,
+    get onError() {
+      return cfg.onError
+    },
+    get onDefect() {
+      return cfg.onDefect
+    },
     provideRequestContext: cfg.provideRequestContext,
     interruptOnAbort: cfg.interruptOnAbort,
     trace: cfg.trace,
@@ -276,13 +213,6 @@ function makeRunOpts(cfg: SharedEffectConfig, routePath: string): RunEffectOptio
   }
 }
 
-/**
- * Wrap a compiled Hyper `Route` so any `Effect` returned by its handler runs
- * through `holder` using the sync-first `runEffectFast` path.
- *
- * Static routes (`kind === "static"`) are returned untouched so Bun serves
- * them natively with zero JS execution.
- */
 function transformRouteForEffect<R>(
   r: Route,
   holder: EffectRuntimeHolder<R>,
@@ -391,15 +321,7 @@ function buildCoreEffectPlugin<R>(
   }
 }
 
-/**
- * The plugin value returned by `effectPlugin(...)`.
- *
- * Works in BOTH modes:
- *  1. `new Hyper().use(effectPlugin(...))` — invokes `[HYPER_PLUGIN_EXTEND]`
- *     and returns a fully Effect-typed `EffectHyper` builder.
- *  2. `app({ routes, plugins: [effectPlugin(...)] })` — acts as a standard
- *     `HyperPlugin` via `transformRoute` + `dispose`.
- */
+/** Dual-mode plugin returned by `effectPlugin(...)` (works with `new Hyper().use(...)` and `app({ plugins })`). */
 export interface EffectPlugin<R = never> extends HyperPlugin {
   <C extends AppContext>(app: Hyper<C>): EffectHyper<C, R, never, never>
   readonly [HYPER_PLUGIN_EXTEND]: true
@@ -413,21 +335,55 @@ export interface EffectSubApp<RMissing = never, E = never> extends HyperBuilderL
   }
 }
 
-/** Merge a newly inferred error channel into `E` without letting `unknown` erase known tags. */
 type MergeError<E, NewE> = unknown extends NewE ? E : E | NewE
 
+type AfterHandler<Ctx extends AppContext, RProvided, RMissing, E, Ret> = EffectHyper<
+  Ctx,
+  RProvided,
+  RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
+  E | ExtractHandlerError<Ret>
+>
+
+type AfterEffect<Ctx extends AppContext, RProvided, RMissing, E, EDirect, RDirect> = EffectHyper<
+  Ctx,
+  RProvided,
+  RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
+  E | EDirect
+>
+
+type AfterOptsHandler<Ctx extends AppContext, RProvided, RMissing, E, O, Ret> = EffectHyper<
+  Ctx,
+  RProvided,
+  | RMissing
+  | Exclude<
+      ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
+      RProvided | RouteProvidedServices<O>
+    >,
+  E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
+>
+
+type AfterOptsEffect<
+  Ctx extends AppContext,
+  RProvided,
+  RMissing,
+  E,
+  O,
+  EDirect,
+  RDirect,
+> = EffectHyper<
+  Ctx,
+  RProvided,
+  | RMissing
+  | Exclude<
+      RDirect | RouteMiddlewareRequirements<O>,
+      RProvided | RouteProvidedServices<O> | HyperRequestServices
+    >,
+  E | EDirect | RouteMiddlewareErrors<O>
+>
+
 /**
- * Effect-typed fluent builder returned by `hyperEffect(...)` and
- * `new Hyper().use(effectPlugin(...))`.
- *
- * Tracks four type channels bottom-up, matching Effect v4's algebra:
- *  - `Ctx`: Hyper request context (`decorate` / `derive`)
- *  - `RProvided`: Effect services already satisfied (by `layer`, `.provide()`, `.use(mw)`)
- *  - `RMissing`: Unsatisfied Effect services yielded by routes, middleware, or mounted sub-apps
- *  - `E`: Unhandled typed errors yielded by routes, middleware, or mounted sub-apps
- *
- * `.build()`, `.listen()`, `serveEffect()`, and `serverLayer()` enforce
- * `RMissing = never` at compile time so a missing Layer is always a type error.
+ * Effect-typed fluent builder tracking `Ctx`, `RProvided`, `RMissing`, and `E` bottom-up.
+ * `.build()`, `.listen()`, `.fetch`, `serveEffect()`, and `serverLayer()` enforce `RMissing = never`.
  */
 export class EffectHyper<
   Ctx extends AppContext = AppContext,
@@ -435,10 +391,7 @@ export class EffectHyper<
   RMissing = never,
   E = never,
 > implements EffectSubApp<RMissing, E> {
-  /** Duck-typed brand recognized by `Hyper.use()` and Hyper CLI tooling. */
   readonly __hyperBuilder__ = true as const
-
-  /** Covariant phantom brand preserving `RMissing` & `E` across `.use()` and `serveEffect()`. */
   declare readonly __effectSubApp__: {
     readonly missing: () => RMissing
     readonly error: () => E
@@ -454,10 +407,6 @@ export class EffectHyper<
     this.#holder = holder
     this.#cfg = cfg
   }
-
-  // -----------------------------------------------------------------
-  // Introspection & Bun default-export auto-serve surface
-  // -----------------------------------------------------------------
 
   get prefix(): string {
     return this.#inner.prefix
@@ -479,11 +428,7 @@ export class EffectHyper<
     return this.#inner.routes
   }
 
-  /**
-   * Own function property so `export default hyperEffect(...)` is natively
-   * auto-served by `bun src/app.ts` / `bun --hot` without `.listen()`.
-   * Only callable when all yielded Effect services are satisfied (`RMissing = never`).
-   */
+  /** Own function property for `export default` Bun auto-serve; requires `RMissing = never`. */
   readonly fetch: [RMissing] extends [never]
     ? (req: Request) => Response | Promise<Response>
     : never = ((req: Request) => this.#inner.fetch(req)) as [RMissing] extends [never]
@@ -522,22 +467,12 @@ export class EffectHyper<
     return this.#inner.development
   }
 
-  /** Access the underlying `Hyper<Ctx>` builder if needed. */
+  /** Access the underlying `Hyper<Ctx>` builder. */
   get hyper(): Hyper<Ctx> {
     return this.#inner
   }
 
-  // -----------------------------------------------------------------
-  // Effect-native DI & error-mapping chain methods
-  // -----------------------------------------------------------------
-
-  /**
-   * Provide an Effect `Layer` to the app runtime.
-   *
-   * Widens `RProvided` with `ROut` and subtracts `ROut` from `RMissing`.
-   * Can be called either before registering routes or after mounting sub-apps
-   * (matching `Effect.provide(AppLive)`).
-   */
+  /** Provide a `Layer`, widening `RProvided` and subtracting `ROut` from `RMissing`. */
   provide<ROut, EOut, RIn extends RProvided>(
     layer: Layer.Layer<ROut, EOut, RIn>,
   ): EffectHyper<Ctx, RProvided | ROut, Exclude<RMissing, ROut>, E> {
@@ -550,7 +485,7 @@ export class EffectHyper<
     return this as unknown as EffectHyper<Ctx, RProvided | ROut, Exclude<RMissing, ROut>, E>
   }
 
-  /** Provide a single Effect `Context.Service` directly without `Layer.succeed`. */
+  /** Provide a single `Context.Service` directly without `Layer.succeed`. */
   provideService<I, S>(
     service: Context.Service<I, S>,
     impl: S,
@@ -558,11 +493,7 @@ export class EffectHyper<
     return this.provide(Layer.succeed(service, impl))
   }
 
-  /**
-   * Map a tagged Effect error (`_tag === tag`) to an HTTP status, `HyperError`,
-   * or `Response`. Autocompletes `_tag` names from `E`, infers `e` automatically,
-   * and subtracts the handled tag from `E`.
-   */
+  /** Map a tagged Effect error (`_tag`) with autocomplete + inferred `e`, subtracting it from `E`. */
   catchTag<
     const Tag extends
       (E extends { readonly _tag: infer T extends string } ? T : never) | (string & {}),
@@ -583,11 +514,7 @@ export class EffectHyper<
     >
   }
 
-  /**
-   * Map multiple tagged Effect errors at once (mirrors `Effect.catchTags`).
-   * Known `_tag`s from `E` autocomplete with fully typed `e` parameters, and
-   * mapped tags are subtracted from `E`.
-   */
+  /** Map multiple tagged Effect errors at once (mirrors `Effect.catchTags`). */
   catchTags<const M extends TypedEffectErrorMap<E>>(
     map: M,
   ): EffectHyper<Ctx, RProvided, RMissing, Exclude<E, { readonly _tag: keyof M & string }>> {
@@ -602,7 +529,7 @@ export class EffectHyper<
     >
   }
 
-  /** Register a fallback mapper for unhandled Effect typed errors (`E`). */
+  /** Register a fallback mapper for unhandled typed errors (`E`). */
   catchError(
     mapper: (error: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined,
   ): this {
@@ -618,11 +545,7 @@ export class EffectHyper<
     return this
   }
 
-  /**
-   * Create a test-scoped immutable `HyperApp` clone backed by a replacement
-   * Effect `Layer` (e.g. mock repositories, in-memory clocks, stubbed clients)
-   * without mutating this app. Works on both root apps and modular sub-apps.
-   */
+  /** Create an isolated test `HyperApp` clone backed by a replacement `Layer` without mutating this app. */
   withLayer<ROut, EOut>(
     layer: Layer.Layer<ROut, EOut, never>,
     overrides?: TestOverrides,
@@ -647,58 +570,25 @@ export class EffectHyper<
     })
   }
 
-  // -----------------------------------------------------------------
-  // Verb shortcuts (`function*`, Effect, direct Effect, plain, static string)
-  // -----------------------------------------------------------------
-
   get<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   get<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   get<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   get<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   get(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   get(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("GET", path, a, b)
   }
@@ -706,51 +596,22 @@ export class EffectHyper<
   post<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   post<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   post<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   post<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   post(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   post(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("POST", path, a, b)
   }
@@ -758,51 +619,22 @@ export class EffectHyper<
   put<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   put<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   put<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   put<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   put(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   put(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("PUT", path, a, b)
   }
@@ -810,51 +642,22 @@ export class EffectHyper<
   patch<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   patch<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   patch<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   patch<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   patch(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   patch(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("PATCH", path, a, b)
   }
@@ -862,51 +665,22 @@ export class EffectHyper<
   delete<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   delete<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   delete<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   delete<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   delete(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   delete(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("DELETE", path, a, b)
   }
@@ -914,51 +688,22 @@ export class EffectHyper<
   head<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   head<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   head<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   head<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   head(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   head(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("HEAD", path, a, b)
   }
@@ -966,74 +711,32 @@ export class EffectHyper<
   options<Path extends string, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     handler: (ctx: EffectVerbCtx<Path, undefined, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
-    E | ExtractHandlerError<Ret>
-  >
+  ): AfterHandler<Ctx, RProvided, RMissing, E, Ret>
   options<Path extends string, EDirect = never, RDirect = never>(
     path: Path,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
-    E | EDirect
-  >
+  ): AfterEffect<Ctx, RProvided, RMissing, E, EDirect, RDirect>
   options<Path extends string, const O extends EffectRouteOpts, Ret extends EffectAnyHandlerReturn>(
     path: Path,
     opts: O,
     handler: (ctx: EffectVerbCtx<Path, O, Ctx>) => Ret,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        ExtractHandlerRequirements<Ret> | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O>
-      >,
-    E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsHandler<Ctx, RProvided, RMissing, E, O, Ret>
   options<Path extends string, const O extends EffectRouteOpts, EDirect = never, RDirect = never>(
     path: Path,
     opts: O,
     effect: Effect.Effect<HandlerReturn, EDirect, RDirect>,
-  ): EffectHyper<
-    Ctx,
-    RProvided,
-    | RMissing
-    | Exclude<
-        RDirect | RouteMiddlewareRequirements<O>,
-        RProvided | RouteProvidedServices<O> | HyperRequestServices
-      >,
-    E | EDirect | RouteMiddlewareErrors<O>
-  >
+  ): AfterOptsEffect<Ctx, RProvided, RMissing, E, O, EDirect, RDirect>
   options(path: string, body: string): this
-  // biome-ignore lint/suspicious/noExplicitAny: overload implementation
   options(path: string, a: unknown, b?: unknown): any {
     return this.#addVerb("OPTIONS", path, a, b)
   }
-
-  // -----------------------------------------------------------------
-  // Composition & Hyper lifecycle delegation
-  // -----------------------------------------------------------------
 
   router(cfg: PlainRouter): this {
     this.#inner.router(cfg)
     return this
   }
 
-  /**
-   * Polymorphic `.use()`:
-   *  - `EffectMiddleware` / `effectProvide`: scopes middleware to subsequent
-   *    routes, adds `RProvides` to `RProvided`, propagates `RReq` into `RMissing`
-   *    and `EMw` into `E`.
-   *  - `EffectHyper` sub-app (with or without prefix): merges the sub-app's
-   *    unsatisfied `SubMissing` into `RMissing` (subtracting already-provided
-   *    services) and bubbles `SubE` into `E`.
-   *  - Plain Hyper middleware, routes, groups, plugins, and ESM namespaces.
-   */
+  /** Attach Effect middleware, mount an `EffectHyper` sub-app, or delegate plain Hyper `.use()`. */
   use<RReq = never, RProvides = never, EMw = never>(
     mw: EffectMiddleware<Ctx, unknown, RReq, RProvides, EMw>,
   ): EffectHyper<
@@ -1049,7 +752,6 @@ export class EffectHyper<
   use<SubMissing, SubE>(
     sub: EffectSubApp<SubMissing, SubE>,
   ): EffectHyper<Ctx, RProvided, RMissing | Exclude<SubMissing, RProvided>, MergeError<E, SubE>>
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous plain Hyper sub-app Ctx
   use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
@@ -1061,7 +763,6 @@ export class EffectHyper<
       if (arg2 instanceof EffectHyper) {
         return this.#mountEffectSubApp(arg2, arg1)
       }
-      // biome-ignore lint/suspicious/noExplicitAny: forwarded to Hyper.use
       this.#inner.use(arg1, arg2 as Hyper<any> | HyperBuilderLike)
       return this
     }
@@ -1072,33 +773,59 @@ export class EffectHyper<
     return this
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous sub-app channels
   #mountEffectSubApp(sub: EffectHyper<any, any, any, any>, extraPrefix: string): this {
     for (const [tag, mapper] of Object.entries(sub.#cfg.errorMap)) {
       if (!(tag in this.#cfg.errorMap)) {
         this.#cfg.errorMap[tag] = mapper
       }
     }
-    // Build the underlying Hyper routes directly so incomplete modular sub-apps
-    // (where SubMissing !== never) mount cleanly and inherit this parent's Layer.
+    if (this.#cfg.onError === undefined && sub.#cfg.onError !== undefined) {
+      this.#cfg.onError = sub.#cfg.onError
+    }
+    if (this.#cfg.onDefect === undefined && sub.#cfg.onDefect !== undefined) {
+      this.#cfg.onDefect = sub.#cfg.onDefect
+    }
+
     const built = sub.#inner.build()
+    const activeMws = this.#effectMiddleware.length > 0 ? this.#effectMiddleware.slice() : undefined
+
     const routes: Route[] = built.routeList.map((r) => {
       const path = extraPrefix ? joinPaths(extraPrefix, r.path) : r.path
-      if (r.kind === "static") return path === r.path ? r : { ...r, path }
+      const fullPath = joinPaths(this.#inner.prefix, path)
+
+      if (r.kind === "static") {
+        if (activeMws === undefined) {
+          return path === r.path ? r : { ...r, path }
+        }
+        const staticRes = r.staticResponse
+        const baseStatic =
+          staticRes !== undefined
+            ? () => staticRes.clone()
+            : (r.handler as unknown as (ictx: InternalHandlerCtx) => unknown)
+        const composed = composeEffectMiddlewares(activeMws, baseStatic, fullPath)
+        const { staticResponse: _drop, ...rest } = r
+        return {
+          ...rest,
+          path,
+          kind: "fn",
+          handler: this.#wrapInnerRunner(composed, fullPath) as unknown as Route["handler"],
+        }
+      }
+
       const rawFn = (r.handler as unknown as Record<PropertyKey, unknown>)[RAW_EFFECT_HANDLER] as
         ((ictx: InternalHandlerCtx) => unknown) | undefined
       const baseHandler = rawFn ?? (r.handler as unknown as (ictx: InternalHandlerCtx) => unknown)
-      const fullPath = joinPaths(this.#inner.prefix, path)
       const finalHandler =
-        this.#effectMiddleware.length > 0
-          ? composeEffectMiddlewares(this.#effectMiddleware.slice(), baseHandler, fullPath)
+        activeMws !== undefined
+          ? composeEffectMiddlewares(activeMws, baseHandler, fullPath)
           : baseHandler
       const handler =
-        rawFn !== undefined || this.#effectMiddleware.length > 0
+        rawFn !== undefined || activeMws !== undefined
           ? this.#wrapInnerRunner(finalHandler, fullPath)
           : finalHandler
       return { ...r, path, handler: handler as unknown as Route["handler"] }
     })
+
     this.#inner.use(routes)
     return this
   }
@@ -1107,6 +834,7 @@ export class EffectHyper<
     finalHandler: (ictx: InternalHandlerCtx) => unknown,
     fullPath: string,
   ): (ictx: InternalHandlerCtx) => HandlerReturn | Promise<HandlerReturn> {
+    const defaultOpts = makeRunOpts(this.#cfg, fullPath)
     const innerRunner = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
       const out = finalHandler(ictx)
       if (Effect.isEffect(out)) {
@@ -1116,7 +844,7 @@ export class EffectHyper<
           out as Effect.Effect<HandlerReturn, unknown, unknown>,
           activeEnv?.holder ?? this.#holder,
           ictx,
-          activeEnv?.opts ?? makeRunOpts(this.#cfg, fullPath),
+          activeEnv?.opts ?? defaultOpts,
         )
       }
       return out as HandlerReturn | Promise<HandlerReturn>
@@ -1147,9 +875,7 @@ export class EffectHyper<
     return this as unknown as EffectHyper<Ctx & Readonly<A>, RProvided, RMissing, E>
   }
 
-  /**
-   * Declare env schema (accepts both raw Effect `Schema` and `StandardSchemaV1`).
-   */
+  /** Declare env schema (accepts both raw Effect `Schema` and `StandardSchemaV1`). */
   env(cfg: EnvConfigLike): this {
     if (cfg.schema !== undefined) {
       this.#inner.env({
@@ -1167,20 +893,14 @@ export class EffectHyper<
     return this
   }
 
-  /**
-   * Compile the Hyper app. Requires all yielded Effect services to be satisfied
-   * (`RMissing = never`); any missing Layer is a compile-time error.
-   */
+  /** Compile the Hyper app. Requires all yielded Effect services to be satisfied (`RMissing = never`). */
   build(this: EffectHyper<Ctx, RProvided, never, E>): HyperApp {
     return this.#inner.build()
   }
 
   declare stop?: (drain?: boolean) => Promise<void>
 
-  /**
-   * Start the Bun HTTP server. Requires all yielded Effect services to be
-   * satisfied (`RMissing = never`).
-   */
+  /** Start the Bun HTTP server. Requires all yielded Effect services to be satisfied (`RMissing = never`). */
   listen(
     this: EffectHyper<Ctx, RProvided, never, E>,
     portOrOpts?: number | ListenOptions,
@@ -1215,15 +935,10 @@ export class EffectHyper<
     return this.#inner.test(overrides)
   }
 
-  // -----------------------------------------------------------------
-  // Internal route registration
-  // -----------------------------------------------------------------
-
   #addVerb(method: HttpMethod, path: string, a: unknown, b?: unknown): this {
     const verbKey = method.toLowerCase() as
       "get" | "post" | "put" | "patch" | "delete" | "head" | "options"
 
-    // Static string shortcut: bypass JS completely ONLY when no Effect middleware is active.
     if (typeof a === "string" && b === undefined) {
       if (this.#effectMiddleware.length === 0) {
         this.#inner[verbKey](path, a)
@@ -1249,8 +964,6 @@ export class EffectHyper<
       rawInput = a
     }
 
-    // Wrap `function*` generator handlers ONCE at registration time via
-    // `Effect.fnUntraced` (zero per-request closure allocation).
     const rawHandler: (ictx: InternalHandlerCtx) => unknown = Effect.isEffect(rawInput)
       ? () => rawInput
       : isGeneratorFunction(rawInput)
@@ -1321,9 +1034,7 @@ function convertEffectRouteOpts(opts: EffectRouteOpts, plainMws: readonly Middle
   }
 }
 
-/**
- * Create the opt-in `@hyper/effect` plugin.
- */
+/** Create the opt-in `@hyper/effect` plugin. */
 export function effectPlugin<R = never, E = never, Scoped extends boolean = false>(
   options: EffectPluginOptions<R, E, Scoped> = {},
 ): EffectPlugin<Scoped extends true ? R | Scope.Scope : R> {
@@ -1369,13 +1080,7 @@ export function effectPlugin<R = never, E = never, Scoped extends boolean = fals
 export interface HyperEffectOptions<R = never, E = unknown, Scoped extends boolean = false>
   extends HyperOptions, EffectPluginOptions<R, E, Scoped> {}
 
-/**
- * Primary Effect v4 + Hyper factory.
- *
- * Works for BOTH root apps (`hyperEffect({ layer: AppLive, trace: true })` or
- * `hyperEffect().use(...).provide(AppLive)`) AND modular sub-apps (`hyperEffect()`
- * with bottom-up service & error inference).
- */
+/** Primary Effect v4 + Hyper factory for root apps and modular sub-apps. */
 export function hyperEffect<R = never, E = never, Scoped extends boolean = false>(
   options: HyperEffectOptions<R, E, Scoped> = {},
 ): EffectHyper<AppContext, Scoped extends true ? R | Scope.Scope : R, never, never> {
@@ -1432,9 +1137,7 @@ export interface HyperServer {
 export const HyperServer: Context.Service<HyperServer, Server<unknown> | undefined> =
   Context.Service<HyperServer, Server<unknown> | undefined>("@hyper/effect/HyperServer")
 
-/**
- * Run a `Hyper` or satisfied `EffectHyper` server as a scoped Effect resource.
- */
+/** Run a `Hyper` or satisfied `EffectHyper` server as a scoped Effect resource. */
 export function serveEffect(
   target: ServeEffectTarget,
   portOrOpts?: number | ListenOptions,
@@ -1448,9 +1151,7 @@ export function serveEffect(
   )
 }
 
-/**
- * Expose a `Hyper` or satisfied `EffectHyper` server as a composable `Layer<HyperServer>`.
- */
+/** Expose a `Hyper` or satisfied `EffectHyper` server as a composable `Layer<HyperServer>`. */
 export function serverLayer(
   target: ServeEffectTarget,
   portOrOpts?: number | ListenOptions,

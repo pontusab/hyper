@@ -195,7 +195,6 @@ export type EffectErrorMapper<E = unknown> =
   number | ((error: E, ctx: InternalHandlerCtx) => EffectErrorResult | undefined)
 
 /** Map from Effect error `_tag` strings to HTTP mappers. */
-// biome-ignore lint/suspicious/noExplicitAny: heterogeneous tagged error map
 export type EffectErrorMap = Readonly<Record<string, EffectErrorMapper<any>>>
 
 /** Error-mapping configuration consumed by `causeToResponse`. */
@@ -274,18 +273,12 @@ function getTag(u: unknown): string | undefined {
 /**
  * Project an Effect failure `Cause` into a Hyper HTTP `Response`.
  *
- * Resolution order for typed failures (`Fail` reason):
- *  1. `Response` value → returned as-is (supports `Effect.fail(notFound(...))`).
- *  2. `HyperError` instance → serialized via `errorResponse`.
- *  3. Registered `errors[err._tag]` / `.catchTag(...)` mapper.
- *  4. `HttpError` / `TaggedHttpError` instance → `.toHyperError()`.
- *  5. Custom `onError` / `.catchError(...)` fallback mapper.
- *  6. Effect `Schema.SchemaError` → 400 `validation_failed`.
- *  7. Default `asHyperError(err)` → safe 500 `HyperError`.
+ * Precedence for typed failures (`Fail`):
+ * `Response` → `HyperError` → `errors[_tag]` → `HttpError` / `TaggedHttpError` →
+ * `onError` → built-in Effect errors (`SchemaError` 400, `NoSuchElementError` 404,
+ * `TimeoutError` 504, `IllegalArgumentError` 400) → safe 500 `HyperError`.
  *
- * Interruption-only causes return 499 (`request_interrupted`).
- * Defects invoke `onDefect` if configured, else return a safe 500 `HyperError`
- * without leaking internal stack traces onto the wire.
+ * Interrupts return 499; defects invoke `onDefect` or return a safe 500.
  */
 export function causeToResponse(
   cause: Cause.Cause<unknown>,

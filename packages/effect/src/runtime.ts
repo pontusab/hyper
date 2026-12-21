@@ -1,20 +1,4 @@
-/**
- * High-performance Effect execution engine for Hyper.
- *
- * Performance architecture:
- * - Zero-Promise synchronous fast path: executes `Effect.runForkWith(ctx)(eff)`
- *   and polls `fiber.pollUnsafe()` immediately. Pure / synchronous Effects
- *   complete on the call stack and return their `HandlerReturn` directly to
- *   Hyper's zero-Promise `Bun.serve` fast path!
- * - Single-Promise async path with native interruption: when `fiber.pollUnsafe()`
- *   is `undefined`, attaches a single `fiber.addObserver(...)` and wires
- *   `req.signal` abort → `fiber.interruptUnsafe()` so client disconnects
- *   immediately trigger Effect finalizers (`Effect.acquireRelease`, `ensuring`,
- *   `onInterrupt`).
- * - Lazy-cached `ManagedRuntime` context: once the app's `Layer` is built,
- *   subsequent requests read `cachedContext` in 1 property access with zero
- *   async hops.
- */
+/** Sync-first Effect execution engine for Hyper with abort-driven fiber interruption. */
 
 import type { HandlerReturn, InternalHandlerCtx } from "@hyper/core"
 import { Context, Effect, Exit, Layer, ManagedRuntime } from "effect"
@@ -28,7 +12,6 @@ export const ACTIVE_EFFECT_ENV: unique symbol = Symbol.for(
 
 /** Active Effect runtime + execution options attached to `ictx` when wrapped by plain middleware. */
 export interface ActiveEffectEnv {
-  // biome-ignore lint/suspicious/noExplicitAny: runtime-erased R
   readonly holder: EffectRuntimeHolder<any>
   readonly opts: RunEffectOptions
 }
@@ -48,10 +31,8 @@ export interface RunEffectOptions extends ErrorMappingOptions {
 }
 
 /**
- * Mutable-until-booted runtime holder shared across an `EffectHyper` /
- * `effectPlugin` instance. Supports incremental `.provide(layer)` and
- * `.provideService(tag, impl)` chaining before first request, and clean
- * `dispose()` on shutdown.
+ * Shared runtime holder supporting incremental `.provide()` / `.provideService()`
+ * before boot, cached synchronous `Context` access, and clean `dispose()`.
  */
 export class EffectRuntimeHolder<R = never> {
   #externalRuntime: ManagedRuntime.ManagedRuntime<R, unknown> | undefined
@@ -73,12 +54,10 @@ export class EffectRuntimeHolder<R = never> {
     }
   }
 
-  /** True when this holder manages a non-empty Layer or external ManagedRuntime. */
   get hasLayerOrRuntime(): boolean {
     return this.#externalRuntime !== undefined || this.#layer !== undefined
   }
 
-  /** Replace the backing layer (used by `.provide()` / `.provideService()` before boot). */
   setLayer<RNext>(layer: Layer.Layer<RNext, unknown, never>): EffectRuntimeHolder<RNext> {
     const prevOwned = this.#ownedRuntime
     this.#externalRuntime = undefined
@@ -91,7 +70,6 @@ export class EffectRuntimeHolder<R = never> {
     return this as unknown as EffectRuntimeHolder<RNext>
   }
 
-  /** Return the current layer (lifts an external ManagedRuntime if one was supplied). */
   getLayer(): Layer.Layer<R, unknown, never> {
     if (this.#externalRuntime !== undefined) {
       const ext = this.#externalRuntime
@@ -100,27 +78,17 @@ export class EffectRuntimeHolder<R = never> {
     return (this.#layer ?? Layer.empty) as Layer.Layer<R, unknown, never>
   }
 
-  /** Clone this holder with a replacement layer (used by `.withLayer()` for testing). */
   cloneWithLayer<RNext>(layer: Layer.Layer<RNext, unknown, never>): EffectRuntimeHolder<RNext> {
     return new EffectRuntimeHolder<RNext>({ layer })
   }
 
-  /** Return the cached `Context<R>` synchronously if already warm, else `undefined`. */
   getCachedContext(): Context.Context<R> | undefined {
     if (this.#syncContext !== undefined) return this.#syncContext
-    if (this.#externalRuntime !== undefined) {
-      const c = this.#externalRuntime.cachedContext
-      if (c !== undefined) return c
-      return undefined
-    }
-    if (this.#ownedRuntime !== undefined) {
-      const c = this.#ownedRuntime.cachedContext
-      if (c !== undefined) return c
-    }
+    if (this.#externalRuntime !== undefined) return this.#externalRuntime.cachedContext
+    if (this.#ownedRuntime !== undefined) return this.#ownedRuntime.cachedContext
     return undefined
   }
 
-  /** Materialize (and cache) the `Context<R>` asynchronously. */
   async getContext(): Promise<Context.Context<R>> {
     const cached = this.getCachedContext()
     if (cached !== undefined) return cached
@@ -133,7 +101,6 @@ export class EffectRuntimeHolder<R = never> {
     return await this.#ownedRuntime.context()
   }
 
-  /** Dispose the owned `ManagedRuntime` (never disposes a caller-owned external runtime). */
   async dispose(): Promise<void> {
     const owned = this.#ownedRuntime
     this.#ownedRuntime = undefined
@@ -147,12 +114,6 @@ const HYPER_REQ_KEY = HyperRequest.key
 const HYPER_CTX_KEY = HyperContext.key
 const HYPER_HCTX_KEY = HyperHandlerContext.key
 
-/**
- * Attach request-scoped Effect services (`HyperRequest`, `HyperContext`,
- * `HyperHandlerContext`) to a base `Context<R>` using Effect v4's O(1)
- * persistent overlay (`Context.addUnsafe`), avoiding `Map` copies and
- * preserving Effect's internal `cacheRoot`.
- */
 function enrichRequestContext<R>(
   base: Context.Context<R>,
   ictx: InternalHandlerCtx,
@@ -162,19 +123,15 @@ function enrichRequestContext<R>(
   return Context.addUnsafe(c2, HYPER_HCTX_KEY, ictx) as unknown as Context.Context<R>
 }
 
-/**
- * Run an Effect with an already-materialized `Context<R>`, using the
- * zero-Promise synchronous fast path whenever the fiber finishes without
- * suspending.
- */
+/** Run an Effect with an already-materialized `Context<R>`, staying synchronous when possible. */
 export function runEffectWithContext<R>(
   eff: Effect.Effect<HandlerReturn, unknown, unknown>,
   baseCtx: Context.Context<R>,
   ictx: InternalHandlerCtx,
   options: RunEffectOptions,
 ): HandlerReturn | Promise<HandlerReturn> {
-  const provideReq = options.provideRequestContext !== false
-  const runCtx = provideReq ? enrichRequestContext(baseCtx, ictx) : baseCtx
+  const runCtx =
+    options.provideRequestContext !== false ? enrichRequestContext(baseCtx, ictx) : baseCtx
 
   const scopedEff =
     options.scoped === true
@@ -207,10 +164,9 @@ export function runEffectWithContext<R>(
   const fiber = Effect.runForkWith(runCtx as Context.Context<unknown>)(program)
   const syncExit = fiber.pollUnsafe()
   if (syncExit !== undefined) {
-    if (Exit.isSuccess(syncExit)) {
-      return syncExit.value
-    }
-    return causeToResponse(syncExit.cause, ictx, options)
+    return Exit.isSuccess(syncExit)
+      ? syncExit.value
+      : causeToResponse(syncExit.cause, ictx, options)
   }
 
   return new Promise<HandlerReturn>((resolve) => {
@@ -232,19 +188,12 @@ export function runEffectWithContext<R>(
       if (signal !== undefined && onAbort !== undefined) {
         signal.removeEventListener("abort", onAbort)
       }
-      if (Exit.isSuccess(exit)) {
-        resolve(exit.value)
-      } else {
-        resolve(causeToResponse(exit.cause, ictx, options))
-      }
+      resolve(Exit.isSuccess(exit) ? exit.value : causeToResponse(exit.cause, ictx, options))
     })
   })
 }
 
-/**
- * Execute an `Effect` against an `EffectRuntimeHolder`, staying synchronous
- * when the runtime context is warm and the Effect completes synchronously.
- */
+/** Execute an `Effect` against an `EffectRuntimeHolder`, staying synchronous when warm. */
 export function runEffectFast<R>(
   eff: Effect.Effect<HandlerReturn, unknown, unknown>,
   holder: EffectRuntimeHolder<R>,

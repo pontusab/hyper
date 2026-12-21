@@ -12,7 +12,6 @@ import type { Transport } from "./types.ts"
 
 // Stand-alone clone of the core PlainRouter shape to avoid a type dep.
 type RouterLike = {
-  // biome-ignore lint/suspicious/noExplicitAny: structural router
   [key: string]: any
 }
 

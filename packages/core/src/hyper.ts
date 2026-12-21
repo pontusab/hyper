@@ -271,7 +271,6 @@ export type VerbHandler<
  *   7. Plain object   — walked as an ESM namespace / PlainRouter.
  */
 export type UseArg =
-  // biome-ignore lint/suspicious/noExplicitAny: variance hole for heterogeneous Hyper<Ctx>
   | Hyper<any>
   | HyperBuilderLike
   | GroupBuilder
@@ -308,7 +307,6 @@ export interface HyperPluginExtension<In, Out> {
 
 // Shared state for graceful-shutdown handler. One process-level
 // listener per signal no matter how many `Hyper` instances `.listen()`.
-// biome-ignore lint/suspicious/noExplicitAny: heterogeneous by design
 const activeServers: Set<Hyper<any>> = new Set()
 let drainInstalled = false
 
@@ -547,7 +545,6 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   /** Polymorphic `.use()` — see {@link UseArg}. */
   use(mw: Middleware): this
   use<Out extends HyperBuilderLike>(ext: (app: Hyper<Ctx>) => Out): Out
-  // biome-ignore lint/suspicious/noExplicitAny: sub-app Ctx is opaque at this boundary
   use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
@@ -832,7 +829,6 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return new RouteBuilder(method, path)
   }
 
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous sub-app Ctx
   #useSubApp(sub: Hyper<any> | HyperBuilderLike, extraPrefix: string): this {
     // Use the sub-app's already-built route list — its own prefix
     // (from `new Hyper({ prefix })`) is already baked into each path.

@@ -11,7 +11,6 @@ import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
 
-// biome-ignore lint/suspicious/noExplicitAny: user's repo/orm shape is opaque
 export function wrapQueries<T extends Record<string, any>>(db: T, getLog: GetLog): T {
   return new Proxy(db, {
     get(target, prop, receiver) {

@@ -4,7 +4,6 @@
  * type-narrow at the call site.
  */
 
-// biome-ignore lint/suspicious/noExplicitAny: structural tRPC router
 export type TrpcRouterLike = any
 
 export interface TrpcBridgeOptions<Ctx = unknown> {
