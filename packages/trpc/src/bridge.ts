@@ -21,7 +21,7 @@ export function trpcPlugin<Ctx = unknown>(
 ): HyperPlugin {
   return {
     name: "@hyper/trpc",
-    async build(app) {
+    build(app) {
       // The bridge is delivered as an HTTP handler mounted via
       // `trpcHandler(path)` returned below. This `build` hook is a no-op
       // but reserved for future dynamic route registration.
@@ -90,12 +90,9 @@ export function trpcHandler<Ctx>(
  * same ctx singletons (db, log, session) power both transports.
  */
 export function sharedCtxMiddleware(): Middleware {
-  return async (args) => args.next()
+  return (args) => args.next()
 }
 
 function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  })
+  return status === 200 ? Response.json(body) : Response.json(body, { status })
 }

@@ -7,7 +7,7 @@
  * into our built-in SLO recorder.
  */
 
-import type { Middleware } from "@hyper/core"
+import { type HandlerReturn, type Middleware, isThenable } from "@hyper/core"
 import { SloRecorder } from "./slo.ts"
 
 export { SloRecorder } from "./slo.ts"
@@ -31,35 +31,49 @@ interface TracerLike {
 
 export function otel(config: OtelConfig = {}): Middleware {
   const recorder = config.recorder ?? new SloRecorder()
-  return async ({ req, path, next }) => {
-    const span = config.tracer?.startSpan(`${req.method} ${path}`, {
-      attributes: {
-        "http.method": req.method,
-        "http.route": path,
-        "http.url": req.url,
-      },
-    })
+  const tracer = config.tracer
+
+  return ({ req, path, next }) => {
+    const span =
+      tracer !== undefined
+        ? tracer.startSpan(`${req.method} ${path}`, {
+            attributes: {
+              "http.method": req.method,
+              "http.route": path,
+              "http.url": req.url,
+            },
+          })
+        : undefined
     const t0 = performance.now()
-    try {
-      const out = await next()
+    const finishOk = (out: HandlerReturn): HandlerReturn => {
       const dt = performance.now() - t0
       recorder.record(path, dt)
-      if (span) {
+      if (span !== undefined) {
         span.setAttribute("http.duration_ms", dt)
         span.setStatus({ code: 1 })
         span.end()
       }
       return out
-    } catch (error) {
+    }
+    const finishErr = (error: unknown): never => {
       const dt = performance.now() - t0
       recorder.record(path, dt)
-      if (span) {
+      if (span !== undefined) {
         span.setAttribute("http.duration_ms", dt)
         span.setStatus({ code: 2, message: String(error) })
         span.recordException?.(error)
         span.end()
       }
       throw error
+    }
+    try {
+      const out = next()
+      if (isThenable<HandlerReturn>(out)) {
+        return out.then(finishOk, finishErr)
+      }
+      return finishOk(out)
+    } catch (error) {
+      return finishErr(error)
     }
   }
 }

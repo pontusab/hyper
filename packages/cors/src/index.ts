@@ -63,6 +63,11 @@ function compileOriginResolver(originCfg: CorsConfig["origin"]): (origin: string
   return (o) => (allowSet.has(o) ? o : null)
 }
 
+const PREFLIGHT_DENIED_INIT: ResponseInit = {
+  status: 204,
+  headers: new Headers({ vary: "Origin, Access-Control-Request-Headers" }),
+}
+
 export function corsPlugin(config: CorsConfig): HyperPlugin {
   assertValid(config)
   const resolveOrigin = compileOriginResolver(config.origin)
@@ -71,6 +76,20 @@ export function corsPlugin(config: CorsConfig): HyperPlugin {
   const exposeHeaders = config.exposeHeaders?.join(", ")
   const maxAge = (config.maxAge ?? 600).toString()
   const credentials = Boolean(config.credentials)
+  const wildcardPreflightInit: ResponseInit | null =
+    config.origin === "*"
+      ? {
+          status: 204,
+          headers: new Headers({
+            vary: "Origin, Access-Control-Request-Headers",
+            "access-control-allow-origin": "*",
+            "access-control-allow-methods": allowMethods,
+            "access-control-allow-headers": allowHeaders,
+            "access-control-max-age": maxAge,
+          }),
+        }
+      : null
+
   return {
     name: "@hyper/cors",
     request: {
@@ -78,16 +97,19 @@ export function corsPlugin(config: CorsConfig): HyperPlugin {
         if (req.method !== "OPTIONS" || !req.headers.has("access-control-request-method")) {
           return
         }
-        const origin = req.headers.get("origin") ?? ""
-        const allowed = origin ? resolveOrigin(origin) : null
-        const headers = new Headers({ vary: "Origin, Access-Control-Request-Headers" })
-        if (allowed) {
-          headers.set("access-control-allow-origin", allowed)
-          headers.set("access-control-allow-methods", allowMethods)
-          headers.set("access-control-allow-headers", allowHeaders)
-          headers.set("access-control-max-age", maxAge)
-          if (credentials) headers.set("access-control-allow-credentials", "true")
-        }
+        const origin = req.headers.get("origin")
+        if (!origin) return new Response(null, PREFLIGHT_DENIED_INIT)
+        if (wildcardPreflightInit !== null) return new Response(null, wildcardPreflightInit)
+        const allowed = resolveOrigin(origin)
+        if (!allowed) return new Response(null, PREFLIGHT_DENIED_INIT)
+        const headers = new Headers({
+          vary: "Origin, Access-Control-Request-Headers",
+          "access-control-allow-origin": allowed,
+          "access-control-allow-methods": allowMethods,
+          "access-control-allow-headers": allowHeaders,
+          "access-control-max-age": maxAge,
+        })
+        if (credentials) headers.set("access-control-allow-credentials", "true")
         return new Response(null, { status: 204, headers })
       },
       after({ req, res }) {
@@ -95,10 +117,11 @@ export function corsPlugin(config: CorsConfig): HyperPlugin {
         if (!origin) return
         const allowed = resolveOrigin(origin)
         if (!allowed) return
-        res.headers.append("vary", "Origin")
-        res.headers.set("access-control-allow-origin", allowed)
-        if (credentials) res.headers.set("access-control-allow-credentials", "true")
-        if (exposeHeaders) res.headers.set("access-control-expose-headers", exposeHeaders)
+        const rh = res.headers
+        rh.append("vary", "Origin")
+        rh.set("access-control-allow-origin", allowed)
+        if (credentials) rh.set("access-control-allow-credentials", "true")
+        if (exposeHeaders) rh.set("access-control-expose-headers", exposeHeaders)
       },
     },
   }

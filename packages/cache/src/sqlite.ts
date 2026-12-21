@@ -49,15 +49,21 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
     "DELETE FROM hyper_cache WHERE rowid IN (SELECT rowid FROM hyper_cache ORDER BY created_at ASC LIMIT ?)",
   )
 
+  let approxCount = (stmtCount.get() as { c: number } | undefined)?.c ?? 0
+
   const sweep = () => {
     const row = stmtCount.get() as { c: number } | undefined
-    if (row && row.c > maxEntries) {
-      stmtPrune.run(row.c - maxEntries)
+    const count = row ? row.c : 0
+    if (count > maxEntries) {
+      stmtPrune.run(count - maxEntries)
+      approxCount = maxEntries
+    } else {
+      approxCount = count
     }
   }
 
   return {
-    async get(key) {
+    get(key) {
       const row = stmtGet.get(key) as
         | { status: number; headers: string; body: Uint8Array; etag: string; createdAt: number }
         | undefined
@@ -70,7 +76,7 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
         createdAt: row.createdAt,
       } satisfies CacheEntry
     },
-    async set(key, value) {
+    set(key, value) {
       stmtSet.run(
         key,
         value.status,
@@ -79,7 +85,8 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
         value.etag,
         value.createdAt,
       )
-      sweep()
+      approxCount++
+      if (approxCount > maxEntries) sweep()
     },
     sweep,
     close: () => db.close(),

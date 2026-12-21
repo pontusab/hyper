@@ -18,7 +18,7 @@
 import type { Server } from "bun"
 import { app } from "./app.ts"
 import { GroupBuilder, fromPlainRouter } from "./group.ts"
-import { type ChainRunner, type Middleware, compileChain } from "./middleware.ts"
+import { type Middleware, compileRouteChain } from "./middleware.ts"
 import { PREBAKED_TEXT_HEADERS } from "./response.ts"
 import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
@@ -35,13 +35,11 @@ import type {
   HttpMethod,
   HyperApp,
   HyperPlugin,
-  InternalHandlerCtx,
   InvokeInput,
   InvokeResult,
   PlainRouterConfig,
   Route,
   RouteGroup,
-  RouteHandler,
   RouteMeta,
   SecurityDefaults,
   TestOverrides,
@@ -755,24 +753,12 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     const combined = joinPaths(joinPaths(this.#prefix, extra), r.path)
     if (combined === r.path && this.#middleware.length === 0) return r
     if (this.#middleware.length === 0) return { ...r, path: combined }
-    const chain: ChainRunner = compileChain(this.#middleware.slice())
-    const wrapped: RouteHandler = (ictx: InternalHandlerCtx) =>
-      chain(
-        {
-          ctx: ictx.ctx,
-          input: {
-            params: ictx.params,
-            query: ictx.query,
-            body: ictx.body,
-            headers: ictx.headers,
-          },
-          req: ictx.req,
-          path: combined,
-          params: ictx.params,
-        },
-        () => r.handler(ictx),
-      ) as ReturnType<RouteHandler>
-    return { ...r, path: combined, handler: wrapped }
+    const wrapped = compileRouteChain(this.#middleware.slice(), r.handler, combined)
+    const middlewareTags = [
+      ...this.#middleware.map((m) => m.name || "middleware"),
+      ...(r.middlewareTags ?? []),
+    ]
+    return { ...r, path: combined, handler: wrapped, middlewareTags }
   }
 }
 

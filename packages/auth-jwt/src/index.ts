@@ -8,12 +8,18 @@
  * plus a pre-chained middleware that enforces presence of `ctx.user`.
  */
 
-import { RouteBuilder } from "@hyper/core"
+import { RouteBuilder, isThenable } from "@hyper/core"
 import type { HyperPlugin, Middleware } from "@hyper/core"
-import { JwtError, type JwtPayload, type VerifyOptions, verifyJwt } from "./jwt.ts"
+import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
 
-export { JwtError, verifyJwt } from "./jwt.ts"
-export type { JwtAlgorithm, JwtHeader, JwtPayload, VerifyOptions } from "./jwt.ts"
+export { JwtError, compileJwtVerifier, verifyJwt, verifyJwtSync } from "./jwt.ts"
+export type {
+  CompiledJwtVerifier,
+  JwtAlgorithm,
+  JwtHeader,
+  JwtPayload,
+  VerifyOptions,
+} from "./jwt.ts"
 
 /**
  * Default `ctx.user` shape when no `loadUser` is supplied. Mirrors the
@@ -74,43 +80,65 @@ declare module "@hyper/core" {
   }
 }
 
+const UNAUTH_HEADERS = new Headers({
+  "content-type": "application/json",
+  "www-authenticate": 'Bearer realm="hyper", error="invalid_token"',
+})
+const UNAUTH_INIT: ResponseInit = { status: 401, headers: UNAUTH_HEADERS }
+
 export function authJwt(config: AuthJwtConfig): Middleware {
   validateJwtSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
   const extract = config.extract ?? defaultExtract
-  return async ({ ctx, req, next }) => {
+  const verifier = compileJwtVerifier(config)
+  const loadUser = config.loadUser
+
+  return ({ ctx, req, next }) => {
     const token = extract(req)
     if (!token) return unauthorized("missing_token")
+    let payload: JwtPayload
     try {
-      const { payload } = await verifyJwt(token, config)
-      ;(ctx as { jwt?: JwtPayload }).jwt = payload
-      if (config.loadUser) {
-        ;(ctx as { user?: unknown }).user = await config.loadUser(payload)
-      } else {
-        ;(ctx as { user?: unknown }).user = { sub: payload.sub, scope: payload.scope }
-      }
-      return next()
+      payload = verifier.verify(token).payload
     } catch (e) {
       if (e instanceof JwtError) return unauthorized(e.code)
       throw e
     }
+    const mutCtx = ctx as { jwt?: JwtPayload; user?: unknown }
+    mutCtx.jwt = payload
+    if (loadUser !== undefined) {
+      const userOrP = loadUser(payload)
+      if (isThenable<unknown>(userOrP)) {
+        return userOrP.then((u) => {
+          mutCtx.user = u
+          return next()
+        })
+      }
+      mutCtx.user = userOrP
+    } else {
+      mutCtx.user = { sub: payload.sub, scope: payload.scope }
+    }
+    return next()
   }
 }
 
 function defaultExtract(req: Request): string | null {
   const h = req.headers.get("authorization")
-  if (!h) return null
-  const [type, value] = h.split(" ")
-  return type?.toLowerCase() === "bearer" ? (value ?? null) : null
+  if (!h || h.length <= 7 || h.charCodeAt(6) !== 32) return null
+  if (
+    (h.charCodeAt(0) | 32) !== 98 /* b */ ||
+    (h.charCodeAt(1) | 32) !== 101 /* e */ ||
+    (h.charCodeAt(2) | 32) !== 97 /* a */ ||
+    (h.charCodeAt(3) | 32) !== 114 /* r */ ||
+    (h.charCodeAt(4) | 32) !== 101 /* e */ ||
+    (h.charCodeAt(5) | 32) !== 114 /* r */
+  ) {
+    return null
+  }
+  const sp = h.indexOf(" ", 7)
+  return sp === -1 ? h.slice(7) : h.slice(7, sp)
 }
 
-function unauthorized(code: string) {
-  return new Response(JSON.stringify({ error: "unauthorized", code }), {
-    status: 401,
-    headers: {
-      "content-type": "application/json",
-      "www-authenticate": 'Bearer realm="hyper", error="invalid_token"',
-    },
-  })
+function unauthorized(code: string): Response {
+  return new Response(`{"error":"unauthorized","code":${JSON.stringify(code)}}`, UNAUTH_INIT)
 }
 
 /**

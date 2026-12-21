@@ -13,37 +13,37 @@ export interface CachedResponse {
 }
 
 export interface IdempotencyStore {
-  get(key: string): Promise<CachedResponse | undefined>
-  set(key: string, value: CachedResponse, ttlMs: number): Promise<void>
+  get(key: string): CachedResponse | undefined | Promise<CachedResponse | undefined>
+  set(key: string, value: CachedResponse, ttlMs: number): void | Promise<void>
   /** Returns true if the key was *newly* locked. Used for request-in-flight races. */
-  lock(key: string, ttlMs: number): Promise<boolean>
-  unlock(key: string): Promise<void>
+  lock(key: string, ttlMs: number): boolean | Promise<boolean>
+  unlock(key: string): void | Promise<void>
 }
 
 export function memoryStore(): IdempotencyStore {
   const data = new Map<string, { value: CachedResponse; expires: number }>()
   const locks = new Map<string, number>()
-  const now = () => Date.now()
   return {
-    async get(key) {
+    get(key) {
       const v = data.get(key)
       if (!v) return undefined
-      if (v.expires < now()) {
+      if (v.expires < Date.now()) {
         data.delete(key)
         return undefined
       }
       return v.value
     },
-    async set(key, value, ttlMs) {
-      data.set(key, { value, expires: now() + ttlMs })
+    set(key, value, ttlMs) {
+      data.set(key, { value, expires: Date.now() + ttlMs })
     },
-    async lock(key, ttlMs) {
+    lock(key, ttlMs) {
+      const now = Date.now()
       const existing = locks.get(key)
-      if (existing && existing >= now()) return false
-      locks.set(key, now() + ttlMs)
+      if (existing && existing >= now) return false
+      locks.set(key, now + ttlMs)
       return true
     },
-    async unlock(key) {
+    unlock(key) {
       locks.delete(key)
     },
   }

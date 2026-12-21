@@ -46,6 +46,13 @@ export interface McpServerConfig {
 export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const manifest = cfg.manifest ?? app.toMCPManifest()
   const byName = new Map(manifest.tools.map((t) => [t.name, t]))
+  const listedTools = manifest.tools.map((t) => ({
+    name: t.name,
+    description: t.description,
+    inputSchema: t.inputSchema,
+  }))
+  const summaryTools = manifest.tools.map((t) => ({ name: t.name, description: t.description }))
+  const serverInfo = cfg.info ?? { name: "hyper-mcp", version: "0.0.0" }
 
   const callTool = async (name: string, args: unknown): Promise<unknown> => {
     const tool = byName.get(name)
@@ -88,16 +95,12 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
       switch (msg.method) {
         case "initialize":
           return rpcOk(msg.id ?? null, {
-            serverInfo: cfg.info ?? { name: "hyper-mcp", version: "0.0.0" },
+            serverInfo,
             capabilities: { tools: {} },
           })
         case "tools/list":
           return rpcOk(msg.id ?? null, {
-            tools: manifest.tools.map((t) => ({
-              name: t.name,
-              description: t.description,
-              inputSchema: t.inputSchema,
-            })),
+            tools: listedTools,
           })
         case "tools/call": {
           const params = (msg.params ?? {}) as { name: string; arguments?: unknown }
@@ -124,7 +127,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   return {
     handle,
     manifest,
-    listTools: () => manifest.tools.map((t) => ({ name: t.name, description: t.description })),
+    listTools: () => summaryTools,
     callTool,
   }
 }
@@ -160,8 +163,5 @@ function rpcErr(
 }
 
 function json(body: unknown, status: number): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  })
+  return status === 200 ? Response.json(body) : Response.json(body, { status })
 }

@@ -22,6 +22,20 @@ export function openapiPlugin(_config: OpenApiPluginConfig = {}): HyperPlugin {
   }
 }
 
+const SPEC_INIT: ResponseInit = {
+  headers: {
+    "content-type": "application/json; charset=utf-8",
+    "cache-control": "public, max-age=60",
+  },
+}
+
+const DOCS_INIT: ResponseInit = {
+  headers: {
+    "content-type": "text/html; charset=utf-8",
+    "cache-control": "public, max-age=60",
+  },
+}
+
 /** Standalone handler pair users mount on their app. */
 export function openapiHandlers(
   app: HyperApp,
@@ -39,20 +53,8 @@ export function openapiHandlers(
   })
   return {
     doc,
-    spec: () =>
-      new Response(docJson, {
-        headers: {
-          "content-type": "application/json; charset=utf-8",
-          "cache-control": "public, max-age=60",
-        },
-      }),
-    docs: () =>
-      new Response(html, {
-        headers: {
-          "content-type": "text/html; charset=utf-8",
-          "cache-control": "public, max-age=60",
-        },
-      }),
+    spec: () => new Response(docJson, SPEC_INIT),
+    docs: () => new Response(html, DOCS_INIT),
   }
 }
 

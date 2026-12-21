@@ -55,12 +55,12 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
   }
 
   return {
-    async get(key) {
+    get(key) {
       const row = stmtGet.get(key) as
         | { status: number; headers: string; body: string; createdAt: number; expiresAt: number }
         | undefined
       if (!row) return undefined
-      if (row.expiresAt < now()) return undefined
+      if (row.expiresAt < Date.now()) return undefined
       return {
         status: row.status,
         headers: JSON.parse(row.headers) as Record<string, string>,
@@ -68,23 +68,24 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
         createdAt: row.createdAt,
       } satisfies CachedResponse
     },
-    async set(key, value, ttlMs) {
+    set(key, value, ttlMs) {
       stmtSet.run(
         key,
         value.status,
         JSON.stringify(value.headers),
         value.body,
         value.createdAt,
-        now() + ttlMs,
+        Date.now() + ttlMs,
       )
     },
-    async lock(key, ttlMs) {
+    lock(key, ttlMs) {
+      const t = Date.now()
       const row = stmtLockGet.get(key) as { expiresAt: number } | undefined
-      if (row && row.expiresAt >= now()) return false
-      stmtLockSet.run(key, now() + ttlMs)
+      if (row && row.expiresAt >= t) return false
+      stmtLockSet.run(key, t + ttlMs)
       return true
     },
-    async unlock(key) {
+    unlock(key) {
       stmtLockDel.run(key)
     },
     sweep,

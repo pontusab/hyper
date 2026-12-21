@@ -12,35 +12,53 @@ export interface SloTarget {
   readonly p99?: number
 }
 
-interface Sample {
-  readonly durationMs: number
-  readonly route: string
-}
+const MAX_SAMPLES = 10_000
 
+/**
+ * Fixed-capacity ring-buffer SLO recorder.
+ * O(1) zero-allocation `record()` even after 10,000+ samples (no O(N) Array.shift()).
+ */
 export class SloRecorder {
-  #samples: Sample[] = []
+  readonly #durations = new Float64Array(MAX_SAMPLES)
+  readonly #routes: string[] = new Array<string>(MAX_SAMPLES)
+  #head = 0
+  #count = 0
 
   record(route: string, durationMs: number): void {
-    this.#samples.push({ route, durationMs })
-    if (this.#samples.length > 10_000) this.#samples.shift()
+    const idx = this.#head
+    this.#routes[idx] = route
+    this.#durations[idx] = durationMs
+    this.#head = idx + 1 === MAX_SAMPLES ? 0 : idx + 1
+    if (this.#count < MAX_SAMPLES) this.#count++
   }
 
   percentile(route: string, p: number): number {
-    const xs = this.#samples
-      .filter((s) => s.route === route)
-      .map((s) => s.durationMs)
-      .sort((a, b) => a - b)
+    const xs: number[] = []
+    const count = this.#count
+    const routes = this.#routes
+    const durations = this.#durations
+    for (let i = 0; i < count; i++) {
+      if (routes[i] === route) xs.push(durations[i]!)
+    }
     if (xs.length === 0) return 0
+    xs.sort((a, b) => a - b)
     const idx = Math.min(xs.length - 1, Math.floor((xs.length * p) / 100))
     return xs[idx] ?? 0
   }
 
   snapshot(): Record<string, { p50: number; p95: number; p99: number; count: number }> {
     const byRoute = new Map<string, number[]>()
-    for (const s of this.#samples) {
-      const arr = byRoute.get(s.route) ?? []
-      arr.push(s.durationMs)
-      byRoute.set(s.route, arr)
+    const count = this.#count
+    const routes = this.#routes
+    const durations = this.#durations
+    for (let i = 0; i < count; i++) {
+      const r = routes[i]!
+      let arr = byRoute.get(r)
+      if (arr === undefined) {
+        arr = []
+        byRoute.set(r, arr)
+      }
+      arr.push(durations[i]!)
     }
     const out: Record<string, { p50: number; p95: number; p99: number; count: number }> = {}
     for (const [route, xs] of byRoute) {

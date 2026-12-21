@@ -31,13 +31,15 @@ const DAY = 24 * 60 * 60 * 1000
 export function idempotency(config: IdempotencyConfig = {}): Middleware {
   const store = config.store ?? memoryStore()
   const ttl = config.ttlMs ?? DAY
-  const methods = new Set(config.methods ?? [...DEFAULT_METHODS])
+  const methods = config.methods ? new Set(config.methods) : DEFAULT_METHODS
 
-  return async ({ req, path, next }) => {
-    if (!methods.has(req.method)) return next()
-    const key = req.headers.get("idempotency-key")
-    if (!key) return next()
-    const cacheKey = await hash(`${key}|${req.method}|${path}|${await peekBody(req)}`)
+  const runIdempotent = async (
+    req: Request,
+    path: string,
+    key: string,
+    next: () => Promise<import("@hyper/core").HandlerReturn> | import("@hyper/core").HandlerReturn,
+  ): Promise<Response> => {
+    const cacheKey = hashSync(`${key}|${req.method}|${path}|${await peekBody(req)}`)
 
     const cached = await store.get(cacheKey)
     if (cached) return replay(cached)
@@ -56,12 +58,21 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
       const res = out instanceof Response ? out : coerce(out)
       const body = await res.clone().text()
       const headers: Record<string, string> = {}
-      for (const [k, v] of res.headers) headers[k] = v
+      res.headers.forEach((v, k) => {
+        headers[k] = v
+      })
       await store.set(cacheKey, { status: res.status, headers, body, createdAt: Date.now() }, ttl)
       return res
     } finally {
       await store.unlock(cacheKey)
     }
+  }
+
+  return ({ req, path, next }) => {
+    if (!methods.has(req.method)) return next()
+    const key = req.headers.get("idempotency-key")
+    if (!key) return next()
+    return runIdempotent(req, path, key, next)
   }
 }
 
@@ -86,10 +97,6 @@ async function peekBody(req: Request): Promise<string> {
   }
 }
 
-async function hash(s: string): Promise<string> {
-  const buf = new TextEncoder().encode(s)
-  const digest = await crypto.subtle.digest("SHA-256", buf)
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
+function hashSync(s: string): string {
+  return new Bun.CryptoHasher("sha256").update(s).digest("hex")
 }

@@ -117,11 +117,12 @@ export function rateLimit(config: RateLimitConfig): Middleware {
 }
 
 function defaultKey(req: Request): string {
-  return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
-    "anonymous"
-  )
+  const xff = req.headers.get("x-forwarded-for")
+  if (xff !== null) {
+    const comma = xff.indexOf(",")
+    return (comma === -1 ? xff : xff.slice(0, comma)).trim()
+  }
+  return req.headers.get("x-real-ip") ?? "anonymous"
 }
 
 /**
@@ -151,34 +152,44 @@ export function authRateLimitPlugin(config: AuthRateLimitConfig = {}): HyperPlug
   const store = config.store ?? memoryLimiter()
   const keyFn = config.key ?? defaultKey
 
+  const limitStr = limit.toString()
+
+  const applyAuthLimit = (req: Request, path: string, r: RateLimitResult): void => {
+    AUTH_STATE.set(req, { path, limit, remaining: r.remaining, resetMs: r.resetMs })
+    if (!r.allowed) {
+      const retryAfter = Math.ceil(r.resetMs / 1000)
+      throw new HyperError({
+        status: 429,
+        code: "rate_limit_exceeded",
+        message: "Too many auth attempts. Back off and retry.",
+        why: `More than ${limit} auth attempts in the current window.`,
+        fix: `Wait ${retryAfter} seconds and retry. Consider adding CAPTCHA or progressive delays on the client.`,
+        details: { retryAfter, limit },
+      })
+    }
+  }
+
   return {
     name: "@hyper/rate-limit:auth",
     request: {
-      async before({ req, route }) {
+      before({ req, route }) {
         if (!route?.meta?.authEndpoint) return
         const key = `auth:${route.path}:${keyFn(req)}`
-        const r = await store.take(key, limit, windowMs)
-        AUTH_STATE.set(req, { path: route.path, limit, remaining: r.remaining, resetMs: r.resetMs })
-        if (!r.allowed) {
-          const retryAfter = Math.ceil(r.resetMs / 1000)
-          throw new HyperError({
-            status: 429,
-            code: "rate_limit_exceeded",
-            message: "Too many auth attempts. Back off and retry.",
-            why: `More than ${limit} auth attempts in the current window.`,
-            fix: `Wait ${retryAfter} seconds and retry. Consider adding CAPTCHA or progressive delays on the client.`,
-            details: { retryAfter, limit },
-          })
+        const taken = store.take(key, limit, windowMs)
+        if (isThenable<RateLimitResult>(taken)) {
+          return taken.then((r) => applyAuthLimit(req, route.path, r))
         }
+        applyAuthLimit(req, route.path, taken)
       },
       after({ req, res, route }) {
         if (!route?.meta?.authEndpoint) return
         const s = AUTH_STATE.get(req)
         if (!s) return
         AUTH_STATE.delete(req)
-        res.headers.set("ratelimit-limit", s.limit.toString())
-        res.headers.set("ratelimit-remaining", s.remaining.toString())
-        res.headers.set("ratelimit-reset", Math.ceil(s.resetMs / 1000).toString())
+        const rh = res.headers
+        rh.set("ratelimit-limit", limitStr)
+        rh.set("ratelimit-remaining", s.remaining.toString())
+        rh.set("ratelimit-reset", Math.ceil(s.resetMs / 1000).toString())
       },
     },
   }

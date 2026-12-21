@@ -29,8 +29,32 @@ export interface DevMcpConfig {
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"])
 
+function fastPathname(rawUrl: string): string {
+  let afterScheme: number
+  if (rawUrl.charCodeAt(4) === 58 /* ':' */) {
+    afterScheme = 7
+  } else if (rawUrl.charCodeAt(5) === 58 /* ':' */) {
+    afterScheme = 8
+  } else {
+    const idx = rawUrl.indexOf("://")
+    if (idx < 0) return "/"
+    afterScheme = idx + 3
+  }
+  const pathStart = rawUrl.indexOf("/", afterScheme)
+  if (pathStart < 0) return "/"
+  const qIdx = rawUrl.indexOf("?", pathStart)
+  const hIdx = rawUrl.indexOf("#", pathStart)
+  const end = qIdx < 0 ? hIdx : hIdx < 0 ? qIdx : qIdx < hIdx ? qIdx : hIdx
+  return end < 0 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, end)
+}
+
 export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
   const enabled = config.enabled ?? process.env.NODE_ENV !== "production"
+  // Zero production overhead: register no request hooks when disabled so
+  // production apps stay on Bun.serve's native compiled route fast path.
+  if (!enabled) {
+    return { name: "@hyper/dev-mcp" }
+  }
   const base = config.path ?? "/.hyper/mcp"
   const recorder = config.recorder ?? new DevRecorder()
   const allowed = new Set([...LOOPBACK, ...(config.allowedHosts ?? [])])
@@ -43,15 +67,12 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
   return {
     name: "@hyper/dev-mcp",
     build(app) {
-      if (!enabled) return
       appRef = app
       tools = buildTools(app, recorder)
     },
     request: {
-      async preRoute({ req }) {
-        if (!enabled) return
-        const url = new URL(req.url)
-        if (url.pathname !== base) return
+      preRoute({ req }) {
+        if (fastPathname(req.url) !== base) return
         if (!isLocal(req, allowed)) {
           return new Response(JSON.stringify({ error: "forbidden" }), {
             status: 403,
@@ -64,26 +85,35 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
             headers: { "content-type": "application/json" },
           })
         }
-        const body = (await req.json().catch(() => null)) as JsonRpc | null
-        if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
-          return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "bad request" } })
-        }
-        return handle(body, tools)
+        return req
+          .json()
+          .catch(() => null)
+          .then((body) => {
+            const rpc = body as JsonRpc | null
+            if (!rpc || rpc.jsonrpc !== "2.0" || typeof rpc.method !== "string") {
+              return json({
+                jsonrpc: "2.0",
+                id: null,
+                error: { code: -32600, message: "bad request" },
+              })
+            }
+            return handle(rpc, tools)
+          })
       },
       before({ req }) {
-        if (!enabled) return
         requestIds.set(req, crypto.randomUUID())
         startTimes.set(req, performance.now())
       },
       async after({ req, res, route }) {
-        if (!enabled || !appRef) return
-        const url = new URL(req.url)
-        if (url.pathname === base) return
+        if (!appRef) return
         if (route?.meta.internal) return
+        const pathname = fastPathname(req.url)
+        if (pathname === base) return
+        const url = new URL(req.url)
         recorder.push({
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
-          path: url.pathname,
+          path: pathname,
           ...(route?.path !== undefined && { route: route.path }),
           status: res.status,
           durationMs: performance.now() - (startTimes.get(req) ?? performance.now()),
@@ -101,12 +131,10 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
         })
       },
       onError({ req, error, route }) {
-        if (!enabled) return
-        const url = new URL(req.url)
         recorder.pushError({
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
-          path: url.pathname,
+          path: fastPathname(req.url),
           ...(route?.path !== undefined && { route: route.path }),
           at: Date.now(),
           message: error instanceof Error ? error.message : String(error),

@@ -13,6 +13,7 @@
  * nonce from `ctx.cspNonce` and inject it into inline `<script>` tags.
  */
 
+import { randomBytes } from "node:crypto"
 import type { HyperPlugin } from "@hyper/core"
 
 export interface CspConfig {
@@ -76,76 +77,93 @@ export function cspPlugin(config: CspConfig = {}): HyperPlugin {
     ...API_DEFAULT,
     ...(config.directives as Record<string, readonly string[]> | undefined),
   }
+  if (config.reportUri) {
+    directives["report-uri"] = [config.reportUri]
+  }
   const header = config.reportOnly
     ? "content-security-policy-report-only"
     : "content-security-policy"
+  const useNonce = config.nonce === true
+  const reportToValue = config.reportUri
+    ? `{"group":"csp","max_age":10886400,"endpoints":[{"url":"${config.reportUri}"}]}`
+    : null
+
+  // Pre-serialize constant header policy once at boot so non-nonce requests
+  // do zero object cloning, Set allocation, or string joining.
+  const staticValue = useNonce ? "" : serialize(directives)
+
+  // For nonce mode, pre-serialize all static directives (everything except
+  // script-src and style-src) plus base script-src / style-src prefixes once.
+  let nonceStaticPrefix = ""
+  let scriptBase = ""
+  let styleBase = ""
+  if (useNonce) {
+    const restParts: string[] = []
+    for (const name in directives) {
+      if (name === "script-src" || name === "style-src") continue
+      const values = directives[name]!
+      restParts.push(values.length === 0 ? name : `${name} ${values.join(" ")}`)
+    }
+    nonceStaticPrefix = restParts.join("; ")
+    const sVals = directives["script-src"]
+    scriptBase = sVals && sVals.length > 0 ? `script-src ${sVals.join(" ")} ` : "script-src "
+    const stVals = directives["style-src"]
+    styleBase = stVals && stVals.length > 0 ? `style-src ${stVals.join(" ")} ` : "style-src "
+  }
+
+  const extraHeaders = config.headers
+  const permissionsPolicy = extraHeaders?.permissionsPolicy
+  const referrerPolicy = extraHeaders?.referrerPolicy
+  const coep = extraHeaders?.crossOriginEmbedderPolicy
+  const coop = extraHeaders?.crossOriginOpenerPolicy
+  const corp = extraHeaders?.crossOriginResourcePolicy
+
+  const after: NonNullable<NonNullable<HyperPlugin["request"]>["after"]> = ({ ctx, res }) => {
+    const rh = res.headers
+    if (useNonce) {
+      const n = (ctx as { cspNonce?: string }).cspNonce
+      if (n) {
+        const nonceTok = `'nonce-${n}'`
+        const dyn = `${scriptBase}${nonceTok}; ${styleBase}${nonceTok}`
+        rh.set(header, nonceStaticPrefix ? `${nonceStaticPrefix}; ${dyn}` : dyn)
+      } else if (nonceStaticPrefix) {
+        rh.set(header, nonceStaticPrefix)
+      }
+    } else if (staticValue) {
+      rh.set(header, staticValue)
+    }
+    if (reportToValue !== null && !rh.has("report-to")) {
+      rh.set("report-to", reportToValue)
+    }
+    if (permissionsPolicy) rh.set("permissions-policy", permissionsPolicy)
+    if (referrerPolicy) rh.set("referrer-policy", referrerPolicy)
+    if (coep) rh.set("cross-origin-embedder-policy", coep)
+    if (coop) rh.set("cross-origin-opener-policy", coop)
+    if (corp) rh.set("cross-origin-resource-policy", corp)
+  }
 
   return {
     name: "@hyper/csp",
-    request: {
-      before({ ctx }) {
-        if (config.nonce) {
-          const nonce = randomNonce()
-          ;(ctx as { cspNonce?: string }).cspNonce = nonce
+    request: useNonce
+      ? {
+          before({ ctx }) {
+            ;(ctx as { cspNonce?: string }).cspNonce = randomNonce()
+          },
+          after,
         }
-      },
-      after({ ctx, res }) {
-        const merged: Record<string, readonly string[]> = { ...directives }
-        if (config.nonce) {
-          const n = (ctx as { cspNonce?: string }).cspNonce
-          if (n) {
-            merged["script-src"] = dedupe([...(merged["script-src"] ?? []), `'nonce-${n}'`])
-            merged["style-src"] = dedupe([...(merged["style-src"] ?? []), `'nonce-${n}'`])
-          }
-        }
-        if (config.reportUri) {
-          merged["report-uri"] = [config.reportUri]
-        }
-        const value = serialize(merged)
-        if (value) res.headers.set(header, value)
-        if (config.reportUri && !res.headers.has("report-to")) {
-          res.headers.set(
-            "report-to",
-            `{"group":"csp","max_age":10886400,"endpoints":[{"url":"${config.reportUri}"}]}`,
-          )
-        }
-        const h = config.headers
-        if (h?.permissionsPolicy) res.headers.set("permissions-policy", h.permissionsPolicy)
-        if (h?.referrerPolicy) res.headers.set("referrer-policy", h.referrerPolicy)
-        if (h?.crossOriginEmbedderPolicy) {
-          res.headers.set("cross-origin-embedder-policy", h.crossOriginEmbedderPolicy)
-        }
-        if (h?.crossOriginOpenerPolicy) {
-          res.headers.set("cross-origin-opener-policy", h.crossOriginOpenerPolicy)
-        }
-        if (h?.crossOriginResourcePolicy) {
-          res.headers.set("cross-origin-resource-policy", h.crossOriginResourcePolicy)
-        }
-      },
-    },
+      : { after },
   }
 }
 
 function serialize(directives: Record<string, readonly string[]>): string {
   const parts: string[] = []
-  for (const [name, values] of Object.entries(directives)) {
-    if (values.length === 0) {
-      parts.push(name)
-    } else {
-      parts.push(`${name} ${values.join(" ")}`)
-    }
+  for (const name in directives) {
+    const values = directives[name]!
+    parts.push(values.length === 0 ? name : `${name} ${values.join(" ")}`)
   }
   return parts.join("; ")
 }
 
-function dedupe(values: readonly string[]): readonly string[] {
-  return Array.from(new Set(values))
-}
-
 function randomNonce(): string {
-  const buf = new Uint8Array(16)
-  crypto.getRandomValues(buf)
-  let s = ""
-  for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]!)
-  return btoa(s).replace(/=+$/, "")
+  return randomBytes(16).toString("base64url")
 }

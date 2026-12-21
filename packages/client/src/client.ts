@@ -42,7 +42,8 @@ export function createClient(transport: Transport): ClientContract {
   return {
     async call(input) {
       const path = applyPathParams(input.path, input.params)
-      const url = input.query ? `${path}?${new URLSearchParams(stringifyQuery(input.query))}` : path
+      const qs = input.query ? encodeQuery(input.query) : ""
+      const url = qs.length > 0 ? `${path}?${qs}` : path
       const res = await transport.request({
         method: input.method,
         url,
@@ -68,11 +69,13 @@ export function applyPathParams(path: string, params: Record<string, string> | u
   })
 }
 
-function stringifyQuery(q: Record<string, unknown>): Record<string, string> {
-  const out: Record<string, string> = {}
-  for (const [k, v] of Object.entries(q)) {
+function encodeQuery(q: Record<string, unknown>): string {
+  let out = ""
+  for (const k in q) {
+    const v = q[k]
     if (v === undefined || v === null) continue
-    out[k] = String(v)
+    if (out.length > 0) out += "&"
+    out += `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`
   }
   return out
 }

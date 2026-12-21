@@ -13,7 +13,7 @@
  *   - If `If-None-Match` matches, we return 304.
  */
 
-import { type HandlerReturn, type Middleware, coerce } from "@hyper/core"
+import { type HandlerReturn, type Middleware, coerce, isThenable } from "@hyper/core"
 
 export interface CacheEntry {
   readonly status: number
@@ -24,17 +24,17 @@ export interface CacheEntry {
 }
 
 export interface CacheStore {
-  get(key: string): Promise<CacheEntry | undefined>
-  set(key: string, value: CacheEntry): Promise<void>
+  get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>
+  set(key: string, value: CacheEntry): void | Promise<void>
 }
 
 export function memoryCache(): CacheStore {
   const map = new Map<string, CacheEntry>()
   return {
-    async get(k) {
+    get(k) {
       return map.get(k)
     },
-    async set(k, v) {
+    set(k, v) {
       map.set(k, v)
     },
   }
@@ -51,66 +51,88 @@ export interface CacheConfig {
 
 export function cache(config: CacheConfig): Middleware {
   const store = config.store ?? memoryCache()
-  const maxAgeMs = config.maxAge * 1000
-  const swrMs = (config.staleWhileRevalidate ?? 0) * 1000
+  const maxAgeSec = config.maxAge
+  const swrSec = config.staleWhileRevalidate ?? 0
+  const maxAgeMs = maxAgeSec * 1000
+  const staleLimitMs = maxAgeMs + swrSec * 1000
   const methods = new Set(config.methods ?? ["GET", "HEAD"])
   const inFlight = new Map<string, Promise<CacheEntry>>()
+  const cacheControl =
+    maxAgeSec > 0
+      ? swrSec > 0
+        ? `public, max-age=${maxAgeSec}, stale-while-revalidate=${swrSec}`
+        : `public, max-age=${maxAgeSec}`
+      : null
 
-  return async ({ req, next }) => {
-    if (!methods.has(req.method)) return next()
-    const key = `${req.method} ${req.url}`
-    const now = Date.now()
-    const existing = await store.get(key)
-    const ifNoneMatch = req.headers.get("if-none-match")
-
-    if (existing) {
+  const handleWithEntry = (
+    existing: CacheEntry | undefined,
+    key: string,
+    now: number,
+    ifNoneMatch: string | null,
+    next: () => Promise<HandlerReturn> | HandlerReturn,
+  ): Response | Promise<Response> => {
+    if (existing !== undefined) {
       const age = now - existing.createdAt
-      const ageSec = Math.floor(age / 1000)
       if (age <= maxAgeMs) {
-        if (ifNoneMatch && ifNoneMatch === existing.etag) {
+        if (ifNoneMatch !== null && ifNoneMatch === existing.etag) {
           return notModified(existing.etag)
         }
-        return materialize(existing, "fresh", ageSec, maxAgeMs / 1000, swrMs / 1000)
+        return materialize(existing, "fresh", Math.floor(age / 1000), cacheControl)
       }
-      if (age <= maxAgeMs + swrMs) {
+      if (age <= staleLimitMs) {
         if (!inFlight.has(key)) {
           inFlight.set(
             key,
-            refresh({ next, store, key })
+            refresh(next, store, key)
               .catch(() => existing)
               .finally(() => inFlight.delete(key)),
           )
         }
-        if (ifNoneMatch && ifNoneMatch === existing.etag) {
+        if (ifNoneMatch !== null && ifNoneMatch === existing.etag) {
           return notModified(existing.etag)
         }
-        return materialize(existing, "stale", ageSec, maxAgeMs / 1000, swrMs / 1000)
+        return materialize(existing, "stale", Math.floor(age / 1000), cacheControl)
       }
     }
 
     let p = inFlight.get(key)
-    if (!p) {
-      p = refresh({ next, store, key })
+    if (p === undefined) {
+      p = refresh(next, store, key)
       inFlight.set(key, p)
       p.finally(() => inFlight.delete(key))
     }
-    const entry = await p
-    if (ifNoneMatch && ifNoneMatch === entry.etag) return notModified(entry.etag)
-    return materialize(entry, "miss", 0, maxAgeMs / 1000, swrMs / 1000)
+    return p.then((entry) => {
+      if (ifNoneMatch !== null && ifNoneMatch === entry.etag) return notModified(entry.etag)
+      return materialize(entry, "miss", 0, cacheControl)
+    })
+  }
+
+  return ({ req, next }) => {
+    if (!methods.has(req.method)) return next()
+    const key = `${req.method} ${req.url}`
+    const now = Date.now()
+    const ifNoneMatch = req.headers.get("if-none-match")
+    const existing = store.get(key)
+    if (isThenable<CacheEntry | undefined>(existing)) {
+      return existing.then((e) => handleWithEntry(e, key, now, ifNoneMatch, next))
+    }
+    return handleWithEntry(existing, key, now, ifNoneMatch, next)
   }
 }
 
-async function refresh(args: {
-  next: () => Promise<HandlerReturn> | HandlerReturn
-  store: CacheStore
-  key: string
-}): Promise<CacheEntry> {
-  const out = await args.next()
+async function refresh(
+  next: () => Promise<HandlerReturn> | HandlerReturn,
+  store: CacheStore,
+  key: string,
+): Promise<CacheEntry> {
+  const out = await next()
   const res = out instanceof Response ? out : coerce(out)
   const body = new Uint8Array(await res.clone().arrayBuffer())
   const headers: Record<string, string> = {}
-  for (const [k, v] of res.headers) headers[k] = v
-  const etag = `W/"${await etagOf(body)}"`
+  res.headers.forEach((v, k) => {
+    headers[k] = v
+  })
+  const etag = `W/"${etagOfSync(body)}"`
   const entry: CacheEntry = {
     status: res.status,
     headers,
@@ -118,7 +140,10 @@ async function refresh(args: {
     etag,
     createdAt: Date.now(),
   }
-  if (res.status >= 200 && res.status < 300) await args.store.set(args.key, entry)
+  if (res.status >= 200 && res.status < 300) {
+    const saved = store.set(key, entry)
+    if (isThenable(saved)) await saved
+  }
   return entry
 }
 
@@ -126,20 +151,14 @@ function materialize(
   entry: CacheEntry,
   mode: "fresh" | "stale" | "miss",
   age: number,
-  maxAge: number,
-  swr: number,
+  cacheControl: string | null,
 ): Response {
   const h = new Headers(entry.headers)
   h.set("etag", entry.etag)
   h.set("age", age.toString())
   h.set("x-cache", mode)
-  if (maxAge > 0) {
-    h.set(
-      "cache-control",
-      swr > 0
-        ? `public, max-age=${maxAge}, stale-while-revalidate=${swr}`
-        : `public, max-age=${maxAge}`,
-    )
+  if (cacheControl !== null) {
+    h.set("cache-control", cacheControl)
   }
   return new Response(entry.body, { status: entry.status, headers: h })
 }
@@ -148,11 +167,8 @@ function notModified(etag: string): Response {
   return new Response(null, { status: 304, headers: { etag } })
 }
 
-async function etagOf(buf: Uint8Array<ArrayBuffer>): Promise<string> {
+function etagOfSync(buf: Uint8Array<ArrayBuffer>): string {
   const xx = (Bun as unknown as { hash?: { xxHash3?: (b: Uint8Array) => bigint } }).hash?.xxHash3
   if (xx) return xx(buf).toString(16)
-  const d = await crypto.subtle.digest("SHA-1", buf)
-  return Array.from(new Uint8Array(d))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
+  return new Bun.CryptoHasher("sha1").update(buf).digest("hex")
 }

@@ -8,7 +8,7 @@
  * resolver via `jwks(url)` utility.
  */
 
-import { timingSafeEqual } from "node:crypto"
+import { createHmac, timingSafeEqual } from "node:crypto"
 
 export type JwtAlgorithm = "HS256" | "HS384" | "HS512"
 
@@ -46,80 +46,94 @@ export class JwtError extends Error {
   }
 }
 
-const SUPPORTED: Record<JwtAlgorithm, "SHA-256" | "SHA-384" | "SHA-512"> = {
-  HS256: "SHA-256",
-  HS384: "SHA-384",
-  HS512: "SHA-512",
+const HMAC_ALG: Record<JwtAlgorithm, "sha256" | "sha384" | "sha512"> = {
+  HS256: "sha256",
+  HS384: "sha384",
+  HS512: "sha512",
+}
+
+const DEFAULT_ALGS: ReadonlySet<string> = new Set(["HS256"])
+
+export interface CompiledJwtVerifier {
+  verify(token: string): { header: JwtHeader; payload: JwtPayload }
+}
+
+/**
+ * Pre-compile JWT verification options (secret Buffer + allowed alg Set)
+ * once at startup so per-request HMAC verification runs synchronously via
+ * native `createHmac` + SIMD `Buffer.from(..., "base64url")` with zero
+ * WebCrypto `importKey` / Promise / TextEncoder overhead.
+ */
+export function compileJwtVerifier(options: VerifyOptions): CompiledJwtVerifier {
+  const allowed = options.algorithms ? new Set<string>(options.algorithms) : DEFAULT_ALGS
+  const secretBuf =
+    options.secret === undefined
+      ? null
+      : typeof options.secret === "string"
+        ? Buffer.from(options.secret, "utf8")
+        : Buffer.from(options.secret.buffer, options.secret.byteOffset, options.secret.byteLength)
+  const issuer = options.issuer
+  const audience = options.audience
+  const skew = options.clockToleranceSec ?? 30
+
+  return {
+    verify(token: string): { header: JwtHeader; payload: JwtPayload } {
+      const dot1 = token.indexOf(".")
+      if (dot1 <= 0) throw new JwtError("invalid_token", "malformed jwt")
+      const dot2 = token.indexOf(".", dot1 + 1)
+      if (dot2 <= dot1 + 1 || token.indexOf(".", dot2 + 1) !== -1) {
+        throw new JwtError("invalid_token", "malformed jwt")
+      }
+
+      const h = token.slice(0, dot1)
+      const p = token.slice(dot1 + 1, dot2)
+      const sig = token.slice(dot2 + 1)
+
+      const header = JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as JwtHeader
+      const alg = header.alg as JwtAlgorithm
+      if (!allowed.has(alg)) throw new JwtError("alg_not_allowed", `disallowed alg: ${alg}`)
+
+      const hmacAlg = HMAC_ALG[alg]
+      if (!hmacAlg) throw new JwtError("alg_unsupported", `unsupported alg: ${alg}`)
+      if (secretBuf === null) throw new JwtError("no_secret", "secret required for HMAC")
+
+      const expected = createHmac(hmacAlg, secretBuf).update(token.slice(0, dot2)).digest()
+      const actual = Buffer.from(sig, "base64url")
+      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+        throw new JwtError("bad_signature", "jwt signature mismatch")
+      }
+
+      const payload = JSON.parse(Buffer.from(p, "base64url").toString("utf8")) as JwtPayload
+      const now = Math.floor(Date.now() / 1000)
+      if (typeof payload.exp === "number" && now > payload.exp + skew) {
+        throw new JwtError("expired", "jwt expired")
+      }
+      if (typeof payload.nbf === "number" && now + skew < payload.nbf) {
+        throw new JwtError("not_yet_valid", "jwt not yet valid")
+      }
+      if (issuer && payload.iss !== issuer) {
+        throw new JwtError("bad_issuer", `issuer ${payload.iss ?? ""} != ${issuer}`)
+      }
+      if (audience) {
+        const aud = payload.aud
+        const ok = Array.isArray(aud) ? aud.includes(audience) : aud === audience
+        if (!ok) throw new JwtError("bad_audience", "aud mismatch")
+      }
+      return { header, payload }
+    },
+  }
+}
+
+export function verifyJwtSync(
+  token: string,
+  options: VerifyOptions,
+): { header: JwtHeader; payload: JwtPayload } {
+  return compileJwtVerifier(options).verify(token)
 }
 
 export async function verifyJwt(
   token: string,
   options: VerifyOptions,
 ): Promise<{ header: JwtHeader; payload: JwtPayload }> {
-  const parts = token.split(".")
-  if (parts.length !== 3) throw new JwtError("invalid_token", "malformed jwt")
-  const [h, p, sig] = parts
-  const header = JSON.parse(b64urlToUtf8(h!)) as JwtHeader
-  const payload = JSON.parse(b64urlToUtf8(p!)) as JwtPayload
-  const alg = header.alg as JwtAlgorithm
-  const allowed = new Set(options.algorithms ?? ["HS256"])
-  if (!allowed.has(alg)) throw new JwtError("alg_not_allowed", `disallowed alg: ${alg}`)
-
-  if (alg.startsWith("HS")) {
-    const digest = SUPPORTED[alg]
-    if (!digest) throw new JwtError("alg_unsupported", `unsupported alg: ${alg}`)
-    if (!options.secret) throw new JwtError("no_secret", "secret required for HMAC")
-    const keyBytes =
-      typeof options.secret === "string"
-        ? new TextEncoder().encode(options.secret)
-        : new Uint8Array(options.secret)
-    const key = await crypto.subtle.importKey(
-      "raw",
-      keyBytes,
-      { name: "HMAC", hash: digest },
-      false,
-      ["sign"],
-    )
-    const signed = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(`${h}.${p}`))
-    const expected = new Uint8Array(signed)
-    const actual = b64urlToBytes(sig!)
-    if (
-      expected.length !== actual.length ||
-      !timingSafeEqual(Buffer.from(expected), Buffer.from(actual))
-    ) {
-      throw new JwtError("bad_signature", "jwt signature mismatch")
-    }
-  } else {
-    throw new JwtError("alg_unsupported", `unsupported alg: ${alg}`)
-  }
-
-  const now = Math.floor(Date.now() / 1000)
-  const skew = options.clockToleranceSec ?? 30
-  if (typeof payload.exp === "number" && now > payload.exp + skew) {
-    throw new JwtError("expired", "jwt expired")
-  }
-  if (typeof payload.nbf === "number" && now + skew < payload.nbf) {
-    throw new JwtError("not_yet_valid", "jwt not yet valid")
-  }
-  if (options.issuer && payload.iss !== options.issuer) {
-    throw new JwtError("bad_issuer", `issuer ${payload.iss ?? ""} != ${options.issuer}`)
-  }
-  if (options.audience) {
-    const aud = payload.aud
-    const ok = Array.isArray(aud) ? aud.includes(options.audience) : aud === options.audience
-    if (!ok) throw new JwtError("bad_audience", "aud mismatch")
-  }
-  return { header, payload }
-}
-
-function b64urlToUtf8(s: string): string {
-  return new TextDecoder().decode(b64urlToBytes(s))
-}
-function b64urlToBytes(s: string): Uint8Array {
-  const pad = s.length % 4 === 0 ? 0 : 4 - (s.length % 4)
-  const b64 = (s + "====".slice(0, pad)).replace(/-/g, "+").replace(/_/g, "/")
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
+  return verifyJwtSync(token, options)
 }

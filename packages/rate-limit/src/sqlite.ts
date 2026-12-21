@@ -32,7 +32,7 @@ export function sqliteRateLimit(opts: SqliteRateLimitOptions = {}): RateLimitSto
   const stmtSweep = db.prepare("DELETE FROM hyper_rl WHERE reset_at < ?")
 
   return {
-    async take(key, limit, windowMs): Promise<RateLimitResult> {
+    take(key, limit, windowMs): RateLimitResult {
       const now = Date.now()
       const row = stmtGet.get(key) as { count: number; resetAt: number } | undefined
       if (!row || row.resetAt <= now) {

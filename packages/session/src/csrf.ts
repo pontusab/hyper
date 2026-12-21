@@ -20,8 +20,8 @@
  * `csrfGuard()` — it only acts when `ctx.session` is present.
  */
 
-import { timingSafeEqual } from "node:crypto"
-import { type Middleware, coerce, createError } from "@hyper/core"
+import { randomBytes, timingSafeEqual } from "node:crypto"
+import { type HandlerReturn, type Middleware, coerce, createError, isThenable } from "@hyper/core"
 
 export interface CsrfConfig {
   readonly cookieName?: string
@@ -40,18 +40,25 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
   const sameSite = config.sameSite ?? "Lax"
   const secure = config.secure ?? true
   const exempt = new Set((config.exemptMethods ?? DEFAULT_EXEMPT).map((m) => m.toUpperCase()))
+  const cookieSuffix = `; Path=/; SameSite=${sameSite}${secure ? "; Secure" : ""}`
 
-  const mw: Middleware = async ({ ctx, req, next }) => {
+  const attachCsrfCookie = (out: HandlerReturn): Response => {
+    const res = out instanceof Response ? out : coerce(out)
+    res.headers.append("set-cookie", `${cookieName}=${newToken()}${cookieSuffix}`)
+    return res
+  }
+
+  const mw: Middleware = ({ ctx, req, next }) => {
     const sess = (ctx as { session?: { id?: string } }).session
+    if (!sess) return next()
+
     // Only protect requests whose session was *loaded from* an incoming
     // cookie. Freshly-minted sessions (first-time login) don't have a
     // csrf cookie to echo yet — that would create a chicken-and-egg block.
-    const isEstablished = !!sess?.id
-    const method = req.method.toUpperCase()
+    const isEstablished = !!sess.id
     const cookieToken = readCookie(req, cookieName)
-    const hasSession = !!sess
 
-    if (isEstablished && !exempt.has(method)) {
+    if (isEstablished && !exempt.has(req.method)) {
       const headerToken = req.headers.get(headerName)
       if (!cookieToken || !headerToken || !constantTimeEq(cookieToken, headerToken)) {
         throw createError({
@@ -64,17 +71,12 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
       }
     }
 
-    const out = await next()
-    const res = out instanceof Response ? out : coerce(out)
-
-    if (hasSession && !cookieToken) {
-      const tok = newToken()
-      res.headers.append(
-        "set-cookie",
-        `${cookieName}=${tok}; Path=/; SameSite=${sameSite}${secure ? "; Secure" : ""}`,
-      )
+    const out = next()
+    if (cookieToken) return out
+    if (isThenable<HandlerReturn>(out)) {
+      return out.then(attachCsrfCookie)
     }
-    return res
+    return attachCsrfCookie(out)
   }
   ;(mw as unknown as { __hyperTag: string }).__hyperTag = "@hyper/session:csrf"
   return mw
@@ -83,24 +85,30 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
 function readCookie(req: Request, name: string): string | null {
   const header = req.headers.get("cookie")
   if (!header) return null
-  for (const part of header.split(/;\s*/)) {
-    const [k, ...rest] = part.split("=")
-    if (k === name) return rest.join("=")
+  const len = header.length
+  const nameLen = name.length
+  let i = 0
+  while (i < len) {
+    while (i < len && (header.charCodeAt(i) === 32 || header.charCodeAt(i) === 59)) i++
+    const semi = header.indexOf(";", i)
+    const segEnd = semi === -1 ? len : semi
+    const eq = header.indexOf("=", i)
+    if (eq !== -1 && eq < segEnd && eq - i === nameLen && header.startsWith(name, i)) {
+      return header.slice(eq + 1, segEnd)
+    }
+    if (semi === -1) break
+    i = semi + 1
   }
   return null
 }
 
 function constantTimeEq(a: string, b: string): boolean {
-  const ab = new TextEncoder().encode(a)
-  const bb = new TextEncoder().encode(b)
+  const ab = Buffer.from(a, "utf8")
+  const bb = Buffer.from(b, "utf8")
   if (ab.length !== bb.length) return false
-  return timingSafeEqual(Buffer.from(ab), Buffer.from(bb))
+  return timingSafeEqual(ab, bb)
 }
 
 function newToken(): string {
-  const buf = new Uint8Array(24)
-  crypto.getRandomValues(buf)
-  let s = ""
-  for (let i = 0; i < buf.length; i++) s += String.fromCharCode(buf[i]!)
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+  return randomBytes(24).toString("base64url")
 }

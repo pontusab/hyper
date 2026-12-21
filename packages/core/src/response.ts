@@ -57,23 +57,25 @@ export const MINIMAL_TEXT_HEADERS: Headers = new Headers({
   "content-type": "text/plain; charset=utf-8",
 })
 
-const INIT_JSON_200: ResponseInit = Object.freeze({ status: 200, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_201: ResponseInit = Object.freeze({ status: 201, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_202: ResponseInit = Object.freeze({ status: 202, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_400: ResponseInit = Object.freeze({ status: 400, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_401: ResponseInit = Object.freeze({ status: 401, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_403: ResponseInit = Object.freeze({ status: 403, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_404: ResponseInit = Object.freeze({ status: 404, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_409: ResponseInit = Object.freeze({ status: 409, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_422: ResponseInit = Object.freeze({ status: 422, headers: PREBAKED_JSON_HEADERS })
-const INIT_JSON_429: ResponseInit = Object.freeze({ status: 429, headers: PREBAKED_JSON_HEADERS })
-const INIT_TEXT_200: ResponseInit = Object.freeze({ status: 200, headers: PREBAKED_TEXT_HEADERS })
-const INIT_HTML_200: ResponseInit = Object.freeze({ status: 200, headers: PREBAKED_HTML_HEADERS })
-const INIT_NO_CONTENT_204: ResponseInit = Object.freeze({
+/** Unfrozen 200 ResponseInit templates — omit redundant `status: 200` for faster WebIDL init on Bun 1.5. */
+export const INIT_JSON_200: ResponseInit = { headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_201: ResponseInit = { status: 201, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_202: ResponseInit = { status: 202, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_400: ResponseInit = { status: 400, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_401: ResponseInit = { status: 401, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_403: ResponseInit = { status: 403, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_404: ResponseInit = { status: 404, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_409: ResponseInit = { status: 409, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_422: ResponseInit = { status: 422, headers: PREBAKED_JSON_HEADERS }
+const INIT_JSON_429: ResponseInit = { status: 429, headers: PREBAKED_JSON_HEADERS }
+export const INIT_TEXT_200: ResponseInit = { headers: PREBAKED_TEXT_HEADERS }
+const INIT_HTML_200: ResponseInit = { headers: PREBAKED_HTML_HEADERS }
+export const INIT_NO_CONTENT_204: ResponseInit = {
   status: 204,
   headers: PREBAKED_SECURITY_HEADERS,
-})
-const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = Object.freeze({ status: 204 })
+}
+export const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = { status: 204 }
+export const INIT_JSON_200_MINIMAL: ResponseInit = { headers: MINIMAL_JSON_HEADERS }
 
 /**
  * Single-slot tracker for the most recently constructed prebaked Response.
@@ -131,16 +133,22 @@ export interface TypedResponse<S extends number, B> extends Response {
 
 export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
   if (!init) {
-    const payload = body === null || body === undefined ? null : JSON.stringify(body)
-    return trackPrebaked(new Response(payload, INIT_JSON_200)) as TypedResponse<200, B>
+    return trackPrebaked(
+      body === null || body === undefined
+        ? new Response(null, INIT_JSON_200)
+        : Response.json(body, INIT_JSON_200),
+    ) as TypedResponse<200, B>
   }
   return jsonResponse(200, body, init) as TypedResponse<200, B>
 }
 
 export function created<B>(body: B, init?: ResponseInit): TypedResponse<201, B> {
   if (!init) {
-    const payload = body === null || body === undefined ? null : JSON.stringify(body)
-    return trackPrebaked(new Response(payload, INIT_JSON_201)) as TypedResponse<201, B>
+    return trackPrebaked(
+      body === null || body === undefined
+        ? new Response(null, INIT_JSON_201)
+        : Response.json(body, INIT_JSON_201),
+    ) as TypedResponse<201, B>
   }
   return jsonResponse(201, body, init) as TypedResponse<201, B>
 }
@@ -290,10 +298,15 @@ export function stream(source: AsyncIterable<string | Uint8Array>, init?: Respon
 // --- Internal -------------------------------------------------------------
 
 export function jsonResponse(status: number, body: unknown, init?: ResponseInit): Response {
-  const payload = body === null || body === undefined ? null : JSON.stringify(body)
   if (!init) {
-    return trackPrebaked(new Response(payload, jsonInitForStatus(status)))
+    const resInit = jsonInitForStatus(status)
+    return trackPrebaked(
+      body === null || body === undefined
+        ? new Response(null, resInit)
+        : Response.json(body, resInit),
+    )
   }
+  const payload = body === null || body === undefined ? null : JSON.stringify(body)
   const headers = mergeHeaders(init.headers, JSON_HEADERS_REC)
   return new Response(payload, { ...init, status, headers })
 }
@@ -322,8 +335,9 @@ function mergeHeaders(
  * - `AsyncIterable` → 200 streamed response
  * - everything else → 200 JSON (prebaked)
  */
+const ASYNC_ITER: typeof Symbol.asyncIterator = Symbol.asyncIterator
+
 export function coerce(value: HandlerReturn, withSecurityHeaders = true): Response {
-  if (value instanceof Response) return value
   if (typeof value === "string") {
     return withSecurityHeaders
       ? trackPrebaked(new Response(value, INIT_TEXT_200))
@@ -335,15 +349,103 @@ export function coerce(value: HandlerReturn, withSecurityHeaders = true): Respon
       : new Response(null, INIT_NO_CONTENT_204_MINIMAL)
   }
   if (typeof value === "object") {
+    const ctor = value.constructor
+    if (ctor === Array) {
+      return withSecurityHeaders
+        ? trackPrebaked(Response.json(value, INIT_JSON_200))
+        : Response.json(value)
+    }
+    if (ctor === Object) {
+      const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
+      if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
+        return withSecurityHeaders
+          ? trackPrebaked(Response.json(value, INIT_JSON_200))
+          : Response.json(value)
+      }
+      if (typeof o.stream === "function") return bunFileToResponse(value as BunFileLike)
+      if (typeof o[ASYNC_ITER] === "function") {
+        return stream(value as AsyncIterable<string | Uint8Array>)
+      }
+      return withSecurityHeaders
+        ? trackPrebaked(Response.json(value, INIT_JSON_200))
+        : Response.json(value)
+    }
+    if (value instanceof Response) return value
     if (value instanceof ReadableStream) return new Response(value, { status: 200 })
     if (isBunFile(value)) return bunFileToResponse(value)
-    if (Symbol.asyncIterator in value) {
+    if (typeof (value as { [ASYNC_ITER]?: unknown })[ASYNC_ITER] === "function") {
       return stream(value as AsyncIterable<string | Uint8Array>)
     }
   }
   return withSecurityHeaders
-    ? trackPrebaked(new Response(JSON.stringify(value), INIT_JSON_200))
+    ? trackPrebaked(Response.json(value, INIT_JSON_200))
     : Response.json(value)
+}
+
+/**
+ * Single-pass minimal-security coercion (no prebaked tracking, skips
+ * `instanceof Response`/`ReadableStream` for plain objects and arrays).
+ */
+export function coerceMinimal(value: HandlerReturn): Response {
+  if (typeof value === "string") return new Response(value)
+  if (value === undefined || value === null) {
+    return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
+  }
+  if (typeof value === "object") {
+    const ctor = value.constructor
+    if (ctor === Array) return Response.json(value)
+    if (ctor === Object) {
+      const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
+      if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
+        return Response.json(value)
+      }
+      if (typeof o.stream === "function") return bunFileToResponse(value as BunFileLike)
+      if (typeof o[ASYNC_ITER] === "function") {
+        return stream(value as AsyncIterable<string | Uint8Array>)
+      }
+      return Response.json(value)
+    }
+    if (value instanceof Response) return value
+    if (value instanceof ReadableStream) return new Response(value, { status: 200 })
+    if (isBunFile(value)) return bunFileToResponse(value)
+    if (typeof (value as { [ASYNC_ITER]?: unknown })[ASYNC_ITER] === "function") {
+      return stream(value as AsyncIterable<string | Uint8Array>)
+    }
+  }
+  return Response.json(value)
+}
+
+/**
+ * Direct coercion for hot paths where the caller already knows no
+ * `finalizeSlow` header-patching is required for newly-baked responses
+ * (`!https && routeOverrides === null && !mayMutateHeaders`).
+ * Returns `null` when `value` is a pre-existing `Response` / stream / file
+ * that still needs `finalizeSlow`.
+ */
+export function coercePrebakedDirect(value: HandlerReturn): Response | null {
+  if (typeof value === "string") return new Response(value, INIT_TEXT_200)
+  if (value === undefined || value === null) return new Response(null, INIT_NO_CONTENT_204)
+  if (typeof value === "object") {
+    const ctor = value.constructor
+    if (ctor === Array) return Response.json(value, INIT_JSON_200)
+    if (ctor === Object) {
+      const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
+      if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
+        return Response.json(value, INIT_JSON_200)
+      }
+      if (typeof o.stream === "function" || typeof o[ASYNC_ITER] === "function") {
+        return null
+      }
+      return Response.json(value, INIT_JSON_200)
+    }
+    if (value instanceof Response) return null
+    if (value instanceof ReadableStream) return null
+    if (isBunFile(value)) return null
+    if (typeof (value as { [ASYNC_ITER]?: unknown })[ASYNC_ITER] === "function") {
+      return null
+    }
+  }
+  return Response.json(value, INIT_JSON_200)
 }
 
 function isBunFile(v: object): v is BunFileLike {

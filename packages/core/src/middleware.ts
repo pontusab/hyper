@@ -94,6 +94,119 @@ export type ChainRunner = (
 ) => Promise<HandlerReturn> | HandlerReturn
 
 /**
+ * Compile a route's middleware chain directly onto its handler function,
+ * eliminating intermediate `{ ctx, input, req, path, params }` wrapper objects
+ * and redundant `() => base()` closures on every request.
+ *
+ * Plain object literals are used for MiddlewareArgs so Bun 1.5 AOT emits a
+ * single inline template allocation instead of a constructor call.
+ */
+export function compileRouteChain(
+  middleware: readonly Middleware[],
+  fn: (ctx: import("./types.ts").InternalHandlerCtx) => Promise<HandlerReturn> | HandlerReturn,
+  path: string,
+): (ictx: import("./types.ts").InternalHandlerCtx) => Promise<HandlerReturn> | HandlerReturn {
+  const len = middleware.length
+  if (len === 0) return fn
+  const zeroArgBase = fn.length === 0
+  const zeroArgFn = fn as unknown as () => Promise<HandlerReturn> | HandlerReturn
+
+  if (len === 1) {
+    const mw0 = middleware[0]!
+    if (zeroArgBase) {
+      return (ictx) =>
+        mw0({
+          ctx: ictx.ctx,
+          input: ictx,
+          req: ictx.req,
+          path,
+          params: ictx.params,
+          next: zeroArgFn,
+        })
+    }
+    return (ictx) =>
+      mw0({
+        ctx: ictx.ctx,
+        input: ictx,
+        req: ictx.req,
+        path,
+        params: ictx.params,
+        next: () => fn(ictx),
+      })
+  }
+
+  if (len === 2) {
+    const mw0 = middleware[0]!
+    const mw1 = middleware[1]!
+    if (zeroArgBase) {
+      return (ictx) => {
+        const ctx = ictx.ctx
+        const req = ictx.req
+        const params = ictx.params
+        return mw0({
+          ctx,
+          input: ictx,
+          req,
+          path,
+          params,
+          next: (mapped?: unknown) =>
+            mw1({
+              ctx,
+              input: mapped !== undefined ? mapped : ictx,
+              req,
+              path,
+              params,
+              next: zeroArgFn,
+            }),
+        })
+      }
+    }
+    return (ictx) => {
+      const ctx = ictx.ctx
+      const req = ictx.req
+      const params = ictx.params
+      return mw0({
+        ctx,
+        input: ictx,
+        req,
+        path,
+        params,
+        next: (mapped?: unknown) =>
+          mw1({
+            ctx,
+            input: mapped !== undefined ? mapped : ictx,
+            req,
+            path,
+            params,
+            next: () => fn(ictx),
+          }),
+      })
+    }
+  }
+
+  const mws = middleware.slice()
+  return (ictx) => {
+    const ctx = ictx.ctx
+    const req = ictx.req
+    const params = ictx.params
+    let i = 0
+    const dispatch = (mapped?: unknown): Promise<HandlerReturn> | HandlerReturn => {
+      if (i >= mws.length) return zeroArgBase ? zeroArgFn() : fn(ictx)
+      const mw = mws[i++]!
+      return mw({
+        ctx,
+        input: mapped !== undefined ? mapped : ictx,
+        req,
+        path,
+        params,
+        next: dispatch,
+      })
+    }
+    return dispatch()
+  }
+}
+
+/**
  * Precompile a middleware chain into a specialized runner at route-build
  * time. Unrolls 0/1/2 middleware chains so common routes avoid mutable
  * index closures and array lookups.

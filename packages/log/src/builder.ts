@@ -26,27 +26,49 @@ export interface BuilderOptions {
   readonly scope?: string
 }
 
-export function createLogBuilder(opts: BuilderOptions): LogBuilder {
-  const fields: Record<string, unknown> = { ...(opts.parentFields ?? {}) }
-  let hintLevel: LogLevel = "info"
-  let finished = false
-  if (opts.scope) fields.scope = opts.scope
+let cachedIsoMs = -1
+let cachedIsoStr = ""
 
-  const emit = (msg: string | undefined): void => {
-    if (finished) return
-    finished = true
-    const level = hintLevel
+function formatIsoCached(ms: number): string {
+  if (ms === cachedIsoMs) return cachedIsoStr
+  cachedIsoMs = ms
+  cachedIsoStr = new Date(ms).toISOString()
+  return cachedIsoStr
+}
+
+class LogBuilderImpl implements LogBuilder {
+  readonly #opts: BuilderOptions
+  readonly #fields: Record<string, unknown>
+  #hintLevel: LogLevel = "info"
+  #finished = false
+
+  constructor(opts: BuilderOptions, fields: Record<string, unknown>) {
+    this.#opts = opts
+    this.#fields = fields
+    if (opts.scope) fields.scope = opts.scope
+  }
+
+  #emit(msg: string | undefined): void {
+    if (this.#finished) return
+    this.#finished = true
+    const level = this.#hintLevel
+    const opts = this.#opts
     if (LEVEL_ORDER[level] < LEVEL_ORDER[opts.minLevel]) return
-    const event: LogEvent = opts.render({
-      ts: new Date(opts.clock()).toISOString(),
+    const rawEvent: Record<string, unknown> = {
+      ts: formatIsoCached(opts.clock()),
       level,
-      ...(msg !== undefined ? { msg } : {}),
-      ...fields,
-    })
+    }
+    if (msg !== undefined) rawEvent.msg = msg
+    const fields = this.#fields
+    for (const k in fields) {
+      rawEvent[k] = fields[k]
+    }
+    const event = opts.render(rawEvent as LogEvent)
     if (!opts.sample(event)) return
-    for (const d of opts.drains) {
+    const drains = opts.drains
+    for (let i = 0; i < drains.length; i++) {
       try {
-        const p = d.write(event)
+        const p = drains[i]!.write(event)
         if (p && typeof (p as Promise<void>).catch === "function") {
           ;(p as Promise<void>).catch(() => {
             // Swallow drain errors to protect the request path.
@@ -58,44 +80,52 @@ export function createLogBuilder(opts: BuilderOptions): LogBuilder {
     }
   }
 
-  const builder: LogBuilder = {
-    set(f) {
-      Object.assign(fields, f)
-      return builder
-    },
-    level(l) {
-      hintLevel = l
-      return builder
-    },
-    child(scope) {
-      return createLogBuilder({
-        drains: opts.drains,
-        minLevel: opts.minLevel,
-        clock: opts.clock,
-        render: opts.render,
-        sample: opts.sample,
-        parentFields: { ...fields },
-        scope,
-      })
-    },
-    finish(msg) {
-      emit(msg)
-    },
-    info(msg, f) {
-      if (f) Object.assign(fields, f)
-      hintLevel = "info"
-      emit(msg)
-    },
-    warn(msg, f) {
-      if (f) Object.assign(fields, f)
-      hintLevel = "warn"
-      emit(msg)
-    },
-    error(msg, f) {
-      if (f) Object.assign(fields, f)
-      hintLevel = "error"
-      emit(msg)
-    },
+  set(f: Record<string, unknown>): LogBuilder {
+    Object.assign(this.#fields, f)
+    return this
   }
-  return builder
+
+  level(l: LogLevel): LogBuilder {
+    this.#hintLevel = l
+    return this
+  }
+
+  child(scope: string): LogBuilder {
+    return createLogBuilder({
+      drains: this.#opts.drains,
+      minLevel: this.#opts.minLevel,
+      clock: this.#opts.clock,
+      render: this.#opts.render,
+      sample: this.#opts.sample,
+      parentFields: { ...this.#fields },
+      scope,
+    })
+  }
+
+  finish(msg?: string): void {
+    this.#emit(msg)
+  }
+
+  info(msg: string, f?: Record<string, unknown>): void {
+    if (f) Object.assign(this.#fields, f)
+    this.#hintLevel = "info"
+    this.#emit(msg)
+  }
+
+  warn(msg: string, f?: Record<string, unknown>): void {
+    if (f) Object.assign(this.#fields, f)
+    this.#hintLevel = "warn"
+    this.#emit(msg)
+  }
+
+  error(msg: string, f?: Record<string, unknown>): void {
+    if (f) Object.assign(this.#fields, f)
+    this.#hintLevel = "error"
+    this.#emit(msg)
+  }
+}
+
+export function createLogBuilder(opts: BuilderOptions): LogBuilder {
+  const fields: Record<string, unknown> = opts.parentFields ? { ...opts.parentFields } : {}
+  return new LogBuilderImpl(opts, fields)
 }

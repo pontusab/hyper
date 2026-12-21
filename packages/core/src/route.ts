@@ -6,18 +6,11 @@
  */
 
 import type { PathParams } from "./hyper.ts"
-import type { ChainRunner, Middleware } from "./middleware.ts"
-import { compileChain } from "./middleware.ts"
+import type { Middleware } from "./middleware.ts"
+import { compileRouteChain } from "./middleware.ts"
 import { PREBAKED_JSON_HEADERS } from "./response.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
-import type {
-  HandlerReturn,
-  HttpMethod,
-  InternalHandlerCtx,
-  Route,
-  RouteHandler,
-  RouteMeta,
-} from "./types.ts"
+import type { HandlerReturn, HttpMethod, Route, RouteHandler, RouteMeta } from "./types.ts"
 
 export interface BuilderState {
   params?: StandardSchemaV1
@@ -246,27 +239,7 @@ export class RouteBuilder<
     if (!hasMiddleware) {
       handler = fn as unknown as RouteHandler
     } else {
-      const chain: ChainRunner = compileChain(state.middleware)
-      handler = (ictx: InternalHandlerCtx) => {
-        const typed = ictx as unknown as HandlerCtx<Params, Query, Body, HeadersT>
-        // Pass `ictx` directly as `input` so `query` and `headers` getters stay
-        // strictly lazy instead of eagerly calling `req.headers.forEach()`.
-        return chain(
-          {
-            ctx: ictx.ctx,
-            input: ictx as unknown as {
-              params: unknown
-              query: unknown
-              body: unknown
-              headers: unknown
-            },
-            req: ictx.req,
-            path,
-            params: ictx.params,
-          },
-          () => fn(typed),
-        )
-      }
+      handler = compileRouteChain(state.middleware, fn as unknown as RouteHandler, path)
     }
 
     const middlewareTags: string[] = []

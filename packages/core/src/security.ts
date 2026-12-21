@@ -114,24 +114,66 @@ export function applyDefaultHeaders(
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
-/** Fast check for forbidden prototype-pollution keys (no array.includes). */
+/** Fast check for forbidden prototype-pollution keys (length-guarded, no array.includes). */
 export function isForbiddenJsonKey(key: string): boolean {
-  return key === "__proto__" || key === "constructor" || key === "prototype"
+  const len = key.length
+  if (len === 9) return key === "__proto__" || key === "prototype"
+  if (len === 11) return key === "constructor"
+  return false
 }
 
 /**
- * Deep-walk and reject forbidden keys (prototype pollution guard).
- * Throws `PrototypePollutionError` on hit. Uses push/pop on a single
- * path array (zero per-property array copies).
+ * Zero-allocation fast deep scan for forbidden prototype-pollution keys.
+ * Uses `for..in` (no `Object.keys()` array allocation, no `path` array) on the
+ * 99.999% clean path, and delegates to `assertNoProtoKeysWithPath` only when
+ * a forbidden key is actually detected so the error retains its exact path.
  */
-export function assertNoProtoKeys(value: unknown, path: string[] = []): void {
+export function assertNoProtoKeys(value: unknown, path?: string[]): void {
+  if (path !== undefined) {
+    assertNoProtoKeysWithPath(value, path)
+    return
+  }
+  if (hasForbiddenProtoKey(value)) {
+    assertNoProtoKeysWithPath(value, [])
+  }
+}
+
+function hasForbiddenProtoKey(value: unknown): boolean {
+  if (value === null || typeof value !== "object") return false
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i]
+      if (item !== null && typeof item === "object" && hasForbiddenProtoKey(item)) {
+        return true
+      }
+    }
+    return false
+  }
+  const obj = value as Record<string, unknown>
+  for (const key in obj) {
+    const len = key.length
+    if (
+      (len === 9 && (key === "__proto__" || key === "prototype")) ||
+      (len === 11 && key === "constructor")
+    ) {
+      return true
+    }
+    const child = obj[key]
+    if (child !== null && typeof child === "object" && hasForbiddenProtoKey(child)) {
+      return true
+    }
+  }
+  return false
+}
+
+function assertNoProtoKeysWithPath(value: unknown, path: string[]): void {
   if (value === null || typeof value !== "object") return
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
       if (item !== null && typeof item === "object") {
         path.push(String(i))
-        assertNoProtoKeys(item, path)
+        assertNoProtoKeysWithPath(item, path)
         path.pop()
       }
     }
@@ -147,7 +189,7 @@ export function assertNoProtoKeys(value: unknown, path: string[] = []): void {
     const child = obj[key]
     if (child !== null && typeof child === "object") {
       path.push(key)
-      assertNoProtoKeys(child, path)
+      assertNoProtoKeysWithPath(child, path)
       path.pop()
     }
   }

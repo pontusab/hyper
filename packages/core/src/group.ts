@@ -14,7 +14,7 @@
  * into `api.users.create()` at the client.
  */
 
-import { type Middleware, compileChain } from "./middleware.ts"
+import { type Middleware, compileRouteChain } from "./middleware.ts"
 import type { Route, RouteGroup, RouteMeta } from "./types.ts"
 
 export type LazyGroup = () => Promise<{ default: GroupBuilder } | GroupBuilder>
@@ -168,23 +168,7 @@ function wrapWithMiddleware(
   handler: Route["handler"],
   mws: readonly Middleware[],
 ): Route["handler"] {
-  const runner = compileChain(mws)
-  return (ictx) =>
-    runner(
-      {
-        ctx: ictx.ctx,
-        input: ictx as unknown as {
-          params: unknown
-          query: unknown
-          body: unknown
-          headers: unknown
-        },
-        req: ictx.req,
-        path,
-        params: ictx.params,
-      },
-      () => handler(ictx),
-    ) as ReturnType<Route["handler"]>
+  return compileRouteChain(mws, handler, path)
 }
 
 export function group(prefix = ""): GroupBuilder {

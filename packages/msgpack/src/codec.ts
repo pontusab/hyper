@@ -9,127 +9,251 @@
  * via `app({ encoders: { "application/msgpack": custom } })`.
  */
 
+const TEXT_ENCODER = new TextEncoder()
+const TEXT_DECODER = new TextDecoder()
+
+class MsgPackWriter {
+  buf: Uint8Array
+  view: DataView
+  pos = 0
+
+  constructor(initialCapacity = 256) {
+    this.buf = new Uint8Array(initialCapacity)
+    this.view = new DataView(this.buf.buffer)
+  }
+
+  ensure(extra: number): void {
+    const needed = this.pos + extra
+    if (needed <= this.buf.length) return
+    let nextCap = this.buf.length << 1
+    while (nextCap < needed) nextCap <<= 1
+    const next = new Uint8Array(nextCap)
+    next.set(this.buf.subarray(0, this.pos))
+    this.buf = next
+    this.view = new DataView(next.buffer)
+  }
+
+  u8(b: number): void {
+    this.ensure(1)
+    this.buf[this.pos++] = b
+  }
+
+  finish(): Uint8Array {
+    return this.buf.slice(0, this.pos)
+  }
+}
+
 export function encode(value: unknown): Uint8Array {
-  const buf: number[] = []
-  write(buf, value)
-  return Uint8Array.from(buf)
+  const w = new MsgPackWriter(256)
+  write(w, value)
+  return w.finish()
 }
 
 export function decode(bytes: Uint8Array): unknown {
+  const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
   const cursor = { i: 0 }
-  const v = read(bytes, cursor)
-  return v
+  return read(bytes, dv, cursor)
 }
 
-function write(buf: number[], v: unknown): void {
+function write(w: MsgPackWriter, v: unknown): void {
   if (v === null || v === undefined) {
-    buf.push(0xc0)
+    w.u8(0xc0)
     return
   }
-  if (typeof v === "boolean") {
-    buf.push(v ? 0xc3 : 0xc2)
+  const t = typeof v
+  if (t === "boolean") {
+    w.u8(v ? 0xc3 : 0xc2)
     return
   }
-  if (typeof v === "number") {
-    if (Number.isInteger(v)) {
-      writeInt(buf, v)
+  if (t === "number") {
+    const n = v as number
+    if (Number.isInteger(n)) {
+      writeInt(w, n)
     } else {
-      writeFloat64(buf, v)
+      writeFloat64(w, n)
     }
     return
   }
-  if (typeof v === "string") {
-    writeStr(buf, v)
+  if (t === "string") {
+    writeStr(w, v as string)
     return
   }
   if (v instanceof Uint8Array) {
-    writeBin(buf, v)
+    writeBin(w, v)
     return
   }
   if (Array.isArray(v)) {
-    writeArray(buf, v)
+    writeArray(w, v)
     return
   }
-  if (typeof v === "object") {
-    writeMap(buf, v as Record<string, unknown>)
+  if (t === "object") {
+    writeMap(w, v as Record<string, unknown>)
     return
   }
-  throw new Error(`msgpack: unsupported type: ${typeof v}`)
+  throw new Error(`msgpack: unsupported type: ${t}`)
 }
 
-function writeInt(buf: number[], n: number): void {
+function writeInt(w: MsgPackWriter, n: number): void {
   if (n >= 0 && n <= 0x7f) {
-    buf.push(n)
+    w.u8(n)
   } else if (n < 0 && n >= -0x20) {
-    buf.push(n & 0xff)
+    w.u8(n & 0xff)
   } else if (n >= 0 && n <= 0xff) {
-    buf.push(0xcc, n)
+    w.ensure(2)
+    w.buf[w.pos++] = 0xcc
+    w.buf[w.pos++] = n
   } else if (n >= 0 && n <= 0xffff) {
-    buf.push(0xcd, (n >> 8) & 0xff, n & 0xff)
+    w.ensure(3)
+    w.buf[w.pos++] = 0xcd
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
   } else if (n >= 0 && n <= 0xffffffff) {
-    buf.push(0xce, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
+    w.ensure(5)
+    w.buf[w.pos++] = 0xce
+    w.view.setUint32(w.pos, n, false)
+    w.pos += 4
   } else if (n >= -0x80 && n <= 0x7f) {
-    buf.push(0xd0, n & 0xff)
+    w.ensure(2)
+    w.buf[w.pos++] = 0xd0
+    w.buf[w.pos++] = n & 0xff
   } else if (n >= -0x8000 && n <= 0x7fff) {
-    buf.push(0xd1, (n >> 8) & 0xff, n & 0xff)
+    w.ensure(3)
+    w.buf[w.pos++] = 0xd1
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
   } else if (n >= -0x80000000 && n <= 0x7fffffff) {
-    buf.push(0xd2, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
+    w.ensure(5)
+    w.buf[w.pos++] = 0xd2
+    w.view.setInt32(w.pos, n, false)
+    w.pos += 4
   } else {
     // Fallback: encode as float64 — preserves precision up to 2^53.
-    writeFloat64(buf, n)
+    writeFloat64(w, n)
   }
 }
 
-function writeFloat64(buf: number[], n: number): void {
-  buf.push(0xcb)
-  const b = new ArrayBuffer(8)
-  new DataView(b).setFloat64(0, n, false)
-  const view = new Uint8Array(b)
-  for (let i = 0; i < 8; i++) buf.push(view[i]!)
+function writeFloat64(w: MsgPackWriter, n: number): void {
+  w.ensure(9)
+  w.buf[w.pos++] = 0xcb
+  w.view.setFloat64(w.pos, n, false)
+  w.pos += 8
 }
 
-function writeStr(buf: number[], s: string): void {
-  const bytes = new TextEncoder().encode(s)
+function writeStr(w: MsgPackWriter, s: string): void {
+  const sLen = s.length
+  // Fast ASCII path: avoid TextEncoder allocation for short/common ASCII strings.
+  if (sLen <= 31) {
+    w.ensure(1 + sLen)
+    const start = w.pos
+    let ascii = true
+    const buf = w.buf
+    for (let i = 0; i < sLen; i++) {
+      const code = s.charCodeAt(i)
+      if (code >= 0x80) {
+        ascii = false
+        break
+      }
+      buf[start + 1 + i] = code
+    }
+    if (ascii) {
+      buf[start] = 0xa0 | sLen
+      w.pos = start + 1 + sLen
+      return
+    }
+  }
+  const bytes = TEXT_ENCODER.encode(s)
   const n = bytes.length
-  if (n <= 31) buf.push(0xa0 | n)
-  else if (n <= 0xff) buf.push(0xd9, n)
-  else if (n <= 0xffff) buf.push(0xda, (n >> 8) & 0xff, n & 0xff)
-  else buf.push(0xdb, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
-  for (let i = 0; i < bytes.length; i++) buf.push(bytes[i]!)
+  if (n <= 31) {
+    w.ensure(1 + n)
+    w.buf[w.pos++] = 0xa0 | n
+  } else if (n <= 0xff) {
+    w.ensure(2 + n)
+    w.buf[w.pos++] = 0xd9
+    w.buf[w.pos++] = n
+  } else if (n <= 0xffff) {
+    w.ensure(3 + n)
+    w.buf[w.pos++] = 0xda
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
+  } else {
+    w.ensure(5 + n)
+    w.buf[w.pos++] = 0xdb
+    w.view.setUint32(w.pos, n, false)
+    w.pos += 4
+  }
+  w.buf.set(bytes, w.pos)
+  w.pos += n
 }
 
-function writeBin(buf: number[], b: Uint8Array): void {
+function writeBin(w: MsgPackWriter, b: Uint8Array): void {
   const n = b.length
-  if (n <= 0xff) buf.push(0xc4, n)
-  else if (n <= 0xffff) buf.push(0xc5, (n >> 8) & 0xff, n & 0xff)
-  else buf.push(0xc6, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
-  for (let i = 0; i < b.length; i++) buf.push(b[i]!)
+  if (n <= 0xff) {
+    w.ensure(2 + n)
+    w.buf[w.pos++] = 0xc4
+    w.buf[w.pos++] = n
+  } else if (n <= 0xffff) {
+    w.ensure(3 + n)
+    w.buf[w.pos++] = 0xc5
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
+  } else {
+    w.ensure(5 + n)
+    w.buf[w.pos++] = 0xc6
+    w.view.setUint32(w.pos, n, false)
+    w.pos += 4
+  }
+  w.buf.set(b, w.pos)
+  w.pos += n
 }
 
-function writeArray(buf: number[], arr: readonly unknown[]): void {
+function writeArray(w: MsgPackWriter, arr: readonly unknown[]): void {
   const n = arr.length
-  if (n <= 15) buf.push(0x90 | n)
-  else if (n <= 0xffff) buf.push(0xdc, (n >> 8) & 0xff, n & 0xff)
-  else buf.push(0xdd, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
-  for (const v of arr) write(buf, v)
+  if (n <= 15) {
+    w.u8(0x90 | n)
+  } else if (n <= 0xffff) {
+    w.ensure(3)
+    w.buf[w.pos++] = 0xdc
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
+  } else {
+    w.ensure(5)
+    w.buf[w.pos++] = 0xdd
+    w.view.setUint32(w.pos, n, false)
+    w.pos += 4
+  }
+  for (let i = 0; i < n; i++) write(w, arr[i])
 }
 
-function writeMap(buf: number[], o: Record<string, unknown>): void {
+function writeMap(w: MsgPackWriter, o: Record<string, unknown>): void {
   const keys = Object.keys(o)
   const n = keys.length
-  if (n <= 15) buf.push(0x80 | n)
-  else if (n <= 0xffff) buf.push(0xde, (n >> 8) & 0xff, n & 0xff)
-  else buf.push(0xdf, (n >>> 24) & 0xff, (n >>> 16) & 0xff, (n >>> 8) & 0xff, n & 0xff)
-  for (const k of keys) {
-    writeStr(buf, k)
-    write(buf, o[k])
+  if (n <= 15) {
+    w.u8(0x80 | n)
+  } else if (n <= 0xffff) {
+    w.ensure(3)
+    w.buf[w.pos++] = 0xde
+    w.buf[w.pos++] = (n >> 8) & 0xff
+    w.buf[w.pos++] = n & 0xff
+  } else {
+    w.ensure(5)
+    w.buf[w.pos++] = 0xdf
+    w.view.setUint32(w.pos, n, false)
+    w.pos += 4
+  }
+  for (let i = 0; i < n; i++) {
+    const k = keys[i]!
+    writeStr(w, k)
+    write(w, o[k])
   }
 }
 
-function read(bytes: Uint8Array, c: { i: number }): unknown {
+function read(bytes: Uint8Array, dv: DataView, c: { i: number }): unknown {
   const b = bytes[c.i++]!
   if (b <= 0x7f) return b
   if (b >= 0xe0) return b - 0x100
+  if (b >= 0xa0 && b <= 0xbf) return readStr(bytes, c, b & 0x1f)
+  if (b >= 0x80 && b <= 0x8f) return readMap(bytes, dv, c, b & 0x0f)
+  if (b >= 0x90 && b <= 0x9f) return readArr(bytes, dv, c, b & 0x0f)
   if (b === 0xc0) return null
   if (b === 0xc2) return false
   if (b === 0xc3) return true
@@ -140,8 +264,7 @@ function read(bytes: Uint8Array, c: { i: number }): unknown {
     return v
   }
   if (b === 0xce) {
-    const v =
-      bytes[c.i]! * 0x1000000 + ((bytes[c.i + 1]! << 16) | (bytes[c.i + 2]! << 8) | bytes[c.i + 3]!)
+    const v = dv.getUint32(c.i, false)
     c.i += 4
     return v
   }
@@ -155,18 +278,15 @@ function read(bytes: Uint8Array, c: { i: number }): unknown {
     return v > 0x7fff ? v - 0x10000 : v
   }
   if (b === 0xd2) {
-    const dv = new DataView(bytes.buffer, bytes.byteOffset + c.i, 4)
-    const v = dv.getInt32(0, false)
+    const v = dv.getInt32(c.i, false)
     c.i += 4
     return v
   }
   if (b === 0xcb) {
-    const dv = new DataView(bytes.buffer, bytes.byteOffset + c.i, 8)
-    const v = dv.getFloat64(0, false)
+    const v = dv.getFloat64(c.i, false)
     c.i += 8
     return v
   }
-  if (b >= 0xa0 && b <= 0xbf) return readStr(bytes, c, b & 0x1f)
   if (b === 0xd9) return readStr(bytes, c, bytes[c.i++]!)
   if (b === 0xda) {
     const n = (bytes[c.i]! << 8) | bytes[c.i + 1]!
@@ -174,47 +294,69 @@ function read(bytes: Uint8Array, c: { i: number }): unknown {
     return readStr(bytes, c, n)
   }
   if (b === 0xdb) {
-    const dv = new DataView(bytes.buffer, bytes.byteOffset + c.i, 4)
-    const n = dv.getUint32(0, false)
+    const n = dv.getUint32(c.i, false)
     c.i += 4
     return readStr(bytes, c, n)
   }
   if (b === 0xc4) return readBin(bytes, c, bytes[c.i++]!)
-  if (b >= 0x90 && b <= 0x9f) return readArr(bytes, c, b & 0x0f)
+  if (b === 0xc5) {
+    const n = (bytes[c.i]! << 8) | bytes[c.i + 1]!
+    c.i += 2
+    return readBin(bytes, c, n)
+  }
+  if (b === 0xc6) {
+    const n = dv.getUint32(c.i, false)
+    c.i += 4
+    return readBin(bytes, c, n)
+  }
   if (b === 0xdc) {
     const n = (bytes[c.i]! << 8) | bytes[c.i + 1]!
     c.i += 2
-    return readArr(bytes, c, n)
+    return readArr(bytes, dv, c, n)
   }
-  if (b >= 0x80 && b <= 0x8f) return readMap(bytes, c, b & 0x0f)
+  if (b === 0xdd) {
+    const n = dv.getUint32(c.i, false)
+    c.i += 4
+    return readArr(bytes, dv, c, n)
+  }
   if (b === 0xde) {
     const n = (bytes[c.i]! << 8) | bytes[c.i + 1]!
     c.i += 2
-    return readMap(bytes, c, n)
+    return readMap(bytes, dv, c, n)
+  }
+  if (b === 0xdf) {
+    const n = dv.getUint32(c.i, false)
+    c.i += 4
+    return readMap(bytes, dv, c, n)
   }
   throw new Error(`msgpack: unexpected byte 0x${b.toString(16)}`)
 }
 
 function readStr(bytes: Uint8Array, c: { i: number }, n: number): string {
-  const s = new TextDecoder().decode(bytes.subarray(c.i, c.i + n))
-  c.i += n
-  return s
+  const start = c.i
+  c.i = start + n
+  return TEXT_DECODER.decode(bytes.subarray(start, start + n))
 }
 function readBin(bytes: Uint8Array, c: { i: number }, n: number): Uint8Array {
   const v = bytes.slice(c.i, c.i + n)
   c.i += n
   return v
 }
-function readArr(bytes: Uint8Array, c: { i: number }, n: number): unknown[] {
-  const out: unknown[] = []
-  for (let i = 0; i < n; i++) out.push(read(bytes, c))
+function readArr(bytes: Uint8Array, dv: DataView, c: { i: number }, n: number): unknown[] {
+  const out = new Array<unknown>(n)
+  for (let i = 0; i < n; i++) out[i] = read(bytes, dv, c)
   return out
 }
-function readMap(bytes: Uint8Array, c: { i: number }, n: number): Record<string, unknown> {
+function readMap(
+  bytes: Uint8Array,
+  dv: DataView,
+  c: { i: number },
+  n: number,
+): Record<string, unknown> {
   const out: Record<string, unknown> = {}
   for (let i = 0; i < n; i++) {
-    const k = read(bytes, c) as string
-    out[k] = read(bytes, c)
+    const k = read(bytes, dv, c) as string
+    out[k] = read(bytes, dv, c)
   }
   return out
 }

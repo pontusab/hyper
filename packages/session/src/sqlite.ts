@@ -33,7 +33,7 @@ export function sqliteSessions(opts: SqliteSessionOptions = {}): SessionStore & 
   const stmtSweep = db.prepare("DELETE FROM hyper_sessions WHERE expires < ?")
 
   return {
-    async get(id) {
+    get(id) {
       const row = stmtGet.get(id) as { data: string; expires: number } | undefined
       if (!row) return undefined
       if (row.expires < Date.now()) {
@@ -42,10 +42,10 @@ export function sqliteSessions(opts: SqliteSessionOptions = {}): SessionStore & 
       }
       return JSON.parse(row.data) as Record<string, unknown>
     },
-    async set(id, data, ttlMs) {
+    set(id, data, ttlMs) {
       stmtSet.run(id, JSON.stringify(data), Date.now() + ttlMs)
     },
-    async destroy(id) {
+    destroy(id) {
       stmtDel.run(id)
     },
     sweep: () => {

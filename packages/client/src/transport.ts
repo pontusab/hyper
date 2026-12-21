@@ -35,29 +35,27 @@ export function fetchTransport(cfg: FetchTransportConfig): Transport {
   const encode = cfg.encode ?? defaultEncode
   const decode = cfg.decode ?? defaultDecode
   const fetchImpl = cfg.fetch ?? globalThis.fetch.bind(globalThis)
+  const cleanBase = cfg.baseUrl.replace(/\/+$/, "")
+  const baseHeaders: Record<string, string> = {
+    "content-type": "application/json",
+    ...cfg.headers,
+  }
   return {
     async request(input: TransportRequest): Promise<TransportResponse> {
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        ...cfg.headers,
-        ...input.headers,
-      }
+      const headers = input.headers ? { ...baseHeaders, ...input.headers } : baseHeaders
       const body = encode(input.body)
-      const res = await fetchImpl(joinUrl(cfg.baseUrl, input.url), {
-        method: input.method,
-        headers,
-        ...(body !== undefined && { body }),
-        ...(input.signal ? { signal: input.signal } : {}),
-      })
+      const url = joinUrl(cleanBase, input.url)
+      const init: RequestInit = { method: input.method, headers }
+      if (body !== undefined) init.body = body
+      if (input.signal) init.signal = input.signal
+      const res = await fetchImpl(url, init)
       const data = await decode(res)
       return { status: res.status, data, headers: res.headers }
     },
   }
 }
 
-function joinUrl(base: string, path: string): string {
-  if (/^https?:/.test(path)) return path
-  const cleanBase = base.replace(/\/+$/, "")
-  const cleanPath = path.startsWith("/") ? path : `/${path}`
-  return `${cleanBase}${cleanPath}`
+function joinUrl(cleanBase: string, path: string): string {
+  if (path.startsWith("http:") || path.startsWith("https:")) return path
+  return path.charCodeAt(0) === 47 /* '/' */ ? `${cleanBase}${path}` : `${cleanBase}/${path}`
 }

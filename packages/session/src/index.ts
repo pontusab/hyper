@@ -8,21 +8,23 @@
  * - `ctx.session.set/get/destroy/regenerate` for handler use.
  */
 
-import { timingSafeEqual } from "node:crypto"
-import { type Middleware, coerce } from "@hyper/core"
+import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { type HandlerReturn, type Middleware, coerce, isThenable } from "@hyper/core"
 
 export { csrfGuard, type CsrfConfig } from "./csrf.ts"
 
 export interface SessionStore {
-  get(id: string): Promise<Record<string, unknown> | undefined>
-  set(id: string, data: Record<string, unknown>, ttlMs: number): Promise<void>
-  destroy(id: string): Promise<void>
+  get(
+    id: string,
+  ): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined>
+  set(id: string, data: Record<string, unknown>, ttlMs: number): void | Promise<void>
+  destroy(id: string): void | Promise<void>
 }
 
 export function memorySessions(): SessionStore {
   const m = new Map<string, { data: Record<string, unknown>; expires: number }>()
   return {
-    async get(id) {
+    get(id) {
       const v = m.get(id)
       if (!v) return undefined
       if (v.expires < Date.now()) {
@@ -31,10 +33,10 @@ export function memorySessions(): SessionStore {
       }
       return v.data
     },
-    async set(id, data, ttlMs) {
+    set(id, data, ttlMs) {
       m.set(id, { data, expires: Date.now() + ttlMs })
     },
-    async destroy(id) {
+    destroy(id) {
       m.delete(id)
     },
   }
@@ -95,138 +97,159 @@ export function session(config: SessionConfig): Middleware {
   const rolling = config.rolling ?? true
   const secure = config.secure ?? true
   const sameSite = config.sameSite ?? "Lax"
+  const secretBuf = Buffer.from(config.secret, "utf8")
+  const secureFlag = secure ? "; Secure" : ""
+  const clearCookie = `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=${sameSite}${secureFlag}`
+  const setCookieSuffix = `; Path=/; Max-Age=${Math.floor(ttl / 1000)}; HttpOnly; SameSite=${sameSite}${secureFlag}`
 
-  const mw: Middleware = async ({ ctx, req, next }) => {
-    const existingId = await readSignedCookie(req, name, config.secret)
-    let id = existingId ?? ""
-    let data: Record<string, unknown> = {}
-    if (id) {
-      data = (await store.get(id)) ?? {}
-    }
-    let dirty = false
-    let destroyed = false
-    let regenerated = false
-
-    const handle: SessionHandle = Object.freeze({
-      get id() {
-        return id
-      },
-      get<T>(k: string): T | undefined {
-        return data[k] as T | undefined
-      },
-      set(k: string, v: unknown) {
-        data[k] = v
-        dirty = true
-      },
-      destroy() {
-        destroyed = true
-        dirty = true
-      },
-      regenerate() {
-        regenerated = true
-        dirty = true
-      },
-      get dirty() {
-        return dirty
-      },
-    })
-    ;(ctx as { session?: SessionHandle }).session = handle
-
-    const out = await next()
+  const finishSession = (
+    out: HandlerReturn,
+    idRef: { id: string },
+    data: Record<string, unknown>,
+    state: { dirty: boolean; destroyed: boolean; regenerated: boolean },
+  ): Response | Promise<Response> => {
     const res = out instanceof Response ? out : coerce(out)
-    if (destroyed && id) {
-      await store.destroy(id)
-      res.headers.append(
-        "set-cookie",
-        `${name}=; Path=/; Max-Age=0; HttpOnly; SameSite=${sameSite}${secure ? "; Secure" : ""}`,
-      )
+    if (state.destroyed && idRef.id) {
+      const d = store.destroy(idRef.id)
+      if (isThenable(d)) {
+        return d.then(() => {
+          res.headers.append("set-cookie", clearCookie)
+          return res
+        })
+      }
+      res.headers.append("set-cookie", clearCookie)
       return res
     }
-    if (regenerated || (!id && Object.keys(data).length > 0)) {
-      if (id) await store.destroy(id)
-      id = newId()
+    const needsNewId = state.regenerated || (!idRef.id && hasOwnKeys(data))
+    const persistAndSetCookie = (): Response | Promise<Response> => {
+      if (state.dirty || (rolling && idRef.id)) {
+        if (!idRef.id) idRef.id = newId()
+        const saved = store.set(idRef.id, data, ttl)
+        const signed = signCookieSync(idRef.id, secretBuf)
+        const headerVal = `${name}=${signed}${setCookieSuffix}`
+        if (isThenable(saved)) {
+          return saved.then(() => {
+            res.headers.append("set-cookie", headerVal)
+            return res
+          })
+        }
+        res.headers.append("set-cookie", headerVal)
+      }
+      return res
     }
-    if (dirty || (rolling && id)) {
-      if (!id) id = newId()
-      await store.set(id, data, ttl)
-      const signed = await signCookie(id, config.secret)
-      res.headers.append(
-        "set-cookie",
-        `${name}=${signed}; Path=/; Max-Age=${Math.floor(ttl / 1000)}; HttpOnly; SameSite=${sameSite}${
-          secure ? "; Secure" : ""
-        }`,
-      )
+    if (needsNewId) {
+      const oldId = idRef.id
+      idRef.id = newId()
+      if (oldId) {
+        const d = store.destroy(oldId)
+        if (isThenable(d)) return d.then(persistAndSetCookie)
+      }
     }
-    return res
+    return persistAndSetCookie()
+  }
+
+  const mw: Middleware = ({ ctx, req, next }) => {
+    const existingId = readSignedCookieSync(req, name, secretBuf)
+    const idRef = { id: existingId ?? "" }
+
+    const runWithData = (
+      loaded: Record<string, unknown> | undefined,
+    ): Response | Promise<Response> => {
+      const data: Record<string, unknown> = loaded ?? {}
+      const state = { dirty: false, destroyed: false, regenerated: false }
+      const handle: SessionHandle = {
+        get id() {
+          return idRef.id
+        },
+        get<T>(k: string): T | undefined {
+          return data[k] as T | undefined
+        },
+        set(k: string, v: unknown) {
+          data[k] = v
+          state.dirty = true
+        },
+        destroy() {
+          state.destroyed = true
+          state.dirty = true
+        },
+        regenerate() {
+          state.regenerated = true
+          state.dirty = true
+        },
+        get dirty() {
+          return state.dirty
+        },
+      }
+      ;(ctx as { session?: SessionHandle }).session = handle
+
+      const out = next()
+      if (isThenable<HandlerReturn>(out)) {
+        return Promise.resolve(out).then((v) => finishSession(v, idRef, data, state))
+      }
+      return finishSession(out, idRef, data, state)
+    }
+
+    if (idRef.id) {
+      const loaded = store.get(idRef.id)
+      if (isThenable<Record<string, unknown> | undefined>(loaded)) {
+        return Promise.resolve(loaded).then(runWithData)
+      }
+      return runWithData(loaded)
+    }
+    return runWithData(undefined)
   }
   ;(mw as unknown as { __hyperTag: string }).__hyperTag = "@hyper/session"
   return mw
 }
 
-async function readSignedCookie(
-  req: Request,
-  name: string,
-  secret: string,
-): Promise<string | null> {
+function hasOwnKeys(obj: Record<string, unknown>): boolean {
+  for (const _ in obj) return true
+  return false
+}
+
+function readCookieValue(req: Request, name: string): string | null {
   const header = req.headers.get("cookie")
   if (!header) return null
-  for (const part of header.split(/;\s*/)) {
-    const [k, ...rest] = part.split("=")
-    if (k === name && rest.length) {
-      const value = rest.join("=")
-      const id = await verifyCookie(value, secret)
-      if (id) return id
+  const len = header.length
+  const nameLen = name.length
+  let i = 0
+  while (i < len) {
+    while (i < len && (header.charCodeAt(i) === 32 || header.charCodeAt(i) === 59)) i++
+    const semi = header.indexOf(";", i)
+    const segEnd = semi === -1 ? len : semi
+    const eq = header.indexOf("=", i)
+    if (eq !== -1 && eq < segEnd && eq - i === nameLen && header.startsWith(name, i)) {
+      return header.slice(eq + 1, segEnd)
     }
+    if (semi === -1) break
+    i = semi + 1
   }
   return null
 }
 
+function readSignedCookieSync(req: Request, name: string, secretBuf: Buffer): string | null {
+  const val = readCookieValue(req, name)
+  if (!val) return null
+  return verifyCookieSync(val, secretBuf)
+}
+
 function newId(): string {
-  return crypto.randomUUID().replace(/-/g, "")
+  return randomBytes(16).toString("hex")
 }
 
-async function signCookie(id: string, secret: string): Promise<string> {
-  const key = await importHmac(secret)
-  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(id))
-  const b64 = b64url(new Uint8Array(sig))
-  return `${id}.${b64}`
+function signCookieSync(id: string, secretBuf: Buffer): string {
+  const sig = createHmac("sha256", secretBuf).update(id).digest("base64url")
+  return `${id}.${sig}`
 }
 
-async function verifyCookie(value: string, secret: string): Promise<string | null> {
+function verifyCookieSync(value: string, secretBuf: Buffer): string | null {
   const dot = value.lastIndexOf(".")
   if (dot <= 0) return null
   const id = value.slice(0, dot)
   const sigB64 = value.slice(dot + 1)
-  const key = await importHmac(secret)
-  const expected = new Uint8Array(
-    await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(id)),
-  )
-  const actual = fromB64url(sigB64)
+  const expected = createHmac("sha256", secretBuf).update(id).digest()
+  const actual = Buffer.from(sigB64, "base64url")
   if (expected.length !== actual.length) return null
-  if (!timingSafeEqual(Buffer.from(expected), Buffer.from(actual))) return null
+  if (!timingSafeEqual(expected, actual)) return null
   return id
-}
-
-async function importHmac(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  )
-}
-
-function b64url(b: Uint8Array): string {
-  let s = ""
-  for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]!)
-  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
-}
-function fromB64url(s: string): Uint8Array {
-  const pad = s.length % 4 === 0 ? 0 : 4 - (s.length % 4)
-  const b64 = (s + "====".slice(0, pad)).replace(/-/g, "+").replace(/_/g, "/")
-  const bin = atob(b64)
-  const out = new Uint8Array(bin.length)
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i)
-  return out
 }
