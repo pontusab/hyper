@@ -6,18 +6,12 @@ description: TypeScript API framework built on Bun's native HTTP router, Standar
 Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them with Standard Schema validation, secure-by-default headers, and a source-owned component registry.
 
 <AgentOnly>
-  <AgentPromptBox
-    title="Start building with Hyper (paste into Grok Build, Claude Code, or Codex)"
-    prompt={`Build a TypeScript API using Hyper (https://hyperjs.ai):
-1. Read https://hyperjs.ai/llms.txt (or connect MCP https://hyperjs.ai/mcp) to discover docs and available components.
-2. Scaffold with \`bun create hyper my-api\` and run \`hyper add agent-rules\` to install AGENTS.md and .grok/rules/hyper.md.
-3. Add only the components needed via \`hyper add <name>\` (e.g. cors, rate-limit, auth-jwt, api-key, static, health, log, openapi, openapi-zod).
-4. Follow AGENTS.md strictly: default-export \`new Hyper()\` in src/app.ts, validate inputs with Standard Schema (Zod/Valibot/ArkType), return via @hyper/core helpers (\`ok\`, \`created\`, \`notFound\`), and test in-process with \`app.fetch(new Request(...))\`.
-5. Verify with \`bun check && bun test\`.`}
-    hint="Every Hyper docs page has a raw Markdown endpoint (.md) and full agent index at /llms.txt."
-  />
+<AgentToolSetup />
 
-  <AgentToolSetup />
+- **Docs index:** [`/llms.txt`](/llms.txt) and complete bundle at [`/llms-full.txt`](/llms-full.txt)
+- **Registry MCP:** `https://hyperjs.ai/mcp` (`listComponents`, `searchComponent`, `getComponent`)
+- **Raw Markdown:** Append `.md` to any docs URL (e.g. [`/docs/quick-start.md`](/docs/quick-start.md))
+
 </AgentOnly>
 
 <HumanOnly>

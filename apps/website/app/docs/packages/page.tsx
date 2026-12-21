@@ -1,5 +1,4 @@
 import type { Metadata } from "next"
-import { PackagesAudienceBar } from "@/components/audience-blocks"
 import { ModuleBrowser } from "@/components/module-browser"
 import { ModuleCard, PACKAGES_CATALOG } from "@/components/module-grid"
 
@@ -21,7 +20,7 @@ export default function PackagesPage() {
 
   return (
     <div className="mx-auto w-full max-w-[74rem] px-6 py-10 sm:px-10 lg:py-12">
-      <header className="mb-6 max-w-2xl">
+      <header className="mb-8 max-w-2xl">
         <div className="mb-2.5 font-mono text-[11px] font-medium tracking-[0.1em] text-zinc-400 uppercase">
           Packages
         </div>
@@ -29,12 +28,10 @@ export default function PackagesPage() {
           All packages.
         </h1>
         <p className="mt-3 text-[15px] leading-relaxed text-zinc-400">
-          Every official Hyper package — click any card for Human or Agent installation,
-          configuration, and complete API documentation.
+          Every official Hyper package — click any card for installation, configuration, and
+          complete API documentation.
         </p>
       </header>
-
-      <PackagesAudienceBar />
 
       <ModuleBrowser items={items} />
     </div>

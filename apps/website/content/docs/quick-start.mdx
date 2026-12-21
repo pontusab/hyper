@@ -4,23 +4,9 @@ description: Scaffold a Hyper project, run the dev server, or set up your coding
 ---
 
 <AgentOnly>
-## Bootstrap with a coding agent
-
-Give your agent Hyper's official project rules (`AGENTS.md` + `.grok/rules/hyper.md`) and registry access so it writes idiomatic Hyper code from the first commit.
-
-<AgentPromptBox
-  title="Quick Start agent prompt"
-  prompt={`Initialize a new Hyper API project and verify it end-to-end:
-1. Run \`bun create hyper my-api\` and \`cd my-api\`.
-2. Run \`hyper add agent-rules\` to install AGENTS.md and .grok/rules/hyper.md.
-3. Read AGENTS.md and https://hyperjs.ai/docs/quick-start.md.
-4. Keep \`export default new Hyper()\` in src/app.ts (do not call \`.listen()\`), validate route inputs with Zod/Valibot/ArkType, and return via @hyper/core helpers (\`ok\`, \`created\`, \`notFound\`).
-5. Add any needed packages with \`hyper add <name>\` (never hand-roll CORS, auth, rate limiting, static serving, or webhook verification).
-6. Write tests against \`app.fetch(new Request(...))\` and verify everything passes with \`bun check && bun test\`.`}
-  hint="Switch between Human and Agent at any time — your selection is saved automatically."
-/>
-
 ## Connect your coding agent
+
+Give your agent Hyper's official project rules (`AGENTS.md` + `.grok/rules/hyper.md`) and registry MCP access so it writes idiomatic Hyper code from the first commit.
 
 <AgentToolSetup />
 

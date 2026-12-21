@@ -52,11 +52,6 @@ function mdxToCleanMarkdown(source: string): string {
       (_m, cmd: string) => `\`\`\`bash\n${cmd}\n\`\`\``,
     )
     .replace(/<CreateCommand\s*\/>/g, "```bash\nbun create hyper app\n```")
-    // Convert <AgentPromptBox title="..." prompt={`...`} ... /> or string prompt
-    .replace(
-      /<AgentPromptBox[\s\S]*?prompt=\{?[`"]([\s\S]*?)[`"]\}?[\s\S]*?\/>/g,
-      (_m, prompt: string) => `\`\`\`text\n${prompt.trim()}\n\`\`\``,
-    )
     // Expand <AgentToolSetup /> into concise setup instructions.
     .replace(
       /<AgentToolSetup\s*\/>/g,

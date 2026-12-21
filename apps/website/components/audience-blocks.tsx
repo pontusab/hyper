@@ -58,35 +58,6 @@ function CopyButton({
   )
 }
 
-export function AgentPromptBox({
-  title = "Prompt for your coding agent",
-  prompt,
-  hint,
-}: {
-  readonly title?: string
-  readonly prompt: string
-  readonly hint?: string
-}) {
-  return (
-    <div className="my-6 overflow-hidden border border-[#4f8fff]/25 bg-bg-deep">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/6 bg-white/[0.02] px-4 py-2.5">
-        <span className="font-mono text-[11px] tracking-[0.06em] text-zinc-200 uppercase">
-          {title}
-        </span>
-        <CopyButton text={prompt} label="Copy prompt" copiedLabel="Copied prompt" />
-      </div>
-      <pre className="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-[1.65] whitespace-pre-wrap text-zinc-200">
-        {prompt}
-      </pre>
-      {hint ? (
-        <div className="border-t border-white/6 px-4 py-2 font-mono text-[11px] text-zinc-400">
-          {hint}
-        </div>
-      ) : null}
-    </div>
-  )
-}
-
 const AGENT_TOOL_TABS = [
   {
     id: "grok-build",
@@ -201,36 +172,6 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
   ].join("\n")
 }
 
-export function PackagesAudienceBar() {
-  const { audience } = useAudience()
-  const catalogPrompt = [
-    "Discover and install Hyper components for this project:",
-    "1. Read https://hyperjs.ai/llms.txt (or call `listComponents` / `searchComponent` on MCP server https://hyperjs.ai/mcp).",
-    "2. Ensure `hyper add agent-rules` is installed so AGENTS.md and .grok/rules/hyper.md are present.",
-    "3. Install needed components with `hyper add <name>` and verify with `bun check && bun test`.",
-  ].join("\n")
-
-  return (
-    <div className="mb-8 space-y-4">
-      <div className="flex flex-wrap items-center gap-3">
-        <AudienceToggle size="sm" />
-        <span className="font-mono text-[11px] text-zinc-500">
-          {audience === "agent"
-            ? "Showing agent prompts across all package docs (saved)."
-            : "Showing human install commands across all package docs (saved)."}
-        </span>
-      </div>
-      {audience === "agent" ? (
-        <AgentPromptBox
-          title="Discover & install packages via coding agent"
-          prompt={catalogPrompt}
-          hint="Tip: every package page below includes a package-specific Agent prompt and .md URL."
-        />
-      ) : null}
-    </div>
-  )
-}
-
 export function PackageSetupCard({
   pkgName,
   title,
@@ -267,9 +208,7 @@ export function PackageSetupCard({
       {audience === "agent" ? (
         <div className="p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-zinc-400">
-              Paste into Grok Build, Claude Code, or Codex — preference is saved across all docs.
-            </span>
+            <span className="text-xs text-zinc-400">For Grok Build, Claude Code, or Codex.</span>
             <CopyButton text={agentPrompt} label="Copy prompt" copiedLabel="Copied prompt" />
           </div>
           <pre className="overflow-x-auto border border-white/6 bg-black px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap text-zinc-200">
