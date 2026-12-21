@@ -1148,7 +1148,8 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     // Mounted on root app with auto-typed .catchTags() and .provide() at the bottom
     const api = hyperEffect()
       .get("/ping", function* () {
-        return ok({ pong: true })
+        const pong = yield* Effect.succeed(true)
+        return ok({ pong })
       })
       .use("/v1", sub)
       .catchTags({
