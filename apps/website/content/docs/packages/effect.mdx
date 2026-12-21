@@ -1,9 +1,9 @@
 ---
 title: "@hyper/effect"
-description: Opt-in Effect plugin for Hyper — native Effect handlers, Layers, typed errors, Effect Schema validation, streaming, and fiber interruption with zero overhead when unused.
+description: Opt-in Effect v4 plugin for Hyper — native Effect handlers, Context.Service Layers, typed errors, Effect Schema validation, streaming, and fiber interruption with zero overhead when unused.
 ---
 
-`@hyper/effect` brings first-class [Effect](https://effect.website) support to Hyper as an opt-in plugin. Apps that do not install `@hyper/effect` pay zero runtime cost; apps that opt in get native `Effect.gen` and `Effect.fn` handlers, compile-time service (`R`) checking, `Layer` dependency injection, typed error mapping, Effect `Schema` validation + OpenAPI 3.1 projection, Effect middleware, streaming/SSE, and abort-driven fiber interruption.
+`@hyper/effect` brings first-class [Effect v4](https://effect.website) support to Hyper as an opt-in plugin. Apps that do not install `@hyper/effect` pay zero runtime cost; apps that opt in get native `Effect.gen`, `Effect.fn`, and `Context.Service.use` handlers, compile-time service (`R`) checking, `Layer` dependency injection, typed error mapping, Effect `Schema` validation + OpenAPI 3.1 projection, single-fiber Effect middleware, streaming/SSE, and abort-driven fiber interruption.
 
 ## Install
 
@@ -14,60 +14,45 @@ bun add effect
 
 ## Quick start
 
-Plug `effectPlugin` into `new Hyper()` via `.use(...)` (or start with the `hyperEffect()` shorthand). Routes can return `Effect`s, plain Hyper responses, or static string shortcuts side by side:
+Plug `effectPlugin` into `new Hyper()` via `.use(...)` (or start with the `hyperEffect()` shorthand). Routes can pass direct `Effect` values, `Effect.fn` / `Effect.gen` handlers, plain Hyper responses, or static string shortcuts side by side:
 
 ```ts title="src/app.ts"
 import { Hyper, created } from "@hyper/core"
 import { effectPlugin } from "@hyper/effect"
-import { Context, Data, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 
-class UserNotFound extends Data.TaggedError("UserNotFound")<{
-  readonly id: string
-}> {}
+class UserNotFound extends Schema.TaggedError<UserNotFound>()("UserNotFound", {
+  id: Schema.String,
+}) {}
 
-class UserRepo extends Context.Service<
-  UserRepo,
-  {
-    readonly findById: (id: string) => Effect.Effect<{ id: string; name: string }, UserNotFound>
-    readonly create: (name: string) => Effect.Effect<{ id: string; name: string }>
-  }
->()("UserRepo") {}
-
-const UserRepoLive = Layer.succeed(UserRepo, {
-  findById: (id) =>
-    id === "1" ? Effect.succeed({ id: "1", name: "Ada" }) : Effect.fail(new UserNotFound({ id })),
-  create: (name) => Effect.succeed({ id: "2", name }),
-})
+class UserRepo extends Context.Service<UserRepo>()("UserRepo", {
+  make: Effect.succeed({
+    findById: Effect.fn("UserRepo.findById")(function* (id: string) {
+      if (id !== "1") return yield* new UserNotFound({ id })
+      return { id: "1", name: "Ada" }
+    }),
+    create: Effect.fn("UserRepo.create")(function* (name: string) {
+      return { id: "2", name }
+    }),
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make)
+}
 
 const CreateUser = Schema.Struct({
   name: Schema.NonEmptyString,
 })
 
-const getUser = Effect.fn("users.get")(function* ({
-  params,
-}: {
-  readonly params: { readonly id: string }
-}) {
-  const repo = yield* UserRepo
-  return yield* repo.findById(params.id)
-})
-
 export default new Hyper()
-  .use(
-    effectPlugin({
-      layer: UserRepoLive,
-      errors: {
-        UserNotFound: (e: UserNotFound) => ({
-          status: 404,
-          code: "user_not_found",
-          message: `User ${e.id} was not found.`,
-          why: "No user record matches the requested identifier.",
-          fix: "Verify the user id and try again.",
-        }),
-      },
-    }),
-  )
-  .get("/users/:id", getUser)
+  .use(effectPlugin({ layer: UserRepo.layer }))
+  .catchTag("UserNotFound", (e: UserNotFound) => ({
+    status: 404,
+    code: "user_not_found",
+    message: `User ${e.id} was not found.`,
+    why: "No user record matches the requested identifier.",
+    fix: "Verify the user id and try again.",
+  }))
+  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
   .post("/users", { body: CreateUser }, ({ body }) =>
     Effect.gen(function* () {
       const repo = yield* UserRepo
@@ -88,18 +73,13 @@ Chain `.provide(layer)` (supporting both independent and dependent layers via `L
 import { hyperEffect } from "@hyper/effect"
 
 export const api = hyperEffect()
-  .provide(ConfigLive)
-  .provide(DatabaseLive) // can depend on ConfigLive
-  .provide(UserRepoLive) // can depend on DatabaseLive
-  .get("/users/:id", ({ params }) =>
-    Effect.gen(function* () {
-      const repo = yield* UserRepo
-      return yield* repo.findById(params.id)
-    }),
-  )
+  .provide(Config.layer)
+  .provide(Database.layer) // can depend on Config
+  .provide(UserRepo.layer) // can depend on Database
+  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
 ```
 
-Scoped resources (`Effect.acquireRelease` inside `Layer.effect`) are automatically finalized when `app.close()` runs or when `serveEffect` / `serverLayer` shuts down. You can also pass `scoped: true` to `effectPlugin({ scoped: true })` to unlock per-request `Effect.acquireRelease` inside route handlers with automatic cleanup on response or client abort, or pass an `Effect` value directly as a handler (`app.get("/users", listUsers)`).
+Scoped resources (`Effect.acquireRelease` inside `Layer.effect`) are automatically finalized when `app.close()` runs or when `serveEffect` / `serverLayer` shuts down. You can also pass `scoped: true` to `effectPlugin({ scoped: true })` to unlock per-request `Effect.acquireRelease` inside route handlers with automatic cleanup on response or client abort, or pass an `Effect` value directly as a handler (`app.get("/stats", TaskRepo.use((r) => r.stats()))`).
 
 ## Request-Scoped Services
 
@@ -117,7 +97,7 @@ Failures in Effect's `E` channel map cleanly to HTTP responses:
 
 1. Returning `Effect.fail(notFound(...))` (any `Response`) sends that `Response` directly.
 2. `TaggedHttpError(tag, defaults)` and `HttpError` are yieldable Effect errors carrying HTTP `status`, `code`, `why`, and `fix`.
-3. `errors`, `.catchTag(tag, mapper)`, and `.catchTags({ ... })` map any domain `Data.TaggedError` to a status code, `HyperErrorInit`, `HyperError`, or `Response`.
+3. `errors`, `.catchTag(tag, mapper)`, and `.catchTags({ ... })` map any domain `Schema.TaggedError` or `Data.TaggedError` to a status code, `HyperErrorInit`, `HyperError`, or `Response`.
 4. Built-in Effect errors map automatically (and remain overridable via `.catchTag()`): `Schema.SchemaError` → `400`, `Cause.NoSuchElementError` (`Effect.fromOption`) → `404`, `Cause.TimeoutError` (`Effect.timeout`) → `504`, `Cause.IllegalArgumentError` → `400`.
 5. Unmapped defects (`Effect.die`) never leak internal messages onto the wire unless explicitly mapped via `.catchDefect(...)`.
 
@@ -136,22 +116,15 @@ export class ForbiddenAction extends TaggedHttpError("ForbiddenAction", {
 
 `effectMiddleware` composes natively inside the same fiber as downstream Effect handlers — so services provided with `Effect.provideService(...)` flow directly into route handlers, and `Effect.withSpan`, `Effect.retry`, or `Effect.timeout` wrap downstream execution cleanly:
 
-```ts title="src/auth.ts"
-import { HttpError, effectMiddleware } from "@hyper/effect"
+```ts title="src/middleware.ts"
+import { effectMiddleware } from "@hyper/effect"
 import { Effect } from "effect"
+import { AuthService, CurrentUser } from "./services.ts"
 
 export const requireAuth = effectMiddleware<AuthService, CurrentUser>(({ req, next }) =>
   Effect.gen(function* () {
     const auth = yield* AuthService
-    const token = req.headers.get("authorization")
-    if (!token) {
-      return yield* new HttpError({
-        status: 401,
-        code: "unauthorized",
-        message: "Sign in required.",
-      })
-    }
-    const user = yield* auth.verify(token)
+    const user = yield* auth.verify(req.headers.get("authorization"))
     return yield* next().pipe(Effect.provideService(CurrentUser, user))
   }),
 )
@@ -165,19 +138,245 @@ Pass raw Effect `Schema` values directly into `params`, `query`, `body`, `header
 import { openapiHandlers } from "@hyper/openapi"
 import { effectSchemaConverter } from "@hyper/effect"
 
-const oa = openapiHandlers(api.build(), {
+const docs = openapiHandlers(api.build(), {
   title: "My Effect API",
   version: "1.0.0",
   converters: [effectSchemaConverter],
 })
+api.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => docs.docs(req))
 ```
 
 ## Streaming, Server Lifecycle & Testing
 
 - `effectStream(stream)` & `effectSse(stream)` — turn Effect `Stream`s into streaming HTTP / SSE responses with automatic fiber interruption on client disconnect.
 - `serveEffect(app, listenOpts?)` & `serverLayer(app, listenOpts?)` — run Hyper as a scoped Effect resource or composable `Layer<HyperServer>` for `Layer.launch(ServerLive)`.
-- `app.withLayer(MockLayer)` — creates an isolated, immutable test clone backed by mock layers without mutating the production app.
+- `app.withLayer(MockLayer)` — creates an isolated, immutable test clone backed by mock layers without mutating the production app (also overrides all mounted `EffectHyper` sub-apps).
 - `effectHandler(fn, opts?)` & `effectRoute` — opt individual routes into Effect on any plain Hyper app without installing the app-wide plugin.
+
+## Full Example: Task API (Auth, Live SSE, OpenAPI & Tests)
+
+A complete, runnable example lives in [`apps/examples/effect`](https://github.com/pontusab/hyper/tree/main/apps/examples/effect). It uses Effect v4's `Context.Service` with inferred `make`, `Schema.TaggedError`, `DateTime.now`, scoped `PubSub` live SSE streaming, single-fiber `effectMiddleware`, modular Effect sub-apps, Effect `Schema` OpenAPI 3.1 projection, and deterministic `.withLayer()` tests.
+
+```ts title="src/errors.ts"
+import { TaggedHttpError } from "@hyper/effect"
+import { Schema } from "effect"
+
+export class TaskNotFound extends Schema.TaggedError<TaskNotFound>()("TaskNotFound", {
+  id: Schema.String,
+}) {}
+
+export class DuplicateTask extends Schema.TaggedError<DuplicateTask>()("DuplicateTask", {
+  title: Schema.String,
+}) {}
+
+export class Unauthorized extends TaggedHttpError("Unauthorized", {
+  status: 401,
+  code: "unauthorized",
+  message: "Missing or invalid bearer token.",
+  why: "This endpoint requires an authenticated caller.",
+  fix: "Send an `Authorization: Bearer <token>` header.",
+})<{ readonly reason?: string }> {}
+
+export class ForbiddenAction extends TaggedHttpError("ForbiddenAction", {
+  status: 403,
+  code: "forbidden_action",
+  message: (e) => `Role '${String(e.role)}' cannot perform '${String(e.action)}'.`,
+})<{ readonly role: string; readonly action: string }> {}
+```
+
+```ts title="src/schemas.ts"
+import { Schema } from "effect"
+
+export const TaskPriority = Schema.Literals(["low", "medium", "high"])
+export const TaskStatus = Schema.Literals(["open", "done"])
+
+export const TaskParams = Schema.Struct({ id: Schema.NonEmptyString })
+export const ListTasksQuery = Schema.Struct({
+  status: Schema.optionalKey(TaskStatus),
+  priority: Schema.optionalKey(TaskPriority),
+})
+export const CreateTaskBody = Schema.Struct({
+  title: Schema.NonEmptyString,
+  priority: Schema.optionalKey(TaskPriority),
+})
+export const UpdateTaskBody = Schema.Struct({
+  title: Schema.optionalKey(Schema.NonEmptyString),
+  priority: Schema.optionalKey(TaskPriority),
+  status: Schema.optionalKey(TaskStatus),
+})
+```
+
+```ts title="src/services.ts"
+import { Context, DateTime, Effect, Layer, PubSub, Stream } from "effect"
+import { DuplicateTask, TaskNotFound } from "./errors.ts"
+import type { Task, TaskEvent, TaskPriority, TaskStatus } from "./schemas.ts"
+
+export class IdGenerator extends Context.Service<IdGenerator>()("example/IdGenerator", {
+  make: Effect.succeed({
+    nextId: () => Effect.sync(() => `tsk_${Bun.randomUUIDv7().slice(0, 8)}`),
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make)
+}
+
+export class TaskRepo extends Context.Service<TaskRepo>()("example/TaskRepo", {
+  make: (seed: readonly Task[] = []) =>
+    Effect.gen(function* () {
+      const ids = yield* IdGenerator
+      const store = new Map<string, Task>(seed.map((t) => [t.id, t]))
+
+      // Automatically shut down when `app.close()` / `serverLayer` exits
+      const pubsub = yield* Effect.acquireRelease(PubSub.unbounded<TaskEvent>(), (ps) =>
+        PubSub.shutdown(ps),
+      )
+
+      const create = Effect.fn("TaskRepo.create")(function* (input: {
+        readonly title: string
+        readonly priority?: TaskPriority | undefined
+        readonly ownerId: string
+      }) {
+        const [id, now] = yield* Effect.all([ids.nextId(), DateTime.now])
+        const task: Task = {
+          id,
+          title: input.title,
+          priority: input.priority ?? "medium",
+          status: "open",
+          ownerId: input.ownerId,
+          createdAt: DateTime.formatIso(now),
+        }
+        store.set(task.id, task)
+        yield* PubSub.publish(pubsub, { type: "task.created", task })
+        return task
+      })
+
+      return {
+        list,
+        findById,
+        create,
+        update,
+        remove,
+        stats,
+        events: Stream.fromPubSub(pubsub),
+      }
+    }),
+}) {
+  static readonly layer = Layer.effect(this, this.make())
+  static readonly test = (seed: readonly Task[] = []) => Layer.effect(this, this.make(seed))
+}
+```
+
+```ts title="src/app.ts"
+import { Hyper, created } from "@hyper/core"
+import { effectPlugin, effectSchemaConverter, effectSse, hyperEffect } from "@hyper/effect"
+import { openapiHandlers } from "@hyper/openapi"
+import { Effect, Stream } from "effect"
+import { type DuplicateTask, ForbiddenAction, type TaskNotFound } from "./errors.ts"
+import { requireAuth } from "./middleware.ts"
+import { CreateTaskBody, ListTasksQuery, TaskParams, UpdateTaskBody } from "./schemas.ts"
+import { AppLive, type AuthService, CurrentUser, TaskRepo } from "./services.ts"
+
+// Modular sub-app — declares required services and shares the parent's Layer
+const authedTasks = hyperEffect<AuthService | TaskRepo>({ prefix: "/tasks" })
+  .use(requireAuth)
+  .post("/", { body: CreateTaskBody }, ({ body }) =>
+    Effect.gen(function* () {
+      const repo = yield* TaskRepo
+      const user = yield* CurrentUser
+      return created(yield* repo.create({ ...body, ownerId: user.id }))
+    }),
+  )
+  .delete("/:id", { params: TaskParams }, ({ params }) =>
+    Effect.gen(function* () {
+      const repo = yield* TaskRepo
+      const user = yield* CurrentUser
+      if (user.role !== "admin") {
+        return yield* new ForbiddenAction({ role: user.role, action: "tasks.delete" })
+      }
+      return yield* repo.remove(params.id)
+    }),
+  )
+
+export const api = new Hyper()
+  .use(effectPlugin({ layer: AppLive, trace: true }))
+  .catchTags({
+    TaskNotFound: (e: TaskNotFound) => ({
+      status: 404,
+      code: "task_not_found",
+      message: `Task '${e.id}' not found.`,
+    }),
+    DuplicateTask: (e: DuplicateTask) => ({
+      status: 409,
+      code: "duplicate_task",
+      message: `'${e.title}' already exists.`,
+    }),
+  })
+  .get("/health", "OK")
+  // Direct Effect values via Effect v4 `Context.Service.use(...)`
+  .get(
+    "/stats",
+    TaskRepo.use((repo) => repo.stats()),
+  )
+  .get(
+    "/tasks/events",
+    TaskRepo.use((repo) =>
+      effectSse(repo.events.pipe(Stream.map((ev) => ({ event: ev.type, data: ev })))),
+    ),
+  )
+  .get("/tasks", { query: ListTasksQuery }, ({ query }) =>
+    Effect.gen(function* () {
+      const repo = yield* TaskRepo
+      const [items, stats] = yield* Effect.all([repo.list(query), repo.stats()], {
+        concurrency: "unbounded",
+      })
+      return { items, stats }
+    }),
+  )
+  .get("/tasks/:id", { params: TaskParams }, ({ params }) =>
+    TaskRepo.use((repo) => repo.findById(params.id)),
+  )
+  .use(authedTasks)
+
+const docs = openapiHandlers(api.build(), {
+  title: "Hyper + Effect Task API",
+  version: "1.0.0",
+  converters: [effectSchemaConverter],
+})
+api.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => docs.docs(req))
+
+export default api
+```
+
+```ts title="test/effect.test.ts"
+import { expect, test } from "bun:test"
+import { Effect, Layer } from "effect"
+import { api } from "../src/app.ts"
+import { AuthService, IdGenerator, TaskRepo } from "../src/services.ts"
+
+test("swaps IDs & store deterministically via .withLayer()", async () => {
+  const TestIdGen = Layer.succeed(IdGenerator, {
+    nextId: () => Effect.succeed("tsk_test_1"),
+  })
+
+  const testApp = api.withLayer(
+    Layer.mergeAll(AuthService.layer, TestIdGen, TaskRepo.test().pipe(Layer.provide(TestIdGen))),
+  )
+
+  const res = await testApp.fetch(
+    new Request("http://local/tasks", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer demo-member",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ title: "Ship Effect", priority: "high" }),
+    }),
+  )
+
+  expect(res.status).toBe(201)
+  expect((await res.json()).id).toBe("tsk_test_1")
+  await testApp.dispose?.()
+})
+```
 
 ## Performance Architecture
 

@@ -1,0 +1,20 @@
+{
+  "name": "example-effect",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun --hot src/app.ts",
+    "start": "bun src/server.ts",
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "dependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/effect": "workspace:*",
+    "@hyper/openapi": "workspace:*",
+    "effect": "^4.2.1"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0"
+  }
+}

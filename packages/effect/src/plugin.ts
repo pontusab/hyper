@@ -207,6 +207,10 @@ function transformRouteForEffect<R>(
       }
       return out as HandlerReturn | Promise<HandlerReturn>
     }
+    Object.defineProperty(wrappedZero, RAW_EFFECT_HANDLER, {
+      value: targetHandler,
+      configurable: true,
+    })
     return { ...r, handler: wrappedZero as unknown as Route["handler"] }
   }
 
@@ -222,6 +226,10 @@ function transformRouteForEffect<R>(
     }
     return out as HandlerReturn | Promise<HandlerReturn>
   }
+  Object.defineProperty(wrapped, RAW_EFFECT_HANDLER, {
+    value: targetHandler,
+    configurable: true,
+  })
 
   return { ...r, handler: wrapped }
 }
@@ -563,11 +571,45 @@ export class EffectHyper<
       return this
     }
     if (typeof arg1 === "string") {
+      if (arg2 instanceof EffectHyper) {
+        return this.#mountEffectSubApp(arg2, arg1)
+      }
       // biome-ignore lint/suspicious/noExplicitAny: forwarded to Hyper.use
       this.#inner.use(arg1, arg2 as Hyper<any> | HyperBuilderLike)
       return this
     }
+    if (arg1 instanceof EffectHyper) {
+      return this.#mountEffectSubApp(arg1, "")
+    }
     this.#inner.use(arg1 as UseArg)
+    return this
+  }
+
+  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous sub-app Ctx / R
+  #mountEffectSubApp(sub: EffectHyper<any, any>, extraPrefix: string): this {
+    // Inherit child error mappings without clobbering parent overrides
+    for (const [tag, mapper] of Object.entries(sub.#cfg.errorMap)) {
+      if (!(tag in this.#cfg.errorMap)) {
+        this.#cfg.errorMap[tag] = mapper
+      }
+    }
+    // Unwrap child routes so they bind cleanly to this parent's single
+    // EffectRuntimeHolder (sharing Layers, PubSub/scoped resources, and `.withLayer()`).
+    const built = sub.build()
+    const routes: Route[] = built.routeList.map((r) => {
+      const path = extraPrefix ? joinPaths(extraPrefix, r.path) : r.path
+      if (r.kind === "static") return path === r.path ? r : { ...r, path }
+      const rawFn = (r.handler as unknown as Record<PropertyKey, unknown>)[RAW_EFFECT_HANDLER] as
+        ((ictx: InternalHandlerCtx) => unknown) | undefined
+      const baseHandler = rawFn ?? (r.handler as unknown as (ictx: InternalHandlerCtx) => unknown)
+      const fullPath = joinPaths(this.#inner.prefix, path)
+      const finalHandler =
+        this.#effectMiddleware.length > 0
+          ? composeEffectMiddlewares(this.#effectMiddleware.slice(), baseHandler, fullPath)
+          : baseHandler
+      return { ...r, path, handler: finalHandler as unknown as Route["handler"] }
+    })
+    this.#inner.use(routes)
     return this
   }
 

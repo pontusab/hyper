@@ -912,4 +912,27 @@ describe("@hyper/effect — streaming & serveEffect", () => {
       await ext.dispose()
     }
   })
+
+  test("mounted EffectHyper sub-app shares parent Layer and honors parent.withLayer()", async () => {
+    const sub = hyperEffect<UserRepo>({ prefix: "/sub" }).get("/user/:id", ({ params }) =>
+      Effect.gen(function* () {
+        const repo = yield* UserRepo
+        return yield* repo.findById(params.id)
+      }),
+    )
+
+    const parent = hyperEffect({ layer: makeRepoLayer({ "1": { id: "1", name: "Prod" } }) }).use(
+      sub,
+    )
+
+    const prodRes = await parent.fetch(new Request("http://local/sub/user/1"))
+    expect(prodRes.status).toBe(200)
+    expect(await prodRes.json()).toEqual({ id: "1", name: "Prod" })
+
+    const testClone = parent.withLayer(makeRepoLayer({ "1": { id: "1", name: "Mocked" } }))
+    const mockRes = await testClone.fetch(new Request("http://local/sub/user/1"))
+    expect(mockRes.status).toBe(200)
+    expect(await mockRes.json()).toEqual({ id: "1", name: "Mocked" })
+    await testClone.dispose?.()
+  })
 })

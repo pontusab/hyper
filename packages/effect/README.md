@@ -1,6 +1,6 @@
 # @hyper/effect
 
-Opt-in [Effect](https://effect.website) plugin for Hyper — native Effect handlers, `Layer` dependency injection, typed error mapping, Effect `Schema` validation & OpenAPI projection, Effect middleware, streaming/SSE, and abort-driven fiber interruption, with **zero overhead when unused**.
+Opt-in [Effect v4](https://effect.website) plugin for Hyper — native Effect handlers, `Context.Service` & `Layer` dependency injection, typed error mapping, Effect `Schema` validation & OpenAPI 3.1 projection, single-fiber Effect middleware, streaming/SSE, and abort-driven fiber interruption, with **zero overhead when unused**.
 
 ## Install
 
@@ -18,45 +18,36 @@ Wires the alias `@hyper/effect` to `src/hyper/effect/` (configurable in `hyper.c
 ```ts
 import { Hyper, created } from "@hyper/core"
 import { effectPlugin } from "@hyper/effect"
-import { Context, Data, Effect, Layer, Schema } from "effect"
+import { Context, Effect, Layer, Schema } from "effect"
 
-class UserNotFound extends Data.TaggedError("UserNotFound")<{ readonly id: string }> {}
+class UserNotFound extends Schema.TaggedError<UserNotFound>()("UserNotFound", {
+  id: Schema.String,
+}) {}
 
-class UserRepo extends Context.Service<
-  UserRepo,
-  {
-    readonly findById: (id: string) => Effect.Effect<{ id: string; name: string }, UserNotFound>
-    readonly create: (name: string) => Effect.Effect<{ id: string; name: string }>
-  }
->()("UserRepo") {}
-
-const UserRepoLive = Layer.succeed(UserRepo, {
-  findById: (id) =>
-    id === "1" ? Effect.succeed({ id: "1", name: "Ada" }) : Effect.fail(new UserNotFound({ id })),
-  create: (name) => Effect.succeed({ id: "2", name }),
-})
+class UserRepo extends Context.Service<UserRepo>()("UserRepo", {
+  make: Effect.succeed({
+    findById: Effect.fn("UserRepo.findById")(function* (id: string) {
+      if (id !== "1") return yield* new UserNotFound({ id })
+      return { id: "1", name: "Ada" }
+    }),
+    create: Effect.fn("UserRepo.create")(function* (name: string) {
+      return { id: "2", name }
+    }),
+  }),
+}) {
+  static readonly layer = Layer.effect(this, this.make)
+}
 
 const CreateUser = Schema.Struct({ name: Schema.NonEmptyString })
 
 export default new Hyper()
-  .use(
-    effectPlugin({
-      layer: UserRepoLive,
-      errors: {
-        UserNotFound: (e: UserNotFound) => ({
-          status: 404,
-          code: "user_not_found",
-          message: `User ${e.id} was not found.`,
-        }),
-      },
-    }),
-  )
-  .get("/users/:id", ({ params }) =>
-    Effect.gen(function* () {
-      const repo = yield* UserRepo
-      return yield* repo.findById(params.id)
-    }),
-  )
+  .use(effectPlugin({ layer: UserRepo.layer }))
+  .catchTag("UserNotFound", (e: UserNotFound) => ({
+    status: 404,
+    code: "user_not_found",
+    message: `User ${e.id} was not found.`,
+  }))
+  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
   .post("/users", { body: CreateUser }, ({ body }) =>
     Effect.gen(function* () {
       const repo = yield* UserRepo
@@ -73,10 +64,10 @@ export default new Hyper()
 import { hyperEffect } from "@hyper/effect"
 
 const app = hyperEffect()
-  .provide(ConfigLive)
-  .provide(DatabaseLive) // can depend on ConfigLive
+  .provide(Config.layer)
+  .provide(Database.layer) // can depend on Config
   .catchTag("UserNotFound", 404)
-  .get("/users/:id", ({ params }) => ...)
+  .get("/users/:id", ({ params }) => UserRepo.use((repo) => repo.findById(params.id)))
 
 // Swap in mock Layers in tests without mutating `app`:
 const testApp = app.withLayer(MockLayers)
@@ -85,7 +76,8 @@ const testApp = app.withLayer(MockLayers)
 ### Effect middleware (single-fiber service provision)
 
 ```ts
-import { effectMiddleware, HttpError } from "@hyper/effect"
+import { effectMiddleware } from "@hyper/effect"
+import { Effect } from "effect"
 
 const withAuth = effectMiddleware<AuthService, CurrentUser>(({ req, next }) =>
   Effect.gen(function* () {
@@ -99,13 +91,25 @@ const withAuth = effectMiddleware<AuthService, CurrentUser>(({ req, next }) =>
 ### Request-scoped services, streaming & OpenAPI
 
 - `HyperRequest`, `HyperContext`, `HyperHandlerContext` — yieldable anywhere inside an Effect handler or service (`const req = yield* HyperRequest`).
-- Direct `Effect` values — pass an `Effect` directly to `.get("/users", listUsers)` or `effectRoute.get("/users").handle(listUsers)` without a wrapper function.
+- Direct `Effect` values — pass an `Effect` directly to `.get("/stats", TaskRepo.use((r) => r.stats()))` or `effectRoute.get("/stats").handle(eff)` without a wrapper function.
 - `TaggedHttpError(tag, defaults)` & `HttpError` — yieldable Effect errors that carry HTTP `status`, `code`, `why`, and `fix`. Built-in Effect errors map automatically (`Schema.SchemaError` → 400, `Cause.NoSuchElementError` → 404, `Cause.TimeoutError` → 504, `Cause.IllegalArgumentError` → 400) and remain overridable via `.catchTag()`.
 - `scoped: true` — opt into automatic per-request `Effect.scoped(...)` so handlers can use `Effect.acquireRelease` directly.
 - `effectSchema(schema)` & `effectSchemaConverter` — Standard Schema + OpenAPI 3.1 JSON Schema projection via `Schema.toJsonSchemaDocument`.
 - `effectStream(stream)` & `effectSse(stream)` — stream Effect `Stream`s with automatic fiber interruption on client disconnect.
 - `effectHandler(fn, opts?)` & `effectRoute` — opt into Effect on individual routes without installing the app-wide plugin.
 - `serveEffect(app, listenOpts?)` & `serverLayer(app, listenOpts?)` — scoped `Effect` server lifecycle (`Effect.acquireRelease` → graceful drain + `ManagedRuntime.dispose()`).
+
+## Full Runnable Example
+
+See [`apps/examples/effect`](https://github.com/pontusab/hyper/tree/main/apps/examples/effect) for a complete Task API demonstrating:
+
+- Effect v4 `Context.Service` with inferred `make` + scoped `Layer`s (`TaskRepo` + `PubSub` live event bus, `AuthService`, deterministic `IdGenerator`)
+- `Schema.TaggedError` domain errors + yieldable `TaggedHttpError` HTTP errors
+- Modular Effect sub-apps (`hyperEffect<AuthService | TaskRepo>({ prefix: "/tasks" })`) sharing the parent app's `Layer` and `.withLayer()` test overrides
+- Single-fiber `effectMiddleware` injecting `CurrentUser`
+- Live Server-Sent Events (`effectSse(Stream.fromPubSub(...))`) with automatic disconnect cleanup
+- Effect `Schema` validation + OpenAPI 3.1 projection (`effectSchemaConverter`)
+- Pure Effect boot via `serverLayer(api, { port })` and Bun auto-serve via `export default api`
 
 ## Performance
 
