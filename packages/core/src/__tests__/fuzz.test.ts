@@ -26,6 +26,9 @@ describe("fuzz corpus — request boundary", () => {
       '{"constructor":{"prototype":{"x":1}}}',
       '{"nested":{"__proto__":{"x":1}}}',
       '{"arr":[{"__proto__":{"x":1}}]}',
+      '{"\\u005f\\u005fproto\\u005f\\u005f":{"polluted":true}}',
+      '{"\\u0063onstructor":{"prototype":{"x":1}}}',
+      '{"nested":{"\\u0070rototype":{"x":1}}}',
     ]
     for (const p of payloads) {
       const res = await a.fetch(

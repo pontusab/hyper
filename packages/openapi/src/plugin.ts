@@ -13,7 +13,7 @@ import { type SwaggerHtmlOptions, swaggerHtml } from "./swagger.ts"
 
 export interface OpenApiPluginConfig extends GenerateConfig, SwaggerHtmlOptions {}
 
-export function openapiPlugin(config: OpenApiPluginConfig = {}): HyperPlugin {
+export function openapiPlugin(_config: OpenApiPluginConfig = {}): HyperPlugin {
   return {
     name: "@hyper/openapi",
     build() {

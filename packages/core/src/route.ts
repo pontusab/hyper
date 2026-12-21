@@ -3,25 +3,12 @@
  *
  * Every chain step returns a new builder with an updated type state.
  * `.handle(fn)` closes the builder and produces a `Route` value.
- *
- * Surface:
- *   route.<verb>(path)
- *     .params(schema)
- *     .query(schema)
- *     .body(schema)
- *     .headers(schema)
- *     .meta({...})
- *     .use(middleware)             // output access + mapInput
- *     .errors({ CODE: schema })    // named-code catalog
- *     .throws({ 404: schema })     // declared thrown shapes
- *     .handle(fn)                  // closes the builder into a Route
- *
- * Returned Route carries an attached `.callable(ctx, input)` for in-
- * process invocation (testing, Server Actions, projections).
  */
 
+import type { PathParams } from "./hyper.ts"
 import type { ChainRunner, Middleware } from "./middleware.ts"
 import { compileChain } from "./middleware.ts"
+import { PREBAKED_JSON_HEADERS } from "./response.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
 import type {
   HandlerReturn,
@@ -186,23 +173,13 @@ export class RouteBuilder<
   }
 
   /**
-   * Short-circuit to a constant Response. Eligible for Bun.serve's static
-   * routes path — no handler invocation, no middleware, near-zero latency.
-   *
-   *   route.get("/health").static(Response.json({ ok: true }))
-   *
-   * Use cases: health checks, robots.txt, static configuration, feature
-   * flags served from a CDN origin, etc. If you need middleware (logging,
-   * auth), fall back to `.handle(() => ...)`.
+   * Short-circuit to a constant Response. Mounted natively on `Bun.serve({ routes })`
+   * so Bun's Rust HTTP layer serves it directly with zero JS execution.
    */
   staticResponse(res: Response): Route<M> {
     const method = this.#method
     const path = this.#path
     const state = this.#state
-    // The hot path is Bun.serve's native static routes, which consume
-    // `staticResponse` directly and never invoke `handler`. The dev
-    // router falls back to `res.clone()` — Bun's clone is O(body) for
-    // string bodies and doesn't materialize a buffer.
     return {
       method,
       path,
@@ -211,6 +188,16 @@ export class RouteBuilder<
       kind: "static",
       staticResponse: res,
     }
+  }
+
+  /**
+   * Short-circuit to a pre-serialized JSON Response with Hyper's secure-by-default
+   * headers baked in. Served directly from Bun's native Rust HTTP loop at 0 JS cost.
+   */
+  staticJson(body: unknown, status = 200): Route<M> {
+    return this.staticResponse(
+      new Response(JSON.stringify(body), { status, headers: PREBAKED_JSON_HEADERS }),
+    )
   }
 
   /** Mark the route as a React Server Action. */
@@ -250,35 +237,36 @@ export class RouteBuilder<
     const state = this.#state
     const method = this.#method
     const path = this.#path
-
-    // Precompile the middleware chain at build time — zero-middleware
-    // routes get a direct-call fast path with no extra allocations.
-    const chain: ChainRunner = compileChain(state.middleware)
     const hasMiddleware = state.middleware.length > 0
 
-    const handler: RouteHandler = (ictx: InternalHandlerCtx) => {
-      // ictx is shaped by the pipeline to exactly match HandlerCtx —
-      // url / query / headers are either the parsed schema output
-      // (set as own properties by runPipeline) or lazy prototype
-      // getters that materialize on first access. We skip the typed-
-      // copy allocation that the old implementation paid per request.
-      const typed = ictx as unknown as HandlerCtx<Params, Query, Body, HeadersT>
-      if (!hasMiddleware) return fn(typed)
-      return chain(
-        {
-          ctx: ictx.ctx,
-          input: {
-            params: typed.params,
-            query: typed.query,
-            body: typed.body,
-            headers: typed.headers,
+    // Direct handler binding when there is no middleware: zero extra wrapper
+    // closure frame AND lets the app route compiler detect `fn.length === 0`
+    // to skip RequestContext allocation completely.
+    let handler: RouteHandler
+    if (!hasMiddleware) {
+      handler = fn as unknown as RouteHandler
+    } else {
+      const chain: ChainRunner = compileChain(state.middleware)
+      handler = (ictx: InternalHandlerCtx) => {
+        const typed = ictx as unknown as HandlerCtx<Params, Query, Body, HeadersT>
+        // Pass `ictx` directly as `input` so `query` and `headers` getters stay
+        // strictly lazy instead of eagerly calling `req.headers.forEach()`.
+        return chain(
+          {
+            ctx: ictx.ctx,
+            input: ictx as unknown as {
+              params: unknown
+              query: unknown
+              body: unknown
+              headers: unknown
+            },
+            req: ictx.req,
+            path,
+            params: ictx.params,
           },
-          req: ictx.req,
-          path,
-          params: ictx.params,
-        },
-        () => fn(typed),
-      )
+          () => fn(typed),
+        )
+      }
     }
 
     const middlewareTags: string[] = []
@@ -310,7 +298,7 @@ export class RouteBuilder<
           body: (input.body ?? undefined) as Body,
           headers: (input.headers ?? {}) as HeadersT,
           cookies: () => new Bun.CookieMap(req.headers.get("cookie") ?? ""),
-          ctx: (input.ctx ?? {}) as import("./types.ts").AppContext,
+          ctx: (input.ctx ?? {}) as unknown as import("./types.ts").AppContext,
         })
       },
     }
@@ -319,22 +307,23 @@ export class RouteBuilder<
 }
 
 export const route: {
-  get: (path: string) => RouteBuilder<"GET">
-  post: (path: string) => RouteBuilder<"POST">
-  put: (path: string) => RouteBuilder<"PUT">
-  patch: (path: string) => RouteBuilder<"PATCH">
-  delete: (path: string) => RouteBuilder<"DELETE">
-  head: (path: string) => RouteBuilder<"HEAD">
-  options: (path: string) => RouteBuilder<"OPTIONS">
+  get: <P extends string>(path: P) => RouteBuilder<"GET", PathParams<P>>
+  post: <P extends string>(path: P) => RouteBuilder<"POST", PathParams<P>>
+  put: <P extends string>(path: P) => RouteBuilder<"PUT", PathParams<P>>
+  patch: <P extends string>(path: P) => RouteBuilder<"PATCH", PathParams<P>>
+  delete: <P extends string>(path: P) => RouteBuilder<"DELETE", PathParams<P>>
+  head: <P extends string>(path: P) => RouteBuilder<"HEAD", PathParams<P>>
+  options: <P extends string>(path: P) => RouteBuilder<"OPTIONS", PathParams<P>>
   lazy: <R extends Route>(loader: () => Promise<{ default: R } | R>) => Promise<R>
 } = {
-  get: (path) => new RouteBuilder("GET", path),
-  post: (path) => new RouteBuilder("POST", path),
-  put: (path) => new RouteBuilder("PUT", path),
-  patch: (path) => new RouteBuilder("PATCH", path),
-  delete: (path) => new RouteBuilder("DELETE", path),
-  head: (path) => new RouteBuilder("HEAD", path),
-  options: (path) => new RouteBuilder("OPTIONS", path),
+  get: <P extends string>(path: P) => new RouteBuilder<"GET", PathParams<P>>("GET", path),
+  post: <P extends string>(path: P) => new RouteBuilder<"POST", PathParams<P>>("POST", path),
+  put: <P extends string>(path: P) => new RouteBuilder<"PUT", PathParams<P>>("PUT", path),
+  patch: <P extends string>(path: P) => new RouteBuilder<"PATCH", PathParams<P>>("PATCH", path),
+  delete: <P extends string>(path: P) => new RouteBuilder<"DELETE", PathParams<P>>("DELETE", path),
+  head: <P extends string>(path: P) => new RouteBuilder<"HEAD", PathParams<P>>("HEAD", path),
+  options: <P extends string>(path: P) =>
+    new RouteBuilder<"OPTIONS", PathParams<P>>("OPTIONS", path),
   lazy: async <R extends Route>(loader: () => Promise<{ default: R } | R>): Promise<R> => {
     const mod = await loader()
     if (mod && typeof mod === "object" && "default" in mod) {

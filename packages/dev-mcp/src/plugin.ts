@@ -10,7 +10,7 @@
  */
 
 import type { HyperApp, HyperPlugin } from "@hyper/core"
-import { DevRecorder, type RecordedError, type RecordedRequest } from "./recorder.ts"
+import { DevRecorder } from "./recorder.ts"
 import { type DevTool, buildTools } from "./tools.ts"
 
 export { DevRecorder } from "./recorder.ts"
@@ -84,7 +84,7 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
           path: url.pathname,
-          route: route?.path,
+          ...(route?.path !== undefined && { route: route.path }),
           status: res.status,
           durationMs: performance.now() - (startTimes.get(req) ?? performance.now()),
           startedAt: Date.now(),
@@ -107,7 +107,7 @@ export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
           path: url.pathname,
-          route: route?.path,
+          ...(route?.path !== undefined && { route: route.path }),
           at: Date.now(),
           message: error instanceof Error ? error.message : String(error),
           ...(error instanceof Error && error.stack ? { stack: error.stack } : {}),

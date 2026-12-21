@@ -7,11 +7,16 @@
   "workspaces": ["packages/*", "apps/*", "apps/examples/*"],
   "scripts": {
     "typecheck": "bun run --filter='*' typecheck",
-    "lint": "biome check .",
-    "lint:fix": "biome check --write .",
+    "lint": "bun lint --no-script",
+    "lint:fix": "bun lint --no-script --fix",
+    "fmt": "bun fmt --no-script",
+    "fmt:check": "bun fmt --no-script --check",
     "test": "bun test",
+    "test:aot": "bun test --aot",
     "test:fuzz": "bun run --filter='packages/*' test:fuzz 2>/dev/null || true",
     "bench": "bun run ./tools/bench.ts",
+    "bench:full": "bun run ./tools/bench-suite.ts",
+    "bench:tfb": "bun run ./tools/bench-techempower.ts",
     "bench:pkg": "bun run --filter='packages/*' bench 2>/dev/null || true",
     "native-only": "bun run ./tools/native-only-check.ts",
     "registry:check": "bun run ./tools/build-registry.ts",
@@ -21,14 +26,12 @@
     "postinstall": "bun run ./tools/build-snapshots.ts && bun run ./tools/bootstrap-examples.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "1.9.4",
-    "@types/bun": "1.3.1",
-    "@typescript/native-preview": "7.0.0-dev.20260423.1",
+    "@types/bun": "1.5.0",
     "typescript": "5.9.2",
     "expect-type": "1.2.2"
   },
   "engines": {
-    "bun": ">=1.3.0"
+    "bun": ">=1.5.0"
   },
-  "packageManager": "bun@1.3.11"
+  "packageManager": "bun@1.5.0"
 }

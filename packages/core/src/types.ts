@@ -257,8 +257,8 @@ export interface InvokeResult {
 
 /** The built app surface. */
 export interface HyperApp {
-  /** fetch-compatible entry point for any Bun/edge/workers adapter. */
-  readonly fetch: (req: Request) => Promise<Response>
+  /** fetch-compatible entry point for any Bun/edge/workers adapter. Returns synchronously on sync fast-path routes. */
+  readonly fetch: (req: Request) => Response | Promise<Response>
   /** Bun.serve({ routes }) shape — static + dynamic routes mounted natively. */
   readonly routes: BunRoutes
   /** Raw route list for introspection. */
@@ -300,11 +300,14 @@ export interface TestOverrides {
   }
 }
 
+/** One mounted-route handler in `Bun.serve({ routes })`. */
+export type BunRouteHandler = (req: Request) => Response | Promise<Response>
+
 /** One mounted-route value in `Bun.serve({ routes })`. */
 export type BunRouteValue =
   | Response
-  | Record<string, Response>
-  | ((req: Request) => Response | Promise<Response>)
+  | Record<string, Response | BunRouteHandler>
+  | BunRouteHandler
 
 /** The Bun.serve routes map shape. See https://bun.sh/docs/api/http#routing. */
 export type BunRoutes = Record<string, BunRouteValue>

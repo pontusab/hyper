@@ -54,7 +54,7 @@ export function msgpack(): Middleware {
       const headers = new Headers(res.headers)
       headers.set("content-type", CONTENT_TYPE)
       headers.set("content-length", bytes.byteLength.toString())
-      return new Response(bytes, { status: res.status, headers })
+      return new Response(new Uint8Array(bytes), { status: res.status, headers })
     }
     return res
   }

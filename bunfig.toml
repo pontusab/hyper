@@ -1,5 +1,5 @@
 [install]
-# Exact versions only in root workspace to keep TS 7 preview pinned.
+# Exact versions only in root workspace for reproducible builds.
 exact = true
 registry = "https://registry.npmjs.org/"
 
@@ -15,3 +15,32 @@ bun = true
 # Do not downgrade without an ADR.
 [install.cache]
 disable = false
+
+[fmt]
+printWidth = 100
+tabWidth = 2
+useTabs = false
+semi = false
+singleQuote = false
+trailingComma = "all"
+arrowParens = "always"
+endOfLine = "lf"
+
+[lint]
+ignorePatterns = [
+  "node_modules",
+  "dist",
+  ".hyper",
+  ".next",
+  "packages/cli/src/registry/snapshot.ts",
+  "apps/website",
+  "apps/examples/*/src/hyper",
+  "bench-reports",
+]
+
+[lint.rules]
+"no-console" = "off"
+"@typescript-eslint/no-non-null-assertion" = "off"
+"@typescript-eslint/no-explicit-any" = "off"
+"@typescript-eslint/no-empty-object-type" = "off"
+"@typescript-eslint/no-unused-vars" = ["warn", { argsIgnorePattern = "^_", varsIgnorePattern = "^_" }]

@@ -65,7 +65,7 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
       return {
         status: row.status,
         headers: JSON.parse(row.headers) as Record<string, string>,
-        body: row.body,
+        body: new Uint8Array(row.body),
         etag: row.etag,
         createdAt: row.createdAt,
       } satisfies CacheEntry

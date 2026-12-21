@@ -92,6 +92,11 @@ export class GroupBuilder {
   }
 
   build(): RouteGroup {
+    return this._buildGroup()
+  }
+
+  /** Internal alias used by `app()` so Bun `--trim` does not mistake `.build()` for `Bun.build`. */
+  _buildGroup(): RouteGroup {
     return { prefix: this.#prefix, routes: [...this.#routes] }
   }
 
@@ -126,7 +131,7 @@ export class GroupBuilder {
       query: new URLSearchParams((input.query as Record<string, string> | undefined) ?? {}),
       headers: new Headers((input.headers ?? {}) as Record<string, string>),
       body: input.body,
-      ctx: {},
+      ctx: {} as unknown as import("./types.ts").AppContext,
       cookies: () => new Bun.CookieMap(req.headers.get("cookie") ?? ""),
       responseHeaders: new Headers(),
     })
@@ -135,12 +140,26 @@ export class GroupBuilder {
 
   #decorate(r: Route): Route {
     const path = joinPath(this.#prefix, r.path)
-    const meta = { ...this.#meta, ...r.meta }
+    const meta: import("./types.ts").RouteMeta = { ...this.#meta, ...r.meta }
     const handler =
       this.#middleware.length > 0
         ? wrapWithMiddleware(path, r.handler, this.#middleware)
         : r.handler
-    return { ...r, path, meta, handler }
+    return {
+      method: r.method,
+      path,
+      ...(r.params !== undefined && { params: r.params }),
+      ...(r.query !== undefined && { query: r.query }),
+      ...(r.body !== undefined && { body: r.body }),
+      ...(r.headers !== undefined && { headers: r.headers }),
+      meta,
+      handler,
+      ...(r.throws !== undefined && { throws: r.throws }),
+      ...(r.errors !== undefined && { errors: r.errors }),
+      ...(r.middlewareTags !== undefined && { middlewareTags: r.middlewareTags }),
+      kind: r.kind,
+      ...(r.staticResponse !== undefined && { staticResponse: r.staticResponse }),
+    }
   }
 }
 
@@ -154,7 +173,12 @@ function wrapWithMiddleware(
     runner(
       {
         ctx: ictx.ctx,
-        input: { params: ictx.params, query: ictx.query, body: ictx.body, headers: ictx.headers },
+        input: ictx as unknown as {
+          params: unknown
+          query: unknown
+          body: unknown
+          headers: unknown
+        },
         req: ictx.req,
         path,
         params: ictx.params,

@@ -160,6 +160,10 @@ describe("@hyper/core route builder", () => {
       routes: [route.get("/a").handle(() => "a"), route.get("/users/:id").handle(() => "u")],
     })
     expect(Object.keys(a.routes).sort()).toEqual(["/a", "/users/:id"])
-    for (const v of Object.values(a.routes)) expect(typeof v).toBe("function")
+    for (const v of Object.values(a.routes)) {
+      expect(typeof v).toBe("object")
+      expect(typeof (v as Record<string, unknown>).GET).toBe("function")
+      expect(typeof (v as Record<string, unknown>).HEAD).toBe("function")
+    }
   })
 })

@@ -116,9 +116,11 @@ function buildOperation(r: Route, converters: readonly SchemaConverter[]): OpenA
   const responses: OpenAPIOperation["responses"] = {
     "200": {
       description: "success",
-      ...(responseExamples && {
-        content: { "application/json": { example: responseExamples } },
-      }),
+      ...(responseExamples !== undefined
+        ? {
+            content: { "application/json": { example: responseExamples } },
+          }
+        : {}),
     },
   }
 

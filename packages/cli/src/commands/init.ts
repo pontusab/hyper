@@ -43,7 +43,9 @@ async function readOwnVersion(): Promise<string> {
     const raw = await readFile(url, "utf8")
     const v = (JSON.parse(raw) as { version?: string }).version
     if (typeof v === "string" && v.length > 0) return v
-  } catch {}
+  } catch {
+    // Fallback to "latest" when package.json cannot be read (e.g. standalone binary).
+  }
   return "latest"
 }
 

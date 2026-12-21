@@ -7,6 +7,9 @@
  *   - vary: Origin is always set.
  *   - Preflight answered via plugin pre-hook (short-circuits route match).
  *
+ * Performance: array allow-lists are pre-compiled into a `Set<string>` for
+ * O(1) lookup per request.
+ *
  * Usage:
  *   app({ plugins: [corsPlugin({ origin: ["https://app.example.com"] })] })
  */
@@ -53,18 +56,21 @@ function assertValid(config: CorsConfig): void {
   }
 }
 
-function resolveOrigin(config: CorsConfig, origin: string): string | null {
-  if (config.origin === "*") return "*"
-  if (typeof config.origin === "function") return config.origin(origin) ? origin : null
-  return config.origin.includes(origin) ? origin : null
+function compileOriginResolver(originCfg: CorsConfig["origin"]): (origin: string) => string | null {
+  if (originCfg === "*") return () => "*"
+  if (typeof originCfg === "function") return (o) => (originCfg(o) ? o : null)
+  const allowSet = new Set<string>(originCfg)
+  return (o) => (allowSet.has(o) ? o : null)
 }
 
 export function corsPlugin(config: CorsConfig): HyperPlugin {
   assertValid(config)
+  const resolveOrigin = compileOriginResolver(config.origin)
   const allowMethods = (config.methods ?? DEFAULT_METHODS).join(", ")
   const allowHeaders = (config.headers ?? DEFAULT_HEADERS).join(", ")
   const exposeHeaders = config.exposeHeaders?.join(", ")
   const maxAge = (config.maxAge ?? 600).toString()
+  const credentials = Boolean(config.credentials)
   return {
     name: "@hyper/cors",
     request: {
@@ -73,25 +79,25 @@ export function corsPlugin(config: CorsConfig): HyperPlugin {
           return
         }
         const origin = req.headers.get("origin") ?? ""
-        const allowed = origin ? resolveOrigin(config, origin) : null
+        const allowed = origin ? resolveOrigin(origin) : null
         const headers = new Headers({ vary: "Origin, Access-Control-Request-Headers" })
         if (allowed) {
           headers.set("access-control-allow-origin", allowed)
           headers.set("access-control-allow-methods", allowMethods)
           headers.set("access-control-allow-headers", allowHeaders)
           headers.set("access-control-max-age", maxAge)
-          if (config.credentials) headers.set("access-control-allow-credentials", "true")
+          if (credentials) headers.set("access-control-allow-credentials", "true")
         }
         return new Response(null, { status: 204, headers })
       },
       after({ req, res }) {
         const origin = req.headers.get("origin")
         if (!origin) return
-        const allowed = resolveOrigin(config, origin)
+        const allowed = resolveOrigin(origin)
         if (!allowed) return
         res.headers.append("vary", "Origin")
         res.headers.set("access-control-allow-origin", allowed)
-        if (config.credentials) res.headers.set("access-control-allow-credentials", "true")
+        if (credentials) res.headers.set("access-control-allow-credentials", "true")
         if (exposeHeaders) res.headers.set("access-control-expose-headers", exposeHeaders)
       },
     },

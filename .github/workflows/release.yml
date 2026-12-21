@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  BUN_VERSION: 1.3.11
+  BUN_VERSION: 1.5.0
 
 jobs:
   validate:

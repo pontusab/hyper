@@ -1,5 +1,5 @@
 /**
- * Compile-time assertions via expect-type. Run with tsgo typecheck.
+ * Compile-time assertions via expect-type. Run with `bun check`.
  * These files are excluded from runtime tests and only sanity-check
  * that schema → ctx inference flows.
  */

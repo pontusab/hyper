@@ -13,12 +13,12 @@
  *   - If `If-None-Match` matches, we return 304.
  */
 
-import { type Middleware, coerce } from "@hyper/core"
+import { type HandlerReturn, type Middleware, coerce } from "@hyper/core"
 
 export interface CacheEntry {
   readonly status: number
   readonly headers: Record<string, string>
-  readonly body: Uint8Array
+  readonly body: Uint8Array<ArrayBuffer>
   readonly etag: string
   readonly createdAt: number
 }
@@ -101,7 +101,7 @@ export function cache(config: CacheConfig): Middleware {
 }
 
 async function refresh(args: {
-  next: () => Promise<unknown>
+  next: () => Promise<HandlerReturn> | HandlerReturn
   store: CacheStore
   key: string
 }): Promise<CacheEntry> {
@@ -148,7 +148,7 @@ function notModified(etag: string): Response {
   return new Response(null, { status: 304, headers: { etag } })
 }
 
-async function etagOf(buf: Uint8Array): Promise<string> {
+async function etagOf(buf: Uint8Array<ArrayBuffer>): Promise<string> {
   const xx = (Bun as unknown as { hash?: { xxHash3?: (b: Uint8Array) => bigint } }).hash?.xxHash3
   if (xx) return xx(buf).toString(16)
   const d = await crypto.subtle.digest("SHA-1", buf)

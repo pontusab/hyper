@@ -1,9 +1,10 @@
 /**
- * @hyper/compress — content-negotiated gzip/brotli compression.
+ * @hyper/compress — content-negotiated zstd / brotli / gzip compression.
  *
  * Wired as middleware (not a plugin) because we need to return a new
- * Response. Inspect the handler's response, negotiate the encoding,
- * compress in a single sync pass with Bun.gzipSync / node:zlib brotli.
+ * Response. Inspect the handler's response, negotiate the encoding
+ * (zstd → br → gzip), and compress in a single sync pass using Bun 1.5's
+ * native Rust zstd / node:zlib brotli / gzip.
  *
  * Defaults follow the "safe-by-default" philosophy:
  *   - Only compress text/*, application/json, javascript, xml, svg, wasm.
@@ -12,14 +13,25 @@
  *   - Always set `Vary: Accept-Encoding` when we might compress.
  */
 
-import { brotliCompressSync, gzipSync, constants as zlibConstants } from "node:zlib"
+import {
+  brotliCompressSync,
+  gzipSync,
+  constants as zlibConstants,
+  zstdCompressSync,
+} from "node:zlib"
 import { type Middleware, coerce } from "@hyper/core"
 
 export interface CompressConfig {
   readonly threshold?: number
+  /** Enable zstd compression (preferred when client sends `Accept-Encoding: zstd`). Default: true. */
+  readonly zstd?: boolean
   readonly brotli?: boolean
   readonly types?: readonly string[]
-  readonly level?: { readonly gzip?: number; readonly brotli?: number }
+  readonly level?: {
+    readonly zstd?: number
+    readonly gzip?: number
+    readonly brotli?: number
+  }
 }
 
 const DEFAULT_TYPES: readonly string[] = Object.freeze([
@@ -35,8 +47,10 @@ const DEFAULT_TYPES: readonly string[] = Object.freeze([
 
 export function compress(config: CompressConfig = {}): Middleware {
   const threshold = config.threshold ?? 1024
+  const preferZstd = config.zstd ?? true
   const preferBrotli = config.brotli ?? true
   const types = [...DEFAULT_TYPES, ...(config.types ?? [])]
+  const zstdLevel = config.level?.zstd ?? 3
   const gzipLevel = config.level?.gzip ?? 6
   const brotliLevel = config.level?.brotli ?? 5
 
@@ -46,9 +60,10 @@ export function compress(config: CompressConfig = {}): Middleware {
     if (res.headers.has("content-encoding")) return res
 
     const ae = req.headers.get("accept-encoding")?.toLowerCase() ?? ""
+    const acceptsZstd = preferZstd && ae.includes("zstd")
     const acceptsBr = preferBrotli && ae.includes("br")
     const acceptsGz = ae.includes("gzip")
-    if (!acceptsBr && !acceptsGz) return res
+    if (!acceptsZstd && !acceptsBr && !acceptsGz) return res
 
     const ct = res.headers.get("content-type")?.toLowerCase() ?? ""
     if (!ct || !types.some((t) => ct.startsWith(t))) return res
@@ -63,7 +78,12 @@ export function compress(config: CompressConfig = {}): Middleware {
 
     let encoded: Uint8Array
     let enc: string
-    if (acceptsBr) {
+    if (acceptsZstd) {
+      encoded = zstdCompressSync(body, {
+        params: { [zlibConstants.ZSTD_c_compressionLevel]: zstdLevel },
+      })
+      enc = "zstd"
+    } else if (acceptsBr) {
       encoded = brotliCompressSync(body, {
         params: { [zlibConstants.BROTLI_PARAM_QUALITY]: brotliLevel },
       })
@@ -77,6 +97,10 @@ export function compress(config: CompressConfig = {}): Middleware {
     headers.set("content-encoding", enc)
     headers.set("content-length", encoded.byteLength.toString())
     headers.append("vary", "Accept-Encoding")
-    return new Response(encoded, { status: res.status, statusText: res.statusText, headers })
+    return new Response(new Uint8Array(encoded), {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    })
   }
 }

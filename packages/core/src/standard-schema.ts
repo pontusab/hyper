@@ -47,6 +47,38 @@ export interface StandardSchemaV1PathSegment {
   readonly key: PropertyKey
 }
 
+/** Fast thenable check — avoids Promise allocation on sync validators. */
+export function isThenable<T = unknown>(v: unknown): v is PromiseLike<T> {
+  return (
+    v !== null &&
+    (typeof v === "object" || typeof v === "function") &&
+    typeof (v as { then?: unknown }).then === "function"
+  )
+}
+
+/**
+ * Sync-first Standard Schema validation. Returns `O` synchronously when
+ * the validator is synchronous (Zod, Valibot, ArkType, TypeBox), avoiding
+ * a Promise allocation + microtask hop on the hot path.
+ */
+export function parseStandardSync<I, O>(
+  schema: StandardSchemaV1<I, O>,
+  value: unknown,
+): O | Promise<O> {
+  const result = schema["~standard"].validate(value)
+  if (isThenable<StandardSchemaV1Result<O>>(result)) {
+    return Promise.resolve(result).then(unwrapStandardResult)
+  }
+  return unwrapStandardResult(result)
+}
+
+function unwrapStandardResult<O>(result: StandardSchemaV1Result<O>): O {
+  if (result.issues && result.issues.length > 0) {
+    throw new SchemaValidationError(result.issues)
+  }
+  return (result as StandardSchemaV1SuccessResult<O>).value
+}
+
 /**
  * Run a Standard Schema against `value`. Returns the parsed value or
  * throws a `SchemaValidationError` with the issues attached so the
@@ -57,21 +89,36 @@ export async function parseStandard<I, O>(
   value: unknown,
 ): Promise<O> {
   const result = await schema["~standard"].validate(value)
-  if (result.issues && result.issues.length > 0) {
-    throw new SchemaValidationError(result.issues)
-  }
+  return unwrapStandardResult(result)
+}
 
-  return (result as StandardSchemaV1SuccessResult<O>).value
+/**
+ * Non-throwing Standard Schema validation — returns the raw StandardSchemaV1Result
+ * so callers like `parseEnv` can collect issues without catching `unknown`.
+ */
+export async function validateStandard<I, O>(
+  schema: StandardSchemaV1<I, O>,
+  value: unknown,
+): Promise<StandardSchemaV1Result<O>> {
+  return await schema["~standard"].validate(value)
 }
 
 export class SchemaValidationError extends Error {
   readonly issues: readonly StandardSchemaV1Issue[]
   constructor(issues: readonly StandardSchemaV1Issue[]) {
-    super(
-      issues
-        .map((i) => `${(i.path ?? []).map(String).join(".") || "(root)"}: ${i.message}`)
-        .join("; "),
-    )
+    const parts: string[] = []
+    for (let i = 0; i < issues.length; i++) {
+      const issue = issues[i]!
+      const p = issue.path
+      let pathStr = "(root)"
+      if (p !== undefined && p.length > 0) {
+        const segs: string[] = []
+        for (let j = 0; j < p.length; j++) segs.push(String(p[j]))
+        pathStr = segs.join(".")
+      }
+      parts.push(`${pathStr}: ${String(issue.message)}`)
+    }
+    super(parts.join("; "))
     this.name = "SchemaValidationError"
     this.issues = issues
   }

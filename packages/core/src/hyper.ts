@@ -19,8 +19,10 @@ import type { Server } from "bun"
 import { app } from "./app.ts"
 import { GroupBuilder, fromPlainRouter } from "./group.ts"
 import { type ChainRunner, type Middleware, compileChain } from "./middleware.ts"
-import { type RouteBuilder, route } from "./route.ts"
+import { PREBAKED_TEXT_HEADERS } from "./response.ts"
+import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
+import { DEFAULT_BODY_LIMIT_BYTES } from "./security.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
 import type {
   AppConfig,
@@ -66,8 +68,16 @@ export interface ListenOptions {
   readonly hostname?: string
   /** Bun.serve idleTimeout (seconds). Default: 10. */
   readonly idleTimeout?: number
-  /** Bun.serve development flag. Default: true when NODE_ENV !== "production". */
+  /** Bun.serve development flag. In Bun 1.5+, omitted defers to Bun's production default (or --hot/--watch). */
   readonly development?: boolean
+  /** Enable HTTP/2 in Bun.serve (Bun 1.4.1+/1.5). Typically paired with `tls`. */
+  readonly http2?: boolean
+  /** TLS certificate/key options for HTTPS & HTTP/2. */
+  readonly tls?: import("bun").TLSOptions
+  /** Enable SO_REUSEPORT for multi-process scaling (explicit in Bun 1.5+). */
+  readonly reusePort?: boolean
+  /** Native Bun.serve maxRequestBodySize in bytes. Defaults to security.bodyLimitBytes. */
+  readonly maxRequestBodySize?: number
   /** Print the startup banner. Default: true outside of production. */
   readonly banner?: boolean
   /** Wire SIGTERM/SIGINT → drain. Default: true. */
@@ -347,7 +357,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   /** fetch-compatible entry point for any Bun/edge/workers adapter. */
-  get fetch(): (req: Request) => Promise<Response> {
+  get fetch(): (req: Request) => Response | Promise<Response> {
     return this.build().fetch
   }
 
@@ -569,24 +579,31 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     const port = opts.port ?? Number(process.env.PORT ?? 3000)
     const hostname = opts.hostname ?? (isProd ? "0.0.0.0" : "localhost")
     const idleTimeout = opts.idleTimeout ?? 10
-    const development = opts.development ?? !isProd
+    const maxRequestBodySize =
+      opts.maxRequestBodySize ?? this.#securityOverrides.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES
     const bannerOn = opts.banner ?? !isProd
     const drainOn = opts.drain !== false
 
     this.#server = Bun.serve({
       port,
       hostname,
-      routes: built.routes,
+      routes: built.routes as unknown as Record<string, Response>,
       fetch: built.fetch,
       idleTimeout,
-      development,
-    })
+      maxRequestBodySize,
+      ...(opts.development !== undefined ? { development: opts.development } : {}),
+      ...(opts.http2 !== undefined ? { http2: opts.http2 } : {}),
+      ...(opts.tls !== undefined ? { tls: opts.tls } : {}),
+      ...(opts.reusePort !== undefined ? { reusePort: opts.reusePort } : {}),
+    } as Parameters<typeof Bun.serve>[0])
 
     if (bannerOn) {
       const n = built.routeList.length
       const plural = n === 1 ? "route" : "routes"
+      const scheme = opts.tls ? "https" : "http"
+      const proto = opts.http2 ? " [h2]" : ""
       console.log(
-        `${this.name} ${HYPER_VERSION} listening on http://${this.#server.hostname}:${this.#server.port} (${n} ${plural})`,
+        `${this.name} ${HYPER_VERSION} listening on ${scheme}://${this.#server.hostname}:${this.#server.port}${proto} (${n} ${plural})`,
       )
     }
 
@@ -646,11 +663,11 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   ): this {
     this.#invalidate()
 
-    // String shortcut: `.get("/", "Hello")` → .staticResponse(new Response("Hello"))
+    // String shortcut: `.get("/", "Hello")` → native static Response with prebaked security headers.
     if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
       const fullPath = joinPaths(this.#prefix, path)
       const r = this.#verbBuilder(method, fullPath).staticResponse(
-        new Response(optsOrHandler),
+        new Response(optsOrHandler, { status: 200, headers: PREBAKED_TEXT_HEADERS }),
       ) as Route
       this.#routes.push(r)
       return this
@@ -690,22 +707,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   #verbBuilder(method: HttpMethod, path: string): RouteBuilder {
-    switch (method) {
-      case "GET":
-        return route.get(path)
-      case "POST":
-        return route.post(path)
-      case "PUT":
-        return route.put(path)
-      case "PATCH":
-        return route.patch(path)
-      case "DELETE":
-        return route.delete(path)
-      case "HEAD":
-        return route.head(path)
-      case "OPTIONS":
-        return route.options(path)
-    }
+    return new RouteBuilder(method, path)
   }
 
   // biome-ignore lint/suspicious/noExplicitAny: heterogeneous sub-app Ctx

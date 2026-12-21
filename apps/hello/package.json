@@ -6,13 +6,13 @@
   "scripts": {
     "dev": "bun --hot src/app.ts",
     "start": "bun src/app.ts",
-    "typecheck": "tsgo --noEmit || bunx tsc --noEmit -p tsconfig.json",
+    "typecheck": "bun check",
     "test": "bun test"
   },
   "dependencies": {
     "@hyper/core": "workspace:*"
   },
   "devDependencies": {
-    "@types/bun": "1.3.1"
+    "@types/bun": "1.5.0"
   }
 }

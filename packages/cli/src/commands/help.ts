@@ -5,11 +5,11 @@ Usage:
 
 Project commands:
   init [template]      Scaffold a new app (templates: minimal, api). Writes hyper.config.json + tsconfig paths, then installs core.
-  dev [entry]          Run app with Bun hot reload + tsgo --watch (--test for bun test --watch)
-  build [entry]        Bundle app + emit route graph
+  dev [entry]          Run app with Bun hot reload + bun --check (--test for bun test --watch)
+  build [entry]        Compile a trimmed native binary (--bundle, --strict, --explain, --dts)
   openapi [out]        Emit OpenAPI 3.1 spec
-  test                 Run .example() contracts + bun:test (--fuzz, --types, --reporter=junit)
-  typecheck            Run tsgo --noEmit against the project
+  test                 Run .example() contracts + bun:test (--aot, --fuzz, --types, --reporter=junit)
+  typecheck            Run bun check against the project (--aot, --explain)
   env --check          Validate env against declared schema
   routes [entry]       Print the route graph (--json for machine output)
   client <out> [entry] Emit a typed RPC client

@@ -5,7 +5,7 @@
  * Order:
  *   1. example contracts (fast, surface DX regressions first)
  *   2. bun:test (unit + integration)
- *   3. optional --types (tsgo) and --fuzz (per-route attack corpus)
+ *   3. optional --types (bun check) and --fuzz (per-route attack corpus)
  *
  * Non-zero exit if any stage fails. `--reporter=junit` writes a JUnit
  * XML file to `./test-report.xml` for CI.
@@ -126,14 +126,12 @@ export async function runTest(args: ParsedArgs): Promise<number> {
   }
 
   if (runTypes) {
-    const code = await runSpawn("tsgo", ["--noEmit", "-p", "tsconfig.json"])
-    if (code !== 0) {
-      const fallback = await runSpawn("bunx", ["tsc", "--noEmit", "-p", "tsconfig.json"])
-      if (fallback !== 0) return fallback
-    }
+    const code = await runSpawn("bun", ["check", "--no-script", "-p", "tsconfig.json"])
+    if (code !== 0) return code
   }
 
-  const bunCode = await runSpawn("bun", ["test"])
+  const bunTestArgs = args.flags.aot === true ? ["test", "--aot"] : ["test"]
+  const bunCode = await runSpawn("bun", bunTestArgs)
 
   if (reporter === "junit") {
     await writeFile(junitPath, toJunit(testResults))

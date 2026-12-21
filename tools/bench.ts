@@ -81,13 +81,22 @@ async function main(): Promise<number> {
 
 function captureConsole(): { restore: () => string[] } {
   const logs: string[] = []
-  const orig = console.log
+  const origLog = console.log
+  const origWrite = process.stdout.write.bind(process.stdout)
+  const origBunWrite = Bun.write.bind(Bun)
   console.log = (...args: unknown[]) => {
     logs.push(args.map(String).join(" "))
   }
+  process.stdout.write = (() => true) as unknown as typeof process.stdout.write
+  ;(Bun as { write: typeof Bun.write }).write = ((dest: unknown, data: unknown) => {
+    if (dest === Bun.stdout) return Promise.resolve(0)
+    return origBunWrite(dest as Parameters<typeof Bun.write>[0], data as Parameters<typeof Bun.write>[1])
+  }) as typeof Bun.write
   return {
     restore: () => {
-      console.log = orig
+      console.log = origLog
+      process.stdout.write = origWrite
+      ;(Bun as { write: typeof Bun.write }).write = origBunWrite
       return logs
     },
   }

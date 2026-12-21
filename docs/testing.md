@@ -84,7 +84,7 @@ a dozen other common mistakes. Feed your own via `{ extraCases: [...] }`.
 ```bash
 hyper test                   # example contracts + bun:test
 hyper test --fuzz            # + run fuzzRoute against every route
-hyper test --types           # + run tsgo --noEmit
+hyper test --types           # + run bun check
 hyper test --reporter=junit  # emit test-report.xml
 ```
 

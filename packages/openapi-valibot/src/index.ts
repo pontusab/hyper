@@ -29,16 +29,16 @@ function toJson(v: ValibotSchema): JsonSchema {
     case "boolean":
       return { type: "boolean" }
     case "literal":
-      return { const: (v as { literal: unknown }).literal }
+      return { const: (v as unknown as { literal: unknown }).literal }
     case "picklist":
     case "enum":
-      return { enum: (v as { options: readonly unknown[] }).options }
+      return { enum: (v as unknown as { options: readonly unknown[] }).options }
     case "array": {
-      const item = (v as { item: ValibotSchema }).item
+      const item = (v as unknown as { item: ValibotSchema }).item
       return { type: "array", items: toJson(item) }
     }
     case "object": {
-      const entries = (v as { entries: Record<string, ValibotSchema> }).entries
+      const entries = (v as unknown as { entries: Record<string, ValibotSchema> }).entries
       const properties: Record<string, JsonSchema> = {}
       const required: string[] = []
       for (const [k, sub] of Object.entries(entries)) {
@@ -53,14 +53,14 @@ function toJson(v: ValibotSchema): JsonSchema {
     }
     case "optional":
     case "nullish":
-      return toJson((v as { wrapped: ValibotSchema }).wrapped)
+      return toJson((v as unknown as { wrapped: ValibotSchema }).wrapped)
     case "nullable": {
-      const j = toJson((v as { wrapped: ValibotSchema }).wrapped)
+      const j = toJson((v as unknown as { wrapped: ValibotSchema }).wrapped)
       const t = j.type
       return { ...j, type: Array.isArray(t) ? [...t, "null"] : t ? [t as string, "null"] : "null" }
     }
     case "union": {
-      const opts = (v as { options: readonly ValibotSchema[] }).options
+      const opts = (v as unknown as { options: readonly ValibotSchema[] }).options
       return { anyOf: opts.map(toJson) }
     }
     default:

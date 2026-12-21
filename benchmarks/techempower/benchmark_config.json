@@ -1,0 +1,26 @@
+{
+  "framework": "hyper",
+  "tests": [
+    {
+      "default": {
+        "plaintext_url": "/plaintext",
+        "json_url": "/json",
+        "port": 8080,
+        "approach": "Realistic",
+        "classification": "Micro",
+        "database": "None",
+        "framework": "hyper",
+        "language": "TypeScript",
+        "flavor": "Bun",
+        "orm": "Raw",
+        "platform": "Bun",
+        "webserver": "Bun",
+        "os": "Linux",
+        "database_os": "Linux",
+        "display_name": "Hyper (Bun AOT)",
+        "notes": "Compiled ahead-of-time with Bun 1.5 (`bun compile --production --trim`), multi-core SO_REUSEPORT.",
+        "versus": "None"
+      }
+    }
+  ]
+}

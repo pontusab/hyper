@@ -44,6 +44,20 @@ export const DEFAULT_SECURITY: SecurityDefaults = {
   hstsEnv: "production",
 }
 
+/**
+ * Minimal security preset for reverse-proxied services or raw-throughput
+ * benchmarks where edge proxies handle headers/timeouts/method-override.
+ */
+export const MINIMAL_SECURITY: SecurityDefaults = {
+  headers: false,
+  bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
+  rejectProtoKeys: true,
+  serverHeader: false,
+  rejectMethodOverride: false,
+  requestTimeoutMs: 0,
+  hstsEnv: false,
+}
+
 /** Headers/body keys used to smuggle verbs via override. */
 export const METHOD_OVERRIDE_HEADERS: readonly string[] = Object.freeze([
   "x-http-method-override",
@@ -51,6 +65,14 @@ export const METHOD_OVERRIDE_HEADERS: readonly string[] = Object.freeze([
   "x-http-method",
 ])
 export const METHOD_OVERRIDE_QUERY_KEYS: readonly string[] = Object.freeze(["_method"])
+
+/** Unrolled check against the 3 method-override headers on a single Headers ref. */
+export function findMethodOverrideHeader(headers: Headers): string | null {
+  if (headers.has("x-http-method-override")) return "x-http-method-override"
+  if (headers.has("x-method-override")) return "x-method-override"
+  if (headers.has("x-http-method")) return "x-http-method"
+  return null
+}
 
 // Precomputed entries of the default response headers — hoisted out of
 // the hot path so we don't pay an Object.entries allocation per request.
@@ -60,9 +82,7 @@ const DEFAULT_HEADER_ENTRIES: ReadonlyArray<readonly [string, string]> = Object.
 
 /**
  * Apply default headers to a Response. Always returns a new Response
- * with a fresh Headers bag — the previous version tried to short-circuit
- * via `headersEqual`, which was strictly more expensive than cloning
- * (two Array allocations + two sorts every request).
+ * with a fresh Headers bag when mutation is required.
  *
  * HSTS is added only when `https && emitHsts !== false`.
  */
@@ -94,23 +114,42 @@ export function applyDefaultHeaders(
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
 }
 
+/** Fast check for forbidden prototype-pollution keys (no array.includes). */
+export function isForbiddenJsonKey(key: string): boolean {
+  return key === "__proto__" || key === "constructor" || key === "prototype"
+}
+
 /**
  * Deep-walk and reject forbidden keys (prototype pollution guard).
- * Throws `PrototypePollutionError` on hit.
+ * Throws `PrototypePollutionError` on hit. Uses push/pop on a single
+ * path array (zero per-property array copies).
  */
 export function assertNoProtoKeys(value: unknown, path: string[] = []): void {
   if (value === null || typeof value !== "object") return
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
-      assertNoProtoKeys(value[i], [...path, String(i)])
+      const item = value[i]
+      if (item !== null && typeof item === "object") {
+        path.push(String(i))
+        assertNoProtoKeys(item, path)
+        path.pop()
+      }
     }
     return
   }
-  for (const key of Object.keys(value)) {
-    if (FORBIDDEN_JSON_KEYS.includes(key)) {
-      throw new PrototypePollutionError(key, path)
+  const obj = value as Record<string, unknown>
+  const keys = Object.keys(obj)
+  for (let i = 0; i < keys.length; i++) {
+    const key = keys[i]!
+    if (isForbiddenJsonKey(key)) {
+      throw new PrototypePollutionError(key, path.slice())
     }
-    assertNoProtoKeys((value as Record<string, unknown>)[key], [...path, key])
+    const child = obj[key]
+    if (child !== null && typeof child === "object") {
+      path.push(key)
+      assertNoProtoKeys(child, path)
+      path.pop()
+    }
   }
 }
 

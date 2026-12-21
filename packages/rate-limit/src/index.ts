@@ -1,7 +1,7 @@
 /**
  * @hyper/rate-limit — token-bucket rate limiting.
  *
- * Pluggable store (default: in-memory). Default key extractor uses
+ * Pluggable store (default: synchronous in-memory). Default key extractor uses
  * the X-Forwarded-For / client IP; consumers can override (session id,
  * api key, etc.).
  *
@@ -11,10 +11,17 @@
  * `RateLimit-Reset`. Responds 429 with `Retry-After` on exhaustion.
  */
 
-import { HyperError, type HyperPlugin, type Middleware, coerce } from "@hyper/core"
+import {
+  type HandlerReturn,
+  HyperError,
+  type HyperPlugin,
+  type Middleware,
+  coerce,
+  isThenable,
+} from "@hyper/core"
 
 export interface RateLimitStore {
-  take(key: string, limit: number, windowMs: number): Promise<RateLimitResult>
+  take(key: string, limit: number, windowMs: number): RateLimitResult | Promise<RateLimitResult>
 }
 
 export interface RateLimitResult {
@@ -23,24 +30,28 @@ export interface RateLimitResult {
   readonly resetMs: number
 }
 
-interface Bucket {
+class Bucket {
   count: number
   reset: number
+  constructor(count: number, reset: number) {
+    this.count = count
+    this.reset = reset
+  }
 }
 
 export function memoryLimiter(): RateLimitStore {
   const buckets = new Map<string, Bucket>()
   return {
-    async take(key, limit, windowMs) {
+    take(key, limit, windowMs) {
       const now = Date.now()
       let b = buckets.get(key)
-      if (!b || b.reset <= now) {
-        b = { count: 0, reset: now + windowMs }
+      if (b === undefined || b.reset <= now) {
+        b = new Bucket(0, now + windowMs)
         buckets.set(key, b)
       }
       b.count += 1
       const allowed = b.count <= limit
-      const remaining = Math.max(0, limit - b.count)
+      const remaining = allowed ? limit - b.count : 0
       return { allowed, remaining, resetMs: b.reset - now }
     },
   }
@@ -54,33 +65,54 @@ export interface RateLimitConfig {
   readonly key?: (req: Request) => string
 }
 
+function buildExhaustedResponse(limitStr: string, resetMs: number): Response {
+  const retryAfter = Math.ceil(resetMs / 1000).toString()
+  return new Response(
+    JSON.stringify({ error: "rate_limit_exceeded", retryAfter: Number(retryAfter) }),
+    {
+      status: 429,
+      headers: {
+        "content-type": "application/json",
+        "retry-after": retryAfter,
+        "ratelimit-limit": limitStr,
+        "ratelimit-remaining": "0",
+        "ratelimit-reset": retryAfter,
+      },
+    },
+  )
+}
+
+function attachRateLimitHeaders(out: unknown, limitStr: string, r: RateLimitResult): Response {
+  const res = out instanceof Response ? out : coerce(out as HandlerReturn)
+  res.headers.set("ratelimit-limit", limitStr)
+  res.headers.set("ratelimit-remaining", r.remaining.toString())
+  res.headers.set("ratelimit-reset", Math.ceil(r.resetMs / 1000).toString())
+  return res
+}
+
 export function rateLimit(config: RateLimitConfig): Middleware {
   const store = config.store ?? memoryLimiter()
   const windowMs = typeof config.window === "string" ? parseDuration(config.window) : config.window
   const keyFn = config.key ?? defaultKey
+  const limit = config.limit
+  const limitStr = limit.toString()
 
-  return async ({ req, next }) => {
+  return ({ req, next }) => {
     const key = keyFn(req)
-    const r = await store.take(key, config.limit, windowMs)
-    if (!r.allowed) {
-      const retryAfter = Math.ceil(r.resetMs / 1000)
-      return new Response(JSON.stringify({ error: "rate_limit_exceeded", retryAfter }), {
-        status: 429,
-        headers: {
-          "content-type": "application/json",
-          "retry-after": retryAfter.toString(),
-          "ratelimit-limit": config.limit.toString(),
-          "ratelimit-remaining": "0",
-          "ratelimit-reset": retryAfter.toString(),
-        },
+    const taken = store.take(key, limit, windowMs)
+    if (isThenable<RateLimitResult>(taken)) {
+      return taken.then(async (r) => {
+        if (!r.allowed) return buildExhaustedResponse(limitStr, r.resetMs)
+        const out = await next()
+        return attachRateLimitHeaders(out, limitStr, r)
       })
     }
-    const out = await next()
-    const res = out instanceof Response ? out : coerce(out)
-    res.headers.set("ratelimit-limit", config.limit.toString())
-    res.headers.set("ratelimit-remaining", r.remaining.toString())
-    res.headers.set("ratelimit-reset", Math.ceil(r.resetMs / 1000).toString())
-    return res
+    if (!taken.allowed) return buildExhaustedResponse(limitStr, taken.resetMs)
+    const out = next()
+    if (isThenable(out)) {
+      return out.then((v) => attachRateLimitHeaders(v, limitStr, taken))
+    }
+    return attachRateLimitHeaders(out, limitStr, taken)
   }
 }
 
@@ -99,14 +131,6 @@ function defaultKey(req: Request): string {
  * limit applied without the author having to chain `.use(rateLimit(...))`
  * on every login/reset/verify handler. Route-level limits still win:
  * if the route declares its own rateLimit middleware, this plugin no-ops.
- *
- *   app({
- *     routes: [loginRoute, resetPasswordRoute],
- *     plugins: [authRateLimitPlugin({ limit: 10, window: "1m" })],
- *   })
- *
- * Default key: caller IP + route path. Credential-stuffing attackers
- * spraying hundreds of accounts from one IP hit the limit immediately.
  */
 export interface AuthRateLimitConfig {
   readonly limit?: number

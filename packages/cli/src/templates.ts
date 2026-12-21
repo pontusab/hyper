@@ -61,15 +61,16 @@ const MINIMAL_PKG = `{
   "type": "module",
   "private": true,
   "scripts": {
-    "dev": "bun --hot src/app.ts",
+    "dev": "bun --hot --check src/app.ts",
     "start": "bun src/app.ts",
+    "build": "hyper build src/app.ts",
     "test": "bun test",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "bun check",
+    "lint": "bun lint --no-script"
   },
   "devDependencies": {
-    "@types/bun": "latest",
-    "@usehyper/cli": "^__HYPER_CLI_VERSION__",
-    "typescript": "^5.6.0"
+    "@types/bun": "^1.5.0",
+    "@usehyper/cli": "^__HYPER_CLI_VERSION__"
   }
 }
 `

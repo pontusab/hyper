@@ -13,8 +13,11 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { HyperError } from "./error.ts"
-import { SchemaValidationError, parseStandard } from "./standard-schema.ts"
-import type { StandardSchemaV1 } from "./standard-schema.ts"
+import {
+  type StandardSchemaV1,
+  type StandardSchemaV1SuccessResult,
+  validateStandard,
+} from "./standard-schema.ts"
 
 export interface EnvConfig {
   readonly schema?: StandardSchemaV1
@@ -44,6 +47,17 @@ export function withEnv<T>(env: Record<string, unknown>, fn: () => T): T {
   return envStorage.run(env, fn)
 }
 
+class EnvIssue {
+  readonly layer: number
+  readonly path: string
+  readonly message: string
+  constructor(layer: number, path: string, message: string) {
+    this.layer = layer
+    this.path = path
+    this.message = message
+  }
+}
+
 /**
  * Parse a collection of layer-schemas against `source` once at boot.
  * Returns the merged typed env. Throws `EnvParseError` with a per-field
@@ -55,23 +69,34 @@ export async function parseEnv(
 ): Promise<Record<string, unknown>> {
   if (layers.length === 0) return { ...source }
   const out: Record<string, unknown> = {}
-  const allIssues: Array<{ layer: number; path: string; message: string }> = []
+  const allIssues: EnvIssue[] = []
   for (let i = 0; i < layers.length; i++) {
     const schema = layers[i]!
-    try {
-      const parsed = (await parseStandard(schema, source)) as Record<string, unknown>
-      Object.assign(out, parsed)
-    } catch (e) {
-      if (e instanceof SchemaValidationError) {
-        for (const issue of e.issues) {
-          allIssues.push({
-            layer: i,
-            path: (issue.path ?? []).map(String).join(".") || "(root)",
-            message: issue.message,
-          })
+    const result = await validateStandard(schema, source)
+    if (result.issues !== undefined && result.issues.length > 0) {
+      const list = result.issues
+      for (let j = 0; j < list.length; j++) {
+        const issue = list[j]!
+        const p = issue.path
+        let issuePath = "(root)"
+        if (p !== undefined && p.length > 0) {
+          const segs: string[] = []
+          for (let k = 0; k < p.length; k++) segs.push(String(p[k]))
+          issuePath = segs.join(".")
         }
-      } else {
-        throw e
+        allIssues.push(new EnvIssue(i, issuePath, String(issue.message)))
+      }
+    } else {
+      const parsed = (result as StandardSchemaV1SuccessResult<unknown>).value as Record<
+        string,
+        unknown
+      >
+      if (parsed !== null && typeof parsed === "object") {
+        const keys = Object.keys(parsed)
+        for (let k = 0; k < keys.length; k++) {
+          const key = keys[k]!
+          out[key] = parsed[key]
+        }
       }
     }
   }
@@ -80,8 +105,8 @@ export async function parseEnv(
 }
 
 export class EnvParseError extends Error {
-  readonly issues: ReadonlyArray<{ layer: number; path: string; message: string }>
-  constructor(issues: ReadonlyArray<{ layer: number; path: string; message: string }>) {
+  readonly issues: readonly EnvIssue[]
+  constructor(issues: readonly EnvIssue[]) {
     const lines = issues.map((i) => `  layer ${i.layer} ${i.path}: ${i.message}`).join("\n")
     super(`Environment did not match declared schema:\n${lines}`)
     this.name = "EnvParseError"

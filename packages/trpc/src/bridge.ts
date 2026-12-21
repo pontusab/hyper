@@ -16,13 +16,9 @@ import type { HyperPlugin, Middleware } from "@hyper/core"
 import type { TrpcBridgeOptions, TrpcRouterLike } from "./types.ts"
 
 export function trpcPlugin<Ctx = unknown>(
-  router: TrpcRouterLike,
-  opts: TrpcBridgeOptions<Ctx> = {},
+  _router: TrpcRouterLike,
+  _opts: TrpcBridgeOptions<Ctx> = {},
 ): HyperPlugin {
-  const prefix = (opts.prefix ?? "/trpc").replace(/\/+$/, "")
-  const trpcAny = router as { _def?: { procedures?: Record<string, unknown> } }
-  const procedures = trpcAny?._def?.procedures ?? {}
-
   return {
     name: "@hyper/trpc",
     async build(app) {

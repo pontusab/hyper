@@ -110,9 +110,9 @@ Every Hyper design decision reduces to one of three pillars. If a feature doesn'
 
 ### 2.1 Performance
 
-Native-compiled everywhere in the inner loop — Bun (JSC, Zig) runtime, tsgo (Go) typechecker, Biome (Rust) linter/formatter, Bun bundler (Zig), `bun:test` (Zig). Zero JavaScript-based tools in the dev feedback cycle.
+Native-compiled everywhere in the inner loop — Bun (JavaScriptCore, Rust) runtime, `bun check` typechecker, `bun lint`/`bun fmt` linter/formatter, Bun bundler & AOT compiler, `bun:test`. Zero JavaScript-based tools in the dev feedback cycle.
 
-Build-time specialization: route matcher compiled to a `switch` statement + regex, validators compiled to monomorphic functions, static responses pre-serialized to buffers. Param-free routes routed at the Zig layer via `Bun.serve`'s native `routes` object before JS touches them.
+Build-time specialization: route matcher compiled to a `switch` statement + regex, validators compiled to monomorphic functions, static responses pre-serialized to buffers. Param-free routes routed at the Rust layer via `Bun.serve`'s native `routes` object before JS touches them.
 
 Explicit targets in [§12](#12-runtime-architecture--performance). We publish numbers and fix code or claims, not both.
 
@@ -345,7 +345,7 @@ No `c.json()`, no `c.status(400)`, no `c.header(...)`, no `c.set(...)`. Return v
 6. **Plugin context extensions** → `ctx.log`, `ctx.user`, etc. via module augmentation
 7. **`.env(schema)`** (app / group / route) → merged typed `env`
 
-All merged into the final handler ctx type. TS 7 + tsgo makes this load tractable.
+All merged into the final handler ctx type. Bun's native typechecker (`bun check`) makes this load tractable.
 
 ### 4.3 Context decoration — the "missing middle"
 
@@ -1075,20 +1075,18 @@ In dev, evlog writes one NDJSON line per request to `.hyper/logs/<date>.ndjson`.
 
 ---
 
-## 11. TypeScript 7 & native toolchain
+## 11. Bun 1.5 native toolchain
 
 ### 11.1 Target and installation
 
-- **Now**: `@typescript/native-preview@beta` (TS 7.0 beta, released 2026-03-23)
-- **At stable (~June 2026)**: `typescript@7` via `tsc`
-- **Install**: `bun add -d @typescript/native-preview@beta`
-- **Run**: `tsgo --noEmit --pretty` (will become `tsc` at stable)
+- **Runtime & checker**: Bun 1.5+ (`bun check`, `bun lint`, `bun fmt`, `bun compile`)
+- **Run**: `bun check` (no separate typechecker package required)
 
-TS 7 is semantically identical to TS 6. It is a Go rewrite of the compiler for ~10× speed via shared-memory parallelism. No new syntax, no new type features — just dramatically faster checking and editor interaction.
+Bun's built-in typechecker runs natively with zero external npm dependencies, delivering sub-second full-workspace type checking and matching `bun compile` AOT semantics directly.
 
 ### 11.2 Why this matters for Hyper
 
-TS 7 unblocks the design's heaviest inference load: plugin-participating context extensions, per-route meta type merging, deeply typed handler signatures. At TS 6 speeds, a 500-route app with 10 plugins hits compile times of 30+ seconds in cold runs; at TS 7 speeds, seconds. The "live typed client" feature — regenerating client `.d.ts` on every route change — becomes viable below the perception threshold (~200ms).
+Native checking unblocks the design's heaviest inference load: plugin-participating context extensions, per-route meta type merging, deeply typed handler signatures. The "live typed client" feature — regenerating client `.d.ts` on every route change — stays below the perception threshold (~200ms).
 
 ### 11.3 tsconfig baseline
 
@@ -1114,16 +1112,14 @@ TS 7 unblocks the design's heaviest inference load: plugin-participating context
 `isolatedDeclarations: true` is a deliberate pick. It forces explicit return types on public APIs, which:
 
 - Speeds up IDE hover and go-to-definition
-- Makes Hyper's `.d.ts` emission feasible via Bun/tsgo without full-program emit (which is limited in the TS 7 beta)
+- Makes Hyper's `.d.ts` emission feasible via `Bun.build({ dts: true })` without full-program emit
 - Catches implicit-any drift in public plugin APIs
 
 ### 11.4 Route-tree introspection strategy
 
-TS 7's stable programmatic API is not available until TS 7.1 (several months after 7.0 stable). Hyper does not wait.
-
 **Decision**: route-tree introspection uses a **runtime metadata graph**, not the TypeScript compiler API. Each `.handle()` call finalizes a `Route` value with its own typed metadata (path, method, schemas, meta, decorate, derive). Plugins walk this object graph at build time.
 
-This has independent benefits beyond TS 7 timing:
+This has independent benefits:
 
 - Introspection works without a tsconfig present
 - Testing introspection logic is a plain unit test
@@ -1132,12 +1128,12 @@ This has independent benefits beyond TS 7 timing:
 ### 11.5 Toolchain
 
 ```
-Runtime           Bun            (Zig, JavaScriptCore)
-Typecheck         tsgo           (Go)
-Bundler           Bun            (Zig)
-Test runner       bun:test       (Zig)
-Format / lint     Biome          (Rust)
-Package manager   Bun            (Zig)
+Runtime           Bun            (Rust, JavaScriptCore)
+Typecheck         bun check      (native)
+Bundler / AOT     bun compile    (native)
+Test runner       bun:test       (native)
+Format / lint     bun fmt / lint (native)
+Package manager   Bun            (native)
 ```
 
 Every tool in the inner loop is natively compiled. Nothing JavaScript-based runs during a dev iteration. This isn't an aesthetic preference; it's what makes `hyper dev` feel instantaneous on large apps.
@@ -1172,7 +1168,7 @@ Every arrow is measured. Overhead budgets in §12.5.
 
 1. A **monomorphic per-route function**: parser + validator + middleware + handler + serializer inlined. No runtime dispatch; JSC keeps each function's call sites monomorphic.
 2. A **switch-statement matcher** keyed on method + first path segment, falling through to a compiled regex set for param routes. Cold-path-free for the common case.
-3. **Bun.serve `routes` object** for every param-free route. Bun matches these in Zig before JS runs, shaving ~300ns per request.
+3. **Bun.serve `routes` object** for every param-free route. Bun matches these in Rust before JS runs, shaving ~300ns per request.
 
 Crossover rule: param-free → Bun-native `routes`; parameterized → compiled JS switch; complex patterns (regex, wildcards) → compiled regex.
 
@@ -1229,16 +1225,16 @@ Bun.serve handles h2 and QUIC transparently in recent versions. Hyper doesn't fi
 ### 13.1 `hyper build` stages
 
 ```
-1. tsgo validate  (parallel)    → type errors fail the build
+1. bun check      (parallel)    → type errors fail the build
 2. Route graph    (parallel)    → walk route values, emit .hyper/routes.json
 3. Validator compile            → Standard Schema → inlined TS per route
-4. Bundle                       → Bun bundle server + emit per-route monomorphic fns
+4. Bundle / AOT                 → Bun bundle / `bun compile --trim` native binary
 5. Plugin build hooks            → OpenAPI, MCP manifest, client SDK, etc.
 6. Pre-serialize static         → emit buffer blobs for constant responses
-7. d.ts emit                    → via isolatedDeclarations (tsgo or Bun)
+7. d.ts emit                    → via isolatedDeclarations (`Bun.build({ dts: true })`)
 ```
 
-Steps 1 and 2 run in parallel (tsgo doesn't need the route graph; route graph doesn't block on type errors).
+Steps 1 and 2 run in parallel (`bun check` doesn't need the route graph; route graph doesn't block on type errors).
 
 ### 13.2 Outputs
 
@@ -1266,7 +1262,7 @@ Effect: `hyper dev` second-run startup < 200ms, even on apps with hundreds of ro
 
 ### 13.4 `hyper dev`
 
-Runs `bun --hot` for the server + `tsgo --noEmit --watch` for type checking in parallel. Routes hot-swap without losing decorate state (stopgap caveat: if `decorate` construction changes, the whole app restarts). Logs stream to `.hyper/logs/`. Dev MCP server binds at `localhost:<port>/.hyper/mcp`.
+Runs `bun --hot --check` for the server and live type checking. Routes hot-swap without losing decorate state (stopgap caveat: if `decorate` construction changes, the whole app restarts). Logs stream to `.hyper/logs/`. Dev MCP server binds at `localhost:<port>/.hyper/mcp`.
 
 ---
 
@@ -1316,7 +1312,7 @@ The split mirrors shadcn/ui's model, adapted to API frameworks where core infere
 Installed via `hyper add <ref>` into the user's repo:
 
 - **Adapters**: `bun`, `node`, `workers`, `vercel`, `aws-lambda`
-- **Scaffolding**: `tsconfig.json`, `biome.json`, `.hyper/config.ts`
+- **Scaffolding**: `tsconfig.json`, `bunfig.toml`, `hyper.config.json`
 - **Fork-prone middleware**: `auth-jwt`, `session`, custom error handlers
 - **Generated typed client output**: `./packages/api-client/`
 - **Error handler template**: `src/errors.ts`
@@ -1324,7 +1320,7 @@ Installed via `hyper add <ref>` into the user's repo:
 
 ### 14.5 Registry
 
-Hosted at `registry.hyper.dev/r/<ref>.json` (placeholder). Each registry entry declares:
+Hosted at `https://hyperjs.ai/r/<ref>.json`. Each registry entry declares:
 
 ```json
 {
@@ -1349,10 +1345,10 @@ Hosted at `registry.hyper.dev/r/<ref>.json` (placeholder). Each registry entry d
 ```
 hyper init [--template=minimal|api|ai|full]
 hyper add <ref>                 # drop shadcn-style files into the repo
-hyper dev                       # Bun --hot + tsgo --watch, NDJSON logs, dev MCP server
+hyper dev                       # Bun --hot --check, NDJSON logs, dev MCP server
 hyper build                     # full production build
 hyper routes                    # print all routes, schemas, meta
-hyper typecheck                 # wrap tsgo --noEmit
+hyper typecheck                 # wrap bun check
 hyper openapi [--emit <path>]   # print or emit OpenAPI spec
 hyper mcp                       # serve app as an MCP server (prod)
 hyper client <path>             # regenerate typed SDK into a workspace package
@@ -1535,7 +1531,7 @@ Milestones are ordered by value: each milestone builds a usable subset.
 ### 18.9 Live typed client — hot-link mechanics
 
 - Writing to `node_modules` of a client app is fragile (pnpm stores, workspaces, monorepos).
-- Preferred path: generate into a workspace package (`./packages/api-client/`) that the client app imports via workspace protocol. Updates propagate via `tsgo --watch` or Turbopack/Vite HMR.
+- Preferred path: generate into a workspace package (`./packages/api-client/`) that the client app imports via workspace protocol. Updates propagate via `bun check` or Turbopack/Vite HMR.
 - Document required repo layout for this to work (monorepo with a client workspace).
 
 ---

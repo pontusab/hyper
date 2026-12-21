@@ -9,6 +9,8 @@ export type {
   AppConfig,
   AppContext,
   BunFileLike,
+  BunRouteHandler,
+  BunRouteValue,
   BunRoutes,
   EnvConfigLike,
   ErrorRegistry,
@@ -26,6 +28,7 @@ export type {
   RouteHandler,
   RouteMeta,
   SecurityDefaults,
+  TestOverrides,
 } from "./types.ts"
 
 // Standard Schema
@@ -35,7 +38,13 @@ export type {
   StandardSchemaV1Props,
   StandardSchemaV1Result,
 } from "./standard-schema.ts"
-export { isStandardSchema, parseStandard, SchemaValidationError } from "./standard-schema.ts"
+export {
+  isStandardSchema,
+  isThenable,
+  parseStandard,
+  parseStandardSync,
+  SchemaValidationError,
+} from "./standard-schema.ts"
 
 // Builder
 export { route, RouteBuilder } from "./route.ts"
@@ -100,6 +109,7 @@ export {
   DEFAULT_RESPONSE_HEADERS,
   DEFAULT_SECURITY,
   FORBIDDEN_JSON_KEYS,
+  MINIMAL_SECURITY,
   PrototypePollutionError,
   SUPPRESSED_HEADERS,
 } from "./security.ts"

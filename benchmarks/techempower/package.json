@@ -1,0 +1,12 @@
+{
+  "name": "hyper-techempower",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run src/app.ts",
+    "build": "bun compile --production --trim --no-compile-autoload-dotenv --no-compile-autoload-bunfig src/app.ts --outfile hyper-tfb"
+  },
+  "dependencies": {
+    "@hyper/core": "workspace:*"
+  }
+}

@@ -1,10 +1,12 @@
 pre-commit:
   parallel: true
   commands:
-    biome:
+    fmt:
       glob: "*.{ts,tsx,js,jsx,json}"
-      run: bunx biome check --write {staged_files}
+      run: bun fmt --write {staged_files}
       stage_fixed: true
+    lint:
+      run: bun run lint
     typecheck:
       run: bun run typecheck
 

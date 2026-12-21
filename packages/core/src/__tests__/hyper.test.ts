@@ -298,7 +298,7 @@ describe("Hyper — .listen() / real Bun.serve", () => {
 
     // Fetch should fail-to-connect. We don't assert on specific error
     // shape (depends on libuv/kernel); just that the socket closed.
-    let connected = false
+    let connected: boolean
     try {
       const res = await fetch(`${url}/x`, {
         signal: AbortSignal.timeout(200),
@@ -319,7 +319,8 @@ describe("Hyper — .listen() / real Bun.serve", () => {
       expect(app.server).toBeUndefined()
       expect(app.routeList.length).toBe(1)
     } finally {
-      process.env.HYPER_SKIP_LISTEN = prev
+      if (prev === undefined) delete process.env.HYPER_SKIP_LISTEN
+      else process.env.HYPER_SKIP_LISTEN = prev
     }
   })
 
@@ -338,7 +339,8 @@ describe("Hyper — .listen() / real Bun.serve", () => {
       void app.stop(false)
     } finally {
       console.log = original
-      process.env.NODE_ENV = prevEnv
+      if (prevEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = prevEnv
     }
   })
 
@@ -356,7 +358,8 @@ describe("Hyper — .listen() / real Bun.serve", () => {
       void app.stop(false)
     } finally {
       console.log = original
-      process.env.NODE_ENV = prevEnv
+      if (prevEnv === undefined) delete process.env.NODE_ENV
+      else process.env.NODE_ENV = prevEnv
     }
   })
 })

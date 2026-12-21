@@ -111,8 +111,8 @@ self-hosting guide.
 
 ```
 hyper init [template]       scaffold a new app + auto-install core
-hyper dev [entry]           bun --hot + tsgo --watch (--test runs bun test --watch too)
-hyper build [entry]         bundle + route graph + static-response hints
+hyper dev [entry]           bun --hot + bun --check (--test runs bun test --watch too)
+hyper build [entry]         compile a trimmed native binary + route graph
 hyper test                  .example() contracts + bun:test (--fuzz --types --reporter=junit)
 hyper bench [entry]         in-process latency benchmark (--tests across every route)
 hyper security --check      static audit of your secure-by-default posture

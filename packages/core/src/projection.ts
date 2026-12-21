@@ -41,9 +41,13 @@ export interface ProjectedRoute {
   readonly errors?: readonly string[]
 }
 
+class UnknownSchemaDescriptor implements SchemaDescriptor {
+  readonly kind = "unknown" as const
+}
+
 function descriptorOf(x: unknown): SchemaDescriptor | undefined {
   if (!x) return undefined
-  return { kind: "unknown" }
+  return new UnknownSchemaDescriptor()
 }
 
 export function projectRoute(r: Route): ProjectedRoute {
@@ -78,7 +82,12 @@ export function projectRoute(r: Route): ProjectedRoute {
 }
 
 export function projectRoutes(routes: readonly Route[]): readonly ProjectedRoute[] {
-  return routes.filter((r) => !r.meta.internal).map(projectRoute)
+  const out: ProjectedRoute[] = []
+  for (let i = 0; i < routes.length; i++) {
+    const r = routes[i]!
+    if (!r.meta.internal) out.push(projectRoute(r))
+  }
+  return out
 }
 
 /** Minimal OpenAPI 3.1 manifest. @hyper/openapi adds schema conversion later. */

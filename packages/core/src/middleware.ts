@@ -7,10 +7,6 @@
  * `next(transformedInput?)` runs the rest of the chain (or the handler)
  * and returns the output. Middleware can inspect / transform / short-
  * circuit the response.
- *
- * Lifecycle factories (`onStart`, `onSuccess`, `onError`, `onFinish`)
- * are sugar over this primitive. They always produce a regular
- * middleware under the hood — meta is sugar.
  */
 
 import type { AppContext, HandlerReturn } from "./types.ts"
@@ -47,11 +43,7 @@ export function onStart<C = AppContext>(
 }
 
 export function onSuccess<C = AppContext>(
-  fn: (args: {
-    ctx: C
-    output: HandlerReturn
-    req: Request
-  }) => void | Promise<void>,
+  fn: (args: { ctx: C; output: HandlerReturn; req: Request }) => void | Promise<void>,
 ): Middleware<C, unknown> {
   return async ({ ctx, next, req }) => {
     const output = await next()
@@ -95,9 +87,6 @@ export function onFinish<C = AppContext>(
 
 /**
  * Runner produced by `compileChain` — invokes the precompiled pipeline.
- *
- * `next` is captured per-request so each middleware's `next()` call is a
- * single function reference, not a closure rebuilt on every dispatch.
  */
 export type ChainRunner = (
   args: Omit<MiddlewareArgs, "next">,
@@ -105,29 +94,62 @@ export type ChainRunner = (
 ) => Promise<HandlerReturn> | HandlerReturn
 
 /**
- * Precompile a middleware chain into a single function, once, at
- * route-build time. Eliminates per-request closure allocations that a
- * naive composition would pay. Zero-middleware routes get the fast
- * path — the compiled runner delegates directly to `base`.
+ * Precompile a middleware chain into a specialized runner at route-build
+ * time. Unrolls 0/1/2 middleware chains so common routes avoid mutable
+ * index closures and array lookups.
  */
 export function compileChain(middleware: readonly Middleware[]): ChainRunner {
-  if (middleware.length === 0) {
+  const len = middleware.length
+  if (len === 0) {
     return (_args, base) => base()
   }
+  if (len === 1) {
+    const mw0 = middleware[0]!
+    return (args, base) =>
+      mw0({
+        ctx: args.ctx,
+        input: args.input,
+        req: args.req,
+        path: args.path,
+        params: args.params,
+        next: () => base(),
+      })
+  }
+  if (len === 2) {
+    const mw0 = middleware[0]!
+    const mw1 = middleware[1]!
+    return (args, base) =>
+      mw0({
+        ctx: args.ctx,
+        input: args.input,
+        req: args.req,
+        path: args.path,
+        params: args.params,
+        next: (mapped?: unknown) =>
+          mw1({
+            ctx: args.ctx,
+            input: mapped !== undefined ? mapped : args.input,
+            req: args.req,
+            path: args.path,
+            params: args.params,
+            next: () => base(),
+          }),
+      })
+  }
+  const mws = middleware.slice()
   return (args, base) => {
     let i = 0
     const dispatch = (mapped?: unknown): Promise<HandlerReturn> | HandlerReturn => {
-      if (i >= middleware.length) return base()
-      const mw = middleware[i++]!
-      const mwArgs: MiddlewareArgs = {
+      if (i >= mws.length) return base()
+      const mw = mws[i++]!
+      return mw({
         ctx: args.ctx,
         input: mapped !== undefined ? mapped : args.input,
         req: args.req,
         path: args.path,
         params: args.params,
         next: dispatch,
-      }
-      return mw(mwArgs)
+      })
     }
     return dispatch()
   }

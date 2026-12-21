@@ -63,8 +63,8 @@ export function subscribe<T>(
           }
         }
       })()
-      return sse(stringified, { signal })
-    })
+      return sse(stringified)
+    }) as unknown as CallableRoute
 }
 
 /**

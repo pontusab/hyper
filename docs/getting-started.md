@@ -5,8 +5,7 @@ a baseline bench run.
 
 ## Requirements
 
-- Bun 1.3.0 or newer. Install from [bun.sh](https://bun.sh).
-- (Optional) `tsgo` for fast incremental type-checking; falls back to `tsc`.
+- Bun 1.5.0 or newer (includes native `bun check`, `bun lint`, `bun fmt`, and `bun compile`). Install from [bun.sh](https://bun.sh).
 
 ## Scaffold a new app
 
@@ -18,7 +17,7 @@ bun run dev
 ```
 
 `bun run dev` invokes `hyper dev`, which runs the entry file under
-`bun --hot` and `tsgo --watch` side-by-side. Curl the default route:
+`bun --hot` with built-in type-checking via `bun --check`. Curl the default route:
 
 ```bash
 curl http://localhost:3000/

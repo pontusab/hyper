@@ -17,5 +17,5 @@ export function call(
   init: FakeRequestInit = {},
 ): Promise<Response> {
   const built = app instanceof Hyper ? app.build() : app
-  return built.fetch(fakeRequest(method, path, init))
+  return Promise.resolve(built.fetch(fakeRequest(method, path, init)))
 }

@@ -7,15 +7,9 @@
  * 2. `derive(fn)` — runs per-request; computes values from ctx/req
  *    (e.g., `ctx.user` from a JWT claim).
  * 3. Plugin-installed context via `plugin.context`.
- *
- * Types flow via `declare module "@hyper/core" { interface AppContext { ... } }`.
- *
- * Recipe (cross-file typing):
- *   // src/ctx.d.ts
- *   import type { Db } from "./db"
- *   declare module "@hyper/core" { interface AppContext { db: Db } }
  */
 
+import { isThenable } from "./standard-schema.ts"
 import type { AppContext } from "./types.ts"
 
 export type DecorateFactory<Env = unknown, Added = unknown> = (env: Env) => Added | Promise<Added>
@@ -74,12 +68,56 @@ export async function resolveStaticContext<Env>(
 }
 
 /**
+ * Sync-first per-request derive — avoids Promise allocation when zero
+ * derivers are installed or when every deriver returns synchronously.
+ */
+export function applyDeriveSync<Env>(
+  bp: ContextBlueprint<Env>,
+  staticCtx: Record<string, unknown>,
+  env: Env,
+  req: Request,
+): Record<string, unknown> | Promise<Record<string, unknown>> {
+  const derives = bp.derives
+  const len = derives.length
+  if (len === 0) return staticCtx
+  const ctx: Record<string, unknown> = { ...staticCtx }
+  for (let i = 0; i < len; i++) {
+    const res = derives[i]!({ ctx: ctx as unknown as AppContext, env, req })
+    if (isThenable<unknown>(res)) {
+      return finishDeriveAsync(res, derives, i + 1, ctx, env, req)
+    }
+    if (res && typeof res === "object") copyProps(ctx, res as Record<string, unknown>)
+  }
+  return ctx
+}
+
+async function finishDeriveAsync<Env>(
+  first: PromiseLike<unknown>,
+  derives: readonly DeriveFactory<Env>[],
+  startIndex: number,
+  ctx: Record<string, unknown>,
+  env: Env,
+  req: Request,
+): Promise<Record<string, unknown>> {
+  const firstVal = await first
+  if (firstVal && typeof firstVal === "object") copyProps(ctx, firstVal as Record<string, unknown>)
+  for (let i = startIndex; i < derives.length; i++) {
+    const added = await derives[i]!({ ctx: ctx as unknown as AppContext, env, req })
+    if (added && typeof added === "object") copyProps(ctx, added as Record<string, unknown>)
+  }
+  return ctx
+}
+
+function copyProps(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  const keys = Object.keys(source)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!
+    target[k] = source[k]
+  }
+}
+
+/**
  * Apply per-request `derive()` to an already-static-decorated ctx.
- *
- * Fast path: when there are zero derive functions we return the static
- * ctx as-is — avoiding a per-request shallow clone. Plugins/consumers
- * must treat the ctx as read-only (which the `AppContext` type already
- * implies via declaration-merged readonly surfaces).
  */
 export async function applyDerive<Env>(
   bp: ContextBlueprint<Env>,
@@ -87,13 +125,7 @@ export async function applyDerive<Env>(
   env: Env,
   req: Request,
 ): Promise<Record<string, unknown>> {
-  if (bp.derives.length === 0) return staticCtx
-  const ctx = { ...staticCtx }
-  for (const f of bp.derives) {
-    const added = await f({ ctx: ctx as AppContext, env, req })
-    if (added && typeof added === "object") Object.assign(ctx, added)
-  }
-  return ctx
+  return applyDeriveSync(bp, staticCtx, env, req)
 }
 
 function isAsyncDisposable(v: unknown): boolean {

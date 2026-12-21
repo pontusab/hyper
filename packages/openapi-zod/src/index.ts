@@ -62,7 +62,7 @@ function toJson(schema: ZodLike): JsonSchema {
     }
     case "ZodArray":
     case "array": {
-      const v = def as { type?: ZodLike; element?: ZodLike }
+      const v = def as unknown as { type?: ZodLike; element?: ZodLike }
       const inner = v.type ?? v.element
       return { type: "array", ...(inner && { items: toJson(inner) }) }
     }

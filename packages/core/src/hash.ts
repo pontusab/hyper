@@ -3,15 +3,17 @@
  * idempotency keys. Never `crypto.createHash('md5')` or similar.
  *
  * Constant-time compare uses `node:crypto.timingSafeEqual` (Bun's
- * zero-cost polyfill; no userland substitute).
+ * zero-cost native binding; no userland substitute).
  */
 
 import { timingSafeEqual as nodeTimingSafeEqual } from "node:crypto"
 
+/**
+ * Hash a string or binary view with Bun's native xxHash3.
+ * Passes strings directly without TextEncoder/Uint8Array copies.
+ */
 export function xxh3(input: string | ArrayBufferView | ArrayBufferLike): string {
-  const buf = typeof input === "string" ? new TextEncoder().encode(input) : input
-  // Bun.hash.xxHash3 accepts ArrayBuffer/TypedArray/string.
-  return Bun.hash.xxHash3(buf as Parameters<typeof Bun.hash.xxHash3>[0]).toString(16)
+  return Bun.hash.xxHash3(input as Parameters<typeof Bun.hash.xxHash3>[0]).toString(16)
 }
 
 /** Build an ETag for a response body. Strong by default. */
