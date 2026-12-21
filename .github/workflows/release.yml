@@ -80,23 +80,17 @@ jobs:
           bun-version: ${{ env.BUN_VERSION }}
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
       - run: bun install --frozen-lockfile
       - name: regenerate snapshots
         run: bun run build:snapshots
       - name: publish create-hyper
-        run: bun publish --provenance --access public
+        run: npm publish --provenance --access public
         working-directory: packages/create-hyper
-        env:
-          NPM_CONFIG_PROVENANCE: "true"
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
       - name: publish @usehyper/cli
-        run: bun publish --provenance --access public
+        run: npm publish --provenance --access public
         working-directory: packages/cli
-        env:
-          NPM_CONFIG_PROVENANCE: "true"
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
   smoke:
     name: smoke test (install from npm)
