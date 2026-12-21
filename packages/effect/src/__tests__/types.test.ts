@@ -19,6 +19,7 @@ import {
   HyperRequest,
   effectMiddleware,
   effectPlugin,
+  effectRoute,
   hyperEffect,
 } from "../index.ts"
 
@@ -104,6 +105,40 @@ describe("@hyper/effect — type safety", () => {
           return b
         }),
       )
+
+    // Per-route `{ use: [withB] }` widens R ONLY for that route
+    const perRoute = hyperEffect({ layer: LayerA })
+      .get("/with-b", { use: [withB] }, () =>
+        Effect.gen(function* () {
+          const b = yield* ServiceB
+          expectTypeOf(b).toEqualTypeOf<{ readonly b: number }>()
+          return b
+        }),
+      )
+      .get(
+        "/without-b",
+        // @ts-expect-error ServiceB is NOT provided on this route
+        () =>
+          Effect.gen(function* () {
+            const b = yield* ServiceB
+            return b
+          }),
+      )
+    expectTypeOf(perRoute.fetch).toBeFunction()
+
+    // Standalone `effectRoute.get(...).require<ServiceA>()`
+    const standalone = effectRoute
+      .get("/items/:id")
+      .require<ServiceA>()
+      .use(withB)
+      .handle(({ params }) =>
+        Effect.gen(function* () {
+          const a = yield* ServiceA
+          const b = yield* ServiceB
+          return { id: params.id, a: a.a, b: b.b }
+        }),
+      )
+    expectTypeOf(standalone.method).toEqualTypeOf<"GET">()
   })
 
   test("direct Effect values and scoped: true type-check properly", () => {

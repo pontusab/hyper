@@ -91,6 +91,18 @@ export interface EffectRouteOpts<
   readonly errors?: Record<string, EffectOrStandardSchema>
 }
 
+/** Extract services provided (`RProvides`) by any `EffectMiddleware` in a route's `use` array. */
+export type ExtractMiddlewareProvides<M> =
+  // biome-ignore lint/suspicious/noExplicitAny: contravariant middleware parameters
+  M extends EffectMiddleware<any, any, any, infer P> ? P : never
+
+/** Services injected per-route via `opts.use: [effectMiddleware]`. */
+export type RouteProvidedServices<Opts> = Opts extends {
+  readonly use?: readonly (infer M)[] | undefined
+}
+  ? ExtractMiddlewareProvides<M>
+  : never
+
 /** Typed handler (or direct `Effect` value) accepted by `EffectHyper<Ctx, R>.<verb>()`. */
 export type EffectVerbHandler<
   Path extends string = string,
@@ -108,8 +120,8 @@ export type EffectVerbHandler<
         Opts extends { headers: infer H } ? InferEffectOrStandard<H, unknown> : unknown,
         Ctx
       >,
-    ) => EffectHandlerReturn<R>)
-  | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>
+    ) => EffectHandlerReturn<R | RouteProvidedServices<Opts>>)
+  | Effect.Effect<HandlerReturn, unknown, R | RouteProvidedServices<Opts> | HyperRequestServices>
 
 /** Configuration options for `effectPlugin(...)`. */
 export interface EffectPluginOptions<R = never, E = unknown, Scoped extends boolean = false> {

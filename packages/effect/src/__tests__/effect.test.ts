@@ -935,4 +935,39 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     expect(await mockRes.json()).toEqual({ id: "1", name: "Mocked" })
     await testClone.dispose?.()
   })
+
+  test("per-route `{ use: [effectMiddleware] }` and `effectRoute.require<R>()` bind to parent Layer", async () => {
+    const withUser = effectMiddleware<never, CurrentUser>(({ next }) =>
+      next().pipe(Effect.provideService(CurrentUser, { id: "u_9", role: "admin" })),
+    )
+
+    const standalone = effectRoute
+      .get("/standalone/:id")
+      .require<UserRepo>()
+      .use(withUser)
+      .handle(({ params }) =>
+        Effect.gen(function* () {
+          const repo = yield* UserRepo
+          const me = yield* CurrentUser
+          return ok({ by: me.id, user: yield* repo.findById(params.id) })
+        }),
+      )
+
+    const api = hyperEffect({ layer: makeRepoLayer() })
+      .get("/per-route", { use: [withUser] }, () =>
+        Effect.gen(function* () {
+          const me = yield* CurrentUser
+          return ok({ role: me.role })
+        }),
+      )
+      .use(standalone)
+
+    const r1 = await api.fetch(new Request("http://local/per-route"))
+    expect(r1.status).toBe(200)
+    expect(await r1.json()).toEqual({ role: "admin" })
+
+    const r2 = await api.fetch(new Request("http://local/standalone/1"))
+    expect(r2.status).toBe(200)
+    expect(await r2.json()).toEqual({ by: "u_9", user: { id: "1", name: "Ada" } })
+  })
 })

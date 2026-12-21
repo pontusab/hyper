@@ -248,6 +248,17 @@ export class EffectRouteBuilder<
     })
   }
 
+  /**
+   * Declare Effect services (`RReq`) that will be provided by the parent app's
+   * `effectPlugin({ layer })` when this standalone route is mounted.
+   *
+   * Zero runtime cost — purely type-level so reusable route modules stay
+   * decoupled from concrete `Layer` implementations.
+   */
+  require<RReq>(): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RReq> {
+    return this as unknown as EffectRouteBuilder<M, Params, Query, Body, HeadersT, R | RReq>
+  }
+
   /** Provide a Layer to this route, widening its available Effect services `R`. */
   provide<ROut, EOut, RIn extends R>(
     layer: Layer.Layer<ROut, EOut, RIn>,

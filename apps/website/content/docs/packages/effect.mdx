@@ -265,36 +265,63 @@ export class TaskRepo extends Context.Service<TaskRepo>()("example/TaskRepo", {
 }
 ```
 
-```ts title="src/app.ts"
-import { Hyper, created } from "@hyper/core"
-import { effectPlugin, effectSchemaConverter, effectSse, hyperEffect } from "@hyper/effect"
-import { openapiHandlers } from "@hyper/openapi"
+```ts title="src/routes/tasks.ts"
+import { created, ok } from "@hyper/core"
+import { effectSse, hyperEffect } from "@hyper/effect"
 import { Effect, Stream } from "effect"
-import { type DuplicateTask, ForbiddenAction, type TaskNotFound } from "./errors.ts"
-import { requireAuth } from "./middleware.ts"
-import { CreateTaskBody, ListTasksQuery, TaskParams, UpdateTaskBody } from "./schemas.ts"
-import { AppLive, type AuthService, CurrentUser, TaskRepo } from "./services.ts"
+import { ForbiddenAction } from "../errors.ts"
+import { requireAuth } from "../middleware.ts"
+import { CreateTaskBody, ListTasksQuery, TaskParams } from "../schemas.ts"
+import { type AuthService, CurrentUser, TaskRepo } from "../services.ts"
 
 // Modular sub-app — declares required services and shares the parent's Layer
-const authedTasks = hyperEffect<AuthService | TaskRepo>({ prefix: "/tasks" })
-  .use(requireAuth)
-  .post("/", { body: CreateTaskBody }, ({ body }) =>
+export const tasks = hyperEffect<AuthService | TaskRepo>()
+  .get(
+    "/events",
+    TaskRepo.use((repo) =>
+      effectSse(repo.events.pipe(Stream.map((ev) => ({ event: ev.type, data: ev })))),
+    ),
+  )
+  .get("/", { query: ListTasksQuery }, ({ query }) =>
+    Effect.gen(function* () {
+      const repo = yield* TaskRepo
+      const [items, stats] = yield* Effect.all([repo.list(query), repo.stats()], {
+        concurrency: "unbounded",
+      })
+      return ok({ items, stats })
+    }),
+  )
+  .get("/:id", { params: TaskParams }, ({ params }) =>
+    TaskRepo.use((repo) => repo.findById(params.id).pipe(Effect.map(ok))),
+  )
+  // Per-route `use: [requireAuth]` automatically widens `R` with `CurrentUser`
+  .post("/", { body: CreateTaskBody, use: [requireAuth] }, ({ body }) =>
     Effect.gen(function* () {
       const repo = yield* TaskRepo
       const user = yield* CurrentUser
       return created(yield* repo.create({ ...body, ownerId: user.id }))
     }),
   )
-  .delete("/:id", { params: TaskParams }, ({ params }) =>
+  .delete("/:id", { params: TaskParams, use: [requireAuth] }, ({ params }) =>
     Effect.gen(function* () {
       const repo = yield* TaskRepo
       const user = yield* CurrentUser
       if (user.role !== "admin") {
         return yield* new ForbiddenAction({ role: user.role, action: "tasks.delete" })
       }
-      return yield* repo.remove(params.id)
+      return ok(yield* repo.remove(params.id))
     }),
   )
+```
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { effectPlugin, effectSchemaConverter } from "@hyper/effect"
+import { openapiHandlers } from "@hyper/openapi"
+import { Effect } from "effect"
+import type { DuplicateTask, TaskNotFound } from "./errors.ts"
+import { tasks } from "./routes/tasks.ts"
+import { AppLive, TaskRepo } from "./services.ts"
 
 export const api = new Hyper()
   .use(effectPlugin({ layer: AppLive, trace: true }))
@@ -311,30 +338,11 @@ export const api = new Hyper()
     }),
   })
   .get("/health", "OK")
-  // Direct Effect values via Effect v4 `Context.Service.use(...)`
   .get(
     "/stats",
-    TaskRepo.use((repo) => repo.stats()),
+    TaskRepo.use((repo) => repo.stats().pipe(Effect.map(ok))),
   )
-  .get(
-    "/tasks/events",
-    TaskRepo.use((repo) =>
-      effectSse(repo.events.pipe(Stream.map((ev) => ({ event: ev.type, data: ev })))),
-    ),
-  )
-  .get("/tasks", { query: ListTasksQuery }, ({ query }) =>
-    Effect.gen(function* () {
-      const repo = yield* TaskRepo
-      const [items, stats] = yield* Effect.all([repo.list(query), repo.stats()], {
-        concurrency: "unbounded",
-      })
-      return { items, stats }
-    }),
-  )
-  .get("/tasks/:id", { params: TaskParams }, ({ params }) =>
-    TaskRepo.use((repo) => repo.findById(params.id)),
-  )
-  .use(authedTasks)
+  .use("/tasks", tasks)
 
 const docs = openapiHandlers(api.build(), {
   title: "Hyper + Effect Task API",
