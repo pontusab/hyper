@@ -26,6 +26,7 @@ First stable release.
 - `create-hyper` and `@usehyper/cli` publish as `1.0.0`.
 - Registry components publish as `1.0.0`.
 - `hyper version` reports the CLI package version.
+- npm packages expose `bin` through JavaScript launchers so `npm publish` keeps the `create-hyper` and `hyper` commands.
 
 ## [0.1.0] - 2026-04-23
 

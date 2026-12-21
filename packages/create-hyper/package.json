@@ -14,6 +14,7 @@
     "url": "https://github.com/pontusab/hyper/issues"
   },
   "files": [
+    "bin",
     "src",
     "LICENSE",
     "README.md"
@@ -38,6 +39,6 @@
     "access": "public"
   },
   "bin": {
-    "create-hyper": "./src/bin.ts"
+    "create-hyper": "bin/create-hyper.js"
   }
 }
