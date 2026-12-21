@@ -13,6 +13,28 @@
 
 import type { HttpMethod, HyperApp, MCPManifest } from "@hyper/core"
 
+export const LATEST_MCP_PROTOCOL_VERSION = "2025-11-25" as const
+
+export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
+  "2025-11-25",
+  "2025-06-18",
+  "2025-03-26",
+  "2024-11-05",
+] as const
+
+const SUPPORTED_PROTOCOL_SET: ReadonlySet<string> = new Set(SUPPORTED_MCP_PROTOCOL_VERSIONS)
+
+function negotiateProtocolVersion(params: unknown): string {
+  const requested =
+    params && typeof params === "object"
+      ? (params as { protocolVersion?: unknown }).protocolVersion
+      : undefined
+  if (typeof requested === "string" && SUPPORTED_PROTOCOL_SET.has(requested)) {
+    return requested
+  }
+  return LATEST_MCP_PROTOCOL_VERSION
+}
+
 export interface McpServer {
   readonly handle: (req: Request) => Promise<Response>
   readonly manifest: MCPManifest
@@ -95,9 +117,14 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
       switch (msg.method) {
         case "initialize":
           return rpcOk(msg.id ?? null, {
+            protocolVersion: negotiateProtocolVersion(msg.params),
             serverInfo,
             capabilities: { tools: {} },
           })
+        case "notifications/initialized":
+          return new Response(null, { status: 202 })
+        case "ping":
+          return rpcOk(msg.id ?? null, {})
         case "tools/list":
           return rpcOk(msg.id ?? null, {
             tools: listedTools,
@@ -111,8 +138,10 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
             }
           }
           const output = await callTool(params.name, params.arguments)
+          const isRecord = output !== null && typeof output === "object" && !Array.isArray(output)
           return rpcOk(msg.id ?? null, {
             content: [{ type: "text", text: JSON.stringify(output) }],
+            ...(isRecord && { structuredContent: output }),
           })
         }
         default:

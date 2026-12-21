@@ -27,10 +27,10 @@ describe("projection", () => {
     expect(m.routes.some((r) => r.path === "/admin/internal")).toBe(false)
   })
 
-  test("toOpenAPI produces OpenAPI 3.1 with path template conversion", () => {
+  test("toOpenAPI produces OpenAPI 3.1 / 3.2 with path template conversion", () => {
     const withParam = route
       .get("/users/:id")
-      .meta({ name: "getUser" })
+      .meta({ name: "getUser", summary: "Get user", description: "Fetch user by id." })
       .handle(() => ok({ id: "u1" }))
     const b = app({ routes: [withParam] })
     const doc = b.toOpenAPI({ title: "Test", version: "1.0.0" })
@@ -38,6 +38,12 @@ describe("projection", () => {
     expect(doc.info.title).toBe("Test")
     expect(doc.paths["/users/{id}"]).toBeDefined()
     expect(doc.paths["/users/{id}"]!.get?.operationId).toBe("getUser")
+    expect(doc.paths["/users/{id}"]!.get?.summary).toBe("Get user")
+    expect(doc.paths["/users/{id}"]!.get?.description).toBe("Fetch user by id.")
+
+    const doc32 = b.toOpenAPI({ title: "Test", version: "2.0.0", openapiVersion: "3.2.0" })
+    expect(doc32.openapi).toBe("3.2.0")
+    expect(doc32.jsonSchemaDialect).toBe("https://json-schema.org/draft/2020-12/schema")
   })
 
   test("toMCPManifest only exports meta.mcp routes", () => {

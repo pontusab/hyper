@@ -548,6 +548,25 @@ describe("@hyper/effect — Effect Schema & OpenAPI", () => {
       done: { type: "boolean" },
     })
     expect(schema.required).toEqual(["title", "done"])
+
+    // Zero-config OpenAPI 3.2.0 via built-in Standard JSON Schema v1 (no converters needed!)
+    const zeroConfigDoc = generateOpenAPI(plainApp.build(), {
+      title: "Effect API 3.2",
+      version: "2.0.0",
+      openapiVersion: "3.2.0",
+    })
+    expect(zeroConfigDoc.openapi).toBe("3.2.0")
+    expect(zeroConfigDoc.jsonSchemaDialect).toBe("https://json-schema.org/draft/2020-12/schema")
+    const zcSchema = (
+      (zeroConfigDoc.paths["/todos"] as Record<string, unknown>).post as {
+        requestBody: { content: { "application/json": { schema: Record<string, unknown> } } }
+      }
+    ).requestBody.content["application/json"].schema
+    expect(zcSchema.$schema).toBeUndefined()
+    expect(zcSchema.properties).toEqual({
+      title: { type: "string" },
+      done: { type: "boolean" },
+    })
   })
 })
 

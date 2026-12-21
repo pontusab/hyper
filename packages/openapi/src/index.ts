@@ -8,10 +8,16 @@
  * SchemaConverter is pluggable — see @hyper/openapi-zod / -valibot / -arktype.
  */
 
-export { fallbackConverter, firstConverter, isStandardSchema } from "./converter.ts"
+export {
+  fallbackConverter,
+  firstConverter,
+  isStandardSchema,
+  standardJsonSchemaConverter,
+  stripJsonSchemaDialect,
+} from "./converter.ts"
 export type { JsonSchema, SchemaConverter } from "./converter.ts"
 export { generate } from "./generate.ts"
-export type { GenerateConfig, OpenAPIDoc } from "./generate.ts"
+export type { GenerateConfig, OpenAPIDoc, OpenAPIVersion } from "./generate.ts"
 export { openapiHandlers, openapiPlugin } from "./plugin.ts"
 export type { OpenApiPluginConfig } from "./plugin.ts"
 export { swaggerHtml } from "./swagger.ts"

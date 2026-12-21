@@ -19,17 +19,24 @@ describe("@hyper/otel", () => {
     expect(snap["/slow"]?.p99).toBeGreaterThan(0)
   })
 
-  test("creates spans when a tracer is provided", async () => {
-    const ended: { name: string; status?: number }[] = []
+  test("creates spans with stable OTel HTTP semantic conventions when a tracer is provided", async () => {
+    const ended: {
+      name: string
+      status?: number
+      attrs: Record<string, unknown>
+    }[] = []
     const tracer = {
-      startSpan(name: string) {
+      startSpan(name: string, options?: { attributes?: Record<string, unknown> }) {
+        const attrs: Record<string, unknown> = { ...(options?.attributes ?? {}) }
         const span = {
-          setAttribute() {},
+          setAttribute(k: string, v: unknown) {
+            attrs[k] = v
+          },
           setStatus(s: { code: number }) {
             span.status = s.code
           },
           end() {
-            ended.push({ name, status: span.status })
+            ended.push({ name, status: span.status, attrs })
           },
           status: 0,
         }
@@ -44,5 +51,8 @@ describe("@hyper/otel", () => {
     await a.fetch(new Request("http://local/t"))
     expect(ended[0]?.name).toBe("GET /t")
     expect(ended[0]?.status).toBe(1)
+    expect(ended[0]?.attrs["http.request.method"]).toBe("GET")
+    expect(ended[0]?.attrs["http.route"]).toBe("/t")
+    expect(ended[0]?.attrs["url.full"]).toBe("http://local/t")
   })
 })

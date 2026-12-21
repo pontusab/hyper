@@ -38,9 +38,9 @@ export function otel(config: OtelConfig = {}): Middleware {
       tracer !== undefined
         ? tracer.startSpan(`${req.method} ${path}`, {
             attributes: {
-              "http.method": req.method,
+              "http.request.method": req.method,
               "http.route": path,
-              "http.url": req.url,
+              "url.full": req.url,
             },
           })
         : undefined
@@ -49,6 +49,9 @@ export function otel(config: OtelConfig = {}): Middleware {
       const dt = performance.now() - t0
       recorder.record(path, dt)
       if (span !== undefined) {
+        if (out instanceof Response) {
+          span.setAttribute("http.response.status_code", out.status)
+        }
         span.setAttribute("http.duration_ms", dt)
         span.setStatus({ code: 1 })
         span.end()

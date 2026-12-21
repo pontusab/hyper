@@ -1,21 +1,37 @@
 /**
- * Convert a Hyper app's route list into an OpenAPI 3.1 document,
- * threading schemas through the registered `SchemaConverter`s.
+ * Convert a Hyper app's route list into an OpenAPI 3.1 / 3.2 document,
+ * threading schemas through registered `SchemaConverter`s and built-in
+ * Standard JSON Schema v1 (`~standard.jsonSchema`).
  */
 
 import type { HyperApp, Route, RouteExample } from "@hyper/core"
-import { type JsonSchema, type SchemaConverter, firstConverter } from "./converter.ts"
+import {
+  type JsonSchema,
+  type SchemaConverter,
+  firstConverter,
+  stripJsonSchemaDialect,
+} from "./converter.ts"
+
+/** Supported OpenAPI Specification versions (defaults to `"3.1.0"`). */
+export type OpenAPIVersion = "3.1.0" | "3.1.1" | "3.2.0"
+
+const DEFAULT_JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
 
 export interface GenerateConfig {
   readonly title?: string
   readonly version?: string
   readonly description?: string
+  /** OpenAPI specification version to emit. Default: `"3.1.0"`. */
+  readonly openapiVersion?: OpenAPIVersion
+  /** Explicit JSON Schema dialect URI (emitted automatically for `"3.2.0"`). */
+  readonly jsonSchemaDialect?: string
   readonly servers?: readonly { url: string; description?: string }[]
   readonly converters?: readonly SchemaConverter[]
 }
 
 export interface OpenAPIDoc {
-  readonly openapi: "3.1.0"
+  readonly openapi: OpenAPIVersion
+  readonly jsonSchemaDialect?: string
   readonly info: { title: string; version: string; description?: string }
   readonly servers?: readonly { url: string; description?: string }[]
   readonly paths: Record<string, Record<string, OpenAPIOperation>>
@@ -25,6 +41,7 @@ export interface OpenAPIDoc {
 interface OpenAPIOperation {
   readonly operationId?: string
   readonly summary?: string
+  readonly description?: string
   readonly tags?: readonly string[]
   readonly deprecated?: boolean
   readonly parameters?: readonly OpenAPIParam[]
@@ -50,6 +67,9 @@ const PATH_PARAM = /:([A-Za-z0-9_]+)/g
 
 export function generate(app: HyperApp, cfg: GenerateConfig = {}): OpenAPIDoc {
   const converters = cfg.converters ?? []
+  const openapiVersion: OpenAPIVersion = cfg.openapiVersion ?? "3.1.0"
+  const dialect =
+    cfg.jsonSchemaDialect ?? (openapiVersion === "3.2.0" ? DEFAULT_JSON_SCHEMA_DIALECT : undefined)
   const paths: Record<string, Record<string, OpenAPIOperation>> = {}
   for (const r of app.routeList) {
     if (r.meta.internal) continue
@@ -59,7 +79,8 @@ export function generate(app: HyperApp, cfg: GenerateConfig = {}): OpenAPIDoc {
     paths[p][r.method.toLowerCase()] = operation
   }
   return {
-    openapi: "3.1.0",
+    openapi: openapiVersion,
+    ...(dialect !== undefined && { jsonSchemaDialect: dialect }),
     info: {
       title: cfg.title ?? "Hyper API",
       version: cfg.version ?? "0.0.0",
@@ -74,14 +95,31 @@ function toOpenApiPath(path: string): string {
   return path.replace(PATH_PARAM, "{$1}")
 }
 
+function convertSchema(converters: readonly SchemaConverter[], schema: unknown): JsonSchema {
+  return stripJsonSchemaDialect(firstConverter(converters, schema).toJsonSchema(schema))
+}
+
 function buildOperation(r: Route, converters: readonly SchemaConverter[]): OpenAPIOperation {
   const parameters: OpenAPIParam[] = []
+  let paramProps: Record<string, JsonSchema> | undefined
+  if (r.params) {
+    const js = convertSchema(converters, r.params)
+    if (js.type === "object" && typeof js.properties === "object" && js.properties) {
+      paramProps = js.properties as Record<string, JsonSchema>
+    }
+  }
   for (const match of r.path.matchAll(PATH_PARAM)) {
-    parameters.push({ name: match[1]!, in: "path", required: true })
+    const name = match[1]!
+    const sub = paramProps?.[name]
+    parameters.push({
+      name,
+      in: "path",
+      required: true,
+      ...(sub !== undefined && { schema: sub }),
+    })
   }
   if (r.query) {
-    const conv = firstConverter(converters, r.query)
-    const js = conv.toJsonSchema(r.query)
+    const js = convertSchema(converters, r.query)
     if (js.type === "object" && typeof js.properties === "object" && js.properties) {
       const required = new Set<string>((js.required as string[]) ?? [])
       for (const [name, sub] of Object.entries(js.properties as Record<string, JsonSchema>)) {
@@ -94,11 +132,24 @@ function buildOperation(r: Route, converters: readonly SchemaConverter[]): OpenA
       }
     }
   }
+  if (r.headers) {
+    const js = convertSchema(converters, r.headers)
+    if (js.type === "object" && typeof js.properties === "object" && js.properties) {
+      const required = new Set<string>((js.required as string[]) ?? [])
+      for (const [name, sub] of Object.entries(js.properties as Record<string, JsonSchema>)) {
+        parameters.push({
+          name,
+          in: "header",
+          required: required.has(name),
+          schema: sub,
+        })
+      }
+    }
+  }
 
   let requestBody: OpenAPIOperation["requestBody"]
   if (r.body) {
-    const conv = firstConverter(converters, r.body)
-    const schema = conv.toJsonSchema(r.body)
+    const schema = convertSchema(converters, r.body)
     const examples = buildBodyExamples(r.meta.examples as readonly RouteExample[] | undefined)
     requestBody = {
       content: {
@@ -126,10 +177,9 @@ function buildOperation(r: Route, converters: readonly SchemaConverter[]): OpenA
 
   if (r.throws) {
     for (const [status, schema] of Object.entries(r.throws)) {
-      const conv = firstConverter(converters, schema)
       responses[status] = {
         description: "declared error",
-        content: { "application/json": { schema: conv.toJsonSchema(schema) } },
+        content: { "application/json": { schema: convertSchema(converters, schema) } },
       }
     }
   }
@@ -142,6 +192,8 @@ function buildOperation(r: Route, converters: readonly SchemaConverter[]): OpenA
       : undefined
   return {
     ...(meta.name !== undefined && { operationId: meta.name }),
+    ...(meta.summary !== undefined && { summary: meta.summary }),
+    ...(meta.description !== undefined && { description: meta.description }),
     ...(meta.tags !== undefined && { tags: meta.tags }),
     ...(deprecated && { deprecated: true }),
     ...(parameters.length > 0 && { parameters }),

@@ -5,7 +5,7 @@
  * `type` field (e.g. "object", "string", "array", "union", "optional").
  */
 
-import type { JsonSchema, SchemaConverter } from "@hyper/openapi"
+import { type JsonSchema, type SchemaConverter, standardJsonSchemaConverter } from "@hyper/openapi"
 
 interface ValibotSchema {
   readonly kind: "schema"
@@ -71,5 +71,8 @@ function toJson(v: ValibotSchema): JsonSchema {
 export const valibotConverter: SchemaConverter = {
   name: "valibot",
   canHandle: isValibot,
-  toJsonSchema: (s) => toJson(s as ValibotSchema),
+  toJsonSchema: (s) =>
+    standardJsonSchemaConverter.canHandle(s)
+      ? standardJsonSchemaConverter.toJsonSchema(s)
+      : toJson(s as ValibotSchema),
 }

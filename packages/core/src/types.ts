@@ -41,8 +41,12 @@ export interface RouteExample {
 
 /** Per-route metadata (OpenAPI, MCP, auth tags, etc.). Augmentable. */
 export interface RouteMeta {
-  /** Human-readable name. */
+  /** Human-readable name (OpenAPI `operationId`, MCP tool name). */
   name?: string
+  /** Short one-line summary (OpenAPI `summary`). */
+  summary?: string
+  /** Detailed description (OpenAPI `description`). */
+  description?: string
   /** Free-form tags; plugins may filter on these. */
   tags?: readonly string[]
   /** Set by `@hyper/mcp`; if absent, the route is not MCP-exposed. */
@@ -273,12 +277,10 @@ export interface HyperApp {
   readonly routeList: readonly Route[]
   /** Shared invoke path — HTTP/MCP/RPC/actions all funnel here. */
   readonly invoke: (input: InvokeInput) => Promise<InvokeResult>
-  /** OpenAPI 3.1 serializer (schema conversion provided by @hyper/openapi). */
-  readonly toOpenAPI: (cfg?: {
-    title?: string
-    version?: string
-    description?: string
-  }) => import("./projection.ts").OpenAPIManifest
+  /** OpenAPI 3.1 / 3.2 serializer (full schema conversion provided by @hyper/openapi). */
+  readonly toOpenAPI: (
+    cfg?: import("./projection.ts").OpenAPIManifestConfig,
+  ) => import("./projection.ts").OpenAPIManifest
   /** MCP manifest. @hyper/mcp adds the transport. */
   readonly toMCPManifest: () => import("./projection.ts").MCPManifest
   /** Client manifest. @hyper/client consumes this. */

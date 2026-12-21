@@ -152,6 +152,20 @@ interface JsonRpc {
   readonly params?: unknown
 }
 
+const LATEST_MCP_PROTOCOL_VERSION = "2025-11-25"
+const SUPPORTED_MCP_PROTOCOLS = new Set(["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"])
+
+function negotiateProtocolVersion(params: unknown): string {
+  const requested =
+    params && typeof params === "object"
+      ? (params as { protocolVersion?: unknown }).protocolVersion
+      : undefined
+  if (typeof requested === "string" && SUPPORTED_MCP_PROTOCOLS.has(requested)) {
+    return requested
+  }
+  return LATEST_MCP_PROTOCOL_VERSION
+}
+
 async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response> {
   switch (rpc.method) {
     case "initialize":
@@ -159,10 +173,18 @@ async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response
         jsonrpc: "2.0",
         id: rpc.id ?? null,
         result: {
-          protocolVersion: "2024-11-05",
+          protocolVersion: negotiateProtocolVersion(rpc.params),
           capabilities: { tools: {} },
           serverInfo: { name: "hyper-dev", version: "0.0.0" },
         },
+      })
+    case "notifications/initialized":
+      return new Response(null, { status: 202 })
+    case "ping":
+      return json({
+        jsonrpc: "2.0",
+        id: rpc.id ?? null,
+        result: {},
       })
     case "tools/list":
       return json({

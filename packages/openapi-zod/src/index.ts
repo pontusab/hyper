@@ -19,6 +19,11 @@ interface ZodLike {
   readonly _def: ZodDef
   readonly parse?: (...a: unknown[]) => unknown
   readonly safeParse?: (...a: unknown[]) => unknown
+  readonly "~standard"?: {
+    readonly jsonSchema?: {
+      readonly input?: (opts: { readonly target: string }) => JsonSchema
+    }
+  }
 }
 
 interface ZodDef {
@@ -117,5 +122,22 @@ function toJson(schema: ZodLike): JsonSchema {
 export const zodConverter: SchemaConverter = {
   name: "zod",
   canHandle: isZod,
-  toJsonSchema: (s) => toJson(s as ZodLike),
+  toJsonSchema: (s) => {
+    const z = s as ZodLike
+    // Prefer Zod v4's native Standard JSON Schema v1 (preserves minLength, format, pattern, etc.)
+    const stdInput = z["~standard"]?.jsonSchema?.input
+    if (typeof stdInput === "function") {
+      try {
+        const out = stdInput({ target: "draft-2020-12" })
+        if ("$schema" in out) {
+          const { $schema: _ignored, ...rest } = out
+          return rest
+        }
+        return out
+      } catch {
+        // Fall back to structural `_def` walker below.
+      }
+    }
+    return toJson(z)
+  },
 }

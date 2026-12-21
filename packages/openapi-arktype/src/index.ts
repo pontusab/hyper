@@ -1,11 +1,17 @@
 /**
- * @hyper/openapi-arktype — SchemaConverter for ArkType.
+ * @hyper/openapi-arktype — SchemaConverter for ArkType (v2 / v2.1+).
  *
- * ArkType types expose a `toJsonSchema()` method (v2+). We thin-wrap that
- * so users get proper JSON Schema without pulling ArkType at runtime.
+ * Prefers Standard JSON Schema v1 (`~standard.jsonSchema`) when present, and
+ * falls back to ArkType's `.toJsonSchema()` method so users get full JSON Schema
+ * Draft 2020-12 without pulling ArkType into `@hyper/openapi`.
  */
 
-import type { JsonSchema, SchemaConverter } from "@hyper/openapi"
+import {
+  type JsonSchema,
+  type SchemaConverter,
+  standardJsonSchemaConverter,
+  stripJsonSchemaDialect,
+} from "@hyper/openapi"
 
 interface ArkType {
   readonly toJsonSchema?: () => JsonSchema
@@ -14,7 +20,7 @@ interface ArkType {
 }
 
 function isArkType(s: unknown): s is ArkType {
-  if (!s || typeof s !== "object") return false
+  if (!s || (typeof s !== "object" && typeof s !== "function")) return false
   const x = s as Record<string, unknown>
   return typeof x.toJsonSchema === "function" && ("infer" in x || "definition" in x)
 }
@@ -23,9 +29,12 @@ export const arktypeConverter: SchemaConverter = {
   name: "arktype",
   canHandle: isArkType,
   toJsonSchema: (s) => {
+    if (standardJsonSchemaConverter.canHandle(s)) {
+      return standardJsonSchemaConverter.toJsonSchema(s)
+    }
     const t = s as ArkType
     try {
-      return t.toJsonSchema?.() ?? { type: "object" }
+      return stripJsonSchemaDialect(t.toJsonSchema?.() ?? { type: "object" })
     } catch {
       return { type: "object" }
     }

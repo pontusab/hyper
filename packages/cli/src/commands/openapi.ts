@@ -26,15 +26,33 @@ export async function runOpenapi(args: ParsedArgs): Promise<number> {
 
   // Prefer the @hyper/openapi component if installed (richer schema converters);
   // fall back to core's built-in projector otherwise.
+  const rawOpenapiVersion =
+    typeof args.flags["openapi-version"] === "string" ? args.flags["openapi-version"] : undefined
+  const openapiVersion =
+    rawOpenapiVersion === "3.1.0" || rawOpenapiVersion === "3.1.1" || rawOpenapiVersion === "3.2.0"
+      ? rawOpenapiVersion
+      : undefined
+  if (rawOpenapiVersion !== undefined && openapiVersion === undefined) {
+    console.error(
+      `error: unsupported --openapi-version "${rawOpenapiVersion}" (expected 3.1.0, 3.1.1, or 3.2.0)`,
+    )
+    return 2
+  }
+
   let doc: unknown
   const m = await loadComponentModule<typeof import("@hyper/openapi")>("openapi")
   if (m) {
     doc = m.generate(app, {
       ...(typeof args.flags.title === "string" && { title: args.flags.title }),
       ...(typeof args.flags.version === "string" && { version: args.flags.version }),
+      ...(openapiVersion !== undefined && { openapiVersion }),
     })
   } else {
-    doc = app.toOpenAPI()
+    doc = app.toOpenAPI({
+      ...(typeof args.flags.title === "string" && { title: args.flags.title }),
+      ...(typeof args.flags.version === "string" && { version: args.flags.version }),
+      ...(openapiVersion !== undefined && { openapiVersion }),
+    })
   }
 
   const out = args.positional[0]

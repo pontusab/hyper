@@ -31,9 +31,17 @@ describe("@hyper/dev-mcp", () => {
     return (await res.json()) as { result?: unknown; error?: unknown }
   }
 
-  test("initialize advertises tools capability", async () => {
+  test("initialize advertises tools capability and negotiates MCP protocol version", async () => {
     const r = await call("initialize")
-    expect((r.result as { serverInfo?: { name: string } }).serverInfo?.name).toBe("hyper-dev")
+    const res = r.result as { protocolVersion?: string; serverInfo?: { name: string } }
+    expect(res.serverInfo?.name).toBe("hyper-dev")
+    expect(res.protocolVersion).toBe("2025-11-25")
+
+    const compat = await call("initialize", { protocolVersion: "2024-11-05" })
+    expect((compat.result as { protocolVersion?: string }).protocolVersion).toBe("2024-11-05")
+
+    const ping = await call("ping")
+    expect(ping.result).toEqual({})
   })
 
   test("tools/list exposes core introspection tools", async () => {

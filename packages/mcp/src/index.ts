@@ -11,5 +11,9 @@
 
 export { auditMcp, formatAuditHuman } from "./audit.ts"
 export type { AuditReport } from "./audit.ts"
-export { mcpServer } from "./server.ts"
+export {
+  LATEST_MCP_PROTOCOL_VERSION,
+  SUPPORTED_MCP_PROTOCOL_VERSIONS,
+  mcpServer,
+} from "./server.ts"
 export type { McpServer, McpServerConfig } from "./server.ts"

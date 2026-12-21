@@ -125,4 +125,52 @@ describe("@hyper/mcp", () => {
     expect(report.exposedCount).toBe(2)
     expect(report.total).toBe(3)
   })
+
+  test("initialize negotiates latest MCP protocol version and handles ping + notifications/initialized", async () => {
+    const a = buildApp()
+    const srv = mcpServer(a)
+
+    const initLatest = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+      }),
+    )
+    const initLatestBody = (await initLatest.json()) as { result: { protocolVersion: string } }
+    expect(initLatestBody.result.protocolVersion).toBe("2025-11-25")
+
+    const initCompat = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "initialize",
+          params: { protocolVersion: "2025-03-26" },
+        }),
+      }),
+    )
+    const initCompatBody = (await initCompat.json()) as { result: { protocolVersion: string } }
+    expect(initCompatBody.result.protocolVersion).toBe("2025-03-26")
+
+    const notif = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+      }),
+    )
+    expect(notif.status).toBe(202)
+
+    const ping = await srv.handle(
+      new Request("http://local", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" }),
+      }),
+    )
+    expect(((await ping.json()) as { result: unknown }).result).toEqual({})
+  })
 })

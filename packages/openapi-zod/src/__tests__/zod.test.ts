@@ -49,4 +49,28 @@ describe("@hyper/openapi-zod", () => {
     }
     expect(zodConverter.toJsonSchema(arr)).toEqual({ type: "array", items: { type: "number" } })
   })
+
+  test("prefers Zod v4 Standard JSON Schema v1 when available and strips $schema", () => {
+    const zodV4Like = {
+      _def: { type: "object", shape: {} },
+      parse: () => ({}),
+      "~standard": {
+        version: 1,
+        vendor: "zod",
+        jsonSchema: {
+          input: ({ target }: { target: string }) => ({
+            $schema: "https://json-schema.org/draft/2020-12/schema",
+            type: "object",
+            properties: { email: { type: "string", format: "email" } },
+            required: ["email"],
+            "x-target": target,
+          }),
+        },
+      },
+    }
+    const js = zodConverter.toJsonSchema(zodV4Like)
+    expect(js.$schema).toBeUndefined()
+    expect(js.properties).toEqual({ email: { type: "string", format: "email" } })
+    expect(js["x-target"]).toBe("draft-2020-12")
+  })
 })

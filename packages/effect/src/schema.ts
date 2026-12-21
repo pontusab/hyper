@@ -39,13 +39,50 @@ export function isEffectSchema(u: unknown): u is EffectDecoderSchema<unknown> {
 }
 
 /**
- * Convert an Effect `Schema` into a `StandardSchemaV1` compatible with every
- * Hyper validation surface (`params`, `query`, `body`, `headers`, `env`).
+ * Convert an Effect `Schema` into a `StandardSchemaV1` + `StandardJSONSchemaV1`
+ * compatible with every Hyper validation surface (`params`, `query`, `body`,
+ * `headers`, `env`) AND automatic `@hyper/openapi` Draft 2020-12 projection
+ * (even without explicitly passing `effectSchemaConverter`).
  */
 export function effectSchema<S extends EffectDecoderSchema<unknown>>(
   schema: S,
 ): StandardSchemaV1<S["Encoded"], S["Type"]> & S {
   const std = Schema.toStandardSchemaV1(schema)
+  // Attach Standard JSON Schema v1 lazily so `@hyper/openapi` auto-converts
+  // Effect schemas without extra configuration and without upfront cost.
+  const stdMeta = (std as unknown as { "~standard": Record<string, unknown> })["~standard"]
+  if (stdMeta && typeof stdMeta === "object" && !("jsonSchema" in stdMeta)) {
+    const rawTop = schema as unknown as Schema.Top
+    let cachedJs:
+      | {
+          readonly input: (opts: { readonly target: string }) => Record<string, unknown>
+          readonly output: (opts: { readonly target: string }) => Record<string, unknown>
+        }
+      | undefined
+    const getJs = () => {
+      if (cachedJs === undefined) {
+        const sjs = Schema.toStandardJSONSchemaV1(rawTop) as unknown as {
+          readonly "~standard": {
+            readonly jsonSchema: {
+              readonly input: (opts: { readonly target: string }) => Record<string, unknown>
+              readonly output: (opts: { readonly target: string }) => Record<string, unknown>
+            }
+          }
+        }
+        cachedJs = sjs["~standard"].jsonSchema
+      }
+      return cachedJs
+    }
+    try {
+      Object.defineProperty(stdMeta, "jsonSchema", {
+        enumerable: true,
+        configurable: true,
+        get: getJs,
+      })
+    } catch {
+      // Frozen `~standard` object: `WRAPPED_EFFECT_SCHEMAS` still handles `effectSchemaConverter`.
+    }
+  }
   WRAPPED_EFFECT_SCHEMAS.set(std as object, schema)
   return std as unknown as StandardSchemaV1<S["Encoded"], S["Type"]> & S
 }
@@ -91,7 +128,11 @@ export const effectSchemaConverter: EffectOpenApiConverter = {
         ? WRAPPED_EFFECT_SCHEMAS.get(s as object)!
         : (s as Schema.Top)
     const doc = Schema.toJsonSchemaDocument(raw)
-    const schemaObj = doc.schema as Record<string, unknown>
+    const rawObj = doc.schema as Record<string, unknown>
+    const schemaObj =
+      "$schema" in rawObj
+        ? Object.fromEntries(Object.entries(rawObj).filter(([k]) => k !== "$schema"))
+        : rawObj
     if (doc.definitions && Object.keys(doc.definitions).length > 0) {
       return { ...schemaObj, $defs: doc.definitions }
     }

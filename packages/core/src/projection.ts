@@ -90,15 +90,23 @@ export function projectRoutes(routes: readonly Route[]): readonly ProjectedRoute
   return out
 }
 
-/** Minimal OpenAPI 3.1 manifest. @hyper/openapi adds schema conversion later. */
+/** Supported OpenAPI specification versions. */
+export type CoreOpenAPIVersion = "3.1.0" | "3.1.1" | "3.2.0"
+
+const DEFAULT_JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema"
+
+/** Minimal OpenAPI 3.1 / 3.2 manifest. @hyper/openapi adds full schema conversion. */
 export interface OpenAPIManifest {
-  readonly openapi: "3.1.0"
+  readonly openapi: CoreOpenAPIVersion
+  readonly jsonSchemaDialect?: string
   readonly info: { title: string; version: string; description?: string }
   readonly paths: Record<string, Record<string, OpenAPIOperation>>
 }
 
 interface OpenAPIOperation {
   readonly operationId?: string
+  readonly summary?: string
+  readonly description?: string
   readonly tags?: readonly string[]
   readonly deprecated?: boolean
   readonly parameters?: readonly OpenAPIParam[]
@@ -116,6 +124,10 @@ export interface OpenAPIManifestConfig {
   readonly title?: string
   readonly version?: string
   readonly description?: string
+  /** OpenAPI specification version. Defaults to `"3.1.0"`. Supports `"3.1.0"`, `"3.1.1"`, and `"3.2.0"`. */
+  readonly openapiVersion?: CoreOpenAPIVersion
+  /** Explicit JSON Schema dialect URI (emitted automatically for OpenAPI 3.2.0). */
+  readonly jsonSchemaDialect?: string
 }
 
 function openApiPath(path: string): string {
@@ -127,12 +139,17 @@ export function toOpenAPI(
   routes: readonly Route[],
   cfg: OpenAPIManifestConfig = {},
 ): OpenAPIManifest {
+  const openapiVersion: CoreOpenAPIVersion = cfg.openapiVersion ?? "3.1.0"
+  const jsonSchemaDialect =
+    cfg.jsonSchemaDialect ?? (openapiVersion === "3.2.0" ? DEFAULT_JSON_SCHEMA_DIALECT : undefined)
   const paths: Record<string, Record<string, OpenAPIOperation>> = {}
   for (const r of routes) {
     if (r.meta.internal) continue
     const p = openApiPath(r.path)
     const operation: OpenAPIOperation = {
       ...(r.meta.name !== undefined && { operationId: r.meta.name }),
+      ...(r.meta.summary !== undefined && { summary: r.meta.summary }),
+      ...(r.meta.description !== undefined && { description: r.meta.description }),
       ...(r.meta.tags !== undefined && { tags: r.meta.tags }),
       ...(r.meta.deprecated && { deprecated: true }),
       ...(r.body !== undefined && {
@@ -148,7 +165,8 @@ export function toOpenAPI(
     paths[p][r.method.toLowerCase()] = operation
   }
   return {
-    openapi: "3.1.0",
+    openapi: openapiVersion,
+    ...(jsonSchemaDialect !== undefined && { jsonSchemaDialect }),
     info: {
       title: cfg.title ?? "Hyper API",
       version: cfg.version ?? "0.0.0",

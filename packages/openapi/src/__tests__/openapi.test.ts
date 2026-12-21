@@ -80,4 +80,56 @@ describe("@hyper/openapi", () => {
     const html = await r2.text()
     expect(html).toContain("swagger-ui")
   })
+
+  test("supports OpenAPI 3.1.1 / 3.2.0, summary/description, params/headers, and Standard JSON Schema v1", () => {
+    const stdParams = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "std-test",
+        validate: (v: unknown) => ({ value: v as { id: string } }),
+        jsonSchema: {
+          input: () => ({
+            $schema: "https://json-schema.org/draft/2020-12/schema",
+            type: "object",
+            properties: { id: { type: "string", format: "uuid" } },
+            required: ["id"],
+          }),
+        },
+      },
+    }
+    const stdHeaders = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "std-test",
+        validate: (v: unknown) => ({ value: v as { "x-trace": string } }),
+        jsonSchema: {
+          input: () => ({
+            type: "object",
+            properties: { "x-trace": { type: "string" } },
+            required: ["x-trace"],
+          }),
+        },
+      },
+    }
+
+    const r = route
+      .get("/items/:id")
+      .params(stdParams as never)
+      .headers(stdHeaders as never)
+      .meta({ name: "items.get", summary: "Fetch item", description: "Returns a single item." })
+      .handle(() => "ok")
+
+    const built = app({ routes: [r] })
+    const doc32 = generate(built, { title: "Latest", version: "2.0.0", openapiVersion: "3.2.0" })
+    expect(doc32.openapi).toBe("3.2.0")
+    expect(doc32.jsonSchemaDialect).toBe("https://json-schema.org/draft/2020-12/schema")
+
+    const op = doc32.paths["/items/{id}"]?.get
+    expect(op?.summary).toBe("Fetch item")
+    expect(op?.description).toBe("Returns a single item.")
+    expect(op?.parameters).toEqual([
+      { name: "id", in: "path", required: true, schema: { type: "string", format: "uuid" } },
+      { name: "x-trace", in: "header", required: true, schema: { type: "string" } },
+    ])
+  })
 })
