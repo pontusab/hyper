@@ -17,65 +17,46 @@
  */
 
 import type { HyperError } from "./error.ts"
+import { DEFAULT_RESPONSE_HEADERS } from "./security.ts"
 import type { BunFileLike, HandlerReturn } from "./types.ts"
 
-const UTF8_ENCODER = new TextEncoder()
-
-const DEFAULT_SECURITY_HEADERS_REC: Readonly<Record<string, string>> = Object.freeze({
-  "x-content-type-options": "nosniff",
-  "x-frame-options": "DENY",
-  "referrer-policy": "strict-origin-when-cross-origin",
-  "cross-origin-opener-policy": "same-origin",
-  "cross-origin-resource-policy": "same-origin",
-  "permissions-policy": "camera=(), microphone=(), geolocation=(), interest-cohort=()",
-})
+let utf8Encoder: TextEncoder | null = null
+function getEncoder(): TextEncoder {
+  if (utf8Encoder === null) utf8Encoder = new TextEncoder()
+  return utf8Encoder
+}
 
 const JSON_HEADERS_REC: Readonly<Record<string, string>> = Object.freeze({
   "content-type": "application/json; charset=utf-8",
-  ...DEFAULT_SECURITY_HEADERS_REC,
+  ...DEFAULT_RESPONSE_HEADERS,
 })
 
 const TEXT_HEADERS_REC: Readonly<Record<string, string>> = Object.freeze({
   "content-type": "text/plain; charset=utf-8",
-  ...DEFAULT_SECURITY_HEADERS_REC,
+  ...DEFAULT_RESPONSE_HEADERS,
 })
 
 const HTML_HEADERS_REC: Readonly<Record<string, string>> = Object.freeze({
   "content-type": "text/html; charset=utf-8",
-  ...DEFAULT_SECURITY_HEADERS_REC,
+  ...DEFAULT_RESPONSE_HEADERS,
 })
 
 /** Pre-constructed native Rust Headers — cloned natively in ~189ns on Bun 1.5. */
-export const PREBAKED_SECURITY_HEADERS: Headers = new Headers(DEFAULT_SECURITY_HEADERS_REC)
+export const PREBAKED_SECURITY_HEADERS: Headers = new Headers(DEFAULT_RESPONSE_HEADERS)
 export const PREBAKED_JSON_HEADERS: Headers = new Headers(JSON_HEADERS_REC)
 export const PREBAKED_TEXT_HEADERS: Headers = new Headers(TEXT_HEADERS_REC)
-export const PREBAKED_HTML_HEADERS: Headers = new Headers(HTML_HEADERS_REC)
-export const MINIMAL_JSON_HEADERS: Headers = new Headers({
-  "content-type": "application/json; charset=utf-8",
-})
-export const MINIMAL_TEXT_HEADERS: Headers = new Headers({
-  "content-type": "text/plain; charset=utf-8",
-})
 
 /** Unfrozen 200 ResponseInit templates — omit redundant `status: 200` for faster WebIDL init on Bun 1.5. */
 export const INIT_JSON_200: ResponseInit = { headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_201: ResponseInit = { status: 201, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_202: ResponseInit = { status: 202, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_400: ResponseInit = { status: 400, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_401: ResponseInit = { status: 401, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_403: ResponseInit = { status: 403, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_404: ResponseInit = { status: 404, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_409: ResponseInit = { status: 409, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_422: ResponseInit = { status: 422, headers: PREBAKED_JSON_HEADERS }
-const INIT_JSON_429: ResponseInit = { status: 429, headers: PREBAKED_JSON_HEADERS }
 export const INIT_TEXT_200: ResponseInit = { headers: PREBAKED_TEXT_HEADERS }
-const INIT_HTML_200: ResponseInit = { headers: PREBAKED_HTML_HEADERS }
+let initHtml200: ResponseInit | null = null
 export const INIT_NO_CONTENT_204: ResponseInit = {
   status: 204,
   headers: PREBAKED_SECURITY_HEADERS,
 }
 export const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = { status: 204 }
-export const INIT_JSON_200_MINIMAL: ResponseInit = { headers: MINIMAL_JSON_HEADERS }
+
+const JSON_INIT_CACHE: Record<number, ResponseInit> = { 200: INIT_JSON_200 }
 
 /**
  * Single-slot tracker for the most recently constructed prebaked Response.
@@ -98,30 +79,12 @@ function trackPrebaked(res: Response): Response {
 }
 
 function jsonInitForStatus(status: number): ResponseInit {
-  switch (status) {
-    case 200:
-      return INIT_JSON_200
-    case 201:
-      return INIT_JSON_201
-    case 202:
-      return INIT_JSON_202
-    case 400:
-      return INIT_JSON_400
-    case 401:
-      return INIT_JSON_401
-    case 403:
-      return INIT_JSON_403
-    case 404:
-      return INIT_JSON_404
-    case 409:
-      return INIT_JSON_409
-    case 422:
-      return INIT_JSON_422
-    case 429:
-      return INIT_JSON_429
-    default:
-      return { status, headers: PREBAKED_JSON_HEADERS }
+  let init = JSON_INIT_CACHE[status]
+  if (init === undefined) {
+    init = { status, headers: PREBAKED_JSON_HEADERS }
+    JSON_INIT_CACHE[status] = init
   }
+  return init
 }
 
 /** Branded helper result — carries status so TS can infer response types. */
@@ -143,13 +106,6 @@ export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
 }
 
 export function created<B>(body: B, init?: ResponseInit): TypedResponse<201, B> {
-  if (!init) {
-    return trackPrebaked(
-      body === null || body === undefined
-        ? new Response(null, INIT_JSON_201)
-        : Response.json(body, INIT_JSON_201),
-    ) as TypedResponse<201, B>
-  }
   return jsonResponse(201, body, init) as TypedResponse<201, B>
 }
 
@@ -161,7 +117,7 @@ export function noContent(init?: ResponseInit): TypedResponse<204, null> {
   if (!init) {
     return trackPrebaked(new Response(null, INIT_NO_CONTENT_204)) as TypedResponse<204, null>
   }
-  const headers = mergeHeaders(init.headers, DEFAULT_SECURITY_HEADERS_REC)
+  const headers = mergeHeaders(init.headers, DEFAULT_RESPONSE_HEADERS)
   return new Response(null, { ...init, status: 204, headers }) as TypedResponse<204, null>
 }
 
@@ -240,7 +196,8 @@ export function text(body: string, init?: ResponseInit): Response {
 
 export function html(body: string, init?: ResponseInit): Response {
   if (!init) {
-    return trackPrebaked(new Response(body, INIT_HTML_200))
+    if (initHtml200 === null) initHtml200 = { headers: new Headers(HTML_HEADERS_REC) }
+    return trackPrebaked(new Response(body, initHtml200))
   }
   const headers = mergeHeaders(init.headers, HTML_HEADERS_REC)
   return new Response(body, { ...init, status: init.status ?? 200, headers })
@@ -260,7 +217,7 @@ export function sse(
           if (ev.event) chunk += `event: ${ev.event}\n`
           for (const line of ev.data.split("\n")) chunk += `data: ${line}\n`
           chunk += "\n"
-          controller.enqueue(UTF8_ENCODER.encode(chunk))
+          controller.enqueue(getEncoder().encode(chunk))
         }
       } catch (err) {
         controller.error(err)
@@ -283,7 +240,7 @@ export function stream(source: AsyncIterable<string | Uint8Array>, init?: Respon
     async start(controller) {
       try {
         for await (const chunk of source) {
-          controller.enqueue(typeof chunk === "string" ? UTF8_ENCODER.encode(chunk) : chunk)
+          controller.enqueue(typeof chunk === "string" ? getEncoder().encode(chunk) : chunk)
         }
       } catch (err) {
         controller.error(err)
@@ -380,70 +337,6 @@ export function coerce(value: HandlerReturn, withSecurityHeaders = true): Respon
   return withSecurityHeaders
     ? trackPrebaked(Response.json(value, INIT_JSON_200))
     : Response.json(value)
-}
-
-/**
- * Single-pass minimal-security coercion (no prebaked tracking, skips
- * `instanceof Response`/`ReadableStream` for plain objects and arrays).
- */
-export function coerceMinimal(value: HandlerReturn): Response {
-  if (typeof value === "string") return new Response(value)
-  if (value === undefined || value === null) {
-    return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
-  }
-  if (typeof value === "object") {
-    if (Array.isArray(value)) return Response.json(value)
-    if (Object.getPrototypeOf(value) === OBJECT_PROTO) {
-      const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
-      if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
-        return Response.json(value)
-      }
-      if (typeof o.stream === "function") return bunFileToResponse(value as BunFileLike)
-      if (typeof o[ASYNC_ITER] === "function") {
-        return stream(value as AsyncIterable<string | Uint8Array>)
-      }
-      return Response.json(value)
-    }
-    if (value instanceof Response) return value
-    if (value instanceof ReadableStream) return new Response(value, { status: 200 })
-    if (isBunFile(value)) return bunFileToResponse(value)
-    if (typeof (value as { [ASYNC_ITER]?: unknown })[ASYNC_ITER] === "function") {
-      return stream(value as AsyncIterable<string | Uint8Array>)
-    }
-  }
-  return Response.json(value)
-}
-
-/**
- * Direct coercion for hot paths where the caller already knows no
- * `finalizeSlow` header-patching is required for newly-baked responses
- * (`!https && routeOverrides === null && !mayMutateHeaders`).
- * Returns `null` when `value` is a pre-existing `Response` / stream / file
- * that still needs `finalizeSlow`.
- */
-export function coercePrebakedDirect(value: HandlerReturn): Response | null {
-  if (typeof value === "string") return new Response(value, INIT_TEXT_200)
-  if (value === undefined || value === null) return new Response(null, INIT_NO_CONTENT_204)
-  if (typeof value === "object") {
-    if (Array.isArray(value)) return Response.json(value, INIT_JSON_200)
-    if (Object.getPrototypeOf(value) === OBJECT_PROTO) {
-      const o = value as { stream?: unknown; [ASYNC_ITER]?: unknown }
-      if (o.stream === undefined && o[ASYNC_ITER] === undefined) {
-        return Response.json(value, INIT_JSON_200)
-      }
-      if (typeof o.stream === "function" || typeof o[ASYNC_ITER] === "function") {
-        return null
-      }
-      return Response.json(value, INIT_JSON_200)
-    }
-    if (value instanceof Response) return null
-    if (value instanceof ReadableStream) return null
-    if (isBunFile(value)) return null
-    if (typeof (value as { [ASYNC_ITER]?: unknown })[ASYNC_ITER] === "function") {
-      return null
-    }
-  }
-  return Response.json(value, INIT_JSON_200)
 }
 
 function isBunFile(v: object): v is BunFileLike {

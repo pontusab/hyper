@@ -8,77 +8,151 @@
   "serverWorkers": 1,
   "loadWorkers": 2,
   "connections": 64,
-  "durationMs": 4000,
+  "durationMs": 2000,
   "results": [
     {
       "id": "hyper-aot",
       "name": "Hyper",
       "runtime": "Bun AOT",
-      "plaintextRps": 509561,
-      "jsonRps": 305253
+      "plaintextRps": 509653,
+      "jsonRps": 305350,
+      "paramsQueryRps": 286414,
+      "jsonPostRps": 218998,
+      "realWorldRps": 252706,
+      "memoryMb": 32.3,
+      "bundleKb": 41.4
     },
     {
       "id": "elysia-v2",
       "name": "Elysia v2 RC",
       "runtime": "Bun AOT",
-      "plaintextRps": 427963,
-      "jsonRps": 276147
+      "plaintextRps": 404443,
+      "jsonRps": 290973,
+      "paramsQueryRps": 239973,
+      "jsonPostRps": 163945,
+      "realWorldRps": 201959,
+      "memoryMb": 34.7,
+      "bundleKb": 153.4
     },
     {
       "id": "elysia",
       "name": "Elysia",
       "runtime": "Bun AOT",
-      "plaintextRps": 425951,
-      "jsonRps": 244975
+      "plaintextRps": 428216,
+      "jsonRps": 287968,
+      "paramsQueryRps": 249886,
+      "jsonPostRps": 190755,
+      "realWorldRps": 220321,
+      "memoryMb": 38.5,
+      "bundleKb": 376.5
     },
     {
       "id": "hono",
       "name": "Hono",
       "runtime": "Bun AOT",
-      "plaintextRps": 391783,
-      "jsonRps": 243452
+      "plaintextRps": 383037,
+      "jsonRps": 208771,
+      "paramsQueryRps": 225994,
+      "jsonPostRps": 188763,
+      "realWorldRps": 207379,
+      "memoryMb": 30.7,
+      "bundleKb": 19.3
+    },
+    {
+      "id": "h3",
+      "name": "h3",
+      "runtime": "Bun AOT",
+      "plaintextRps": 396004,
+      "jsonRps": 257221,
+      "paramsQueryRps": 239196,
+      "jsonPostRps": 196194,
+      "realWorldRps": 217695,
+      "memoryMb": 29.9,
+      "bundleKb": 12.5
     },
     {
       "id": "fastify",
       "name": "Fastify",
       "runtime": "Node",
-      "plaintextRps": 208589,
-      "jsonRps": 120976
+      "plaintextRps": 206390,
+      "jsonRps": 119730,
+      "paramsQueryRps": 116652,
+      "jsonPostRps": 97709,
+      "realWorldRps": 107181,
+      "memoryMb": 100.1,
+      "bundleKb": 652.1
     },
     {
       "id": "koa",
       "name": "Koa",
       "runtime": "Node",
-      "plaintextRps": 126931,
-      "jsonRps": 81942
+      "plaintextRps": 134214,
+      "jsonRps": 82319,
+      "paramsQueryRps": 74712,
+      "jsonPostRps": 60528,
+      "realWorldRps": 67620,
+      "memoryMb": 108.2,
+      "bundleKb": 357.7
     },
     {
       "id": "express",
       "name": "Express",
       "runtime": "Node",
-      "plaintextRps": 31270,
-      "jsonRps": 26885
+      "plaintextRps": 29470,
+      "jsonRps": 25111,
+      "paramsQueryRps": 24347,
+      "jsonPostRps": 22885,
+      "realWorldRps": 23616,
+      "memoryMb": 195.9,
+      "bundleKb": 595.7
     },
     {
       "id": "nest",
       "name": "Nest",
       "runtime": "Node",
-      "plaintextRps": 25623,
-      "jsonRps": 21167
+      "plaintextRps": 25571,
+      "jsonRps": 21290,
+      "paramsQueryRps": 20591,
+      "jsonPostRps": 19362,
+      "realWorldRps": 19977,
+      "memoryMb": 256.3,
+      "bundleKb": 1263.3
     },
     {
       "id": "gin",
       "name": "Gin",
       "runtime": "Go",
-      "plaintextRps": 225547,
-      "jsonRps": 119455
+      "plaintextRps": 211149,
+      "jsonRps": 150818,
+      "paramsQueryRps": 148088,
+      "jsonPostRps": 128621,
+      "realWorldRps": 138355,
+      "memoryMb": 21.3,
+      "bundleKb": null
+    },
+    {
+      "id": "echo",
+      "name": "Echo",
+      "runtime": "Go",
+      "plaintextRps": 230366,
+      "jsonRps": 163720,
+      "paramsQueryRps": 141093,
+      "jsonPostRps": 138758,
+      "realWorldRps": 139926,
+      "memoryMb": 17,
+      "bundleKb": null
     },
     {
       "id": "laravel",
       "name": "Laravel",
       "runtime": "PHP",
-      "plaintextRps": 3285,
-      "jsonRps": 2992
+      "plaintextRps": 3330,
+      "jsonRps": 3204,
+      "paramsQueryRps": 2888,
+      "jsonPostRps": 3395,
+      "realWorldRps": 3142,
+      "memoryMb": 161.1,
+      "bundleKb": null
     }
   ]
 }

@@ -18,7 +18,11 @@ import {
   isForbiddenJsonKey,
 } from "./security.ts"
 
-const UTF8_DECODER = new TextDecoder()
+let utf8Decoder: TextDecoder | null = null
+function getDecoder(): TextDecoder {
+  if (utf8Decoder === null) utf8Decoder = new TextDecoder()
+  return utf8Decoder
+}
 
 function jsonSafeReviver(key: string, value: unknown): unknown {
   if (isForbiddenJsonKey(key)) {
@@ -74,7 +78,7 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
     // Single-chunk fast path: decode with the shared stateless TextDecoder.
     const second = await reader.read()
     if (second.done) {
-      return UTF8_DECODER.decode(firstChunk)
+      return getDecoder().decode(firstChunk)
     }
 
     // Multi-chunk streaming path.

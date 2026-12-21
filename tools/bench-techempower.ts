@@ -15,12 +15,14 @@
  *   - Elysia v2 RC (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@rc`)
  *   - Elysia       (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@latest`)
  *   - Hono         (Bun 1.5 AOT via `bun compile --production --trim`)
+ *   - h3           (Bun 1.5 AOT via `bun compile --production --trim`, `h3@beta`)
  *   - Gin          (Go, release binary, GOMAXPROCS=1 per worker)
+ *   - Echo         (Go, release binary, GOMAXPROCS=1 per worker)
  *   - Fastify      (Node.js)
  *   - Koa          (Node.js)
  *   - Express      (Node.js)
  *   - Nest         (Node.js, @nestjs/core + @nestjs/platform-express)
- *   - Laravel      (PHP, Laravel Octane + FrankenPHP, 1 worker)
+ *   - Laravel      (PHP, Laravel Octane + FrankenPHP + OPcache tracing JIT, 1 worker)
  *
  * Note on macOS vs Linux SO_REUSEPORT:
  *   On Linux, SO_REUSEPORT distributes connections across workers bound to one port.
@@ -272,6 +274,10 @@ const TRIALS = Math.max(1, Number(process.env.TFB_TRIALS ?? 1))
 
 const PLAINTEXT_REQ = "GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
 const JSON_REQ = "GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
+const PARAMS_QUERY_REQ =
+  "GET /users/42?name=ada HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
+const POST_BODY = '{"name":"Ada","role":"admin"}'
+const JSON_POST_REQ = `POST /users HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${POST_BODY.length}\r\nConnection: keep-alive\r\n\r\n${POST_BODY}`
 
 async function exists(p: string): Promise<boolean> {
   try {
@@ -290,9 +296,11 @@ async function ensureDeps(): Promise<void> {
   const required = [
     "node_modules/elysia/package.json",
     "node_modules/hono/package.json",
+    "node_modules/h3/package.json",
     "node_modules/fastify/package.json",
     "node_modules/koa/package.json",
     "node_modules/@koa/router/package.json",
+    "node_modules/@koa/bodyparser/package.json",
     "node_modules/express/package.json",
     "node_modules/@nestjs/core/package.json",
     "node_modules/@nestjs/platform-express/package.json",
@@ -303,7 +311,7 @@ async function ensureDeps(): Promise<void> {
   }
   if (missing.length > 0) {
     console.log(
-      "Installing Elysia, Hono, Fastify, Koa, Express, and NestJS into isolated temp dir...",
+      "Installing Elysia, Hono, h3, Fastify, Koa, Express, and NestJS into isolated temp dir...",
     )
     await writeFile(
       join(DEPS_DIR, "package.json"),
@@ -313,9 +321,11 @@ async function ensureDeps(): Promise<void> {
         dependencies: {
           elysia: "latest",
           hono: "latest",
+          h3: "beta",
           fastify: "latest",
           koa: "latest",
           "@koa/router": "latest",
+          "@koa/bodyparser": "latest",
           express: "latest",
           "@nestjs/core": "latest",
           "@nestjs/common": "latest",
@@ -367,6 +377,46 @@ interface FrameworkSpec {
   readonly cwd?: string
   readonly env?: Record<string, string>
   readonly readyMode?: "stdout" | "http"
+  readonly bundleKb: number | null
+}
+
+async function measureBundleKb(
+  id: string,
+  entryFile: string,
+  target: "bun" | "node",
+  externals: readonly string[] = [],
+): Promise<number> {
+  const outFile = join(BINS_DIR, `${id}.bundle.js`)
+  const args = [
+    "bun",
+    "build",
+    "--minify",
+    `--target=${target}`,
+    `--outfile=${outFile}`,
+    ...externals.flatMap((e) => ["--external", e]),
+    entryFile,
+  ]
+  const proc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" })
+  if ((await proc.exited) !== 0) {
+    throw new Error(`bun build bundle failed for ${id}:\n${await new Response(proc.stderr).text()}`)
+  }
+  const info = await stat(outFile)
+  return Math.round((info.size / 1024) * 10) / 10
+}
+
+async function measureRssMb(procs: readonly ReturnType<typeof Bun.spawn>[]): Promise<number> {
+  let totalKb = 0
+  for (const p of procs) {
+    const out = Bun.spawn(["ps", "-o", "rss=", "-p", String(p.pid)], {
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const text = (await new Response(out.stdout).text()).trim()
+    await out.exited
+    const kb = Number.parseInt(text, 10)
+    if (Number.isFinite(kb) && kb > 0) totalKb += kb
+  }
+  return Math.round((totalKb / 1024) * 10) / 10
 }
 
 async function whichBin(name: string): Promise<string | null> {
@@ -406,7 +456,7 @@ async function resolveRealNode(): Promise<{ bin: string; version: string }> {
 }
 
 async function generateCompetitors(nodeBin: string): Promise<FrameworkSpec[]> {
-  // 1. Hyper (Bun 1.5 AOT — TechEmpower spec: dynamic /plaintext and /json handlers)
+  // 1. Hyper (Bun 1.5 AOT)
   const hyperFile = join(APPS_DIR, "hyper.ts")
   await writeFile(
     hyperFile,
@@ -418,6 +468,11 @@ const api = app({
   routes: [
     route.get("/plaintext").handle(() => "Hello, World!"),
     route.get("/json").handle(() => ({ message: "Hello, World!" })),
+    route.get("/users/:id").handle(({ params, query }) => ({ id: params.id, name: (query as Record<string, string>).name })),
+    route.post("/users").handle(({ body }) => {
+      const b = body as { name?: string; role?: string }
+      return { ok: true, name: b.name, role: b.role }
+    }),
   ],
 })
 const server = Bun.serve({
@@ -429,8 +484,16 @@ const server = Bun.serve({
 console.log("READY:" + server.port)
 `,
   )
+  const hyperHello = join(APPS_DIR, "hyper.hello.ts")
+  await writeFile(
+    hyperHello,
+    `
+import { app, route, MINIMAL_SECURITY } from ${JSON.stringify(CORE_INDEX)}
+const api = app({ security: MINIMAL_SECURITY, routes: [route.get("/").handle(() => "Hello, World!")] })
+export default api
+`,
+  )
 
-  // Compile Hyper with Bun 1.5 AOT (`bun compile --production --trim`) with full types preserved
   const hyperBin = join(BINS_DIR, "hyper-aot")
   console.log("Compiling Hyper with Bun 1.5 AOT (`bun compile --production --trim`)...")
   const compileProc = Bun.spawn(
@@ -449,7 +512,7 @@ console.log("READY:" + server.port)
     throw new Error(`bun compile failed:\n${await new Response(compileProc.stderr).text()}`)
   }
 
-  // 2. Elysia (Bun 1.5 AOT — official TechEmpower handler style)
+  // 2. Elysia (Bun 1.5 AOT)
   const elysiaFile = join(DEPS_DIR, "elysia-app.ts")
   await writeFile(
     elysiaFile,
@@ -459,9 +522,19 @@ const PORT = Number(process.env.PORT ?? 0)
 const server = new Elysia()
   .get("/plaintext", () => "Hello, World!")
   .get("/json", () => ({ message: "Hello, World!" }))
+  .get("/users/:id", ({ params, query }) => ({ id: params.id, name: query.name }))
+  .post("/users", ({ body }) => {
+    const b = body as { name?: string; role?: string }
+    return { ok: true, name: b.name, role: b.role }
+  })
   .listen({ port: PORT, hostname: "127.0.0.1" })
 console.log("READY:" + server.server!.port)
 `,
+  )
+  const elysiaHello = join(DEPS_DIR, "elysia.hello.ts")
+  await writeFile(
+    elysiaHello,
+    `import { Elysia } from "elysia"\nexport default new Elysia().get("/", () => "Hello, World!")\n`,
   )
   const elysiaBin = join(BINS_DIR, "elysia-aot")
   console.log("Compiling Elysia with Bun 1.5 AOT (`bun compile --production --trim`)...")
@@ -475,7 +548,44 @@ console.log("READY:" + server.server!.port)
     )
   }
 
-  // 3. Hono (Bun 1.5 AOT — official TechEmpower handler style)
+  // 2b. Elysia v2 RC (Bun 1.5 AOT — resolves package `aot` export condition)
+  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
+  const elysiaV2File = join(elysiaV2Dir, "elysia-v2-app.ts")
+  await writeFile(
+    elysiaV2File,
+    `
+import { Elysia } from "elysia"
+const PORT = Number(process.env.PORT ?? 0)
+const server = new Elysia()
+  .get("/plaintext", () => "Hello, World!")
+  .get("/json", () => ({ message: "Hello, World!" }))
+  .get("/users/:id", ({ params, query }) => ({ id: params.id, name: query.name }))
+  .post("/users", ({ body }) => {
+    const b = body as { name?: string; role?: string }
+    return { ok: true, name: b.name, role: b.role }
+  })
+  .listen({ port: PORT, hostname: "127.0.0.1" })
+console.log("READY:" + server.server!.port)
+`,
+  )
+  const elysiaV2Hello = join(elysiaV2Dir, "elysia-v2.hello.ts")
+  await writeFile(
+    elysiaV2Hello,
+    `import { Elysia } from "elysia"\nexport default new Elysia().get("/", () => "Hello, World!")\n`,
+  )
+  const elysiaV2Bin = join(BINS_DIR, "elysia-v2-aot")
+  console.log("Compiling Elysia v2 RC with Bun 1.5 AOT (`bun compile --production --trim`)...")
+  const elysiaV2Compile = Bun.spawn(
+    ["bun", "compile", "--production", "--trim", `--outfile=${elysiaV2Bin}`, elysiaV2File],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await elysiaV2Compile.exited) !== 0) {
+    throw new Error(
+      `bun compile elysia-v2 failed:\n${await new Response(elysiaV2Compile.stderr).text()}`,
+    )
+  }
+
+  // 3. Hono (Bun 1.5 AOT)
   const honoFile = join(DEPS_DIR, "hono-app.ts")
   await writeFile(
     honoFile,
@@ -485,9 +595,19 @@ const PORT = Number(process.env.PORT ?? 0)
 const h = new Hono()
 h.get("/plaintext", (c) => c.text("Hello, World!"))
 h.get("/json", (c) => c.json({ message: "Hello, World!" }))
+h.get("/users/:id", (c) => c.json({ id: c.req.param("id"), name: c.req.query("name") }))
+h.post("/users", async (c) => {
+  const body = (await c.req.json()) as { name?: string; role?: string }
+  return c.json({ ok: true, name: body.name, role: body.role })
+})
 const server = Bun.serve({ port: PORT, hostname: "127.0.0.1", fetch: h.fetch })
 console.log("READY:" + server.port)
 `,
+  )
+  const honoHello = join(DEPS_DIR, "hono.hello.ts")
+  await writeFile(
+    honoHello,
+    `import { Hono } from "hono"\nconst h = new Hono()\nh.get("/", (c) => c.text("Hello, World!"))\nexport default h\n`,
   )
   const honoBin = join(BINS_DIR, "hono-aot")
   console.log("Compiling Hono with Bun 1.5 AOT (`bun compile --production --trim`)...")
@@ -499,7 +619,41 @@ console.log("READY:" + server.port)
     throw new Error(`bun compile hono failed:\n${await new Response(honoCompile.stderr).text()}`)
   }
 
-  // 4. Fastify (Node.js — official TechEmpower handler style)
+  // 3b. h3 v2 (Bun 1.5 AOT)
+  const h3File = join(DEPS_DIR, "h3-app.ts")
+  await writeFile(
+    h3File,
+    `
+import { H3, getQuery, readBody } from "h3"
+const PORT = Number(process.env.PORT ?? 0)
+const h = new H3()
+h.get("/plaintext", () => "Hello, World!")
+h.get("/json", () => ({ message: "Hello, World!" }))
+h.get("/users/:id", (event) => ({ id: event.context.params?.id, name: getQuery(event).name }))
+h.post("/users", async (event) => {
+  const body = (await readBody(event)) as { name?: string; role?: string }
+  return { ok: true, name: body?.name, role: body?.role }
+})
+const server = Bun.serve({ port: PORT, hostname: "127.0.0.1", fetch: h.fetch })
+console.log("READY:" + server.port)
+`,
+  )
+  const h3Hello = join(DEPS_DIR, "h3.hello.ts")
+  await writeFile(
+    h3Hello,
+    `import { H3 } from "h3"\nconst h = new H3()\nh.get("/", () => "Hello, World!")\nexport default h\n`,
+  )
+  const h3Bin = join(BINS_DIR, "h3-aot")
+  console.log("Compiling h3 with Bun 1.5 AOT (`bun compile --production --trim`)...")
+  const h3Compile = Bun.spawn(
+    ["bun", "compile", "--production", "--trim", `--outfile=${h3Bin}`, h3File],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await h3Compile.exited) !== 0) {
+    throw new Error(`bun compile h3 failed:\n${await new Response(h3Compile.stderr).text()}`)
+  }
+
+  // 4. Fastify (Node.js)
   const fastifyFile = join(APPS_DIR, "fastify.mjs")
   await writeFile(
     fastifyFile,
@@ -512,19 +666,31 @@ app.get("/plaintext", (_req, reply) => {
 app.get("/json", (_req, reply) => {
   reply.send({ message: "Hello, World!" })
 })
+app.get("/users/:id", (req, reply) => {
+  reply.send({ id: req.params.id, name: req.query.name })
+})
+app.post("/users", (req, reply) => {
+  reply.send({ ok: true, name: req.body.name, role: req.body.role })
+})
 const addr = await app.listen({ port: Number(process.env.PORT ?? 0), host: "127.0.0.1" })
 const port = new URL(addr).port
 console.log("READY:" + port)
 `,
   )
+  const fastifyHello = join(APPS_DIR, "fastify.hello.mjs")
+  await writeFile(
+    fastifyHello,
+    `import Fastify from "fastify"\nconst app = Fastify()\napp.get("/", () => "Hello, World!")\nexport default app\n`,
+  )
 
-  // 5. Koa (Node.js — official TechEmpower handler style with @koa/router)
+  // 5. Koa (Node.js)
   const koaFile = join(APPS_DIR, "koa.mjs")
   await writeFile(
     koaFile,
     `
 import Koa from "koa"
 import Router from "@koa/router"
+import { bodyParser } from "@koa/bodyparser"
 const app = new Koa()
 const router = new Router()
 router.get("/plaintext", (ctx) => {
@@ -534,14 +700,25 @@ router.get("/plaintext", (ctx) => {
 router.get("/json", (ctx) => {
   ctx.body = { message: "Hello, World!" }
 })
+router.get("/users/:id", (ctx) => {
+  ctx.body = { id: ctx.params.id, name: ctx.query.name }
+})
+router.post("/users", bodyParser(), (ctx) => {
+  ctx.body = { ok: true, name: ctx.request.body.name, role: ctx.request.body.role }
+})
 app.use(router.routes())
 const srv = app.listen(Number(process.env.PORT ?? 0), "127.0.0.1", () => {
   console.log("READY:" + srv.address().port)
 })
 `,
   )
+  const koaHello = join(APPS_DIR, "koa.hello.mjs")
+  await writeFile(
+    koaHello,
+    `import Koa from "koa"\nconst app = new Koa()\napp.use((ctx) => { ctx.body = "Hello, World!" })\nexport default app\n`,
+  )
 
-  // 6. Express (Node.js — official TechEmpower handler style)
+  // 6. Express (Node.js)
   const expressFile = join(APPS_DIR, "express.mjs")
   await writeFile(
     expressFile,
@@ -556,10 +733,21 @@ app.get("/plaintext", (_req, res) => {
 app.get("/json", (_req, res) => {
   res.json({ message: "Hello, World!" })
 })
+app.get("/users/:id", (req, res) => {
+  res.json({ id: req.params.id, name: req.query.name })
+})
+app.post("/users", express.json(), (req, res) => {
+  res.json({ ok: true, name: req.body.name, role: req.body.role })
+})
 const srv = app.listen(Number(process.env.PORT ?? 0), "127.0.0.1", () => {
   console.log("READY:" + srv.address().port)
 })
 `,
+  )
+  const expressHello = join(APPS_DIR, "express.hello.mjs")
+  await writeFile(
+    expressHello,
+    `import express from "express"\nconst app = express()\napp.get("/", (_req, res) => res.send("Hello, World!"))\nexport default app\n`,
   )
 
   // 7. NestJS (Node.js — @nestjs/core + @nestjs/platform-express)
@@ -568,7 +756,7 @@ const srv = app.listen(Number(process.env.PORT ?? 0), "127.0.0.1", () => {
     nestFile,
     `
 import "reflect-metadata"
-import { Controller, Get, Header, Module } from "@nestjs/common"
+import { Body, Controller, Get, Header, HttpCode, Module, Param, Post, Query } from "@nestjs/common"
 import { NestFactory } from "@nestjs/core"
 
 class AppController {
@@ -578,11 +766,23 @@ class AppController {
   json() {
     return { message: "Hello, World!" }
   }
+  getUser(id, name) {
+    return { id, name }
+  }
+  createUser(body) {
+    return { ok: true, name: body.name, role: body.role }
+  }
 }
 Controller()(AppController)
 Get("plaintext")(AppController.prototype, "plaintext", Object.getOwnPropertyDescriptor(AppController.prototype, "plaintext"))
 Header("Content-Type", "text/plain")(AppController.prototype, "plaintext", Object.getOwnPropertyDescriptor(AppController.prototype, "plaintext"))
 Get("json")(AppController.prototype, "json", Object.getOwnPropertyDescriptor(AppController.prototype, "json"))
+Get("users/:id")(AppController.prototype, "getUser", Object.getOwnPropertyDescriptor(AppController.prototype, "getUser"))
+Param("id")(AppController.prototype, "getUser", 0)
+Query("name")(AppController.prototype, "getUser", 1)
+Post("users")(AppController.prototype, "createUser", Object.getOwnPropertyDescriptor(AppController.prototype, "createUser"))
+HttpCode(200)(AppController.prototype, "createUser", Object.getOwnPropertyDescriptor(AppController.prototype, "createUser"))
+Body()(AppController.prototype, "createUser", 0)
 
 class AppModule {}
 Module({ controllers: [AppController] })(AppModule)
@@ -593,50 +793,117 @@ const srv = app.getHttpServer()
 console.log("READY:" + srv.address().port)
 `,
   )
-
-  // 2b. Elysia v2 RC (Bun 1.5 AOT — resolves package `aot` export condition)
-  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
-  const elysiaV2File = join(elysiaV2Dir, "elysia-v2-app.ts")
+  const nestHello = join(APPS_DIR, "nest.hello.mjs")
   await writeFile(
-    elysiaV2File,
+    nestHello,
     `
-import { Elysia } from "elysia"
-const PORT = Number(process.env.PORT ?? 0)
-const server = new Elysia()
-  .get("/plaintext", () => "Hello, World!")
-  .get("/json", () => ({ message: "Hello, World!" }))
-  .listen({ port: PORT, hostname: "127.0.0.1" })
-console.log("READY:" + server.server!.port)
+import "reflect-metadata"
+import { Controller, Get, Module } from "@nestjs/common"
+import { NestFactory } from "@nestjs/core"
+class C { hi() { return "Hello, World!" } }
+Controller()(C)
+Get()(C.prototype, "hi", Object.getOwnPropertyDescriptor(C.prototype, "hi"))
+class M {}
+Module({ controllers: [C] })(M)
+export const start = () => NestFactory.create(M, { logger: false })
 `,
   )
-  const elysiaV2Bin = join(BINS_DIR, "elysia-v2-aot")
-  console.log("Compiling Elysia v2 RC with Bun 1.5 AOT (`bun compile --production --trim`)...")
-  const elysiaV2Compile = Bun.spawn(
-    ["bun", "compile", "--production", "--trim", `--outfile=${elysiaV2Bin}`, elysiaV2File],
-    { stdout: "pipe", stderr: "pipe" },
-  )
-  if ((await elysiaV2Compile.exited) !== 0) {
-    throw new Error(
-      `bun compile elysia-v2 failed:\n${await new Response(elysiaV2Compile.stderr).text()}`,
-    )
-  }
+
+  console.log("Measuring minified Hello World JS bundle sizes...")
+  const [
+    hyperBundleKb,
+    elysiaV2BundleKb,
+    elysiaBundleKb,
+    honoBundleKb,
+    h3BundleKb,
+    fastifyBundleKb,
+    koaBundleKb,
+    expressBundleKb,
+    nestBundleKb,
+  ] = await Promise.all([
+    measureBundleKb("hyper-aot", hyperHello, "bun"),
+    measureBundleKb("elysia-v2", elysiaV2Hello, "bun"),
+    measureBundleKb("elysia", elysiaHello, "bun"),
+    measureBundleKb("hono", honoHello, "bun"),
+    measureBundleKb("h3", h3Hello, "bun"),
+    measureBundleKb("fastify", fastifyHello, "node"),
+    measureBundleKb("koa", koaHello, "node"),
+    measureBundleKb("express", expressHello, "node"),
+    measureBundleKb("nest", nestHello, "node", [
+      "@nestjs/microservices",
+      "@nestjs/microservices/*",
+      "@nestjs/websockets",
+      "@nestjs/websockets/*",
+      "@fastify/static",
+      "class-transformer",
+      "class-transformer/*",
+      "class-validator",
+    ]),
+  ])
 
   const specs: FrameworkSpec[] = [
-    { id: "hyper-aot", name: "Hyper", runtime: "Bun AOT", cmd: [hyperBin] },
-    { id: "elysia-v2", name: "Elysia v2 RC", runtime: "Bun AOT", cmd: [elysiaV2Bin] },
-    { id: "elysia", name: "Elysia", runtime: "Bun AOT", cmd: [elysiaBin] },
-    { id: "hono", name: "Hono", runtime: "Bun AOT", cmd: [honoBin] },
-    { id: "fastify", name: "Fastify", runtime: "Node", cmd: [nodeBin, fastifyFile], cwd: DEPS_DIR },
-    { id: "koa", name: "Koa", runtime: "Node", cmd: [nodeBin, koaFile], cwd: DEPS_DIR },
-    { id: "express", name: "Express", runtime: "Node", cmd: [nodeBin, expressFile], cwd: DEPS_DIR },
-    { id: "nest", name: "Nest", runtime: "Node", cmd: [nodeBin, nestFile], cwd: DEPS_DIR },
+    {
+      id: "hyper-aot",
+      name: "Hyper",
+      runtime: "Bun AOT",
+      cmd: [hyperBin],
+      bundleKb: hyperBundleKb,
+    },
+    {
+      id: "elysia-v2",
+      name: "Elysia v2 RC",
+      runtime: "Bun AOT",
+      cmd: [elysiaV2Bin],
+      bundleKb: elysiaV2BundleKb,
+    },
+    {
+      id: "elysia",
+      name: "Elysia",
+      runtime: "Bun AOT",
+      cmd: [elysiaBin],
+      bundleKb: elysiaBundleKb,
+    },
+    { id: "hono", name: "Hono", runtime: "Bun AOT", cmd: [honoBin], bundleKb: honoBundleKb },
+    { id: "h3", name: "h3", runtime: "Bun AOT", cmd: [h3Bin], bundleKb: h3BundleKb },
+    {
+      id: "fastify",
+      name: "Fastify",
+      runtime: "Node",
+      cmd: [nodeBin, fastifyFile],
+      cwd: DEPS_DIR,
+      bundleKb: fastifyBundleKb,
+    },
+    {
+      id: "koa",
+      name: "Koa",
+      runtime: "Node",
+      cmd: [nodeBin, koaFile],
+      cwd: DEPS_DIR,
+      bundleKb: koaBundleKb,
+    },
+    {
+      id: "express",
+      name: "Express",
+      runtime: "Node",
+      cmd: [nodeBin, expressFile],
+      cwd: DEPS_DIR,
+      bundleKb: expressBundleKb,
+    },
+    {
+      id: "nest",
+      name: "Nest",
+      runtime: "Node",
+      cmd: [nodeBin, nestFile],
+      cwd: DEPS_DIR,
+      bundleKb: nestBundleKb,
+    },
   ]
 
   // 8. Gin (Go — release mode, GOMAXPROCS=1 per worker for 1-worker parity)
   const goBin = await whichBin("go")
   if (goBin) {
     const ginDir = join(APPS_DIR, "gin-app")
-    const ginBin = join(BINS_DIR, "gin-tfb")
+    const ginBin = join(BINS_DIR, "gin-tfb-v2")
     await mkdir(ginDir, { recursive: true })
     await writeFile(
       join(ginDir, "main.go"),
@@ -655,6 +922,22 @@ type Message struct {
 	Message string \`json:"message"\`
 }
 
+type UserOut struct {
+	ID   string \`json:"id"\`
+	Name string \`json:"name"\`
+}
+
+type CreateUserIn struct {
+	Name string \`json:"name"\`
+	Role string \`json:"role"\`
+}
+
+type CreateUserOut struct {
+	OK   bool   \`json:"ok"\`
+	Name string \`json:"name"\`
+	Role string \`json:"role"\`
+}
+
 func main() {
 	gin.SetMode(gin.ReleaseMode)
 	r := gin.New()
@@ -663,6 +946,14 @@ func main() {
 	})
 	r.GET("/json", func(c *gin.Context) {
 		c.JSON(http.StatusOK, Message{Message: "Hello, World!"})
+	})
+	r.GET("/users/:id", func(c *gin.Context) {
+		c.JSON(http.StatusOK, UserOut{ID: c.Param("id"), Name: c.Query("name")})
+	})
+	r.POST("/users", func(c *gin.Context) {
+		var body CreateUserIn
+		_ = c.ShouldBindJSON(&body)
+		c.JSON(http.StatusOK, CreateUserOut{OK: true, Name: body.Name, Role: body.Role})
 	})
 
 	port := os.Getenv("PORT")
@@ -713,6 +1004,115 @@ func main() {
       runtime: "Go",
       cmd: [ginBin],
       env: { GOMAXPROCS: "1" },
+      bundleKb: null,
+    })
+
+    // 8b. Echo (Go — release binary, GOMAXPROCS=1 per worker for 1-worker parity)
+    const echoDir = join(APPS_DIR, "echo-app")
+    const echoBin = join(BINS_DIR, "echo-tfb-v2")
+    await mkdir(echoDir, { recursive: true })
+    await writeFile(
+      join(echoDir, "main.go"),
+      `package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+
+	"github.com/labstack/echo/v4"
+)
+
+type Message struct {
+	Message string \`json:"message"\`
+}
+
+type UserOut struct {
+	ID   string \`json:"id"\`
+	Name string \`json:"name"\`
+}
+
+type CreateUserIn struct {
+	Name string \`json:"name"\`
+	Role string \`json:"role"\`
+}
+
+type CreateUserOut struct {
+	OK   bool   \`json:"ok"\`
+	Name string \`json:"name"\`
+	Role string \`json:"role"\`
+}
+
+func main() {
+	e := echo.New()
+	e.HideBanner = true
+	e.HidePort = true
+	e.GET("/plaintext", func(c echo.Context) error {
+		return c.String(http.StatusOK, "Hello, World!")
+	})
+	e.GET("/json", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, Message{Message: "Hello, World!"})
+	})
+	e.GET("/users/:id", func(c echo.Context) error {
+		return c.JSON(http.StatusOK, UserOut{ID: c.Param("id"), Name: c.QueryParam("name")})
+	})
+	e.POST("/users", func(c echo.Context) error {
+		var body CreateUserIn
+		_ = json.NewDecoder(c.Request().Body).Decode(&body)
+		return c.JSON(http.StatusOK, CreateUserOut{OK: true, Name: body.Name, Role: body.Role})
+	})
+
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "0"
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		panic(err)
+	}
+	fmt.Printf("READY:%d\\n", ln.Addr().(*net.TCPAddr).Port)
+	_ = http.Serve(ln, e)
+}
+`,
+    )
+    if (!(await exists(echoBin))) {
+      console.log("Compiling Echo (Go) with `go build`...")
+      if (!(await exists(join(echoDir, "go.mod")))) {
+        const initProc = Bun.spawn([goBin, "mod", "init", "echo-tfb"], {
+          cwd: echoDir,
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        if ((await initProc.exited) !== 0) {
+          throw new Error(`go mod init echo failed:\n${await new Response(initProc.stderr).text()}`)
+        }
+        const getProc = Bun.spawn([goBin, "get", "github.com/labstack/echo/v4@latest"], {
+          cwd: echoDir,
+          stdout: "pipe",
+          stderr: "pipe",
+        })
+        if ((await getProc.exited) !== 0) {
+          throw new Error(`go get echo failed:\n${await new Response(getProc.stderr).text()}`)
+        }
+      }
+      const buildProc = Bun.spawn([goBin, "build", "-o", echoBin, "."], {
+        cwd: echoDir,
+        stdout: "pipe",
+        stderr: "pipe",
+      })
+      if ((await buildProc.exited) !== 0) {
+        throw new Error(`go build echo failed:\n${await new Response(buildProc.stderr).text()}`)
+      }
+    }
+    specs.push({
+      id: "echo",
+      name: "Echo",
+      runtime: "Go",
+      cmd: [echoBin],
+      env: { GOMAXPROCS: "1" },
+      bundleKb: null,
     })
   }
 
@@ -784,10 +1184,13 @@ func main() {
     await writeFile(
       join(laravelDir, "routes/api.php"),
       `<?php
+use Illuminate\\Http\\Request;
 use Illuminate\\Support\\Facades\\Route;
 
 Route::get('/plaintext', fn () => response('Hello, World!', 200, ['Content-Type' => 'text/plain']));
 Route::get('/json', fn () => response()->json(['message' => 'Hello, World!']));
+Route::get('/users/{id}', fn (Request $request, string $id) => response()->json(['id' => $id, 'name' => $request->query('name')]));
+Route::post('/users', fn (Request $request) => response()->json(['ok' => true, 'name' => $request->input('name'), 'role' => $request->input('role')]));
 `,
     )
     await writeFile(
@@ -891,6 +1294,7 @@ http://127.0.0.1:{$PORT} {
         GOMAXPROCS: "1",
       },
       cmd: [frankenBin, "run", "--config", laravelCaddyfile],
+      bundleKb: null,
     })
   }
 
@@ -977,6 +1381,37 @@ async function verifyEndpoints(spec: FrameworkSpec, port: number): Promise<void>
       `${spec.name} /json failed: status=${js.status} type=${JSON.stringify(jsType)} body=${JSON.stringify(jsBody)}`,
     )
   }
+  const pq = await fetch(`http://127.0.0.1:${port}/users/42?name=ada`)
+  const pqType = pq.headers.get("content-type")?.toLowerCase() ?? ""
+  const pqBody = (await pq.json()) as { id?: string; name?: string }
+  if (
+    pq.status !== 200 ||
+    !pqType.includes("application/json") ||
+    pqBody.id !== "42" ||
+    pqBody.name !== "ada"
+  ) {
+    throw new Error(
+      `${spec.name} /users/:id failed: status=${pq.status} type=${JSON.stringify(pqType)} body=${JSON.stringify(pqBody)}`,
+    )
+  }
+  const jp = await fetch(`http://127.0.0.1:${port}/users`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: POST_BODY,
+  })
+  const jpType = jp.headers.get("content-type")?.toLowerCase() ?? ""
+  const jpBody = (await jp.json()) as { ok?: boolean; name?: string; role?: string }
+  if (
+    jp.status !== 200 ||
+    !jpType.includes("application/json") ||
+    jpBody.ok !== true ||
+    jpBody.name !== "Ada" ||
+    jpBody.role !== "admin"
+  ) {
+    throw new Error(
+      `${spec.name} POST /users failed: status=${jp.status} type=${JSON.stringify(jpType)} body=${JSON.stringify(jpBody)}`,
+    )
+  }
 }
 
 function median(values: readonly number[]): number {
@@ -1027,20 +1462,29 @@ interface TfbResult {
   readonly runtime: string
   readonly plaintextRps: number
   readonly jsonRps: number
+  readonly paramsQueryRps: number
+  readonly jsonPostRps: number
+  readonly realWorldRps: number
+  readonly memoryMb: number
+  readonly bundleKb: number | null
 }
 
 async function main(): Promise<void> {
   const { bin: nodeBin, version: nodeVersion } = await resolveRealNode()
 
   console.log(
-    `TechEmpower-spec Benchmark — Bun ${Bun.version} vs Node ${nodeVersion} (${process.platform}/${process.arch}, ${CPU_CORES} cores)`,
+    `Framework Benchmark Suite — Bun ${Bun.version} vs Node ${nodeVersion} (${process.platform}/${process.arch}, ${CPU_CORES} cores)`,
   )
   console.log(
-    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | ${TOTAL_CONNS} conns | PlainText p=16, JSON p=1 | ${DURATION_MS}ms/run\n`,
+    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | ${TOTAL_CONNS} conns | PlainText p=16, JSON/Params/Post p=1 | ${DURATION_MS}ms/run\n`,
   )
 
   await ensureDeps()
-  const specs = await generateCompetitors(nodeBin)
+  const onlySet = process.env.TFB_ONLY
+    ? new Set(process.env.TFB_ONLY.split(",").map((s) => s.trim()))
+    : null
+  const allSpecs = await generateCompetitors(nodeBin)
+  const specs = onlySet ? allSpecs.filter((s) => onlySet.has(s.id)) : allSpecs
   const results: TfbResult[] = []
 
   for (const spec of specs) {
@@ -1050,21 +1494,34 @@ async function main(): Promise<void> {
       await verifyEndpoints(spec, ports[0]!)
       const plaintextTrials: number[] = []
       const jsonTrials: number[] = []
+      const paramsTrials: number[] = []
+      const postTrials: number[] = []
       for (let t = 0; t < TRIALS; t++) {
         plaintextTrials.push(await runDistributedLoad(ports, PLAINTEXT_REQ, 16))
         jsonTrials.push(await runDistributedLoad(ports, JSON_REQ, 1))
+        paramsTrials.push(await runDistributedLoad(ports, PARAMS_QUERY_REQ, 1))
+        postTrials.push(await runDistributedLoad(ports, JSON_POST_REQ, 1))
       }
       const plaintextRps = median(plaintextTrials)
       const jsonRps = median(jsonTrials)
+      const paramsQueryRps = median(paramsTrials)
+      const jsonPostRps = median(postTrials)
+      const realWorldRps = Math.round((paramsQueryRps + jsonPostRps) / 2)
+      const memoryMb = await measureRssMb(procs)
       results.push({
         id: spec.id,
         name: spec.name,
         runtime: spec.runtime,
         plaintextRps,
         jsonRps,
+        paramsQueryRps,
+        jsonPostRps,
+        realWorldRps,
+        memoryMb,
+        bundleKb: spec.bundleKb,
       })
       console.log(
-        `PlainText: ${plaintextRps.toLocaleString()} reqs/s | JSON: ${jsonRps.toLocaleString()} reqs/s`,
+        `Plain: ${plaintextRps.toLocaleString()} | JSON: ${jsonRps.toLocaleString()} | Real: ${realWorldRps.toLocaleString()} req/s | RSS: ${memoryMb} MB | Bundle: ${spec.bundleKb !== null ? `${spec.bundleKb} KB` : "n/a"}`,
       )
     } finally {
       for (const p of procs) p.kill()
@@ -1095,12 +1552,42 @@ async function main(): Promise<void> {
     )
   }
 
+  const byReal = [...results].sort((a, b) => b.realWorldRps - a.realWorldRps)
   console.log(
-    `\nMultipliers (PlainText): ${(hyper.plaintextRps / express.plaintextRps).toFixed(1)}x faster than Express | ${(hyper.plaintextRps / fastify.plaintextRps).toFixed(1)}x faster than Fastify`,
+    `\n=== Real-world (avg GET /users/:id?name & POST /users JSON, c=${TOTAL_CONNS}, p=1) ===`,
   )
-  console.log(
-    `Multipliers (JSON):      ${(hyper.jsonRps / express.jsonRps).toFixed(1)}x faster than Express | ${(hyper.jsonRps / fastify.jsonRps).toFixed(1)}x faster than Fastify`,
-  )
+  for (const r of byReal) {
+    const barLen = Math.max(1, Math.round((r.realWorldRps / byReal[0]!.realWorldRps) * 40))
+    console.log(
+      `${`${r.name} (${r.runtime})`.padEnd(22)} ${"█".repeat(barLen).padEnd(40)} ${r.realWorldRps.toLocaleString().padStart(12)} reqs/s`,
+    )
+  }
+
+  const byMem = [...results].sort((a, b) => a.memoryMb - b.memoryMb)
+  console.log(`\n=== Memory RSS after load (lower is better) ===`)
+  for (const r of byMem) {
+    console.log(`${`${r.name} (${r.runtime})`.padEnd(22)} ${`${r.memoryMb} MB`.padStart(10)}`)
+  }
+
+  const byBundle = results
+    .filter((r) => r.bundleKb !== null)
+    .sort((a, b) => a.bundleKb! - b.bundleKb!)
+  console.log(`\n=== Minified Hello World JS Bundle (lower is better) ===`)
+  for (const r of byBundle) {
+    console.log(`${`${r.name} (${r.runtime})`.padEnd(22)} ${`${r.bundleKb} KB`.padStart(10)}`)
+  }
+
+  if (hyper && express && fastify) {
+    console.log(
+      `\nMultipliers (PlainText): ${(hyper.plaintextRps / express.plaintextRps).toFixed(1)}x faster than Express | ${(hyper.plaintextRps / fastify.plaintextRps).toFixed(1)}x faster than Fastify`,
+    )
+    console.log(
+      `Multipliers (JSON):      ${(hyper.jsonRps / express.jsonRps).toFixed(1)}x faster than Express | ${(hyper.jsonRps / fastify.jsonRps).toFixed(1)}x faster than Fastify`,
+    )
+    console.log(
+      `Multipliers (Real-world): ${(hyper.realWorldRps / express.realWorldRps).toFixed(1)}x faster than Express | ${(hyper.realWorldRps / fastify.realWorldRps).toFixed(1)}x faster than Fastify`,
+    )
+  }
 
   const outDir = resolve(WORKSPACE, "bench-reports")
   await mkdir(outDir, { recursive: true })

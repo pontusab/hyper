@@ -4,7 +4,7 @@ import { animate, motion, useReducedMotion } from "motion/react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import data from "@/lib/benchmark-data.json"
 
-type Suite = "plaintext" | "json"
+type Suite = "plaintext" | "json" | "realWorld" | "memory" | "bundle"
 type Phase = "idle" | "enter" | "ready"
 
 interface Entry {
@@ -13,13 +13,82 @@ interface Entry {
   readonly runtime: string
   readonly plaintextRps: number
   readonly jsonRps: number
+  readonly paramsQueryRps: number
+  readonly jsonPostRps: number
+  readonly realWorldRps: number
+  readonly memoryMb: number
+  readonly bundleKb: number | null
 }
+
+interface SuiteMeta {
+  readonly id: Suite
+  readonly label: string
+  readonly heading: string
+  readonly unit: string
+  readonly decimals: number
+  readonly direction: "higher" | "lower"
+  readonly valueOf: (entry: Entry) => number | null
+}
+
+const SUITES: readonly SuiteMeta[] = [
+  {
+    id: "plaintext",
+    label: "Plain text",
+    heading: "Fastest in the lineup.",
+    unit: "req/s",
+    decimals: 0,
+    direction: "higher",
+    valueOf: (e) => e.plaintextRps,
+  },
+  {
+    id: "json",
+    label: "JSON",
+    heading: "Fastest in the lineup.",
+    unit: "req/s",
+    decimals: 0,
+    direction: "higher",
+    valueOf: (e) => e.jsonRps,
+  },
+  {
+    id: "realWorld",
+    label: "Real-world",
+    heading: "Real-world API throughput.",
+    unit: "req/s",
+    decimals: 0,
+    direction: "higher",
+    valueOf: (e) => e.realWorldRps,
+  },
+  {
+    id: "memory",
+    label: "Memory",
+    heading: "Tiny memory footprint.",
+    unit: "MB",
+    decimals: 1,
+    direction: "lower",
+    valueOf: (e) => e.memoryMb,
+  },
+  {
+    id: "bundle",
+    label: "Bundle size",
+    heading: "Lean by default.",
+    unit: "KB",
+    decimals: 1,
+    direction: "lower",
+    valueOf: (e) => e.bundleKb,
+  },
+]
 
 const RESULTS: readonly Entry[] = data.results
 const EASE = [0.16, 1, 0.3, 1] as const
 const ENTER_MS = 1180
 
-function formatNumber(n: number): string {
+function formatNumber(n: number, decimals: number): string {
+  if (decimals > 0) {
+    return n.toLocaleString("en-US", {
+      minimumFractionDigits: decimals,
+      maximumFractionDigits: decimals,
+    })
+  }
   return Math.round(n).toLocaleString("en-US")
 }
 
@@ -38,11 +107,13 @@ function jag(x: number, key: number): number {
 
 function Count({
   value,
+  decimals,
   play,
   delay,
   duration,
 }: {
   readonly value: number
+  readonly decimals: number
   readonly play: boolean
   readonly delay: number
   readonly duration: number
@@ -69,7 +140,7 @@ function Count({
     return () => controls.stop()
   }, [value, play, delay, duration, reduceMotion])
 
-  return <>{formatNumber(play && !reduceMotion ? shown : value)}</>
+  return <>{formatNumber(play && !reduceMotion ? shown : value, decimals)}</>
 }
 
 /**
@@ -274,14 +345,31 @@ export function Benchmark() {
     return () => window.clearTimeout(id)
   }, [phase])
 
-  const ranked = useMemo(() => {
-    const pick = (e: Entry) => (suite === "plaintext" ? e.plaintextRps : e.jsonRps)
-    return [...RESULTS].sort((a, b) => pick(b) - pick(a))
-  }, [suite])
+  const activeSuite = useMemo(() => SUITES.find((s) => s.id === suite) ?? SUITES[0]!, [suite])
 
-  const rpsOf = (e: Entry) => (suite === "plaintext" ? e.plaintextRps : e.jsonRps)
-  const maxRps = ranked[0] ? rpsOf(ranked[0]) : 1
-  const hyperLeads = ranked[0]?.id === "hyper-aot" && ranked[1] && maxRps > rpsOf(ranked[1])
+  const ranked = useMemo(() => {
+    const items = RESULTS.flatMap((entry) => {
+      const value = activeSuite.valueOf(entry)
+      return value === null ? [] : [{ entry, value }]
+    })
+    return items.sort((a, b) =>
+      activeSuite.direction === "higher" ? b.value - a.value : a.value - b.value,
+    )
+  }, [activeSuite])
+
+  const maxValue = useMemo(
+    () => ranked.reduce((acc, item) => Math.max(acc, item.value), 1),
+    [ranked],
+  )
+  const hyperLeads =
+    activeSuite.direction === "higher" &&
+    ranked[0]?.entry.id === "hyper-aot" &&
+    ranked[1] &&
+    ranked[0].value > ranked[1].value
+  const heading =
+    activeSuite.direction === "higher" && hyperLeads
+      ? "Fastest in the lineup."
+      : activeSuite.heading
   const play = phase !== "idle"
   const entrance = phase === "enter"
   const barDuration = reduceMotion ? 0 : entrance ? 1.18 : 0.72
@@ -289,39 +377,34 @@ export function Benchmark() {
   return (
     <section ref={sectionRef} id="benchmarks" className="home-section">
       <div className="home-heading">
-        <h2>{hyperLeads ? "Fastest in the lineup." : "Requests per second."}</h2>
+        <h2>{heading}</h2>
 
         <div className="home-tabs" role="tablist" aria-label="Benchmark suite">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={suite === "plaintext"}
-            onClick={() => setSuite("plaintext")}
-          >
-            Plain text
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={suite === "json"}
-            onClick={() => setSuite("json")}
-          >
-            JSON
-          </button>
+          {SUITES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="tab"
+              aria-selected={suite === s.id}
+              onClick={() => setSuite(s.id)}
+            >
+              {s.label}
+            </button>
+          ))}
         </div>
       </div>
 
       <div className="relative space-y-4 overflow-visible">
-        {ranked.map((entry, idx) => {
-          const rps = rpsOf(entry)
-          const pct = (rps / maxRps) * 100
+        {ranked.map(({ entry, value }, idx) => {
+          const rawPct = (value / maxValue) * 100
+          const pct = activeSuite.direction === "lower" ? Math.max(3, rawPct) : rawPct
           const isHyper = entry.id === "hyper-aot"
           const delay = entrance ? idx * 0.055 : 0
 
           return (
             <div
               key={entry.id}
-              className="grid grid-cols-[5.5rem_1fr_5.75rem] items-center gap-3 sm:grid-cols-[204px_1fr_116px] sm:gap-5"
+              className="grid grid-cols-[5.5rem_1fr_5.75rem] items-center gap-3 sm:grid-cols-[204px_1fr_124px] sm:gap-5"
             >
               <div className="flex items-baseline gap-2 truncate">
                 <span
@@ -366,18 +449,24 @@ export function Benchmark() {
                 }`}
               >
                 <Count
-                  value={rps}
+                  value={value}
+                  decimals={activeSuite.decimals}
                   play={play}
                   delay={reduceMotion ? 0 : delay}
                   duration={barDuration || 0.01}
                 />
-                <span className="ml-1 text-[10px] text-zinc-500">req/s</span>
+                <span className="ml-1 text-[10px] text-zinc-500">{activeSuite.unit}</span>
               </div>
             </div>
           )
         })}
         <ElectricBars />
       </div>
+
+      <p className="mt-8 text-center font-mono text-[11px] text-zinc-600">
+        {data.cpuModel} · Bun {data.bunVersion} · Node {data.nodeVersion} · {data.serverWorkers}{" "}
+        worker · {data.connections} conns
+      </p>
     </section>
   )
 }

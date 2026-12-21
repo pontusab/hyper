@@ -27,11 +27,11 @@ export interface EnvConfig {
   readonly source?: Record<string, string | undefined>
 }
 
-const envStorage = new AsyncLocalStorage<Record<string, unknown>>()
+let envStorage: AsyncLocalStorage<Record<string, unknown>> | null = null
 
 /** Retrieve the current request's env (runs inside an async scope). */
 export function useEnv<T = Record<string, unknown>>(): T {
-  const env = envStorage.getStore()
+  const env = envStorage?.getStore()
   if (!env) {
     throw new HyperError({
       status: 500,
@@ -44,6 +44,7 @@ export function useEnv<T = Record<string, unknown>>(): T {
 }
 
 export function withEnv<T>(env: Record<string, unknown>, fn: () => T): T {
+  if (envStorage === null) envStorage = new AsyncLocalStorage<Record<string, unknown>>()
   return envStorage.run(env, fn)
 }
 

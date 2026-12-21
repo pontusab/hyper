@@ -22,7 +22,6 @@
 import { type ContextBlueprint, applyDeriveSync, resolveStaticContext } from "./decorate.ts"
 import { parseEnv, withEnv } from "./env.ts"
 import { HyperError, asHyperError } from "./error.ts"
-import { GroupBuilder, fromPlainRouter } from "./group.ts"
 import {
   type ClientManifest,
   type MCPManifest,
@@ -39,8 +38,6 @@ import {
   INIT_NO_CONTENT_204_MINIMAL,
   INIT_TEXT_200,
   coerce,
-  coerceMinimal,
-  coercePrebakedDirect,
   consumePrebakedFlag,
   errorResponse,
 } from "./response.ts"
@@ -55,6 +52,8 @@ import {
 import {
   SchemaValidationError,
   type StandardSchemaV1,
+  type StandardSchemaV1Props,
+  type StandardSchemaV1Result,
   isThenable,
   parseStandardSync,
 } from "./standard-schema.ts"
@@ -135,25 +134,26 @@ class HookPlugins {
 
 class LazyRequestExtras {
   url: URL | null = null
-  query: unknown = undefined
-  hasQuery = false
   headers: unknown = undefined
   hasHeaders = false
   rh: Headers | null = null
   cookies: import("bun").CookieMap | null = null
 }
 
+const QUERY_UNSET: unknown = {}
+
 /**
- * Compact 5-field monomorphic per-request handler context.
- * Rarely-accessed lazy fields (`url`, `query`, `headers`, `responseHeaders`,
- * `cookies`) live in a single nullable `_extra` slot so common `:param` /
- * JSON handlers allocate half the memory and initialize only 5 fields.
+ * Compact 6-field monomorphic per-request handler context.
+ * `query` is cached directly on the instance (no `LazyRequestExtras` allocation
+ * for common query-reading handlers); rarely-accessed lazy fields (`url`,
+ * `headers`, `responseHeaders`, `cookies`) live in a single nullable `_extra` slot.
  */
 class RequestContext implements InternalHandlerCtx {
   readonly req: Request
   params: Record<string, string>
   body: unknown
   readonly ctx: AppContext
+  _query: unknown = QUERY_UNSET
   _extra: LazyRequestExtras | null = null
 
   constructor(req: Request, params: Record<string, string>, ctx: AppContext, body?: unknown) {
@@ -183,12 +183,12 @@ class RequestContext implements InternalHandlerCtx {
   }
 
   get query(): unknown {
-    const e = this._ensureExtra()
-    if (!e.hasQuery) {
-      e.query = parseQueryFromRawUrl(this.req.url)
-      e.hasQuery = true
+    let q = this._query
+    if (q === QUERY_UNSET) {
+      q = parseQueryFromRawUrl(this.req.url)
+      this._query = q
     }
-    return e.query
+    return q
   }
 
   get headers(): unknown {
@@ -380,13 +380,14 @@ export function app(config: AppConfig = {}): HyperApp {
     for (let i = 0; i < config.groups.length; i++) {
       const g = config.groups[i]!
       const built: import("./types.ts").RouteGroup =
-        g instanceof GroupBuilder ? g._buildGroup() : (g as import("./types.ts").RouteGroup)
+        typeof (g as { _buildGroup?: unknown })._buildGroup === "function"
+          ? (g as unknown as { _buildGroup: () => import("./types.ts").RouteGroup })._buildGroup()
+          : (g as import("./types.ts").RouteGroup)
       for (let j = 0; j < built.routes.length; j++) allRoutes.push(built.routes[j]!)
     }
   }
   if (config.router) {
-    const built = fromPlainRouter(config.router).build()
-    for (let j = 0; j < built.routes.length; j++) allRoutes.push(built.routes[j]!)
+    collectPlainRouter(config.router, allRoutes)
   }
 
   const plugins: readonly HyperPlugin[] = config.plugins ?? []
@@ -508,10 +509,6 @@ export function app(config: AppConfig = {}): HyperApp {
             (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
           )
         }
-        if (!https && useHeaders && cr.routeOverrides === null) {
-          const direct = coercePrebakedDirect(out)
-          if (direct !== null) return direct
-        }
         return finalizeFast(
           coerce(out, useHeaders),
           https,
@@ -525,31 +522,8 @@ export function app(config: AppConfig = {}): HyperApp {
       }
     }
 
-    // Single-Promise JSON POST/PUT/PATCH fast path (no hooks, no derives, body-only).
-    if (
-      !hasLifecycleHooks &&
-      !hasDerives &&
-      cr.hasBodyMethod &&
-      cr.paramsSchema === null &&
-      cr.querySchema === null &&
-      cr.headersSchema === null
-    ) {
-      const fast = tryDispatchJsonBodyFast(
-        cr,
-        params,
-        req,
-        https,
-        booted.staticCtx as unknown as AppContext,
-        useHeaders,
-        hstsEnv,
-        bodyLimitBytes,
-        rejectProtoKeys,
-      )
-      if (fast !== null) return fast
-    }
-
-    // General sync-first path (handles schemas, body, derives, hooks).
-    return dispatchFull(
+    // General async pipeline (handles schemas, body, derives, hooks).
+    return dispatchFullAsync(
       cr,
       params,
       req,
@@ -741,414 +715,21 @@ export function app(config: AppConfig = {}): HyperApp {
   return instance
 }
 
-// Full pipeline (sync-first with async continuation only when needed).
+// Full async pipeline (handles schemas, body, derives, lifecycle hooks).
 
-function dispatchFull(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  booted: BootedState,
-  hooks: HookPlugins,
-  hasDerives: boolean,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-  bodyLimitBytes: number,
-  rejectProtoKeys: boolean,
-): Response | Promise<Response> {
-  // Sync fast path for schema routes with no hooks, derives, or body.
-  if (
-    !hasDerives &&
-    !hooks.hasBefore &&
-    !hooks.hasAfter &&
-    !hooks.hasOnError &&
-    !cr.hasBodyMethod
-  ) {
-    try {
-      const parsedParamsOrP = cr.paramsSchema ? parseStandardSync(cr.paramsSchema, params) : params
-      if (isThenable<Record<string, string>>(parsedParamsOrP)) {
-        return dispatchFullAsync(
-          cr,
-          params,
-          req,
-          https,
-          booted,
-          hooks,
-          hasDerives,
-          useHeaders,
-          hstsEnv,
-          bodyLimitBytes,
-          rejectProtoKeys,
-        )
-      }
-
-      const ictx = new RequestContext(
-        req,
-        parsedParamsOrP as Record<string, string>,
-        booted.staticCtx as unknown as AppContext,
-      )
-
-      if (cr.querySchema !== null) {
-        const qOrP = parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))
-        if (isThenable<unknown>(qOrP)) {
-          return finishSyncRouteAsync(qOrP, cr, ictx, req, https, useHeaders, hstsEnv, "query")
-        }
-        const extra = ictx._ensureExtra()
-        extra.query = qOrP
-        extra.hasQuery = true
-      }
-
-      if (cr.headersSchema !== null) {
-        const headerInput: Record<string, string> = {}
-        req.headers.forEach((v, k) => {
-          headerInput[k] = v
-        })
-        const hOrP = parseStandardSync(cr.headersSchema, headerInput)
-        if (isThenable<unknown>(hOrP)) {
-          return finishSyncRouteAsync(hOrP, cr, ictx, req, https, useHeaders, hstsEnv, "headers")
-        }
-        const extra = ictx._ensureExtra()
-        extra.headers = hOrP
-        extra.hasHeaders = true
-      }
-
-      const out = cr.handler(ictx)
-      if (isThenable<HandlerReturn>(out)) {
-        const p = cr.timeoutMs > 0 ? withTimeout(out, cr.timeoutMs) : Promise.resolve(out)
-        return p.then(
-          (val) =>
-            finalizeFast(
-              coerce(val, useHeaders),
-              https,
-              useHeaders,
-              hstsEnv,
-              cr.routeOverrides,
-              cr.hasMiddleware,
-            ),
-          (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
-        )
-      }
-      return finalizeFast(
-        coerce(out, useHeaders),
-        https,
-        useHeaders,
-        hstsEnv,
-        cr.routeOverrides,
-        cr.hasMiddleware,
-      )
-    } catch (e) {
-      return handleErrorSync(e, https, useHeaders, hstsEnv)
+function collectPlainRouter(router: import("./types.ts").PlainRouterConfig, out: Route[]): void {
+  for (const v of Object.values(router)) {
+    if (
+      typeof v === "object" &&
+      v !== null &&
+      typeof (v as { handler?: unknown }).handler === "function" &&
+      typeof (v as { method?: unknown }).method === "string" &&
+      typeof (v as { path?: unknown }).path === "string"
+    ) {
+      out.push(v as Route)
+    } else if (typeof v === "object" && v !== null) {
+      collectPlainRouter(v as import("./types.ts").PlainRouterConfig, out)
     }
-  }
-
-  // Sync-first hook fast path for input-free routes without derives (avoids async frame).
-  if (!hasDerives && !cr.hasAnyInput) {
-    return dispatchHooksFast(cr, params, req, https, booted, hooks, useHeaders, hstsEnv)
-  }
-
-  return dispatchFullAsync(
-    cr,
-    params,
-    req,
-    https,
-    booted,
-    hooks,
-    hasDerives,
-    useHeaders,
-    hstsEnv,
-    bodyLimitBytes,
-    rejectProtoKeys,
-  )
-}
-
-function dispatchHooksFast(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  booted: BootedState,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Response | Promise<Response> {
-  const ctx = booted.staticCtx as unknown as AppContext
-  try {
-    if (hooks.hasBefore) {
-      const before = hooks.before
-      for (let i = 0; i < before.length; i++) {
-        const r = before[i]!({ req, ctx, route: cr.route })
-        if (isThenable(r)) {
-          return continueAfterAsyncBefore(
-            r,
-            i + 1,
-            cr,
-            params,
-            req,
-            ctx,
-            https,
-            hooks,
-            useHeaders,
-            hstsEnv,
-          )
-        }
-      }
-    }
-
-    const out = cr.zeroArg
-      ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
-      : cr.handler(new RequestContext(req, params, ctx))
-
-    if (isThenable<HandlerReturn>(out)) {
-      const p = cr.timeoutMs > 0 ? withTimeout(out, cr.timeoutMs) : Promise.resolve(out)
-      return p.then(
-        (resolved) =>
-          finishAfterHooksSyncFirst(
-            coerce(resolved, useHeaders),
-            cr,
-            req,
-            ctx,
-            https,
-            hooks,
-            useHeaders,
-            hstsEnv,
-          ),
-        (e) => handleHookErrorSyncFirst(e, cr, req, ctx, https, hooks, useHeaders, hstsEnv),
-      )
-    }
-
-    return finishAfterHooksSyncFirst(
-      coerce(out, useHeaders),
-      cr,
-      req,
-      ctx,
-      https,
-      hooks,
-      useHeaders,
-      hstsEnv,
-    )
-  } catch (e) {
-    return handleHookErrorSyncFirst(e, cr, req, ctx, https, hooks, useHeaders, hstsEnv)
-  }
-}
-
-function finishAfterHooksSyncFirst(
-  res: Response,
-  cr: CompiledRoute,
-  req: Request,
-  ctx: AppContext,
-  https: boolean,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Response | Promise<Response> {
-  try {
-    if (hooks.hasAfter) {
-      const after = hooks.after
-      for (let i = 0; i < after.length; i++) {
-        const r = after[i]!({ req, ctx, res, route: cr.route })
-        if (isThenable(r)) {
-          return continueAfterAsyncAfter(
-            r,
-            i + 1,
-            res,
-            cr,
-            req,
-            ctx,
-            https,
-            hooks,
-            useHeaders,
-            hstsEnv,
-          )
-        }
-      }
-    }
-    return finalizeFast(
-      res,
-      https,
-      useHeaders,
-      hstsEnv,
-      cr.routeOverrides,
-      cr.hasMiddleware || hooks.hasAfter,
-    )
-  } catch (e) {
-    return handleHookErrorSyncFirst(e, cr, req, ctx, https, hooks, useHeaders, hstsEnv)
-  }
-}
-
-function handleHookErrorSyncFirst(
-  e: unknown,
-  cr: CompiledRoute,
-  req: Request,
-  ctx: AppContext,
-  https: boolean,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Response | Promise<Response> {
-  if (hooks.hasOnError) {
-    const onError = hooks.onError
-    for (let i = 0; i < onError.length; i++) {
-      const r = onError[i]!({ req, ctx, error: e, route: cr.route })
-      if (isThenable(r)) {
-        return continueAfterAsyncOnError(
-          r,
-          i + 1,
-          e,
-          cr,
-          req,
-          ctx,
-          https,
-          hooks,
-          useHeaders,
-          hstsEnv,
-        )
-      }
-    }
-  }
-  return handleErrorSync(e, https, useHeaders, hstsEnv)
-}
-
-async function continueAfterAsyncBefore(
-  pending: PromiseLike<unknown>,
-  nextIdx: number,
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  ctx: AppContext,
-  https: boolean,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Promise<Response> {
-  try {
-    await pending
-    for (let i = nextIdx; i < hooks.before.length; i++) {
-      const r = hooks.before[i]!({ req, ctx, route: cr.route })
-      if (isThenable(r)) await r
-    }
-    const out = cr.zeroArg
-      ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
-      : cr.handler(new RequestContext(req, params, ctx))
-    const resolved = isThenable<HandlerReturn>(out)
-      ? cr.timeoutMs > 0
-        ? await withTimeout(out, cr.timeoutMs)
-        : await out
-      : out
-    const res = coerce(resolved, useHeaders)
-    if (hooks.hasAfter) {
-      for (let i = 0; i < hooks.after.length; i++) {
-        const r = hooks.after[i]!({ req, ctx, res, route: cr.route })
-        if (isThenable(r)) await r
-      }
-    }
-    return finalizeFast(
-      res,
-      https,
-      useHeaders,
-      hstsEnv,
-      cr.routeOverrides,
-      cr.hasMiddleware || hooks.hasAfter,
-    )
-  } catch (e) {
-    return handleHookErrorSyncFirst(e, cr, req, ctx, https, hooks, useHeaders, hstsEnv)
-  }
-}
-
-async function continueAfterAsyncAfter(
-  pending: PromiseLike<unknown>,
-  nextIdx: number,
-  res: Response,
-  cr: CompiledRoute,
-  req: Request,
-  ctx: AppContext,
-  https: boolean,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Promise<Response> {
-  try {
-    await pending
-    for (let i = nextIdx; i < hooks.after.length; i++) {
-      const r = hooks.after[i]!({ req, ctx, res, route: cr.route })
-      if (isThenable(r)) await r
-    }
-    return finalizeFast(
-      res,
-      https,
-      useHeaders,
-      hstsEnv,
-      cr.routeOverrides,
-      cr.hasMiddleware || hooks.hasAfter,
-    )
-  } catch (e) {
-    return handleHookErrorSyncFirst(e, cr, req, ctx, https, hooks, useHeaders, hstsEnv)
-  }
-}
-
-async function continueAfterAsyncOnError(
-  pending: PromiseLike<unknown>,
-  nextIdx: number,
-  e: unknown,
-  cr: CompiledRoute,
-  req: Request,
-  ctx: AppContext,
-  https: boolean,
-  hooks: HookPlugins,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Promise<Response> {
-  await pending
-  for (let i = nextIdx; i < hooks.onError.length; i++) {
-    const r = hooks.onError[i]!({ req, ctx, error: e, route: cr.route })
-    if (isThenable(r)) await r
-  }
-  return handleErrorSync(e, https, useHeaders, hstsEnv)
-}
-
-async function finishSyncRouteAsync(
-  pending: PromiseLike<unknown>,
-  cr: CompiledRoute,
-  ictx: RequestContext,
-  req: Request,
-  https: boolean,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-  stage: "query" | "headers",
-): Promise<Response> {
-  try {
-    const val = await pending
-    const extra = ictx._ensureExtra()
-    if (stage === "query") {
-      extra.query = val
-      extra.hasQuery = true
-      if (cr.headersSchema !== null) {
-        const headerInput: Record<string, string> = {}
-        req.headers.forEach((v, k) => {
-          headerInput[k] = v
-        })
-        extra.headers = await parseStandardSync(cr.headersSchema, headerInput)
-        extra.hasHeaders = true
-      }
-    } else {
-      extra.headers = val
-      extra.hasHeaders = true
-    }
-    const out = cr.handler(ictx)
-    const resolved = isThenable<HandlerReturn>(out)
-      ? cr.timeoutMs > 0
-        ? await withTimeout(out, cr.timeoutMs)
-        : await out
-      : out
-    return finalizeFast(
-      coerce(resolved, useHeaders),
-      https,
-      useHeaders,
-      hstsEnv,
-      cr.routeOverrides,
-      cr.hasMiddleware,
-    )
-  } catch (e) {
-    return handleErrorSync(e, https, useHeaders, hstsEnv)
   }
 }
 
@@ -1231,203 +812,6 @@ async function dispatchFullAsync(
   }
 }
 
-/**
- * Single-Promise JSON POST/PUT/PATCH fast path.
- * Uses native `req.json()` directly when a valid `Content-Length` is within
- * `bodyLimitBytes` (avoiding intermediate JS string materialization), with a
- * `req.text()` fallback for chunked / unknown-length bodies. Preserves exact
- * 413 byte-limit, 400 invalid_json, prototype-pollution guard, and Standard
- * Schema body validation semantics.
- */
-function tryDispatchJsonBodyFast(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  staticCtx: AppContext,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-  bodyLimitBytes: number,
-  rejectProtoKeys: boolean,
-): Response | Promise<Response> | null {
-  const reqHeaders = req.headers
-  const ct = reqHeaders.get("content-type")
-  if (ct === null || ct.indexOf("json") === -1) return null
-
-  const clHeader = reqHeaders.get("content-length")
-  if (clHeader !== null) {
-    const cl = Number.parseInt(clHeader, 10)
-    if (Number.isFinite(cl)) {
-      if (cl > bodyLimitBytes) {
-        return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
-      }
-      if (cl === 0) {
-        return finishJsonBodySync(cr, params, req, https, staticCtx, undefined, useHeaders, hstsEnv)
-      }
-      if (cl > 0) {
-        return dispatchKnownLengthJsonBody(
-          cr,
-          params,
-          req,
-          https,
-          staticCtx,
-          useHeaders,
-          hstsEnv,
-          rejectProtoKeys,
-        )
-      }
-    }
-  }
-
-  return req.text().then(
-    (rawText) => {
-      try {
-        if (rawText.length === 0) {
-          return finishJsonBodySync(
-            cr,
-            params,
-            req,
-            https,
-            staticCtx,
-            undefined,
-            useHeaders,
-            hstsEnv,
-          )
-        }
-        // Fast UTF-8 byte-length upper bound: ASCII/<=3-byte strings fit in `length * 3`.
-        if (rawText.length * 3 > bodyLimitBytes) {
-          const bytes = Buffer.byteLength(rawText, "utf8")
-          if (bytes > bodyLimitBytes) {
-            return handleErrorSync(
-              bodyTooLargeError(bytes, bodyLimitBytes),
-              https,
-              useHeaders,
-              hstsEnv,
-            )
-          }
-        }
-        let parsed: unknown
-        try {
-          parsed = JSON.parse(rawText)
-        } catch (err) {
-          return handleErrorSync(invalidJsonError(err), https, useHeaders, hstsEnv)
-        }
-        if (
-          rejectProtoKeys &&
-          (rawText.indexOf("__proto__") !== -1 ||
-            rawText.indexOf("constructor") !== -1 ||
-            rawText.indexOf("prototype") !== -1 ||
-            rawText.indexOf("\\u") !== -1)
-        ) {
-          assertNoProtoKeys(parsed)
-        }
-        return finishJsonBodySync(cr, params, req, https, staticCtx, parsed, useHeaders, hstsEnv)
-      } catch (e) {
-        return handleErrorSync(e, https, useHeaders, hstsEnv)
-      }
-    },
-    (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
-  )
-}
-
-async function dispatchKnownLengthJsonBody(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  staticCtx: AppContext,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-  rejectProtoKeys: boolean,
-): Promise<Response> {
-  let parsed: unknown
-  try {
-    parsed = await req.json()
-  } catch (err) {
-    return handleErrorSync(invalidJsonError(err), https, useHeaders, hstsEnv)
-  }
-  try {
-    if (rejectProtoKeys) assertNoProtoKeys(parsed)
-    const res = finishJsonBodySync(cr, params, req, https, staticCtx, parsed, useHeaders, hstsEnv)
-    return isThenable<Response>(res) ? await res : res
-  } catch (e) {
-    return handleErrorSync(e, https, useHeaders, hstsEnv)
-  }
-}
-
-function finishJsonBodySync(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  staticCtx: AppContext,
-  parsed: unknown,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Response | Promise<Response> {
-  const ictx = new RequestContext(req, params, staticCtx)
-  if (cr.bodySchema !== null) {
-    const validated = parseStandardSync(cr.bodySchema, parsed)
-    if (isThenable<unknown>(validated)) {
-      return Promise.resolve(validated).then(
-        (v) => {
-          ictx.body = v
-          return runHandlerAfterBody(cr, ictx, https, useHeaders, hstsEnv)
-        },
-        (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
-      )
-    }
-    ictx.body = validated
-  } else {
-    ictx.body = parsed
-  }
-  return runHandlerAfterBody(cr, ictx, https, useHeaders, hstsEnv)
-}
-
-function runHandlerAfterBody(
-  cr: CompiledRoute,
-  ictx: RequestContext,
-  https: boolean,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-): Response | Promise<Response> {
-  try {
-    const out = cr.handler(ictx)
-    if (isThenable<HandlerReturn>(out)) {
-      const p = cr.timeoutMs > 0 ? withTimeout(out, cr.timeoutMs) : Promise.resolve(out)
-      return p.then(
-        (val) =>
-          finalizeFast(
-            coerce(val, useHeaders),
-            https,
-            useHeaders,
-            hstsEnv,
-            cr.routeOverrides,
-            cr.hasMiddleware,
-          ),
-        (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
-      )
-    }
-    if (!useHeaders) {
-      return coerce(out, false)
-    }
-    if (!https && cr.routeOverrides === null) {
-      const direct = coercePrebakedDirect(out)
-      if (direct !== null) return direct
-    }
-    return finalizeFast(
-      coerce(out, true),
-      https,
-      true,
-      hstsEnv,
-      cr.routeOverrides,
-      cr.hasMiddleware,
-    )
-  } catch (e) {
-    return handleErrorSync(e, https, useHeaders, hstsEnv)
-  }
-}
-
 function bodyTooLargeError(actual: number, limit: number): HyperError {
   return new HyperError({
     status: 413,
@@ -1446,41 +830,6 @@ function invalidJsonError(err: unknown): HyperError {
     why: err instanceof Error ? err.message : String(err),
     fix: "Ensure the payload is well-formed JSON and the Content-Type header matches.",
   })
-}
-
-/**
- * Cold fallback for chunked / unknown-Content-Length JSON bodies.
- * Hoisted out of the hot POST closure so AOT keeps the fast path small.
- */
-async function readUnknownLengthJsonBody(
-  req: Request,
-  bodyLimitBytes: number,
-  rejectProtoKeys: boolean,
-): Promise<unknown> {
-  const rawText = await req.text()
-  if (rawText.length === 0) return undefined
-  if (rawText.length * 3 > bodyLimitBytes) {
-    const bytes = Buffer.byteLength(rawText, "utf8")
-    if (bytes > bodyLimitBytes) {
-      throw bodyTooLargeError(bytes, bodyLimitBytes)
-    }
-  }
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(rawText)
-  } catch (err) {
-    throw invalidJsonError(err)
-  }
-  if (
-    rejectProtoKeys &&
-    (rawText.indexOf("__proto__") !== -1 ||
-      rawText.indexOf("constructor") !== -1 ||
-      rawText.indexOf("prototype") !== -1 ||
-      rawText.indexOf("\\u") !== -1)
-  ) {
-    assertNoProtoKeys(parsed)
-  }
-  return parsed
 }
 
 const ASYNC_ITER: typeof Symbol.asyncIterator = Symbol.asyncIterator
@@ -1517,22 +866,16 @@ function finishMinimalNonString(
   if (isThenable<HandlerReturn>(out)) {
     const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
     return p.then(
-      (v) => coerceMinimal(v),
+      (v) => coerce(v, false),
       (e) => handleErrorSync(e, false, false, false),
     )
   }
-  return coerceMinimal(out)
+  return coerce(out, false)
 }
 
 /**
  * Single-pass response finish for secure-by-default HTTP non-string returns
  * where `!https && routeOverrides === null`.
- *
- * Non-`Response` returns (plain objects, arrays, strings, null/undefined) are
- * freshly wrapped with prebaked security headers AFTER middleware runs, so
- * middleware could never have mutated their headers. Actual `Response` objects
- * only bypass `finalizeSlow` when `!mayMutateHeaders` and `consumePrebakedFlag`
- * confirms Hyper just constructed them.
  */
 function finishDirectSecureNonString(
   out: HandlerReturn | Promise<HandlerReturn>,
@@ -1550,54 +893,16 @@ function finishDirectSecureNonString(
   if (isThenable<HandlerReturn>(out)) {
     const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
     return p.then(
-      (v) => {
-        const direct = coercePrebakedDirect(v)
-        if (direct !== null) return direct
-        if (!mayMutateHeaders && v instanceof Response && consumePrebakedFlag(v)) return v
-        return finalizeSlow(coerce(v, true), false, true, hstsEnv, null)
-      },
+      (v) => finalizeFast(coerce(v, true), false, true, hstsEnv, null, mayMutateHeaders),
       (e) => handleErrorSync(e, false, true, hstsEnv),
     )
   }
-  const direct = coercePrebakedDirect(out)
-  if (direct !== null) return direct
-  return finalizeSlow(coerce(out, true), false, true, hstsEnv, null)
-}
-
-/**
- * Cold continuation for JSON POST/PUT/PATCH routes with chunked / missing /
- * zero / non-numeric Content-Length. Keeping this out of the hot closure lets
- * the fast path stay a single-`await` async function with minimal generator state.
- */
-async function finishEdgeLengthJsonPost(
-  cr: CompiledRoute,
-  params: Record<string, string>,
-  req: Request,
-  https: boolean,
-  staticCtx: AppContext,
-  useHeaders: boolean,
-  hstsEnv: string | false,
-  bodyLimitBytes: number,
-  rejectProtoKeys: boolean,
-  isZeroLength: boolean,
-): Promise<Response> {
-  let parsed: unknown
-  if (isZeroLength) {
-    parsed = undefined
-  } else {
-    try {
-      parsed = await readUnknownLengthJsonBody(req, bodyLimitBytes, rejectProtoKeys)
-    } catch (e) {
-      return handleErrorSync(e, https, useHeaders, hstsEnv)
-    }
-  }
-  const res = finishJsonBodySync(cr, params, req, https, staticCtx, parsed, useHeaders, hstsEnv)
-  return isThenable<Response>(res) ? await res : res
+  return finalizeFast(coerce(out, true), false, true, hstsEnv, null, mayMutateHeaders)
 }
 
 /** Cold continuation when a Standard Schema body validator returns a Promise. */
 async function finishPostAsyncValidation(
-  pending: PromiseLike<import("./standard-schema.ts").StandardSchemaV1Result<unknown>>,
+  pending: PromiseLike<StandardSchemaV1Result<unknown>>,
   cr: CompiledRoute,
   ictx: RequestContext,
   https: boolean,
@@ -1610,8 +915,20 @@ async function finishPostAsyncValidation(
       throw new SchemaValidationError(result.issues)
     }
     ictx.body = (result as { value: unknown }).value
-    const res = runHandlerAfterBody(cr, ictx, https, useHeaders, hstsEnv)
-    return isThenable<Response>(res) ? await res : res
+    const out = cr.handler(ictx)
+    const resolved = isThenable<HandlerReturn>(out)
+      ? cr.timeoutMs > 0
+        ? await withTimeout(out, cr.timeoutMs)
+        : await out
+      : out
+    return finalizeFast(
+      coerce(resolved, useHeaders),
+      https,
+      useHeaders,
+      hstsEnv,
+      cr.routeOverrides,
+      cr.hasMiddleware,
+    )
   } catch (e) {
     return handleErrorSync(e, https, useHeaders, hstsEnv)
   }
@@ -1634,9 +951,7 @@ async function runPipelineBody(
   const ictx = new RequestContext(req, parsedParams, ctx)
 
   if (cr.querySchema !== null) {
-    const extra = ictx._ensureExtra()
-    extra.query = await parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))
-    extra.hasQuery = true
+    ictx._query = await parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))
   }
 
   if (cr.hasBodyMethod) {
@@ -1704,6 +1019,9 @@ function compileMinimalHandler(
         const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
         const out = fn(new RequestContext(req, params, staticCtx))
         if (typeof out === "string") return new Response(out)
+        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+          return Response.json(out)
+        }
         return finishMinimalNonString(out, timeoutMs)
       } catch (e) {
         return handleErrorSync(e, false, false, false)
@@ -1714,10 +1032,144 @@ function compileMinimalHandler(
     try {
       const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
       if (typeof out === "string") return new Response(out)
+      if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+        return Response.json(out)
+      }
       return finishMinimalNonString(out, timeoutMs)
     } catch (e) {
       return handleErrorSync(e, false, false, false)
     }
+  }
+}
+
+/** Flat top-level closure for JSON POST/PUT/PATCH Bun native routes (minimal & secure). */
+function compileJsonPostHandler(
+  cr: CompiledRoute,
+  handlerFn: RouteHandler,
+  staticCtx: AppContext,
+  timeoutMs: number,
+  bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  bodyLimitBytes: number,
+  rejectProtoKeys: boolean,
+  isParameterized: boolean,
+  useHeaders: boolean,
+  rejectMethodOverride: boolean,
+  hstsEnv: string | false,
+  routeOverrides: Record<string, string> | null,
+  mayMutateHeaders: boolean,
+  warmBooted: BootedState,
+  dispatchWithEnv: (
+    cr: CompiledRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    booted: BootedState,
+  ) => Response | Promise<Response>,
+): BunRouteHandler {
+  const checkUrl = rejectMethodOverride || hstsEnv !== false
+  const onInvalidJsonHttp = (err: unknown): Response =>
+    handleErrorSync(invalidJsonError(err), false, useHeaders, hstsEnv)
+
+  if (!checkUrl && !useHeaders && bodyStandard === null && !isParameterized) {
+    return (req: Request): Response | Promise<Response> => {
+      const h = req.headers
+      const ct = h.get("content-type")
+      const clHeader = ct !== null && ct.indexOf("json") !== -1 ? h.get("content-length") : null
+      if (clHeader === null) return dispatchWithEnv(cr, EMPTY_PARAMS, req, false, warmBooted)
+      const cl = +clHeader
+      if (cl > bodyLimitBytes) {
+        return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), false, false, false)
+      }
+      if (!(cl > 0)) return dispatchWithEnv(cr, EMPTY_PARAMS, req, false, warmBooted)
+      return req.json().then((parsed: unknown): Response | Promise<Response> => {
+        try {
+          if (rejectProtoKeys) assertNoProtoKeys(parsed)
+          const out = handlerFn(new RequestContext(req, EMPTY_PARAMS, staticCtx, parsed))
+          if (typeof out === "string") return new Response(out)
+          if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+            return Response.json(out)
+          }
+          return finishMinimalNonString(out, timeoutMs)
+        } catch (e) {
+          return handleErrorSync(e, false, false, false)
+        }
+      }, onInvalidJsonHttp)
+    }
+  }
+
+  const onInvalidJsonHttps = (err: unknown): Response =>
+    handleErrorSync(invalidJsonError(err), true, useHeaders, hstsEnv)
+
+  return (req: Request): Response | Promise<Response> => {
+    let https = false
+    const h = req.headers
+    if (checkUrl) {
+      const rawUrl = req.url
+      https = hstsEnv !== false && isHttpsUrl(rawUrl)
+      if (rejectMethodOverride) {
+        const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+        if (bad !== null) {
+          return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+        }
+      }
+    }
+    const params = isParameterized
+      ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+      : EMPTY_PARAMS
+    const ct = h.get("content-type")
+    const clHeader = ct !== null && ct.indexOf("json") !== -1 ? h.get("content-length") : null
+    if (clHeader === null) return dispatchWithEnv(cr, params, req, https, warmBooted)
+    const cl = +clHeader
+    if (cl > bodyLimitBytes) {
+      return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
+    }
+    if (!(cl > 0)) return dispatchWithEnv(cr, params, req, https, warmBooted)
+
+    return req.json().then(
+      (parsed: unknown): Response | Promise<Response> => {
+        try {
+          if (rejectProtoKeys) assertNoProtoKeys(parsed)
+          let bodyVal: unknown = parsed
+          if (bodyStandard !== null) {
+            const result = bodyStandard.validate(parsed)
+            if (isThenable<StandardSchemaV1Result<unknown>>(result)) {
+              return finishPostAsyncValidation(
+                result,
+                cr,
+                new RequestContext(req, params, staticCtx),
+                https,
+                useHeaders,
+                hstsEnv,
+              )
+            }
+            if (result.issues && result.issues.length > 0) {
+              throw new SchemaValidationError(result.issues)
+            }
+            bodyVal = (result as { value: unknown }).value
+          }
+          const out = handlerFn(new RequestContext(req, params, staticCtx, bodyVal))
+          if (!useHeaders) {
+            if (typeof out === "string") return new Response(out)
+            if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+              return Response.json(out)
+            }
+            return finishMinimalNonString(out, timeoutMs)
+          }
+          return finishSecureOutput(
+            out,
+            https,
+            true,
+            hstsEnv,
+            routeOverrides,
+            mayMutateHeaders,
+            timeoutMs,
+          )
+        } catch (e) {
+          return handleErrorSync(e, https, useHeaders, hstsEnv)
+        }
+      },
+      https ? onInvalidJsonHttps : onInvalidJsonHttp,
+    )
   }
 }
 
@@ -1812,6 +1264,9 @@ function compileSecureHandler(
         const out = fn(new RequestContext(req, params, staticCtx))
         if (!https) {
           if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+          if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+            return Response.json(out, INIT_JSON_200)
+          }
           return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
         }
         return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
@@ -1983,257 +1438,23 @@ function buildBunRoutes(
       cr.querySchema === null &&
       cr.headersSchema === null
     ) {
-      const staticCtx = warmBooted.staticCtx as unknown as AppContext
-      const checkUrl = rejectMethodOverride || hstsEnv !== false
-      const bodyStandard = cr.bodySchema !== null ? cr.bodySchema["~standard"] : null
-      const handlerFn = cr.handler
-      const timeoutMs = cr.timeoutMs
-      const routeOverrides = cr.routeOverrides
-      const mayMutateHeaders = cr.hasMiddleware
-      const canDirectPrebake = useHeaders && routeOverrides === null
-
-      // Fast path 2a: minimal-security JSON POST/PUT/PATCH.
-      if (!checkUrl && !useHeaders) {
-        const onInvalidJsonMin = (err: unknown): Response =>
-          handleErrorSync(invalidJsonError(err), false, false, false)
-
-        return (req: Request): Response | Promise<Response> => {
-          const h = req.headers
-          const ct = h.get("content-type")
-          if (ct === null || ct.indexOf("json") === -1) {
-            const p = isParameterized
-              ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-              : EMPTY_PARAMS
-            return dispatchWithEnv(cr, p, req, false, warmBooted)
-          }
-
-          const clHeader = h.get("content-length")
-          if (clHeader === null) {
-            const p = isParameterized
-              ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-              : EMPTY_PARAMS
-            return finishEdgeLengthJsonPost(
-              cr,
-              p,
-              req,
-              false,
-              staticCtx,
-              false,
-              false,
-              bodyLimitBytes,
-              rejectProtoKeys,
-              false,
-            )
-          }
-          const cl = Number.parseInt(clHeader, 10)
-          if (cl > bodyLimitBytes) {
-            return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), false, false, false)
-          }
-          if (!(cl > 0)) {
-            const p = isParameterized
-              ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-              : EMPTY_PARAMS
-            return finishEdgeLengthJsonPost(
-              cr,
-              p,
-              req,
-              false,
-              staticCtx,
-              false,
-              false,
-              bodyLimitBytes,
-              rejectProtoKeys,
-              cl === 0,
-            )
-          }
-
-          return req.json().then((parsed: unknown): Response | Promise<Response> => {
-            try {
-              if (rejectProtoKeys) assertNoProtoKeys(parsed)
-              const params = isParameterized
-                ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-                : EMPTY_PARAMS
-              let bodyVal: unknown
-              if (bodyStandard !== null) {
-                const result = bodyStandard.validate(parsed)
-                if (isThenable(result)) {
-                  return finishPostAsyncValidation(
-                    result,
-                    cr,
-                    new RequestContext(req, params, staticCtx),
-                    false,
-                    false,
-                    false,
-                  )
-                }
-                if (result.issues && result.issues.length > 0) {
-                  throw new SchemaValidationError(result.issues)
-                }
-                bodyVal = (result as { value: unknown }).value
-              } else {
-                bodyVal = parsed
-              }
-              const out = handlerFn(new RequestContext(req, params, staticCtx, bodyVal))
-              if (typeof out === "string") return new Response(out)
-              return finishMinimalNonString(out, timeoutMs)
-            } catch (e) {
-              return handleErrorSync(e, false, false, false)
-            }
-          }, onInvalidJsonMin)
-        }
-      }
-
-      // Fast path 2b: secure-by-default JSON POST/PUT/PATCH.
-      const onInvalidJsonHttp = (err: unknown): Response =>
-        handleErrorSync(invalidJsonError(err), false, useHeaders, hstsEnv)
-      const onInvalidJsonHttps = (err: unknown): Response =>
-        handleErrorSync(invalidJsonError(err), true, useHeaders, hstsEnv)
-
-      return (req: Request): Response | Promise<Response> => {
-        let https = false
-        const h = req.headers
-        if (checkUrl) {
-          const rawUrl = req.url
-          https = hstsEnv !== false && isHttpsUrl(rawUrl)
-          if (rejectMethodOverride) {
-            const badHeader = findMethodOverrideHeader(h)
-            if (badHeader !== null) {
-              return finalizeSlow(
-                methodOverrideRejected(badHeader),
-                https,
-                useHeaders,
-                hstsEnv,
-                null,
-              )
-            }
-            const qIdx = rawUrl.indexOf("?")
-            if (qIdx >= 0 && urlHasQueryKey(rawUrl, qIdx, "_method")) {
-              return finalizeSlow(
-                methodOverrideRejected("_method"),
-                https,
-                useHeaders,
-                hstsEnv,
-                null,
-              )
-            }
-          }
-        }
-
-        const ct = h.get("content-type")
-        if (ct === null || ct.indexOf("json") === -1) {
-          const p = isParameterized
-            ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-            : EMPTY_PARAMS
-          return dispatchWithEnv(cr, p, req, https, warmBooted)
-        }
-
-        const clHeader = h.get("content-length")
-        if (clHeader === null) {
-          const p = isParameterized
-            ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-            : EMPTY_PARAMS
-          return finishEdgeLengthJsonPost(
-            cr,
-            p,
-            req,
-            https,
-            staticCtx,
-            useHeaders,
-            hstsEnv,
-            bodyLimitBytes,
-            rejectProtoKeys,
-            false,
-          )
-        }
-        const cl = Number.parseInt(clHeader, 10)
-        if (cl > bodyLimitBytes) {
-          return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
-        }
-        if (!(cl > 0)) {
-          const p = isParameterized
-            ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-            : EMPTY_PARAMS
-          return finishEdgeLengthJsonPost(
-            cr,
-            p,
-            req,
-            https,
-            staticCtx,
-            useHeaders,
-            hstsEnv,
-            bodyLimitBytes,
-            rejectProtoKeys,
-            cl === 0,
-          )
-        }
-
-        return req.json().then(
-          (parsed: unknown): Response | Promise<Response> => {
-            try {
-              if (rejectProtoKeys) assertNoProtoKeys(parsed)
-              const params = isParameterized
-                ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-                : EMPTY_PARAMS
-              let bodyVal: unknown
-              if (bodyStandard !== null) {
-                const result = bodyStandard.validate(parsed)
-                if (isThenable(result)) {
-                  return finishPostAsyncValidation(
-                    result,
-                    cr,
-                    new RequestContext(req, params, staticCtx),
-                    https,
-                    useHeaders,
-                    hstsEnv,
-                  )
-                }
-                if (result.issues && result.issues.length > 0) {
-                  throw new SchemaValidationError(result.issues)
-                }
-                bodyVal = (result as { value: unknown }).value
-              } else {
-                bodyVal = parsed
-              }
-
-              const out = handlerFn(new RequestContext(req, params, staticCtx, bodyVal))
-              if (!useHeaders) {
-                if (typeof out === "string") return new Response(out)
-                return finishMinimalNonString(out, timeoutMs)
-              }
-              if (canDirectPrebake && !https) {
-                if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-                return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-              }
-              if (isThenable<HandlerReturn>(out)) {
-                const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
-                return p.then(
-                  (v) =>
-                    finalizeFast(
-                      coerce(v, true),
-                      https,
-                      true,
-                      hstsEnv,
-                      routeOverrides,
-                      mayMutateHeaders,
-                    ),
-                  (e) => handleErrorSync(e, https, true, hstsEnv),
-                )
-              }
-              return finalizeFast(
-                coerce(out, true),
-                https,
-                true,
-                hstsEnv,
-                routeOverrides,
-                mayMutateHeaders,
-              )
-            } catch (e) {
-              return handleErrorSync(e, https, useHeaders, hstsEnv)
-            }
-          },
-          https ? onInvalidJsonHttps : onInvalidJsonHttp,
-        )
-      }
+      return compileJsonPostHandler(
+        cr,
+        cr.handler,
+        warmBooted.staticCtx as unknown as AppContext,
+        cr.timeoutMs,
+        cr.bodySchema !== null ? cr.bodySchema["~standard"] : null,
+        bodyLimitBytes,
+        rejectProtoKeys,
+        isParameterized,
+        useHeaders,
+        rejectMethodOverride,
+        hstsEnv,
+        cr.routeOverrides,
+        cr.hasMiddleware,
+        warmBooted,
+        dispatchWithEnv,
+      )
     }
 
     // General single-verb compiled path.
@@ -2502,39 +1723,48 @@ function extractPathname(url: string, qIdx: number): string {
 }
 
 /**
- * Fast ASCII query string parser (empirically >2x faster than URLSearchParams
- * on Bun 1.5). Automatically falls back to URLSearchParams when `%` or `+`
- * encoding is present.
+ * Single-pass ASCII query string parser (no intermediate query substring slice,
+ * no extra indexOf scans). Automatically falls back to URLSearchParams when
+ * `%` or `+` encoding is encountered.
  */
 function parseQueryFromRawUrl(rawUrl: string): Record<string, string> {
   const out: Record<string, string> = {}
   const qStart = rawUrl.indexOf("?")
   if (qStart < 0) return out
-  const hash = rawUrl.indexOf("#", qStart)
-  const qEnd = hash < 0 ? rawUrl.length : hash
-  if (qStart + 1 >= qEnd) return out
+  const len = rawUrl.length
+  let i = qStart + 1
+  if (i >= len) return out
 
-  const qs = rawUrl.slice(qStart + 1, qEnd)
-  if (qs.indexOf("%") !== -1 || qs.indexOf("+") !== -1) {
-    const sp = new URLSearchParams(qs)
-    sp.forEach((v, k) => {
-      out[k] = v
-    })
-    return out
-  }
-
-  let i = 0
-  const len = qs.length
-  while (i < len) {
-    let amp = qs.indexOf("&", i)
-    if (amp < 0) amp = len
-    const eq = qs.indexOf("=", i)
-    if (eq >= 0 && eq < amp) {
-      out[qs.slice(i, eq)] = qs.slice(eq + 1, amp)
-    } else if (amp > i) {
-      out[qs.slice(i, amp)] = ""
+  let keyStart = i
+  let eqPos = -1
+  for (; i < len; i++) {
+    const c = rawUrl.charCodeAt(i)
+    if (c === 38 /* & */) {
+      if (eqPos >= 0) {
+        out[rawUrl.slice(keyStart, eqPos)] = rawUrl.slice(eqPos + 1, i)
+      } else if (i > keyStart) {
+        out[rawUrl.slice(keyStart, i)] = ""
+      }
+      keyStart = i + 1
+      eqPos = -1
+    } else if (c === 61 /* = */ && eqPos < 0) {
+      eqPos = i
+    } else if (c === 37 /* % */ || c === 43 /* + */) {
+      const hash = rawUrl.indexOf("#", qStart)
+      const sp = new URLSearchParams(rawUrl.slice(qStart + 1, hash < 0 ? len : hash))
+      const decoded: Record<string, string> = {}
+      sp.forEach((v, k) => {
+        decoded[k] = v
+      })
+      return decoded
+    } else if (c === 35 /* # */) {
+      break
     }
-    i = amp + 1
+  }
+  if (eqPos >= 0) {
+    out[rawUrl.slice(keyStart, eqPos)] = rawUrl.slice(eqPos + 1, i)
+  } else if (i > keyStart) {
+    out[rawUrl.slice(keyStart, i)] = ""
   }
   return out
 }
