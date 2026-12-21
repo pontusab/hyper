@@ -16,8 +16,8 @@ export function sqliteSessions(opts: SqliteSessionOptions = {}): SessionStore & 
 } {
   const path = opts.path ?? "./.hyper/sessions.sqlite"
   const db = new Database(path, { create: true })
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-  db.exec(`
+  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  db.run(`
     CREATE TABLE IF NOT EXISTS hyper_sessions (
       id TEXT PRIMARY KEY,
       data TEXT NOT NULL,

@@ -16,8 +16,8 @@ export function sqliteRateLimit(opts: SqliteRateLimitOptions = {}): RateLimitSto
 } {
   const path = opts.path ?? "./.hyper/rate-limit.sqlite"
   const db = new Database(path, { create: true })
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
-  db.exec(`
+  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  db.run(`
     CREATE TABLE IF NOT EXISTS hyper_rl (
       k TEXT PRIMARY KEY,
       count INTEGER NOT NULL,
