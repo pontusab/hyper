@@ -1,5 +1,35 @@
 @import "tailwindcss";
 
+@font-face {
+  font-family: GeistMonoHighlight;
+  src: url("/fonts/GeistMonoHighlight.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-palette-values --hyper {
+  font-family: GeistMonoHighlight;
+  base-palette: 1;
+  override-colors:
+    0 #5c667a,
+    1 #8ce0ff,
+    2 #a5b4fc,
+    3 #4f8fff,
+    4 #63a4ff,
+    5 #d4efff,
+    6 #7eb8ff,
+    7 #e4e8f0;
+}
+
+.code-highlight,
+.code-highlight code {
+  font-family: GeistMonoHighlight, var(--font-mono), monospace;
+  font-kerning: none;
+  font-synthesis: none;
+  letter-spacing: normal;
+  font-variation-settings: "THME" 1;
+  font-palette: --hyper;
+}
+
 @theme {
   --color-bg: #000000;
   --color-bg-deep: #060606;

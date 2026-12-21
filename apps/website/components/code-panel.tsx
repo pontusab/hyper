@@ -6,66 +6,15 @@ import { useState } from "react"
 export interface CodePanelProps {
   readonly code: string
   readonly filename?: string
+  readonly copyText?: string
 }
 
-const TOKEN_RE =
-  /(\/\/[^\n]*|#[^\n]*)|("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)|\b(import|export|default|from|const|let|var|return|async|await|new|function|yield|type|interface|true|false|null)\b|\b(Hyper|Bun|Response|z|v|ok|created|notFound)\b/g
-
-function highlightCode(line: string): React.ReactNode[] {
-  const parts: React.ReactNode[] = []
-  let last = 0
-  TOKEN_RE.lastIndex = 0
-  let match: RegExpExecArray | null = TOKEN_RE.exec(line)
-  let key = 0
-
-  while (match !== null) {
-    if (match.index > last) {
-      parts.push(line.slice(last, match.index))
-    }
-    const [full, comment, str, kw, ident] = match
-    if (comment) {
-      parts.push(
-        <span key={key++} className="text-zinc-600">
-          {comment}
-        </span>,
-      )
-    } else if (str) {
-      parts.push(
-        <span key={key++} className="text-zinc-300">
-          {str}
-        </span>,
-      )
-    } else if (kw) {
-      parts.push(
-        <span key={key++} className="text-zinc-400">
-          {kw}
-        </span>,
-      )
-    } else if (ident) {
-      parts.push(
-        <span key={key++} className="font-medium text-white">
-          {ident}
-        </span>,
-      )
-    } else {
-      parts.push(full)
-    }
-    last = match.index + full.length
-    match = TOKEN_RE.exec(line)
-  }
-
-  if (last < line.length) {
-    parts.push(line.slice(last))
-  }
-  return parts
-}
-
-export function CodePanel({ code, filename }: CodePanelProps) {
+export function CodePanel({ code, filename, copyText }: CodePanelProps) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
     try {
-      await navigator.clipboard.writeText(code)
+      await navigator.clipboard.writeText(copyText ?? code)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {
@@ -97,8 +46,8 @@ export function CodePanel({ code, filename }: CodePanelProps) {
         </button>
       </div>
 
-      <pre className="overflow-x-auto px-4 py-4 font-mono text-[12.5px] leading-[1.65] text-zinc-200">
-        <code>{highlightCode(code)}</code>
+      <pre className="code-highlight overflow-x-auto px-4 py-4 text-[12.5px] leading-[1.65] text-zinc-200">
+        <code className="code-highlight">{code}</code>
       </pre>
     </div>
   )
