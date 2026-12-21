@@ -32,10 +32,8 @@ import { Hyper, ok } from "@hyper/core"
 import { z } from "zod"
 
 export default new Hyper()
-  .post(
-    "/users",
-    { body: z.object({ name: z.string() }) },
-    ({ body }) => ok({ id: crypto.randomUUID(), name: body.name }),
+  .post("/users", { body: z.object({ name: z.string() }) }, ({ body }) =>
+    ok({ id: crypto.randomUUID(), name: body.name }),
   )
   .listen(Number(process.env.PORT ?? 3000))
 ```
@@ -64,7 +62,7 @@ import { Hyper } from "@hyper/core"
 import users from "./routes/users.ts"
 
 export default new Hyper()
-  .use(users)           // routes land at /users/*
+  .use(users) // routes land at /users/*
   // .use("/v1", users) // re-prefix → /v1/users/*
   .listen(3000)
 ```

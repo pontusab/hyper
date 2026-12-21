@@ -26,9 +26,7 @@ import { Hyper } from "@hyper/core"
 import { trpcPlugin } from "@hyper/trpc"
 import { userRouter } from "./user-router.ts"
 
-export default new Hyper()
-  .use(trpcPlugin({ router: userRouter, prefix: "/trpc" }))
-  .listen(3000)
+export default new Hyper().use(trpcPlugin({ router: userRouter, prefix: "/trpc" })).listen(3000)
 ```
 
 Now `POST /trpc/users.list` handles the tRPC wire format while every

@@ -26,8 +26,7 @@ export interface StandardSchemaV1Types<Input, Output> {
 }
 
 export type StandardSchemaV1Result<Output> =
-  | StandardSchemaV1SuccessResult<Output>
-  | StandardSchemaV1FailureResult
+  StandardSchemaV1SuccessResult<Output> | StandardSchemaV1FailureResult
 
 export interface StandardSchemaV1SuccessResult<Output> {
   readonly value: Output

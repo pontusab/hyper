@@ -17,9 +17,7 @@ import { Hyper } from "@hyper/core"
 import { openapiPlugin } from "@hyper/openapi"
 import { zodConverter } from "@hyper/openapi-zod"
 
-export default new Hyper()
-  .use(openapiPlugin({ converter: zodConverter }))
-  .listen(3000)
+export default new Hyper().use(openapiPlugin({ converter: zodConverter })).listen(3000)
 ```
 
 ## Docs

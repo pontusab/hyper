@@ -130,9 +130,9 @@ export function routerToClient<R extends RouterLike>(router: R, transport: Trans
 function isRoute(x: unknown): boolean {
   return Boolean(
     x &&
-      typeof x === "object" &&
-      typeof (x as { method?: unknown }).method === "string" &&
-      typeof (x as { path?: unknown }).path === "string" &&
-      typeof (x as { handler?: unknown }).handler === "function",
+    typeof x === "object" &&
+    typeof (x as { method?: unknown }).method === "string" &&
+    typeof (x as { path?: unknown }).path === "string" &&
+    typeof (x as { handler?: unknown }).handler === "function",
   )
 }

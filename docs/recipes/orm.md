@@ -20,9 +20,7 @@ declare module "@hyper/core" {
 const sqlite = new Database("app.db")
 const base = drizzle(sqlite)
 
-export default new Hyper()
-  .decorate(() => ({ db: wrapDrizzle(base) }))
-  .listen(3000)
+export default new Hyper().decorate(() => ({ db: wrapDrizzle(base) })).listen(3000)
 ```
 
 Detailed guide: see [drizzle.md](./drizzle.md).

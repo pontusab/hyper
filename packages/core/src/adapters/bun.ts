@@ -32,9 +32,7 @@ export function serve(app: HyperApp, opts: ServeOptions = {}): ReturnType<typeof
     fetch: app.fetch,
     idleTimeout: opts.idleTimeout ?? 10,
     maxRequestBodySize:
-      opts.maxRequestBodySize ??
-      app.__config.security?.bodyLimitBytes ??
-      DEFAULT_BODY_LIMIT_BYTES,
+      opts.maxRequestBodySize ?? app.__config.security?.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES,
   }
   if (opts.port !== undefined) serveOpts.port = opts.port
   if (opts.hostname !== undefined) serveOpts.hostname = opts.hostname

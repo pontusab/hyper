@@ -17,9 +17,7 @@ import { Hyper } from "@hyper/core"
 import { openapiPlugin } from "@hyper/openapi"
 import { valibotConverter } from "@hyper/openapi-valibot"
 
-export default new Hyper()
-  .use(openapiPlugin({ converter: valibotConverter }))
-  .listen(3000)
+export default new Hyper().use(openapiPlugin({ converter: valibotConverter })).listen(3000)
 ```
 
 ## Docs

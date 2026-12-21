@@ -77,8 +77,7 @@ const SCENARIOS: readonly Scenario[] = [
   {
     id: "post",
     label: "POST /echo (JSON)",
-    rawRequest:
-      `POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(POST_BODY)}\r\nConnection: keep-alive\r\n\r\n${POST_BODY}`,
+    rawRequest: `POST /echo HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(POST_BODY)}\r\nConnection: keep-alive\r\n\r\n${POST_BODY}`,
   },
   {
     id: "mw",
@@ -645,20 +644,23 @@ async function benchmarkServer(
   }
 }
 
-async function compileAot(id: string, file: string): Promise<{ bin: string; sizeMb: number } | null> {
+async function compileAot(
+  id: string,
+  file: string,
+): Promise<{ bin: string; sizeMb: number } | null> {
   const bin = join(BINS_DIR, id)
-    const proc = Bun.spawn(
-      [
-        "bun",
-        "compile",
-        "--production",
-        "--trim",
-        `--tsconfig-override=${resolve(WORKSPACE, "tsconfig.base.json")}`,
-        `--outfile=${bin}`,
-        file,
-      ],
-      { stdout: "pipe", stderr: "pipe" },
-    )
+  const proc = Bun.spawn(
+    [
+      "bun",
+      "compile",
+      "--production",
+      "--trim",
+      `--tsconfig-override=${resolve(WORKSPACE, "tsconfig.base.json")}`,
+      `--outfile=${bin}`,
+      file,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  )
   const code = await proc.exited
   if (code !== 0) {
     const err = await new Response(proc.stderr).text()

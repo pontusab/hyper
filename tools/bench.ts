@@ -90,7 +90,10 @@ function captureConsole(): { restore: () => string[] } {
   process.stdout.write = (() => true) as unknown as typeof process.stdout.write
   ;(Bun as { write: typeof Bun.write }).write = ((dest: unknown, data: unknown) => {
     if (dest === Bun.stdout) return Promise.resolve(0)
-    return origBunWrite(dest as Parameters<typeof Bun.write>[0], data as Parameters<typeof Bun.write>[1])
+    return origBunWrite(
+      dest as Parameters<typeof Bun.write>[0],
+      data as Parameters<typeof Bun.write>[1],
+    )
   }) as typeof Bun.write
   return {
     restore: () => {

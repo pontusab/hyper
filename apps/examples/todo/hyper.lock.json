@@ -3,17 +3,17 @@
   "registryUrl": "https://hyperjs.ai",
   "components": {
     "core": {
-      "version": "0.1.0",
-      "installedAt": "2026-12-21T11:25:13.707Z",
+      "version": "1.0.0",
+      "installedAt": "2026-12-21T14:15:01.329Z",
       "alias": "@hyper",
       "files": [
         {
           "path": "src/hyper/core/adapters/bun.ts",
-          "sha256": "33ccbb88324d65d1427e574060bb9816fa22f83fcaeb245ceed813ba92cf4636"
+          "sha256": "077312e3f16ebc8fa742c9848cb6276137eb897e9e7fa20fe4c83f9533c7d815"
         },
         {
           "path": "src/hyper/core/app.ts",
-          "sha256": "4d5da7c4a6875841c488d19aae1082335cec271914dca808830e52bbc24a13d0"
+          "sha256": "b3716b42fd8797ce1610ded73288c07f4d5bfee57a23035844ebb18e8785e461"
         },
         {
           "path": "src/hyper/core/decorate.ts",
@@ -45,11 +45,11 @@
         },
         {
           "path": "src/hyper/core/hyper.ts",
-          "sha256": "b7f5c93f715849869336cc6466efd893a1a451d018d36163bbbc0b79215a6fc8"
+          "sha256": "2f41e9be58fa2408acd5531d74daa39ff984bfe95990900793b6bc4d23af8b7a"
         },
         {
           "path": "src/hyper/core/index.ts",
-          "sha256": "4a42d36fd7815aee44a2b327aebcae97e59cf99999938a79b04b9b5e28a9f452"
+          "sha256": "971931ee6c54dbbad717bfd39552c4cddd4991a37645929a96f473d8340fcd10"
         },
         {
           "path": "src/hyper/core/infer.ts",
@@ -89,17 +89,17 @@
         },
         {
           "path": "src/hyper/core/standard-schema.ts",
-          "sha256": "d529500cdab4011ff478fef67dacc8d9abe372a9f31607c04f7218d100961a61"
+          "sha256": "7308fd27af7f8fcb59e273f7b41efa76cd5a088dd7d44cba04ea1367f2aad230"
         },
         {
           "path": "src/hyper/core/types.ts",
-          "sha256": "5a26abd68813ab143253444d594727963de6e54dcaf1d795cdac499909cd1919"
+          "sha256": "37dabb1e0f267716b2167b574cb0f989ad068a8d18b5e1f1715144107c078b09"
         }
       ]
     },
     "log": {
-      "version": "0.1.0",
-      "installedAt": "2026-12-21T11:25:13.708Z",
+      "version": "1.0.0",
+      "installedAt": "2026-12-21T14:15:01.330Z",
       "alias": "@hyper",
       "files": [
         {

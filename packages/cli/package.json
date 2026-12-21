@@ -1,6 +1,6 @@
 {
   "name": "@usehyper/cli",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "type": "module",
   "description": "Hyper CLI — registry-driven scaffolding (init/add/diff/update) plus dev/build/test/openapi/mcp.",
   "license": "MIT",
@@ -13,7 +13,12 @@
   "bugs": {
     "url": "https://github.com/pontusab/hyper/issues"
   },
-  "files": ["src", "registry-sources", "LICENSE", "README.md"],
+  "files": [
+    "src",
+    "registry-sources",
+    "LICENSE",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./src/index.ts",

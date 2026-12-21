@@ -24,8 +24,12 @@ import { Hyper, ok } from "@hyper/core"
 import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
-  .use("/private", new Hyper().use(authJwt({ secretEnv: "JWT_SECRET" }))
-    .get("/", ({ ctx }) => ok({ hello: ctx.user!.sub })))
+  .use(
+    "/private",
+    new Hyper()
+      .use(authJwt({ secretEnv: "JWT_SECRET" }))
+      .get("/", ({ ctx }) => ok({ hello: ctx.user!.sub })),
+  )
   .listen(3000)
 ```
 

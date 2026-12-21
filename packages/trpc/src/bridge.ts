@@ -43,12 +43,7 @@ export function trpcPlugin<Ctx = unknown>(
 export function trpcHandler<Ctx>(
   router: TrpcRouterLike,
   opts: TrpcBridgeOptions<Ctx> = {},
-): (c: {
-  req: Request
-  params: { proc?: string }
-  ctx: Ctx
-  body: unknown
-}) => Promise<Response> {
+): (c: { req: Request; params: { proc?: string }; ctx: Ctx; body: unknown }) => Promise<Response> {
   const trpcAny = router as {
     _def?: { procedures?: Record<string, { _def?: { type?: string } }> }
   }

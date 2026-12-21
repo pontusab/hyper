@@ -157,7 +157,7 @@ export async function POST(req: Request): Promise<Response> {
     switch (msg.method) {
       case "initialize":
         return rpcOk(id, {
-          serverInfo: { name: "hyperjs.ai", version: "0.1.0" },
+          serverInfo: { name: "hyperjs.ai", version: "1.0.0" },
           capabilities: { tools: {} },
         })
       case "tools/list": {

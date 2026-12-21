@@ -5,15 +5,15 @@ requires configuration — it's the default for every `new Hyper()`.
 
 ## Response hardening
 
-| Header | Default | Why |
-| --- | --- | --- |
-| `X-Content-Type-Options` | `nosniff` | Blocks MIME sniffing on browsers |
-| `X-Frame-Options` | `DENY` | Stops clickjacking for API origins |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | Tight referrer for links out |
-| `Cross-Origin-Opener-Policy` | `same-origin` | Process isolation for browsing contexts |
-| `Cross-Origin-Resource-Policy` | `same-origin` | Blocks cross-origin asset loads by default |
-| `Strict-Transport-Security` | `max-age=31536000; includeSubDomains` on HTTPS when `NODE_ENV=production` | HSTS never leaks on localhost/dev |
-| `Server` | suppressed | Zero footprinting |
+| Header                         | Default                                                                   | Why                                        |
+| ------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------ |
+| `X-Content-Type-Options`       | `nosniff`                                                                 | Blocks MIME sniffing on browsers           |
+| `X-Frame-Options`              | `DENY`                                                                    | Stops clickjacking for API origins         |
+| `Referrer-Policy`              | `strict-origin-when-cross-origin`                                         | Tight referrer for links out               |
+| `Cross-Origin-Opener-Policy`   | `same-origin`                                                             | Process isolation for browsing contexts    |
+| `Cross-Origin-Resource-Policy` | `same-origin`                                                             | Blocks cross-origin asset loads by default |
+| `Strict-Transport-Security`    | `max-age=31536000; includeSubDomains` on HTTPS when `NODE_ENV=production` | HSTS never leaks on localhost/dev          |
+| `Server`                       | suppressed                                                                | Zero footprinting                          |
 
 Content Security Policy is opt-in via `@hyper/csp` (sensible strict
 API defaults + nonce support for HTML-serving apps).
@@ -69,9 +69,9 @@ import { Hyper } from "@hyper/core"
 
 export default new Hyper({
   security: {
-    rejectMethodOverride: false,         // default: true
-    requestTimeoutMs: 5_000,             // default: 30_000
-    hstsEnv: ["production", "staging"],  // default: "production"
+    rejectMethodOverride: false, // default: true
+    requestTimeoutMs: 5_000, // default: 30_000
+    hstsEnv: ["production", "staging"], // default: "production"
   },
 }).listen(3000)
 ```

@@ -21,9 +21,7 @@ import { Hyper } from "@hyper/core"
 import { trpcPlugin } from "@hyper/trpc"
 import { appRouter } from "./trpc/router.ts"
 
-export default new Hyper()
-  .use(trpcPlugin({ router: appRouter, prefix: "/trpc" }))
-  .listen(3000)
+export default new Hyper().use(trpcPlugin({ router: appRouter, prefix: "/trpc" })).listen(3000)
 ```
 
 Or convert a Hyper app into a tRPC router:

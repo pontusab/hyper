@@ -18,9 +18,7 @@ Wires the alias `@hyper/msgpack` to `src/hyper/msgpack/` (configurable in `hyper
 import { Hyper } from "@hyper/core"
 import { msgpack } from "@hyper/msgpack"
 
-export default new Hyper()
-  .use(msgpack())
-  .listen(3000)
+export default new Hyper().use(msgpack()).listen(3000)
 ```
 
 ## Docs

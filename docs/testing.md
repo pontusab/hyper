@@ -22,21 +22,21 @@ integration tests.
 
 ## What you get
 
-| Helper | Use for |
-| --- | --- |
-| `call(app, method, path, init)` | Shortcut for `app.fetch(new Request(...))` |
-| `fakeRequest(method, path, init)` | Build a `Request` with JSON body + headers |
-| `assertResponse(res)` | Fluent matchers: `isOk`, `isError`, `jsonMatches`, `hasHeader` |
-| `asUser({ id, roles })` | Produce a ctx stub satisfying `AppContext["user"]` |
-| `memoryKv()` / `memoryDb()` / `memoryRateLimiter()` | In-memory store stand-ins |
-| `testClock()` / `useTestClock()` / `advanceTime(ms)` | Deterministic time |
-| `captureEvents(app)` | Collect every `ctx.log.event()` for assertions |
-| `mockPlugin({...})` | One-shot plugin for tests |
-| `mockCtx({...})` | Typed `AppContext` stub |
-| `snapshotManifest(app)` | Capture OpenAPI / MCP / client for snapshot tests |
-| `signJwtHS256(payload, secret)` / `bearerAsUser(...)` | Sign tokens for auth tests |
-| `expectTypeOf<X>()` / `expectRoute<R>()` / `expectApp<A>()` | Compile-time assertions |
-| `fuzzRoute(app, "POST /users")` | Run the built-in attack corpus |
+| Helper                                                      | Use for                                                        |
+| ----------------------------------------------------------- | -------------------------------------------------------------- |
+| `call(app, method, path, init)`                             | Shortcut for `app.fetch(new Request(...))`                     |
+| `fakeRequest(method, path, init)`                           | Build a `Request` with JSON body + headers                     |
+| `assertResponse(res)`                                       | Fluent matchers: `isOk`, `isError`, `jsonMatches`, `hasHeader` |
+| `asUser({ id, roles })`                                     | Produce a ctx stub satisfying `AppContext["user"]`             |
+| `memoryKv()` / `memoryDb()` / `memoryRateLimiter()`         | In-memory store stand-ins                                      |
+| `testClock()` / `useTestClock()` / `advanceTime(ms)`        | Deterministic time                                             |
+| `captureEvents(app)`                                        | Collect every `ctx.log.event()` for assertions                 |
+| `mockPlugin({...})`                                         | One-shot plugin for tests                                      |
+| `mockCtx({...})`                                            | Typed `AppContext` stub                                        |
+| `snapshotManifest(app)`                                     | Capture OpenAPI / MCP / client for snapshot tests              |
+| `signJwtHS256(payload, secret)` / `bearerAsUser(...)`       | Sign tokens for auth tests                                     |
+| `expectTypeOf<X>()` / `expectRoute<R>()` / `expectApp<A>()` | Compile-time assertions                                        |
+| `fuzzRoute(app, "POST /users")`                             | Run the built-in attack corpus                                 |
 
 ## Deterministic time
 

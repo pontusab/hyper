@@ -304,10 +304,7 @@ export interface TestOverrides {
 export type BunRouteHandler = (req: Request) => Response | Promise<Response>
 
 /** One mounted-route value in `Bun.serve({ routes })`. */
-export type BunRouteValue =
-  | Response
-  | Record<string, Response | BunRouteHandler>
-  | BunRouteHandler
+export type BunRouteValue = Response | Record<string, Response | BunRouteHandler> | BunRouteHandler
 
 /** The Bun.serve routes map shape. See https://bun.sh/docs/api/http#routing. */
 export type BunRoutes = Record<string, BunRouteValue>

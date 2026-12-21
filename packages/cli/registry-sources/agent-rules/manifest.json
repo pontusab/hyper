@@ -1,6 +1,6 @@
 {
   "name": "agent-rules",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "title": "Agent rules",
   "description": "Cursor / Claude Code rules teaching AI assistants how to compose Hyper routes, plugins, and middleware correctly.",
   "registryDeps": [],

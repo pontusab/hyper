@@ -18,9 +18,7 @@ Wires the alias `@hyper/idempotency` to `src/hyper/idempotency/` (configurable i
 import { Hyper } from "@hyper/core"
 import { idempotency } from "@hyper/idempotency"
 
-export default new Hyper()
-  .use(idempotency())
-  .listen(3000)
+export default new Hyper().use(idempotency()).listen(3000)
 ```
 
 ## Docs

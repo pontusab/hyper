@@ -39,6 +39,7 @@ export default new Hyper()
 ```
 
 Every request produces:
+
 - A `server.request` span with attributes for method, route template,
   status, and standard HTTP semconv fields.
 - A histogram `hyper.server.duration` against your SLO budget.

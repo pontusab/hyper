@@ -4,7 +4,11 @@
   "private": true,
   "type": "module",
   "description": "Hyper — Bun-first, AI-native API framework (monorepo root).",
-  "workspaces": ["packages/*", "apps/*", "apps/examples/*"],
+  "workspaces": [
+    "packages/*",
+    "apps/*",
+    "apps/examples/*"
+  ],
   "scripts": {
     "typecheck": "bun run --filter='*' typecheck",
     "lint": "bun lint --no-script",

@@ -7,11 +7,7 @@
 
 export { assertResponse, type Assertion } from "./assert.ts"
 export { call } from "./call.ts"
-export {
-  captureEvents,
-  type CapturedEvent,
-  type EventCapture,
-} from "./capture.ts"
+export { captureEvents, type CapturedEvent, type EventCapture } from "./capture.ts"
 export {
   advanceTime,
   type Clock,

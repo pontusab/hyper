@@ -44,7 +44,8 @@ One definition. Multiple surfaces. One wide-event log per request.
 ### What you write
 
 ```ts
-route.post("/users")
+route
+  .post("/users")
   .body(CreateUserSchema)
   .handle(async ({ body, db, log }) => {
     if (await db.users.existsByEmail(body.email)) {
@@ -87,18 +88,18 @@ Hyper turns a typed TypeScript handler into a REST endpoint, a typed RPC, an MCP
 
 ### How it compares
 
-| | Hono | Elysia | Fastify | Next.js API | **Hyper** |
-|---|---|---|---|---|---|
-| Runtime | portable | Bun/Node | Node | Node/Edge | **Bun-first** |
-| Router | runtime trie | runtime | runtime | file-based | **build-time compiled** |
-| Route API shape | `new Hono().get(path, fn)` chain | `.get(path, fn)` chain | schema-driven object | file-based | **per-route value via builder** |
-| Context | `c` with `c.json()` etc. | `c` / destructure | `request/reply` | `Request`/`Response` | **destructured ctx, no c.\*** |
-| Env | `c.env` (Workers bindings) | `.env()` | plugins | `process.env` | **layered, typed, boot-validated** |
-| Typed client | [Hono RPC](https://hono.dev/docs/guides/rpc) | [Eden](https://elysiajs.com/eden/overview) | no | no | **live codegen in dev** |
-| OpenAPI | plugin | plugin | plugin | no | **always-on derivation** |
-| MCP tools | no | no | no | no | **native, per-route opt-in** |
-| Wide-event observability | BYO | BYO | BYO | no | **evlog default** |
-| Structured errors (`why`/`fix`) | no | no | no | no | **first-class** |
+|                                 | Hono                                         | Elysia                                     | Fastify              | Next.js API          | **Hyper**                          |
+| ------------------------------- | -------------------------------------------- | ------------------------------------------ | -------------------- | -------------------- | ---------------------------------- |
+| Runtime                         | portable                                     | Bun/Node                                   | Node                 | Node/Edge            | **Bun-first**                      |
+| Router                          | runtime trie                                 | runtime                                    | runtime              | file-based           | **build-time compiled**            |
+| Route API shape                 | `new Hono().get(path, fn)` chain             | `.get(path, fn)` chain                     | schema-driven object | file-based           | **per-route value via builder**    |
+| Context                         | `c` with `c.json()` etc.                     | `c` / destructure                          | `request/reply`      | `Request`/`Response` | **destructured ctx, no c.\***      |
+| Env                             | `c.env` (Workers bindings)                   | `.env()`                                   | plugins              | `process.env`        | **layered, typed, boot-validated** |
+| Typed client                    | [Hono RPC](https://hono.dev/docs/guides/rpc) | [Eden](https://elysiajs.com/eden/overview) | no                   | no                   | **live codegen in dev**            |
+| OpenAPI                         | plugin                                       | plugin                                     | plugin               | no                   | **always-on derivation**           |
+| MCP tools                       | no                                           | no                                         | no                   | no                   | **native, per-route opt-in**       |
+| Wide-event observability        | BYO                                          | BYO                                        | BYO                  | no                   | **evlog default**                  |
+| Structured errors (`why`/`fix`) | no                                           | no                                         | no                   | no                   | **first-class**                    |
 
 Hono wins on portability and minimalism. Hyper wins when you're Bun-first and want one-import-one-way with every modern surface derived from the same source.
 
@@ -173,10 +174,9 @@ Plus plugin-contributed fluent methods via declaration merging (all sugar over `
 ### 3.2 Path params inferred from the literal
 
 ```ts
-route.get("/users/:id/posts/:postId")
-  .handle(({ params }) => {
-    // params: { id: string; postId: string }  — inferred from path, zero ceremony
-  })
+route.get("/users/:id/posts/:postId").handle(({ params }) => {
+  // params: { id: string; postId: string }  — inferred from path, zero ceremony
+})
 ```
 
 Template-literal types extract `:id` and `:postId` from the path at the type level. You only call `.params(z.object({ id: z.uuid() }))` when you want to narrow the type (string → UUID) or add runtime validation beyond "is a string".
@@ -186,18 +186,33 @@ Template-literal types extract `:id` and `:postId` from the path at the type lev
 No `.returns(schema, { status })`. The handler's return type is the contract.
 
 ```ts
-import { ok, created, accepted, noContent, redirect,
-         notFound, conflict, unprocessable, unauthorized, forbidden,
-         sse, stream, file, html, text } from "@hyper/core"
+import {
+  ok,
+  created,
+  accepted,
+  noContent,
+  redirect,
+  notFound,
+  conflict,
+  unprocessable,
+  unauthorized,
+  forbidden,
+  sse,
+  stream,
+  file,
+  html,
+  text,
+} from "@hyper/core"
 
-route.post("/users")
+route
+  .post("/users")
   .body(CreateUser)
   .handle(async ({ body, db }) => {
     if (await db.users.existsByEmail(body.email)) {
-      return conflict({ code: "email_exists" })         // 409 with typed body
+      return conflict({ code: "email_exists" }) // 409 with typed body
     }
     const user = await db.users.insert(body)
-    return created(user, { headers: { Location: `/users/${user.id}` } })  // 201
+    return created(user, { headers: { Location: `/users/${user.id}` } }) // 201
   })
 ```
 
@@ -216,12 +231,12 @@ The handler's inferred return type is literally the OpenAPI `responses` map. No 
 route.get("/events").handle(({ req }) =>
   sse(async function* () {
     for await (const event of source) yield { event: "update", data: event }
-  })
+  }),
 )
 
-route.get("/report.csv").handle(() =>
-  stream(generateCSV(), { headers: { "Content-Type": "text/csv" } })
-)
+route
+  .get("/report.csv")
+  .handle(() => stream(generateCSV(), { headers: { "Content-Type": "text/csv" } }))
 
 route.get("/download/:id").handle(({ params }) => file(`/uploads/${params.id}`))
 ```
@@ -255,11 +270,12 @@ return notFound({ code: "user_not_found", hint: "check /users/search" })
 **Declared throws** opt thrown errors into the contract:
 
 ```ts
-route.get("/users/:id")
+route
+  .get("/users/:id")
   .throws({ 404: UserNotFoundSchema })
   .handle(({ params, db }) => {
     const user = db.users.find(params.id)
-    if (!user) throw userNotFound({ id: params.id })  // typed, in OpenAPI, in client union
+    if (!user) throw userNotFound({ id: params.id }) // typed, in OpenAPI, in client union
     return user
   })
 ```
@@ -284,16 +300,16 @@ return created(user).header("X-Request-Id", id).cookie("sid", value, { httpOnly:
 
 Four candidate route APIs were considered. Scored against eight criteria:
 
-| Criterion | Hono chain | Object config | tRPC procedure | **Fluent builder** |
-|---|---|---|---|---|
-| Path param inference from literal | yes (via chain generic) | awkward | n/a | **yes** |
-| Grep-ability of path literal | yes | yes | no | **yes** |
-| Composable across files | **no** (chain breaks) | yes | yes | **yes** |
-| Colocated body+query+handler+meta | partial | yes | partial | **yes** |
-| Testable without a server | hard | yes | yes | **yes** |
-| Build-time introspection | hard | **yes** | yes | **yes** |
-| No magic (decorators/filesystem) | yes | yes | yes | **yes** |
-| Autocomplete guides you | weak | weak | medium | **strong** |
+| Criterion                         | Hono chain              | Object config | tRPC procedure | **Fluent builder** |
+| --------------------------------- | ----------------------- | ------------- | -------------- | ------------------ |
+| Path param inference from literal | yes (via chain generic) | awkward       | n/a            | **yes**            |
+| Grep-ability of path literal      | yes                     | yes           | no             | **yes**            |
+| Composable across files           | **no** (chain breaks)   | yes           | yes            | **yes**            |
+| Colocated body+query+handler+meta | partial                 | yes           | partial        | **yes**            |
+| Testable without a server         | hard                    | yes           | yes            | **yes**            |
+| Build-time introspection          | hard                    | **yes**       | yes            | **yes**            |
+| No magic (decorators/filesystem)  | yes                     | yes           | yes            | **yes**            |
+| Autocomplete guides you           | weak                    | weak          | medium         | **strong**         |
 
 The builder wins because:
 
@@ -445,7 +461,10 @@ import { created, notFound } from "@hyper/core"
 export const users = group("/users").add(
   route.get("/:id").handle(async ({ params, db, redis, log }) => {
     const cached = await redis.get(`user:${params.id}`)
-    if (cached) { log.set({ cacheHit: true }); return JSON.parse(cached) }
+    if (cached) {
+      log.set({ cacheHit: true })
+      return JSON.parse(cached)
+    }
 
     const user = await db.query.users.findFirst({ where: eq(usersTable.id, params.id) })
     if (!user) return notFound({ code: "user_not_found" })
@@ -454,7 +473,8 @@ export const users = group("/users").add(
     return user
   }),
 
-  route.post("/")
+  route
+    .post("/")
     .body(z.object({ email: z.email(), name: z.string() }))
     .handle(async ({ body, db, log }) => {
       log.set({ action: "user.create" })
@@ -493,10 +513,7 @@ All methods return a new group; groups are immutable.
 ```ts
 const admin = group("/admin")
   .use(requireAdmin())
-  .add(
-    group("/users").add(listUsers, deleteUser),
-    group("/billing").add(invoiceList, refundCreate),
-  )
+  .add(group("/users").add(listUsers, deleteUser), group("/billing").add(invoiceList, refundCreate))
 ```
 
 Nested groups inherit the parent's prefix, middleware, meta, env, and decorations.
@@ -507,12 +524,7 @@ Nested groups inherit the parent's prefix, middleware, meta, env, and decoration
 import { v1 } from "./v1"
 import { v2 } from "./v2"
 
-const api = group("/api")
-  .meta({ tag: "api" })
-  .add(
-    group("/v1").merge(v1),
-    group("/v2").merge(v2),
-  )
+const api = group("/api").meta({ tag: "api" }).add(group("/v1").merge(v1), group("/v2").merge(v2))
 ```
 
 Each version tree lives in its own module. Mount them under `/api/v1` / `/api/v2` via one `app({ groups: [api] })`.
@@ -603,9 +615,7 @@ Evlog auto-redacts marked values. `hyper env --print` masks them. Plugins that s
 ```ts
 app({
   env: { DATABASE_URL: z.string().url() },
-  plugins: [
-    dbPlugin({ url: (env) => env.DATABASE_URL }),
-  ],
+  plugins: [dbPlugin({ url: (env) => env.DATABASE_URL })],
 })
 ```
 
@@ -619,7 +629,7 @@ For deep call stacks where threading `ctx.env` is painful:
 import { useEnv } from "@hyper/core"
 
 function chargeCustomer(amount: number) {
-  const env = useEnv()  // via AsyncLocalStorage
+  const env = useEnv() // via AsyncLocalStorage
   return stripe(env.STRIPE_KEY).charge(amount)
 }
 ```
@@ -651,11 +661,13 @@ The handler is written once. The framework projects it onto whatever surface the
 ### 7.2 MCP tool exposure
 
 ```ts
-route.post("/users")
+route
+  .post("/users")
   .body(CreateUserSchema)
   .meta({
     mcp: {
-      description: "Create a new user with an email and display name. Returns the created user with their ID.",
+      description:
+        "Create a new user with an email and display name. Returns the created user with their ID.",
     },
   })
   .handle(async ({ body, db }) => created(await db.users.insert(body)))
@@ -677,7 +689,7 @@ export const api = {
     get: (input: { id: string }) => Promise<Result<User, UserNotFound>>,
     list: (input?: { limit?: number }) => Promise<User[]>,
   },
-  payments: { /* ... */ },
+  payments: {/* ... */},
 }
 ```
 
@@ -688,12 +700,14 @@ Error types flow through: routes with `.throws({ 404: UserNotFound })` return a 
 ### 7.4 WebSocket branch
 
 ```ts
-route.get("/live/prices")
-  .ws({
-    open: ({ send, query }) => { send({ type: "welcome" }); subscribe(query.symbol, send) },
-    message: ({ data, send }) => handleClientMessage(data, send),
-    close: ({ reason }) => cleanup(reason),
-  })
+route.get("/live/prices").ws({
+  open: ({ send, query }) => {
+    send({ type: "welcome" })
+    subscribe(query.symbol, send)
+  },
+  message: ({ data, send }) => handleClientMessage(data, send),
+  close: ({ reason }) => cleanup(reason),
+})
 ```
 
 WebSocket handlers share `decorate` / `derive` ctx with HTTP handlers. Same auth, same env, same log.
@@ -703,7 +717,8 @@ WebSocket handlers share `decorate` / `derive` ctx with HTTP handlers. Same auth
 Beyond raw SSE, a typed subscription primitive for realtime data:
 
 ```ts
-route.subscribe("/orders/:id")
+route
+  .subscribe("/orders/:id")
   .events({
     updated: OrderSchema,
     cancelled: z.object({ reason: z.string() }),
@@ -756,14 +771,14 @@ export const users = route.resource("/users", {
     create: z.object({ email: z.email(), name: z.string() }),
     update: z.object({ name: z.string().optional() }).partial(),
   },
-  list:   async ({ query, db })        => db.users.list(query),
-  get:    async ({ params, db })       => {
+  list: async ({ query, db }) => db.users.list(query),
+  get: async ({ params, db }) => {
     const user = await db.users.find(params.id)
     return user ?? notFound({ code: "user_not_found" })
   },
-  create: async ({ body, db })         => created(await db.users.insert(body)),
+  create: async ({ body, db }) => created(await db.users.insert(body)),
   update: async ({ params, body, db }) => db.users.update(params.id, body),
-  delete: async ({ params, db })       => {
+  delete: async ({ params, db }) => {
     await db.users.delete(params.id)
     return noContent()
   },
@@ -790,6 +805,7 @@ route.get("/users").version(2).handle(...)
 ```
 
 Globally configurable routing mode:
+
 - `Accept-Version` header (Stripe/Twilio-style)
 - URL prefix (`/v1/users`, `/v2/users`)
 - Either (fall back from header to prefix)
@@ -891,7 +907,9 @@ export function myPlugin(config: MyConfig = {}) {
     },
 
     // Shutdown: runs on app exit
-    async stop() { /* cleanup */ },
+    async stop() {
+      /* cleanup */
+    },
 
     // Build-time: emit artifacts during hyper build
     build({ routes, emit }) {
@@ -900,16 +918,20 @@ export function myPlugin(config: MyConfig = {}) {
 
     // Runtime: mount additional routes (e.g. /docs, /openapi.json)
     routes() {
-      return [
-        route.get("/my-plugin/health").handle(() => ({ ok: true })),
-      ]
+      return [route.get("/my-plugin/health").handle(() => ({ ok: true }))]
     },
 
     // Runtime: per-request lifecycle hooks
     request: {
-      before(ctx) { /* augment ctx, etc. */ },
-      after(ctx, res) { /* post-process */ },
-      onError(ctx, err) { /* map errors */ },
+      before(ctx) {
+        /* augment ctx, etc. */
+      },
+      after(ctx, res) {
+        /* post-process */
+      },
+      onError(ctx, err) {
+        /* map errors */
+      },
     },
 
     // Typed context extensions (merged via declare module)
@@ -922,7 +944,9 @@ export function myPlugin(config: MyConfig = {}) {
     cli: {
       "my-plugin:sync": {
         description: "Sync with external service",
-        handler: async ({ env }) => { /* ... */ },
+        handler: async ({ env }) => {
+          /* ... */
+        },
       },
     },
 
@@ -978,7 +1002,7 @@ export default app({
     trpc({
       router: appRouter,
       path: "/trpc",
-      createContext: (ctx) => ctx,  // Hyper ctx → tRPC ctx (same object)
+      createContext: (ctx) => ctx, // Hyper ctx → tRPC ctx (same object)
     }),
   ],
 })
@@ -1038,7 +1062,8 @@ export default app({
 ### 10.2 Route-level usage
 
 ```ts
-route.post("/checkout")
+route
+  .post("/checkout")
   .body(CheckoutSchema)
   .handle(async ({ body, db, stripe, log }) => {
     log.set({ user: { id: body.userId, plan: body.plan } })
@@ -1192,15 +1217,15 @@ Techniques used in the compiled output to minimize per-request allocation:
 
 These are the numbers Hyper commits to. Benchmarks run on M-series Bun on Linux, published under `hyper bench` with reproducible scripts.
 
-| Metric | Target | Notes |
-|---|---|---|
-| Simple GET, no validation | ≥ 1.8M req/s | > 1.5× Hono on Bun |
-| POST with Zod body (5 fields) | ≥ 700K req/s | Validators compiled |
-| p999 latency (trivial route) | < 2ms | Full stack, local |
-| Memory retained per in-flight req | < 8KB | Pooled ctx |
-| Cold start (Bun startup + first response) | < 30ms | Static route, compiled build |
-| Core runtime bundle | < 30KB gzipped | `@hyper/core` only |
-| Second-run `hyper dev` startup | < 200ms | Content-hash build cache |
+| Metric                                    | Target         | Notes                        |
+| ----------------------------------------- | -------------- | ---------------------------- |
+| Simple GET, no validation                 | ≥ 1.8M req/s   | > 1.5× Hono on Bun           |
+| POST with Zod body (5 fields)             | ≥ 700K req/s   | Validators compiled          |
+| p999 latency (trivial route)              | < 2ms          | Full stack, local            |
+| Memory retained per in-flight req         | < 8KB          | Pooled ctx                   |
+| Cold start (Bun startup + first response) | < 30ms         | Static route, compiled build |
+| Core runtime bundle                       | < 30KB gzipped | `@hyper/core` only           |
+| Second-run `hyper dev` startup            | < 200ms        | Content-hash build cache     |
 
 If we miss a target, we fix the code. If we can't fix the code, we change the claim. No fudging.
 
@@ -1286,26 +1311,26 @@ The split mirrors shadcn/ui's model, adapted to API frameworks where core infere
 
 ### 14.3 Official packages
 
-| Package | Purpose |
-|---|---|
-| `@hyper/core` | Route builder, group, app, context types, return helpers, error primitives, plugin protocol, hooks (`useLog`, `useEnv`, `useRequest`) |
-| `@usehyper/cli` | The `hyper` binary — `init`, `add`, `dev`, `build`, `routes`, `typecheck`, `openapi`, `mcp`, `client`, `bench`, `env`, `test` |
-| `@hyper/evlog` | Reference plugin — wide events, `why`/`fix`, AI SDK wrapper, drains |
-| `@hyper/openapi` | OpenAPI emitter + Swagger UI route |
-| `@hyper/mcp` | MCP server plugin (app-as-tools) |
-| `@hyper/trpc` | tRPC v11 bridge |
-| `@hyper/auth-jwt` | JWT auth middleware |
-| `@hyper/session` | Session middleware |
-| `@hyper/rate-limit` | Rate limiting (consumes `.rateLimit()` meta) |
-| `@hyper/idempotency` | Idempotency (consumes `.idempotent()` meta) |
-| `@hyper/cache` | HTTP caching (consumes `.cache()` meta) |
-| `@hyper/cors` | CORS |
-| `@hyper/otel` | OpenTelemetry + `.slo()` integration |
-| `@hyper/db` | Opinionated `Bun.sql` wrapper with evlog query events |
-| `@hyper/drizzle`, `@hyper/prisma` | Pre-configured `decorate` helpers |
-| `@hyper/client` | Runtime helpers for the generated typed client |
-| `@hyper/msgpack`, `@hyper/cbor` | Binary wire format plugins |
-| `create-hyper` | `bunx create-hyper@latest` scaffolder (unscoped per npm convention) |
+| Package                           | Purpose                                                                                                                               |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `@hyper/core`                     | Route builder, group, app, context types, return helpers, error primitives, plugin protocol, hooks (`useLog`, `useEnv`, `useRequest`) |
+| `@usehyper/cli`                   | The `hyper` binary — `init`, `add`, `dev`, `build`, `routes`, `typecheck`, `openapi`, `mcp`, `client`, `bench`, `env`, `test`         |
+| `@hyper/evlog`                    | Reference plugin — wide events, `why`/`fix`, AI SDK wrapper, drains                                                                   |
+| `@hyper/openapi`                  | OpenAPI emitter + Swagger UI route                                                                                                    |
+| `@hyper/mcp`                      | MCP server plugin (app-as-tools)                                                                                                      |
+| `@hyper/trpc`                     | tRPC v11 bridge                                                                                                                       |
+| `@hyper/auth-jwt`                 | JWT auth middleware                                                                                                                   |
+| `@hyper/session`                  | Session middleware                                                                                                                    |
+| `@hyper/rate-limit`               | Rate limiting (consumes `.rateLimit()` meta)                                                                                          |
+| `@hyper/idempotency`              | Idempotency (consumes `.idempotent()` meta)                                                                                           |
+| `@hyper/cache`                    | HTTP caching (consumes `.cache()` meta)                                                                                               |
+| `@hyper/cors`                     | CORS                                                                                                                                  |
+| `@hyper/otel`                     | OpenTelemetry + `.slo()` integration                                                                                                  |
+| `@hyper/db`                       | Opinionated `Bun.sql` wrapper with evlog query events                                                                                 |
+| `@hyper/drizzle`, `@hyper/prisma` | Pre-configured `decorate` helpers                                                                                                     |
+| `@hyper/client`                   | Runtime helpers for the generated typed client                                                                                        |
+| `@hyper/msgpack`, `@hyper/cbor`   | Binary wire format plugins                                                                                                            |
+| `create-hyper`                    | `bunx create-hyper@latest` scaffolder (unscoped per npm convention)                                                                   |
 
 ### 14.4 Shadcn-style copied files
 
@@ -1565,7 +1590,8 @@ type User = z.infer<typeof UserSchema>
 export const users = group("/users")
   .meta({ tag: "users" })
   .add(
-    route.get("/:id")
+    route
+      .get("/:id")
       .throws({ 404: z.object({ code: z.literal("user_not_found") }) })
       .example({
         name: "gets an existing user",
@@ -1581,7 +1607,8 @@ export const users = group("/users")
         return user
       }),
 
-    route.post("/")
+    route
+      .post("/")
       .body(z.object({ email: z.email(), name: z.string() }))
       .meta({ mcp: { description: "Create a new user" } })
       .handle(async ({ body, db, log }) => {
@@ -1608,11 +1635,7 @@ export default app({
     JWT_SECRET: z.string().min(32),
   },
   decorate: () => ({ db }),
-  plugins: [
-    evlog(),
-    openapi({ path: "/openapi.json", uiPath: "/docs" }),
-    mcp({ path: "/mcp" }),
-  ],
+  plugins: [evlog(), openapi({ path: "/openapi.json", uiPath: "/docs" }), mcp({ path: "/mcp" })],
   groups: [users],
 })
 ```

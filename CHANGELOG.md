@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-21
+
+First stable release.
+
+### Added
+
+- Native `Bun.serve` routing for static and parameterized routes, HTTP/2,
+  `reusePort`, `maxRequestBodySize`, and `staticJson()`.
+- AOT builds through `hyper build`, with `--aot`, `--trim`,
+  `--no-compile-runtime`, `--explain`, `--aot-order`, and `--strict`.
+- zstd content negotiation in `@hyper/compress`.
+- TechEmpower-style and in-process HTTP benchmark suites.
+- hyperjs.ai homepage, component registry, OG card, and favicon.
+
+### Changed
+
+- Toolchain is Bun 1.5: `bun check`, `bun lint`, `bun fmt`, and `bun test`.
+- Request hot path uses compiled native routes, a static router map, and
+  prebaked responses.
+- `create-hyper` and `@usehyper/cli` publish as `1.0.0`.
+- Registry components publish as `1.0.0`.
+- `hyper version` reports the CLI package version.
+
 ## [0.1.0] - 2026-04-23
 
 Initial public preview. API shape is expected to be stable for the 0.x
@@ -55,7 +78,7 @@ line; behavior changes will be called out in the changelog.
   `mockPlugin`, `mockCtx`, `snapshotManifest`, `signJwtHS256`, `fuzzRoute`
   with built-in attack corpus, type-level `expectTypeOf` / `expectRoute`.
 - CLI (`@usehyper/cli`): `init`, `dev --test`, `build`, `openapi`, `test --fuzz
-  --types --reporter=junit`, `typecheck`, `env --check --unsafe-print`,
+--types --reporter=junit`, `typecheck`, `env --check --unsafe-print`,
   `routes`, `client <out> --result-types`, `mcp --audit`, `add` / `diff`
   registry-driven scaffolding, `bench --tests`, `security --check`, `version`.
 - Scaffolder (`create-hyper`): `bun create hyper <app>` with starter templates.

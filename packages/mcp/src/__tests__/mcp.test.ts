@@ -13,9 +13,7 @@ function buildApp() {
         .post("/users")
         .meta({ name: "users.create", mcp: { description: "Create a user" } })
         .handle(() => created({ id: "u2" })),
-      route
-        .get("/health")
-        .handle(() => ok({ ok: true })), // not MCP-exposed
+      route.get("/health").handle(() => ok({ ok: true })), // not MCP-exposed
     ],
   })
 }

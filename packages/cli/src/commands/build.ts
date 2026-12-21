@@ -40,8 +40,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     return 2
   }
 
-  const bundle =
-    args.flags.bundle === true || args.flags.minify === true || args.flags.dts === true
+  const bundle = args.flags.bundle === true || args.flags.minify === true || args.flags.dts === true
   const aot = !bundle
   const noCompileRuntime = args.flags["no-compile-runtime"] === true
   // Trim is the default. `--no-compile-runtime` cannot be combined with it.

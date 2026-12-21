@@ -18,9 +18,7 @@ Wires the alias `@hyper/otel` to `src/hyper/otel/` (configurable in `hyper.confi
 import { Hyper } from "@hyper/core"
 import { otelMiddleware } from "@hyper/otel"
 
-export default new Hyper()
-  .use(otelMiddleware())
-  .listen(3000)
+export default new Hyper().use(otelMiddleware()).listen(3000)
 ```
 
 ## Docs

@@ -25,10 +25,8 @@ import { z } from "zod"
 
 export default new Hyper()
   .get("/health", "OK")
-  .post(
-    "/users",
-    { body: z.object({ name: z.string(), email: z.email() }) },
-    ({ body }) => ok({ id: crypto.randomUUID(), ...body }),
+  .post("/users", { body: z.object({ name: z.string(), email: z.email() }) }, ({ body }) =>
+    ok({ id: crypto.randomUUID(), ...body }),
   )
   .listen(3000)
 ```
@@ -71,8 +69,8 @@ import posts from "./routes/posts.ts"
 export default new Hyper()
   .use(hyperLog({ service: "api" }))
   .use(cors({ origin: ["https://example.com"] }))
-  .use(users)            // honors `users`'s own prefix
-  .use("/v1", posts)     // re-prefix
+  .use(users) // honors `users`'s own prefix
+  .use("/v1", posts) // re-prefix
   .listen(3000)
 ```
 
@@ -102,9 +100,23 @@ correctly. Never `new Response()` directly.
 
 ```ts
 import {
-  ok, created, accepted, noContent,
-  badRequest, unauthorized, forbidden, notFound, conflict, unprocessable, tooManyRequests,
-  redirect, html, text, sse, stream, file,
+  ok,
+  created,
+  accepted,
+  noContent,
+  badRequest,
+  unauthorized,
+  forbidden,
+  notFound,
+  conflict,
+  unprocessable,
+  tooManyRequests,
+  redirect,
+  html,
+  text,
+  sse,
+  stream,
+  file,
 } from "@hyper/core"
 ```
 

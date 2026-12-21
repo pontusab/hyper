@@ -1,6 +1,6 @@
 {
   "name": "create-hyper",
-  "version": "0.1.1",
+  "version": "1.0.0",
   "type": "module",
   "description": "Scaffolder for Hyper apps — thin shim over `@usehyper/cli init`.",
   "license": "MIT",
@@ -13,7 +13,11 @@
   "bugs": {
     "url": "https://github.com/pontusab/hyper/issues"
   },
-  "files": ["src", "LICENSE", "README.md"],
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
   "exports": {
     ".": {
       "types": "./src/index.ts",

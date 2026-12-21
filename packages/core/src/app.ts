@@ -34,13 +34,7 @@ import {
 } from "./projection.ts"
 import { parseBodyAuto } from "./request.ts"
 import { coerce, consumePrebakedFlag, errorResponse } from "./response.ts"
-import {
-  EMPTY_PARAMS,
-  MethodSlots,
-  Router,
-  hasPathParams,
-  isBunNativePath,
-} from "./router.ts"
+import { EMPTY_PARAMS, MethodSlots, Router, hasPathParams, isBunNativePath } from "./router.ts"
 import {
   DEFAULT_SECURITY,
   METHOD_OVERRIDE_QUERY_KEYS,
@@ -706,11 +700,15 @@ function dispatchFull(
 ): Response | Promise<Response> {
   // Fast sync path for routes with schemas (e.g. GET /todos/:id with Zod params/query)
   // and zero hooks/derives/body!
-  if (!hasDerives && !hooks.hasBefore && !hooks.hasAfter && !hooks.hasOnError && !cr.hasBodyMethod) {
+  if (
+    !hasDerives &&
+    !hooks.hasBefore &&
+    !hooks.hasAfter &&
+    !hooks.hasOnError &&
+    !cr.hasBodyMethod
+  ) {
     try {
-      const parsedParamsOrP = cr.paramsSchema
-        ? parseStandardSync(cr.paramsSchema, params)
-        : params
+      const parsedParamsOrP = cr.paramsSchema ? parseStandardSync(cr.paramsSchema, params) : params
       if (isThenable<Record<string, string>>(parsedParamsOrP)) {
         return dispatchFullAsync(
           cr,
@@ -736,16 +734,7 @@ function dispatchFull(
       if (cr.querySchema !== null) {
         const qOrP = parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))
         if (isThenable<unknown>(qOrP)) {
-          return finishSyncRouteAsync(
-            qOrP,
-            cr,
-            ictx,
-            req,
-            https,
-            useHeaders,
-            hstsEnv,
-            "query",
-          )
+          return finishSyncRouteAsync(qOrP, cr, ictx, req, https, useHeaders, hstsEnv, "query")
         }
         const extra = ictx._ensureExtra()
         extra.query = qOrP
@@ -759,16 +748,7 @@ function dispatchFull(
         })
         const hOrP = parseStandardSync(cr.headersSchema, headerInput)
         if (isThenable<unknown>(hOrP)) {
-          return finishSyncRouteAsync(
-            hOrP,
-            cr,
-            ictx,
-            req,
-            https,
-            useHeaders,
-            hstsEnv,
-            "headers",
-          )
+          return finishSyncRouteAsync(hOrP, cr, ictx, req, https, useHeaders, hstsEnv, "headers")
         }
         const extra = ictx._ensureExtra()
         extra.headers = hOrP
@@ -879,11 +859,9 @@ async function dispatchFullAsync(
   bodyLimitBytes: number,
   rejectProtoKeys: boolean,
 ): Promise<Response> {
-  const ctx = (
-    hasDerives
-      ? await applyDeriveSync(booted.blueprint, booted.staticCtx, booted.env, req)
-      : booted.staticCtx
-  ) as unknown as AppContext
+  const ctx = (hasDerives
+    ? await applyDeriveSync(booted.blueprint, booted.staticCtx, booted.env, req)
+    : booted.staticCtx) as unknown as AppContext
 
   try {
     if (hooks.hasBefore) {
@@ -1192,7 +1170,13 @@ function buildBunRoutes(
    */
   const compileVerbHandler = (cr: CompiledRoute, isParameterized: boolean): BunRouteHandler => {
     // Fast path 1: warm boot, no hooks/derives/env, no schemas/body
-    if (warmBooted !== null && !hasLifecycleHooks && !hasDerives && !envRequired && !cr.hasAnyInput) {
+    if (
+      warmBooted !== null &&
+      !hasLifecycleHooks &&
+      !hasDerives &&
+      !envRequired &&
+      !cr.hasAnyInput
+    ) {
       const staticCtx = warmBooted.staticCtx as unknown as AppContext
       const fn = cr.handler
       const zeroArgFn = fn as unknown as () => HandlerReturn | Promise<HandlerReturn>
@@ -1378,8 +1362,7 @@ function buildBunRoutes(
       continue
     }
 
-    const allStatic =
-      !hooks.hasPreRoute && list.length > 0 && list.every((cr) => cr.isStatic)
+    const allStatic = !hooks.hasPreRoute && list.length > 0 && list.every((cr) => cr.isStatic)
     if (allStatic && list.length === 1 && list[0]!.staticResponse !== null) {
       map[path] = list[0]!.staticResponse
       continue
@@ -1646,7 +1629,7 @@ function urlHasQueryKey(url: string, qStart: number, key: string): boolean {
     if (
       i + keyLen <= segEnd &&
       url.startsWith(key, i) &&
-      (i + keyLen === segEnd || url.charCodeAt(i + keyLen) === 61 /* '=' */)
+      (i + keyLen === segEnd || url.charCodeAt(i + keyLen) === 61) /* '=' */
     ) {
       return true
     }

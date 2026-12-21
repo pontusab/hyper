@@ -18,9 +18,7 @@ Wires the alias `@hyper/core` to `src/hyper/core/` (configurable in `hyper.confi
 ```ts
 import { Hyper, ok } from "@hyper/core"
 
-export default new Hyper()
-  .get("/", () => ok({ hello: "world" }))
-  .listen(3000)
+export default new Hyper().get("/", () => ok({ hello: "world" })).listen(3000)
 ```
 
 Compose sub-apps, plugins, middleware, or raw `Route` values through a single
@@ -31,8 +29,8 @@ import { Hyper } from "@hyper/core"
 import users from "./routes/users.ts"
 
 export default new Hyper()
-  .use(users)           // honors sub-app's own prefix
-  .use("/v1", users)    // or re-prefix explicitly
+  .use(users) // honors sub-app's own prefix
+  .use("/v1", users) // or re-prefix explicitly
   .listen(3000)
 ```
 

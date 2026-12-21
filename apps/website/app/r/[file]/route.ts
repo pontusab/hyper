@@ -4,7 +4,7 @@
  *
  * The route segment captures the whole `<name>[@<version>].json` string and
  * we parse it here. `@` is allowed unencoded in URL path segments per
- * RFC 3986, so `core@0.1.0.json` reaches us verbatim.
+ * RFC 3986, so `core@1.0.0.json` reaches us verbatim.
  */
 
 import { FRESH, IMMUTABLE, jsonResponse } from "@/lib/cache"

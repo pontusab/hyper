@@ -18,9 +18,7 @@ Wires the alias `@hyper/csp` to `src/hyper/csp/` (configurable in `hyper.config.
 import { Hyper } from "@hyper/core"
 import { cspPlugin } from "@hyper/csp"
 
-export default new Hyper()
-  .use(cspPlugin({ strictApi: true }))
-  .listen(3000)
+export default new Hyper().use(cspPlugin({ strictApi: true })).listen(3000)
 ```
 
 ## Docs

@@ -265,7 +265,9 @@ const BINS_DIR = join(BENCH_ROOT, "bins")
 const CPU_CORES = availableParallelism ? availableParallelism() : cpus().length
 // Split cores cleanly between servers and load generators so client never bottlenecks:
 // e.g. on 10 cores: 6 server workers + 4 load generator workers (256 total conns).
-const SERVER_WORKERS = Number(process.env.TFB_SERVER_WORKERS ?? Math.max(1, Math.floor(CPU_CORES * 0.6)))
+const SERVER_WORKERS = Number(
+  process.env.TFB_SERVER_WORKERS ?? Math.max(1, Math.floor(CPU_CORES * 0.6)),
+)
 const LOAD_WORKERS = Number(process.env.TFB_LOAD_WORKERS ?? Math.max(1, CPU_CORES - SERVER_WORKERS))
 const TOTAL_CONNS = Number(process.env.TFB_CONNS ?? 256)
 const DURATION_MS = Number(process.env.TFB_DURATION_MS ?? 5000)
@@ -303,7 +305,9 @@ async function ensureDeps(): Promise<void> {
     if (!(await exists(join(DEPS_DIR, r)))) missing.push(r)
   }
   if (missing.length > 0) {
-    console.log("Installing Elysia, Hono, Fastify, Koa, Express, and NestJS into isolated temp dir...")
+    console.log(
+      "Installing Elysia, Hono, Fastify, Koa, Express, and NestJS into isolated temp dir...",
+    )
     await writeFile(
       join(DEPS_DIR, "package.json"),
       JSON.stringify({
@@ -594,7 +598,9 @@ async function verifyEndpoints(spec: FrameworkSpec, port: number): Promise<void>
   const pt = await fetch(`http://127.0.0.1:${port}/plaintext`)
   const ptBody = await pt.text()
   if (pt.status !== 200 || ptBody !== "Hello, World!") {
-    throw new Error(`${spec.name} /plaintext failed: status=${pt.status} body=${JSON.stringify(ptBody)}`)
+    throw new Error(
+      `${spec.name} /plaintext failed: status=${pt.status} body=${JSON.stringify(ptBody)}`,
+    )
   }
   const js = await fetch(`http://127.0.0.1:${port}/json`)
   const jsBody = (await js.json()) as { message?: string }

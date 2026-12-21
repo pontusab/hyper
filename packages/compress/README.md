@@ -18,9 +18,7 @@ Wires the alias `@hyper/compress` to `src/hyper/compress/` (configurable in `hyp
 import { Hyper } from "@hyper/core"
 import { compress } from "@hyper/compress"
 
-export default new Hyper()
-  .use(compress())
-  .listen(3000)
+export default new Hyper().use(compress()).listen(3000)
 ```
 
 ## Docs

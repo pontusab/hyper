@@ -33,5 +33,4 @@ export interface HyperRpcError {
 
 /** Result union for `.throws()`/`.errors()`. */
 export type Result<T, E = HyperRpcError> =
-  | { readonly ok: true; readonly data: T }
-  | { readonly ok: false; readonly error: E }
+  { readonly ok: true; readonly data: T } | { readonly ok: false; readonly error: E }

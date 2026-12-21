@@ -17,9 +17,7 @@ import { Hyper } from "@hyper/core"
 import { openapiPlugin } from "@hyper/openapi"
 import { arktypeConverter } from "@hyper/openapi-arktype"
 
-export default new Hyper()
-  .use(openapiPlugin({ converter: arktypeConverter }))
-  .listen(3000)
+export default new Hyper().use(openapiPlugin({ converter: arktypeConverter })).listen(3000)
 ```
 
 ## Docs

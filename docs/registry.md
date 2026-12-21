@@ -45,12 +45,12 @@ hyper list redis                  # search the catalog
 }
 ```
 
-| field         | default              | meaning                                                                  |
-| ------------- | -------------------- | ------------------------------------------------------------------------ |
-| `registryUrl` | `https://hyperjs.ai` | Base URL. Override with `HYPER_REGISTRY_URL` env var.                    |
-| `baseDir`     | `src/hyper`          | Where components are installed, relative to project root.                |
-| `alias`       | `@hyper`             | Import alias. Use `"relative"` to rewrite imports to relative paths.     |
-| `tsx`         | `false`              | Reserved.                                                                |
+| field         | default              | meaning                                                              |
+| ------------- | -------------------- | -------------------------------------------------------------------- |
+| `registryUrl` | `https://hyperjs.ai` | Base URL. Override with `HYPER_REGISTRY_URL` env var.                |
+| `baseDir`     | `src/hyper`          | Where components are installed, relative to project root.            |
+| `alias`       | `@hyper`             | Import alias. Use `"relative"` to rewrite imports to relative paths. |
+| `tsx`         | `false`              | Reserved.                                                            |
 
 Switch to a custom alias:
 
@@ -69,7 +69,7 @@ in the manifest becomes `import { ok } from "@/lib/hyper/core"` on disk.
   "registryUrl": "https://hyperjs.ai",
   "components": {
     "core": {
-      "version": "0.1.0",
+      "version": "1.0.0",
       "installedAt": "2026-05-24T08:58:45.541Z",
       "alias": "@hyper",
       "files": [
@@ -83,8 +83,8 @@ in the manifest becomes `import { ok } from "@/lib/hyper/core"` on disk.
 
 `hyper diff` compares each installed file's content-hash to:
 
-- the lockfile (to detect *local edits*) and
-- the registry (to detect *upstream updates*).
+- the lockfile (to detect _local edits_) and
+- the registry (to detect _upstream updates_).
 
 `hyper update` only overwrites files that are clean against the
 lockfile. Edited files are reported as conflicts unless you pass
@@ -159,24 +159,24 @@ Manifest shape:
 
 ```ts
 interface RegistryComponent {
-  $schema?: string             // "https://hyperjs.ai/schema/registry-item.json"
-  name: string                 // "core" | "cors" | "log" | …
-  version: string              // "0.1.0"
-  title?: string               // human-readable display name (browse UI, MCP, list)
-  description: string          // short, for the catalog table
-  readme: string               // full README markdown — powers `add --info`
-  registryDeps: string[]       // transitive deps, e.g. ["core"]
-  peerDeps:           Record<string, string>  // npm deps the user must install
-  optionalPeerDeps:   Record<string, string>
-  subpaths:           Record<string, string>  // e.g. {"bun": "adapters/bun"}
+  $schema?: string // "https://hyperjs.ai/schema/registry-item.json"
+  name: string // "core" | "cors" | "log" | …
+  version: string // "1.0.0"
+  title?: string // human-readable display name (browse UI, MCP, list)
+  description: string // short, for the catalog table
+  readme: string // full README markdown — powers `add --info`
+  registryDeps: string[] // transitive deps, e.g. ["core"]
+  peerDeps: Record<string, string> // npm deps the user must install
+  optionalPeerDeps: Record<string, string>
+  subpaths: Record<string, string> // e.g. {"bun": "adapters/bun"}
   files: Array<{
-    path: string               // "<name>/<rel>" (or any relative path for hand-authored)
-    contents: string           // verbatim, with imports normalized to "@hyper/*"
-    sha256: string             // SHA-256 of `contents`
-    target?: string            // optional override: "@base/<rel>", "@root/<rel>", "@cursor/<rel>", "~/<rel>"
+    path: string // "<name>/<rel>" (or any relative path for hand-authored)
+    contents: string // verbatim, with imports normalized to "@hyper/*"
+    sha256: string // SHA-256 of `contents`
+    target?: string // optional override: "@base/<rel>", "@root/<rel>", "@cursor/<rel>", "~/<rel>"
   }>
-  envVars?:           Record<string, string>  // appended to .env.local on install
-  docs?:              string                  // markdown printed after install
+  envVars?: Record<string, string> // appended to .env.local on install
+  docs?: string // markdown printed after install
 }
 ```
 
@@ -184,10 +184,10 @@ Index shape:
 
 ```ts
 interface RegistryIndex {
-  $schema?: string             // "https://hyperjs.ai/schema/registry.json"
+  $schema?: string // "https://hyperjs.ai/schema/registry.json"
   schema: 1
-  generatedAt: string          // ISO-8601
-  source: string               // upstream repo URL
+  generatedAt: string // ISO-8601
+  source: string // upstream repo URL
   components: Array<{
     name: string
     version: string
@@ -216,12 +216,12 @@ Each `files[]` entry can declare exactly where it lands in the user's
 project. Useful for editor rules (`.cursor/rules/*.md`), root-level
 configs (`AGENTS.md`), or anything that doesn't belong under `baseDir`.
 
-| placeholder    | expands to                  | example use                                  |
-| -------------- | --------------------------- | -------------------------------------------- |
-| `@base/<rel>`  | `<baseDir>/<rel>`           | non-default location for source files        |
-| `@root/<rel>`  | `<rel>`                     | `AGENTS.md`, `.gitignore`                    |
-| `@cursor/<rel>`| `.cursor/<rel>`             | `.cursor/rules/hyper.md`                     |
-| `~/<rel>`      | `<rel>` (alias of `@root`)  | shorthand                                    |
+| placeholder     | expands to                 | example use                           |
+| --------------- | -------------------------- | ------------------------------------- |
+| `@base/<rel>`   | `<baseDir>/<rel>`          | non-default location for source files |
+| `@root/<rel>`   | `<rel>`                    | `AGENTS.md`, `.gitignore`             |
+| `@cursor/<rel>` | `.cursor/<rel>`            | `.cursor/rules/hyper.md`              |
+| `~/<rel>`       | `<rel>` (alias of `@root`) | shorthand                             |
 
 If `target` is omitted, paths starting with `<componentName>/` go under
 `<baseDir>/`; everything else is a project-root drop. Files with
@@ -235,10 +235,10 @@ Components can declare runtime env vars. The CLI appends them to
 are idempotent). Two interpolations are resolved locally — secrets never
 leave the user's machine:
 
-| pattern                   | replacement                                |
-| ------------------------- | ------------------------------------------ |
-| `${random:hex:32}`        | 32 random bytes as a 64-char hex string    |
-| `${random:base64:24}`     | 24 random bytes as a base64 string         |
+| pattern               | replacement                             |
+| --------------------- | --------------------------------------- |
+| `${random:hex:32}`    | 32 random bytes as a 64-char hex string |
+| `${random:base64:24}` | 24 random bytes as a base64 string      |
 
 Anything else is written through verbatim.
 
@@ -273,11 +273,11 @@ that mirrors `RegistryComponent` plus per-file overrides:
 ```json
 {
   "name": "agent-rules",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "title": "Agent rules",
   "description": "…",
   "files": [
-    { "path": "AGENTS.md",              "target": "@root/AGENTS.md" },
+    { "path": "AGENTS.md", "target": "@root/AGENTS.md" },
     { "path": ".cursor/rules/hyper.md", "target": "@root/.cursor/rules/hyper.md" }
   ],
   "docs": "Files installed: AGENTS.md, .cursor/rules/hyper.md"
@@ -288,13 +288,13 @@ that mirrors `RegistryComponent` plus per-file overrides:
 
 `<registryUrl>/mcp` exposes a JSON-RPC 2.0 endpoint with five tools:
 
-| tool                 | inputs            | returns                                  |
-| -------------------- | ----------------- | ---------------------------------------- |
-| `listComponents`     | —                 | full catalog                             |
-| `searchComponent`    | `{q}`             | matching index entries                   |
-| `getComponent`       | `{name}`          | full manifest (files + readme + deps)    |
-| `previewComponent`   | `{name}`          | manifest minus file contents (lightweight) |
-| `getReadme`          | `{name}`          | just the README markdown                 |
+| tool               | inputs   | returns                                    |
+| ------------------ | -------- | ------------------------------------------ |
+| `listComponents`   | —        | full catalog                               |
+| `searchComponent`  | `{q}`    | matching index entries                     |
+| `getComponent`     | `{name}` | full manifest (files + readme + deps)      |
+| `previewComponent` | `{name}` | manifest minus file contents (lightweight) |
+| `getReadme`        | `{name}` | just the README markdown                   |
 
 Wire it into Cursor / Claude Desktop:
 

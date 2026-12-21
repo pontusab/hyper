@@ -18,13 +18,11 @@ Wire it into `.decorate()`:
 import { Hyper } from "@hyper/core"
 import { prisma } from "./prisma.ts"
 
-export default new Hyper()
-  .decorate(() => ({ prisma }))
-  .listen(3000)
+export default new Hyper().decorate(() => ({ prisma })).listen(3000)
 ```
 
 Prisma's own `log: ["query"]` option works alongside `wrapQueries` — you
-get both the per-call structured event *and* Prisma's native query log.
+get both the per-call structured event _and_ Prisma's native query log.
 
 ## Graceful shutdown
 

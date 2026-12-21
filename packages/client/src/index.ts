@@ -26,8 +26,4 @@ export type {
 } from "./types.ts"
 
 // Re-export core typing utilities for convenience
-export type {
-  InferRouterCtx,
-  InferRouterInputs,
-  InferRouterOutputs,
-} from "@hyper/core"
+export type { InferRouterCtx, InferRouterInputs, InferRouterOutputs } from "@hyper/core"
