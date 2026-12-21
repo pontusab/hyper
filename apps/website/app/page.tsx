@@ -5,6 +5,8 @@ import { Hero } from "@/components/hero"
 import { Letterhead } from "@/components/letterhead"
 import { ModuleGrid } from "@/components/module-grid"
 
+export const dynamic = "force-static"
+
 export default function HomePage() {
   return (
     <main className="min-h-screen bg-black text-white">

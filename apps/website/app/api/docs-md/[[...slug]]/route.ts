@@ -1,4 +1,14 @@
+import { FLAT_DOCS } from "@/lib/docs"
 import { readDocMarkdown } from "@/lib/docs-raw"
+
+export const dynamic = "force-static"
+export const dynamicParams = false
+
+export function generateStaticParams() {
+  return FLAT_DOCS.map((doc) => ({
+    slug: doc.slug === "" ? [] : doc.slug.split("/"),
+  }))
+}
 
 export async function GET(
   _req: Request,

@@ -12,6 +12,8 @@ import { FRESH, jsonResponse } from "@/lib/cache"
 import { loadManifests } from "@/lib/manifests"
 import { REGISTRY_INDEX_SCHEMA_URL } from "../../../../../tools/registry/schema"
 
+export const dynamic = "force-static"
+
 export async function GET(): Promise<Response> {
   const { index } = await loadManifests()
   return jsonResponse({ $schema: REGISTRY_INDEX_SCHEMA_URL, ...index }, FRESH)

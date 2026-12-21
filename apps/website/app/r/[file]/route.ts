@@ -15,6 +15,17 @@ interface RouteContext {
   readonly params: Promise<{ readonly file: string }>
 }
 
+export const dynamic = "force-static"
+export const dynamicParams = false
+
+export async function generateStaticParams() {
+  const { components } = await loadManifests()
+  return components.flatMap((c) => [
+    { file: `${c.name}.json` },
+    { file: `${c.name}@${c.version}.json` },
+  ])
+}
+
 export async function GET(_req: Request, { params }: RouteContext): Promise<Response> {
   const { file } = await params
   const match = /^([^@]+?)(?:@(.+))?\.json$/.exec(file)

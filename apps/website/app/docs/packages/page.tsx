@@ -2,6 +2,8 @@ import type { Metadata } from "next"
 import { ModuleBrowser } from "@/components/module-browser"
 import { ModuleCard, PACKAGES_CATALOG } from "@/components/module-grid"
 
+export const dynamic = "force-static"
+
 export const metadata: Metadata = {
   title: "Packages",
   description:

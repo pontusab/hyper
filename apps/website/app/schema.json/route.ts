@@ -9,6 +9,8 @@
 import { jsonResponse, SCHEMA_TTL } from "@/lib/cache"
 import { HYPER_CONFIG_SCHEMA } from "../../../../tools/registry/schema"
 
+export const dynamic = "force-static"
+
 export function GET(): Response {
   return jsonResponse(HYPER_CONFIG_SCHEMA, SCHEMA_TTL)
 }

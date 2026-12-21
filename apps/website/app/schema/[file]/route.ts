@@ -23,6 +23,13 @@ interface RouteContext {
   readonly params: Promise<{ readonly file: string }>
 }
 
+export const dynamic = "force-static"
+export const dynamicParams = false
+
+export function generateStaticParams() {
+  return Object.keys(SCHEMAS).map((file) => ({ file }))
+}
+
 export async function GET(_req: Request, { params }: RouteContext): Promise<Response> {
   const { file } = await params
   const schema = SCHEMAS[file]
