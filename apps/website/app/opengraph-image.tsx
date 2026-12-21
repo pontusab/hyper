@@ -1,20 +1,9 @@
 import { ImageResponse } from "next/og"
 
-export const alt = "Hyper — an API framework for Bun, distributed as source"
+export const alt = "Hyper — The fastest TypeScript API framework for Bun"
 export const size = { width: 1200, height: 630 }
 export const contentType = "image/png"
 
-const BG = "#2a2bd5"
-const FG = "#ffffff"
-
-/**
- * OG / Twitter card.
- *
- * Solid Hyper-blue background with the wordmark centred and rendered as a
- * stroke-only outline. Satori (which powers `next/og`) drops glyphs entirely
- * when `color` is `transparent`, so we paint the fill in the background colour
- * — it disappears against the bg and only the white stroke remains visible.
- */
 export default function OpengraphImage() {
   return new ImageResponse(
     (
@@ -22,23 +11,34 @@ export default function OpengraphImage() {
         style={{
           width: "100%",
           height: "100%",
-          background: BG,
+          background: "#000000",
           display: "flex",
+          flexDirection: "column",
           alignItems: "center",
           justifyContent: "center",
+          gap: 24,
         }}
       >
         <div
           style={{
-            fontSize: 360,
+            fontSize: 220,
             fontWeight: 900,
-            letterSpacing: -12,
-            color: BG,
-            WebkitTextStrokeColor: FG,
-            WebkitTextStrokeWidth: 3,
+            fontStyle: "italic",
+            letterSpacing: -10,
+            color: "#ffffff",
+            lineHeight: 0.9,
           }}
         >
-          hyper
+          HYPER
+        </div>
+        <div
+          style={{
+            fontSize: 26,
+            color: "#a1a1aa",
+            letterSpacing: 1,
+          }}
+        >
+          504,360 reqs/s · Bun 1.5 AOT · Distributed as source
         </div>
       </div>
     ),

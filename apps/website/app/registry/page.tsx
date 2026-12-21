@@ -1,3 +1,4 @@
+import { ArrowUpRight } from "lucide-react"
 import type { Metadata } from "next"
 import Link from "next/link"
 import { Footer } from "@/components/footer"
@@ -17,73 +18,76 @@ export default async function RegistryPage() {
   const rows = [...index.components].sort((a, b) => a.name.localeCompare(b.name))
 
   return (
-    <main>
+    <main className="min-h-screen bg-black text-white">
       <Letterhead />
 
-      <section className="mx-auto max-w-[860px] border-t border-[var(--color-line)] px-6 py-12 sm:px-10">
-        <h1 className="h-doc h-doc-1 mb-6">THE REGISTRY</h1>
-        <div className="space-y-5 text-[13px] leading-[1.7]">
-          <p>
-            {index.components.length} components. Install with{" "}
-            <span className="ic">hyper add &lt;name&gt;</span> — the CLI copies
-            the files into <span className="ic">src/hyper/</span>, records each
-            file in <span className="ic">hyper.lock.json</span>, and patches
-            your <span className="ic">tsconfig.json</span> aliases.
-          </p>
-          <p>
-            For AI agents, point any MCP-aware client at{" "}
-            <Link href="/mcp">
-              <span className="ic">https://hyperjs.ai/mcp</span>
-            </Link>{" "}
-            and use the <span className="ic">listComponents</span> /{" "}
-            <span className="ic">searchComponent</span> tools.
+      <section className="border-b border-white/[0.04] pt-28 pb-16 sm:pt-32 sm:pb-20">
+        <div className="mx-auto max-w-5xl px-6">
+          <p className="font-mono text-[11px] uppercase tracking-[0.2em] text-zinc-500">Registry</p>
+          <h1 className="mt-2 text-3xl font-medium tracking-[-0.03em] text-white sm:text-4xl">
+            {index.components.length} components, distributed as source.
+          </h1>
+          <p className="mt-3 max-w-2xl text-sm leading-relaxed text-zinc-400">
+            Install with <span className="ic">bunx hyper add &lt;name&gt;</span> — the CLI copies
+            plain TypeScript into <span className="ic">src/hyper/</span>, tracks each file in{" "}
+            <span className="ic">hyper.lock.json</span>, and updates your{" "}
+            <span className="ic">tsconfig.json</span> aliases. For AI agents, connect to{" "}
+            <Link
+              href="/mcp"
+              className="text-zinc-200 underline decoration-white/25 underline-offset-4 hover:text-white"
+            >
+              https://hyperjs.ai/mcp
+            </Link>
+            .
           </p>
         </div>
       </section>
 
-      <section className="mx-auto max-w-[860px] border-t border-[var(--color-line)] px-6 py-12 sm:px-10">
-        <h2 className="h-doc h-doc-2 mb-6">COMPONENTS</h2>
-        <table className="w-full border-collapse text-[13px]">
-          <thead>
-            <tr className="border-b border-[var(--color-line)] text-left text-[11px] uppercase text-[var(--color-fg-muted)]">
-              <th className="py-2 pr-4 font-semibold">name</th>
-              <th className="py-2 pr-4 font-semibold">version</th>
-              <th className="py-2 pr-4 font-semibold">files</th>
-              <th className="py-2 font-semibold">description</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((c) => (
-              <tr
-                key={c.name}
-                className="border-b border-[var(--color-line-soft)] align-top"
-              >
-                <td className="py-2 pr-4">
-                  <Link href={`/c/${c.name}`}>
-                    <span className="ic">{c.name}</span>
-                  </Link>
-                </td>
-                <td className="py-2 pr-4 text-[var(--color-fg-muted)]">
-                  {c.version}
-                </td>
-                <td className="py-2 pr-4 text-[var(--color-fg-muted)]">
-                  {c.fileCount}
-                </td>
-                <td className="py-2 leading-[1.5]">
-                  {c.description}
-                  {c.registryDeps.length > 0 ? (
-                    <span className="ml-2 text-[11px] text-[var(--color-fg-subtle)]">
-                      needs {c.registryDeps.join(", ")}
-                    </span>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <p className="mt-6 text-[11px] text-[var(--color-fg-muted)]">
-          generated {index.generatedAt}
-        </p>
+      <section className="border-b border-white/[0.04] py-14">
+        <div className="mx-auto max-w-5xl px-6">
+          <div className="overflow-hidden border border-white/[0.04] bg-[#060606]">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="border-b border-white/[0.04] text-left font-mono text-[11px] uppercase tracking-wider text-zinc-500">
+                  <th className="px-4 py-3 font-medium">Component</th>
+                  <th className="hidden px-4 py-3 font-medium sm:table-cell">Version</th>
+                  <th className="hidden px-4 py-3 font-medium md:table-cell">Files</th>
+                  <th className="px-4 py-3 font-medium">Description</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-white/[0.035]">
+                {rows.map((c) => (
+                  <tr key={c.name} className="transition-colors hover:bg-white/[0.02]">
+                    <td className="px-4 py-3.5 align-top">
+                      <Link
+                        href={`/c/${c.name}`}
+                        className="inline-flex items-center gap-1 font-mono text-xs text-white hover:opacity-75"
+                      >
+                        <span>{c.name}</span>
+                        <ArrowUpRight className="h-3 w-3 opacity-50" />
+                      </Link>
+                    </td>
+                    <td className="hidden px-4 py-3.5 align-top font-mono text-xs text-zinc-500 sm:table-cell">
+                      v{c.version}
+                    </td>
+                    <td className="hidden px-4 py-3.5 align-top font-mono text-xs text-zinc-500 md:table-cell">
+                      {c.fileCount}
+                    </td>
+                    <td className="px-4 py-3.5 align-top text-xs leading-relaxed text-zinc-300">
+                      {c.description}
+                      {c.registryDeps.length > 0 ? (
+                        <span className="ml-2 font-mono text-[11px] text-zinc-500">
+                          needs {c.registryDeps.join(", ")}
+                        </span>
+                      ) : null}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="mt-4 font-mono text-[11px] text-zinc-600">generated {index.generatedAt}</p>
+        </div>
       </section>
 
       <Footer />

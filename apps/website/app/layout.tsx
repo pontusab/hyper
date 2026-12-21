@@ -1,6 +1,12 @@
 import type { Metadata } from "next"
-import { JetBrains_Mono } from "next/font/google"
+import { Geist, Inter, JetBrains_Mono } from "next/font/google"
 import "./globals.css"
+
+const sans = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+})
 
 const mono = JetBrains_Mono({
   subsets: ["latin"],
@@ -8,9 +14,15 @@ const mono = JetBrains_Mono({
   display: "swap",
 })
 
-const TITLE = "Hyper — an API framework for Bun, distributed as source"
+const display = Geist({
+  subsets: ["latin"],
+  variable: "--font-geist",
+  display: "swap",
+})
+
+const TITLE = "Hyper — The fastest TypeScript API framework for Bun"
 const DESCRIPTION =
-  "An HTTP framework for Bun. The CLI copies the components you want into your repo. No runtime dependency on the framework — the code is yours."
+  "Built for Bun 1.5 AOT compilation and distributed as source. Zero framework runtime dependency, end-to-end type safety, OpenAPI 3.1, and native MCP."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://hyperjs.ai"),
@@ -38,8 +50,8 @@ export default function RootLayout({
   children: React.ReactNode
 }) {
   return (
-    <html lang="en" className={mono.variable}>
-      <body>{children}</body>
+    <html lang="en" className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}>
+      <body className="min-h-screen bg-black text-white antialiased">{children}</body>
     </html>
   )
 }

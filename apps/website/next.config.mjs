@@ -1,5 +1,6 @@
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { wgslTurbopackRule } from "@vgpu/wgsl/next"
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 
@@ -15,6 +16,21 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: join(__dirname, "../.."),
+  turbopack: {
+    rules: {
+      "*.wgsl": wgslTurbopackRule({ minify: true }),
+    },
+  },
+  webpack(config) {
+    config.module ??= {}
+    config.module.rules ??= []
+    config.module.rules.push({
+      test: /\.wgsl$/,
+      loader: "@vgpu/wgsl/loader-webpack",
+      options: { minify: true },
+    })
+    return config
+  },
 }
 
 export default nextConfig

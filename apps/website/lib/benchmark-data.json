@@ -1,0 +1,63 @@
+{
+  "date": "2026-12-21",
+  "bunVersion": "1.5.0",
+  "nodeVersion": "v22.14.0",
+  "platform": "darwin/arm64",
+  "cpuModel": "Apple M4",
+  "cpuCores": 10,
+  "serverWorkers": 1,
+  "loadWorkers": 2,
+  "connections": 64,
+  "durationMs": 4000,
+  "results": [
+    {
+      "id": "hyper-aot",
+      "name": "Hyper",
+      "runtime": "Bun AOT",
+      "plaintextRps": 504360,
+      "jsonRps": 311096
+    },
+    {
+      "id": "elysia",
+      "name": "Elysia",
+      "runtime": "Bun",
+      "plaintextRps": 461657,
+      "jsonRps": 281892
+    },
+    {
+      "id": "hono",
+      "name": "Hono",
+      "runtime": "Bun",
+      "plaintextRps": 403859,
+      "jsonRps": 249510
+    },
+    {
+      "id": "fastify",
+      "name": "Fastify",
+      "runtime": "Node",
+      "plaintextRps": 208614,
+      "jsonRps": 121382
+    },
+    {
+      "id": "koa",
+      "name": "Koa",
+      "runtime": "Node",
+      "plaintextRps": 134836,
+      "jsonRps": 84289
+    },
+    {
+      "id": "express",
+      "name": "Express",
+      "runtime": "Node",
+      "plaintextRps": 30470,
+      "jsonRps": 27049
+    },
+    {
+      "id": "nest",
+      "name": "Nest",
+      "runtime": "Node",
+      "plaintextRps": 25876,
+      "jsonRps": 21064
+    }
+  ]
+}

@@ -1,197 +1,436 @@
 @import "tailwindcss";
 
-/* Old-school text-document aesthetic — pure monospace, sharp edges,
-   no shadows, no gradients, no animations beyond a single ticker
-   marquee at the very top. Vivid royal-indigo background with white
-   text — matches the Notion dev brand blue. */
 @theme {
-  --color-bg: #2a2bd5;
-  --color-bg-deep: #2020b8;
+  --color-bg: #000000;
+  --color-bg-deep: #060606;
+  --color-surface: #0a0a0a;
+  --color-surface-elevated: #111111;
   --color-fg: #ffffff;
-  --color-fg-muted: #c0c0ec;
-  --color-fg-subtle: #8b8bcb;
-  --color-line: #5151e3;
-  --color-line-soft: #3a3adc;
-  --color-mark: #ffe066;
+  --color-fg-muted: #a1a1aa;
+  --color-fg-subtle: #52525b;
+  --color-line: rgba(255, 255, 255, 0.04);
+  --color-line-soft: rgba(255, 255, 255, 0.03);
+  --color-line-strong: rgba(255, 255, 255, 0.1);
+  --color-mark: #ffffff;
 
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: var(--font-jetbrains), ui-monospace, "SF Mono", SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-display: var(--font-geist), var(--font-inter), ui-sans-serif, system-ui, sans-serif;
 }
 
-* {
-  border-color: var(--color-line);
-  border-radius: 0 !important;
+:root {
+  color-scheme: dark;
+  --background: #000000;
+  --foreground: #ffffff;
+  --muted: #111111;
+  --muted-foreground: #a1a1aa;
+  --border: rgba(255, 255, 255, 0.04);
+  --card: #080808;
+  --card-foreground: #ffffff;
+  --popover: #0c0c0c;
+  --popover-foreground: #ffffff;
+
+  /* Bklit UI monochrome chart tokens */
+  --chart-background: transparent;
+  --chart-foreground: #ffffff;
+  --chart-foreground-muted: #8a8a93;
+  --chart-label: #71717a;
+  --chart-line-primary: #ffffff;
+  --chart-line-secondary: #71717a;
+  --chart-crosshair: rgba(255, 255, 255, 0.25);
+  --chart-grid: rgba(255, 255, 255, 0.06);
+  --chart-indicator-color: #ffffff;
+  --chart-indicator-secondary-color: #a1a1aa;
+  --chart-marker-background: #0a0a0a;
+  --chart-marker-border: rgba(255, 255, 255, 0.16);
+  --chart-marker-foreground: #ffffff;
+  --chart-marker-badge-background: #18181b;
+  --chart-marker-badge-foreground: #ffffff;
+  --chart-segment-background: rgba(255, 255, 255, 0.04);
+  --chart-segment-line: rgba(255, 255, 255, 0.14);
+  --chart-brush-border: rgba(255, 255, 255, 0.2);
+  --chart-tooltip-background: rgba(10, 10, 10, 0.94);
+  --chart-1: #ffffff;
+  --chart-2: #a1a1aa;
+  --chart-3: #71717a;
+  --chart-4: #52525b;
+  --chart-5: #3f3f46;
 }
 
-html,
+html {
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: var(--font-sans);
+}
+
 body {
   background: var(--color-bg);
   color: var(--color-fg);
-  font-family: var(--font-mono);
-  font-size: 13px;
-  line-height: 1.6;
+  font-family: var(--font-sans);
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  text-rendering: geometricPrecision;
+}
+
+*,
+*::before,
+*::after {
+  border-radius: 0;
+}
+
+/* Hairlines: half a pixel, so they stay faint on retina displays. */
+.border,
+.border-x,
+.border-y,
+.border-t,
+.border-r,
+.border-b,
+.border-l {
+  border-width: 0.5px;
+}
+.divide-y > :not(:last-child) {
+  border-bottom-width: 0.5px;
 }
 
 ::selection {
-  background: var(--color-mark);
-  color: var(--color-fg);
+  background: #ffffff;
+  color: #000000;
 }
 
-a {
-  color: inherit;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  text-decoration-thickness: 1px;
-}
-a:hover {
-  background: var(--color-mark);
-  color: var(--color-bg);
+/* Subtle inline code */
+.ic {
+  font-family: var(--font-mono);
+  font-size: 0.86em;
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.04);
+  color: #e4e4e7;
+  padding: 0.1em 0.38em;
 }
 
-/* Single ticker marquee at the very top of the page. */
-@keyframes hyper-marquee {
+/* Shared rhythm for the comparison, starter, and registry. */
+@layer components {
+  .home-sections {
+    display: flex;
+    flex-direction: column;
+    gap: clamp(7rem, 14vw, 12rem);
+    padding-block: clamp(6rem, 10vw, 9rem);
+  }
+
+  .home-section,
+  .wide-shell {
+    width: 100%;
+    margin-inline: auto;
+    padding-inline: clamp(1.5rem, 4vw, 4rem);
+  }
+
+  .home-section {
+    max-width: 68rem;
+    scroll-margin-top: 6rem;
+  }
+
+  .wide-shell {
+    max-width: 96rem;
+  }
+
+  .home-heading {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: clamp(1rem, 1.5vw, 1.5rem);
+    margin-bottom: clamp(1.75rem, 3vw, 2.75rem);
+    text-align: center;
+  }
+
+  .home-heading h2 {
+    font-family: var(--font-display);
+    font-size: clamp(1.875rem, 3.65vw, 3rem);
+    font-weight: 500;
+    letter-spacing: -0.045em;
+    line-height: 1.08;
+    text-wrap: balance;
+  }
+
+  .home-tabs {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.25rem clamp(0.65rem, 2vw, 1.5rem);
+    font-size: clamp(0.75rem, 1.8vw, 0.875rem);
+  }
+
+  .home-tabs button {
+    padding-block: 0.375rem;
+    cursor: pointer;
+    color: var(--color-fg-muted);
+    transition: color 150ms;
+  }
+
+  .home-tabs button:is([aria-selected="true"], :hover, :focus-visible) {
+    color: white;
+  }
+
+  .home-tabs [aria-selected="true"] {
+    font-weight: 600;
+  }
+}
+
+.module-icon {
+  width: clamp(1.5rem, 2.2vw, 2rem);
+  aspect-ratio: 1;
+  overflow: visible;
+  color: #b4b4bc;
+  transition: color 180ms;
+}
+
+.module-pulse,
+.module-sparks {
+  opacity: 0;
+  stroke: white;
+}
+
+.module-link:is(:hover, :focus-visible, :active) .module-icon {
+  color: white;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .module-link:is(:hover, :focus-visible, :active) .module-icon {
+    animation: module-kick 440ms ease-out;
+  }
+
+  .module-link:is(:hover, :focus-visible, :active) .module-pulse {
+    stroke-dasharray: 18 82;
+    stroke-width: 2.5;
+    filter: drop-shadow(0 0 3px white);
+    animation: module-charge 580ms ease-out;
+  }
+
+  .module-link:is(:hover, :focus-visible, :active) .module-sparks {
+    transform-origin: center;
+    animation: module-sparks 380ms ease-out;
+  }
+
+  .link-arrow {
+    transition: transform 200ms ease-out, opacity 200ms, color 200ms;
+  }
+
+  .group:is(:hover, :focus-visible) .link-arrow {
+    transform: translate(2px, -2px);
+    color: white;
+  }
+}
+
+@keyframes module-kick {
+  25% { transform: translateX(3px) skewX(-8deg); }
+  60% { transform: translateX(-1px); }
+}
+
+@keyframes module-charge {
+  0% { stroke-dashoffset: 18; }
+  15%, 65% { opacity: 1; }
+  100% { stroke-dashoffset: -82; }
+}
+
+@keyframes module-sparks {
+  0% { transform: scale(0.8); }
+  25% { opacity: 1; }
+  100% { transform: scale(1.35); }
+}
+
+/* Monochrome kinetic HYPER wordmark */
+.hyper-wordmark {
+  background: linear-gradient(180deg, #ffffff 0%, #f4f4f5 55%, #a1a1aa 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* Benchmark bars: Hyper is a charged beam; the rest stay matte metal. */
+.bench-track {
+  background: rgba(255, 255, 255, 0.025);
+  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.045);
+}
+.bench-fill {
+  position: relative;
+  isolation: isolate;
+}
+.bench-fill::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.28));
+}
+.bench-fill::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    105deg,
+    transparent 34%,
+    rgba(255, 255, 255, 0.16) 50%,
+    transparent 66%
+  );
+  background-size: 240% 100%;
+  animation: bench-sheen 3.2s linear infinite;
+  mix-blend-mode: screen;
+}
+.bench-fill-hyper {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, transparent 42%, rgba(4, 16, 48, 0.28) 100%),
+    linear-gradient(90deg, #12306e 0%, #1f5fff 36%, #6eafff 72%, #f4f8ff 100%);
+  box-shadow:
+    0 0 14px rgba(70, 140, 255, 0.45),
+    0 0 36px rgba(50, 110, 255, 0.22);
+}
+.bench-fill-hyper::before {
+  background: linear-gradient(90deg, rgba(170, 210, 255, 0.2), rgba(255, 255, 255, 0.95));
+}
+.bench-fill-hyper::after {
+  background: linear-gradient(
+    100deg,
+    transparent 30%,
+    rgba(210, 230, 255, 0.35) 46%,
+    rgba(255, 255, 255, 0.95) 52%,
+    rgba(170, 210, 255, 0.28) 58%,
+    transparent 72%
+  );
+  background-size: 220% 100%;
+  animation-duration: 1.25s;
+}
+.bench-fill-other {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.1) 0%, transparent 48%, rgba(0, 0, 0, 0.22) 100%),
+    linear-gradient(90deg, #2a2a2e 0%, #3f3f46 78%, #5a5a62 100%);
+}
+.bench-fill-other::after {
+  animation: none;
+  opacity: 0;
+}
+.bench-core {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  left: 8px;
+  height: 1px;
+  pointer-events: none;
+  background: linear-gradient(90deg, rgba(150, 200, 255, 0), rgba(255, 255, 255, 0.85) 70%, #fff);
+  box-shadow: 0 0 8px rgba(170, 210, 255, 0.8);
+  transform: translateY(-50%);
+}
+.bench-tip {
+  position: absolute;
+  top: -1px;
+  right: 0;
+  bottom: -1px;
+  width: 2px;
+  background: #fff;
+  box-shadow:
+    0 0 8px 1px rgba(230, 240, 255, 1),
+    0 0 18px 4px rgba(110, 168, 255, 0.7);
+  animation: bench-tip 0.7s ease-in-out infinite;
+}
+@keyframes bench-sheen {
   from {
-    transform: translateX(0);
+    background-position: 130% 0;
   }
   to {
-    transform: translateX(-50%);
+    background-position: -50% 0;
   }
 }
-.animate-marquee {
-  animation: hyper-marquee 60s linear infinite;
+@keyframes bench-tip {
+  0%,
+  100% {
+    opacity: 0.72;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bench-fill::after,
+  .bench-tip {
+    animation: none;
+  }
 }
 
-/* Document headings — markdown-style "# HEADER" rendering. */
-.h-doc {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  letter-spacing: 0;
-  text-transform: uppercase;
-  font-size: 13px;
-  line-height: 1.4;
-}
-.h-doc-1::before {
-  content: "# ";
-  color: var(--color-fg-muted);
-}
-.h-doc-2::before {
-  content: "## ~ ";
-  color: var(--color-fg-muted);
-}
-
-/* Plain bordered code block. No syntax highlighting, no shadows.
-   Sits on a slightly deeper navy than the page so it reads as a panel. */
-.code-block {
-  border: 1px solid var(--color-line);
-  background: var(--color-bg-deep);
-  padding: 12px 16px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.55;
-  overflow-x: auto;
-  white-space: pre;
-  color: var(--color-fg);
-}
-.code-block .com {
-  color: var(--color-fg-subtle);
-}
-.code-block .kw {
-  color: var(--color-fg);
-  font-weight: 600;
-}
-
-/* Bordered note / callout — for the "running" status hints. */
-.callout {
-  border: 1px solid var(--color-line);
-  border-top: none;
-  padding: 6px 16px;
-  font-size: 11px;
-  color: var(--color-fg-muted);
-  background: var(--color-bg-deep);
-}
-
-/* Inline `<code>` — slightly inverted highlight. */
-.ic {
-  background: var(--color-line-soft);
-  color: var(--color-fg);
-  padding: 0 4px;
-}
-
-/* Rendered README content (per-component pages). Same monospace, sharp
-   edges, just spacing rules so the document reads. */
+/* Rendered README markdown (registry component pages) */
 .md {
-  font-size: 13px;
-  line-height: 1.7;
+  font-size: 14px;
+  line-height: 1.75;
+  color: #a1a1aa;
 }
 .md > * + * {
-  margin-top: 1em;
+  margin-top: 1.1em;
 }
 .md h1,
 .md h2,
 .md h3,
 .md h4 {
-  font-family: var(--font-mono);
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0;
-  margin-top: 2em;
+  font-family: var(--font-sans);
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  margin-top: 2.2em;
 }
 .md h1 {
-  font-size: 14px;
-}
-.md h1::before {
-  content: "# ";
-  color: var(--color-fg-muted);
+  font-size: 1.35rem;
 }
 .md h2 {
-  font-size: 13px;
-}
-.md h2::before {
-  content: "## ";
-  color: var(--color-fg-muted);
+  font-size: 1.1rem;
+  border-bottom: 0.5px solid rgba(255, 255, 255, 0.04);
+  padding-bottom: 0.4rem;
 }
 .md h3 {
-  font-size: 13px;
-}
-.md h3::before {
-  content: "### ";
-  color: var(--color-fg-muted);
+  font-size: 0.98rem;
 }
 .md ul,
 .md ol {
-  padding-left: 1.5em;
+  padding-left: 1.4em;
 }
 .md li {
   list-style: disc;
+  margin-top: 0.35em;
 }
 .md ol li {
   list-style: decimal;
 }
 .md code {
-  background: var(--color-line-soft);
-  padding: 0 4px;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  background: rgba(255, 255, 255, 0.06);
+  border: 0.5px solid rgba(255, 255, 255, 0.04);
+  padding: 0.1em 0.35em;
+  font-size: 0.86em;
+  color: #f4f4f5;
 }
 .md pre {
-  border: 1px solid var(--color-line);
-  background: var(--color-bg-deep);
-  padding: 12px 16px;
+  border: 0.5px solid rgba(255, 255, 255, 0.045);
+  background: #070707;
+  padding: 14px 18px;
   overflow-x: auto;
-  font-size: 12px;
-  line-height: 1.55;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: #e4e4e7;
 }
 .md pre code {
   background: transparent;
+  border: none;
   padding: 0;
-  font-size: 12px;
+  font-size: inherit;
 }
 .md blockquote {
-  border-left: 2px solid var(--color-line);
+  border-left: 1px solid rgba(255, 255, 255, 0.12);
   padding-left: 1em;
-  color: var(--color-fg-muted);
+  color: #a1a1aa;
 }
 .md a {
+  color: #ffffff;
   text-decoration: underline;
+  text-decoration-color: rgba(255, 255, 255, 0.25);
+  text-underline-offset: 3px;
+}
+.md a:hover {
+  text-decoration-color: #ffffff;
 }
