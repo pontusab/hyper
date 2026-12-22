@@ -389,4 +389,24 @@ describe("@hyper/mcp security", () => {
     expect(report.unauthenticatedMutations).toEqual(["open"])
     expect(formatAuditHuman(report)).toContain("without auth: open")
   })
+
+  test("rejects prototype-pollution keys and deeply nested JSON-RPC payloads", async () => {
+    const proto = await srv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"__proto__":{"admin":true}}}',
+      }),
+    )
+    expect(proto.status).toBe(400)
+
+    const deep = await srv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: `{"jsonrpc":"2.0","id":1,"method":"ping","params":${"[".repeat(70)}1${"]".repeat(70)}}`,
+      }),
+    )
+    expect(deep.status).toBe(400)
+  })
 })

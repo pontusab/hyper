@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
 import { Hyper, app, ok, route, setClientIp } from "@hyper/core"
-import { authRateLimit, rateLimit } from "../index.ts"
+import { authRateLimit, memoryLimiter, rateLimit } from "../index.ts"
 
 describe("@hyper/rate-limit", () => {
   test("429s after limit is reached, with Retry-After", async () => {
@@ -184,5 +184,36 @@ describe("windows and stores", () => {
     const broken = await send(make(() => Promise.reject(new Error("store down"))))
     expect(broken.status).toBe(500)
     quiet.mockRestore()
+  })
+
+  test("dual-stack IPv4-mapped IPv6 clients get separate IPv4 buckets and canonical IPv6 /64", async () => {
+    const a = new Hyper()
+      .use(rateLimit({ window: "1m", limit: 1 }))
+      .get("/", () => ok({ ok: true }))
+    const hit = (ip: string) => {
+      const req = new Request("http://local/")
+      setClientIp(req, ip)
+      return a.fetch(req)
+    }
+    // Distinct IPv4-mapped IPv6 clients must NOT collide in one 0:0:0:0::/64 bucket.
+    expect((await hit("::ffff:1.2.3.4")).status).toBe(200)
+    expect((await hit("::ffff:5.6.7.8")).status).toBe(200)
+    // Same IPv4 client arriving via plain IPv4, dotted IPv4-mapped, or hex IPv4-mapped shares one bucket.
+    expect((await hit("1.2.3.4")).status).toBe(429)
+    expect((await hit("::ffff:0102:0304")).status).toBe(429)
+
+    // IPv6 leading-zero / case variations share the same /64 bucket.
+    expect((await hit("2001:0DB8:0000:0001::1")).status).toBe(200)
+    expect((await hit("2001:db8:0:1::2")).status).toBe(429)
+  })
+
+  test("memoryLimiter caps tracked keys with maxEntries", async () => {
+    const store = memoryLimiter({ maxEntries: 2 })
+    expect((await store.take("k1", 1, 60_000)).allowed).toBe(true)
+    expect((await store.take("k1", 1, 60_000)).allowed).toBe(false)
+    await store.take("k2", 1, 60_000)
+    await store.take("k3", 1, 60_000)
+    // k1 was evicted once maxEntries was reached so memory stays bounded.
+    expect((await store.take("k1", 1, 60_000)).allowed).toBe(true)
   })
 })

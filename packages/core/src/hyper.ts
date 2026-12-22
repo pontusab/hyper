@@ -52,7 +52,7 @@ import type {
 } from "./types.ts"
 
 /** Version string for the banner line. Stays in sync with `@hyper/core`. */
-const HYPER_VERSION = "1.3.0"
+const HYPER_VERSION = "1.3.1"
 
 /** Constructor-time options. */
 export interface HyperOptions {

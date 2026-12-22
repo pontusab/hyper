@@ -1,6 +1,6 @@
 {
   "name": "@hyper/webhook",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Zero-dependency HMAC webhook signature verification (Stripe, GitHub, Slack, Standard Webhooks / Svix, custom) for Hyper.",
   "hyper": {

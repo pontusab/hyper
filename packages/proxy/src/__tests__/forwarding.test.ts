@@ -165,4 +165,42 @@ describe("proxy({ prefix })", () => {
     const res = await send(app({ stripPrefix: true, timeoutMs: 20 }), "/api/slow")
     expect(res.status).toBe(504)
   })
+
+  test("path traversal cannot escape a path-scoped target basePath", async () => {
+    let hitUpstream = false
+    const scoped = new Hyper().use(
+      proxy({
+        prefix: "/api",
+        stripPrefix: true,
+        target: `http://localhost:${upstream.port}/v2`,
+        rewritePath: (p) => p,
+        fetcher: async (url, init) => {
+          hitUpstream = true
+          return fetch(url, init)
+        },
+      }),
+    )
+    // Calling rewritePath with traversal outside /v2 must fail closed with 502.
+    const escaping = new Hyper().use(
+      proxy({
+        prefix: "/api",
+        target: `http://localhost:${upstream.port}/v2`,
+        rewritePath: () => "/../../admin/secrets",
+        fetcher: async (url, init) => {
+          hitUpstream = true
+          return fetch(url, init)
+        },
+      }),
+    )
+    const blocked = await escaping.fetch(new Request("http://public.test/api/users"))
+    expect(blocked.status).toBe(502)
+    expect(await blocked.json()).toEqual({ error: "bad_gateway", code: "origin_mismatch" })
+    expect(hitUpstream).toBe(false)
+
+    // Legitimate path inside /v2 still forwards normally.
+    const ok = await scoped.fetch(new Request("http://public.test/api/items"))
+    expect(ok.status).toBe(200)
+    expect(hitUpstream).toBe(true)
+    expect(((await ok.json()) as { path: string }).path).toBe("/v2/items")
+  })
 })

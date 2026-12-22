@@ -130,8 +130,10 @@ export { etag, timingSafeEqualStr, xxh3 } from "./hash.ts"
 // Security
 export {
   applyDefaultHeaders,
+  assertJsonDepth,
   assertNoProtoKeys,
   DEFAULT_BODY_LIMIT_BYTES,
+  DEFAULT_MAX_JSON_DEPTH,
   DEFAULT_RESPONSE_HEADERS,
   DEFAULT_SECURITY,
   FORBIDDEN_JSON_KEYS,

@@ -242,4 +242,14 @@ describe("@hyper/session lifecycle", () => {
     await slow
     expect(await (await call("GET", "/me", cookie)).json()).toEqual({ uid: null })
   })
+
+  test("memorySessions caps stored sessions with maxEntries", async () => {
+    const store = memorySessions({ maxEntries: 2 })
+    await store.set("s1", { u: 1 }, 60_000)
+    await store.set("s2", { u: 2 }, 60_000)
+    await store.set("s3", { u: 3 }, 60_000)
+    expect(await store.get("s1")).toBeUndefined()
+    expect(await store.get("s2")).toEqual({ u: 2 })
+    expect(await store.get("s3")).toEqual({ u: 3 })
+  })
 })

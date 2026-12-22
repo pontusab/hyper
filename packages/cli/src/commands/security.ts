@@ -119,6 +119,22 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
     fail: "JSON bodies may contain `__proto__` / `constructor` / `prototype` keys.",
     fix: "Leave `security.rejectProtoKeys` on (default).",
   })
+  const maxJsonDepth = security.maxJsonDepth ?? 64
+  if (!(Number.isFinite(maxJsonDepth) && maxJsonDepth > 0)) {
+    out.push({
+      id: "sec-json-depth",
+      level: "fail",
+      message: `maxJsonDepth is ${maxJsonDepth}`,
+      why: "Unbounded JSON nesting allows stack-overflow / CPU DoS from deeply nested payloads.",
+      fix: "Set `security.maxJsonDepth` to a positive integer (default 64).",
+    })
+  } else {
+    out.push({
+      id: "sec-json-depth",
+      level: "pass",
+      message: `JSON nesting depth cap: ${maxJsonDepth}`,
+    })
+  }
   push(
     out,
     "sec-method-override",

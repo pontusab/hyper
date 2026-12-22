@@ -33,7 +33,7 @@ export default new Hyper()
 
 ## Which address is limited
 
-The key is the address of the socket; IPv6 callers are grouped by `/64`. `X-Forwarded-For` is ignored, because clients can set it to anything. Behind a proxy, set `trustedProxies` to the number you run, or `trustedHeader` to one your edge always overwrites:
+The key is the address of the socket; IPv6 callers are grouped by canonical `/64`, and dual-stack IPv4-mapped addresses (`::ffff:a.b.c.d`) are unwrapped to their IPv4 address. `X-Forwarded-For` is ignored, because clients can set it to anything. Behind a proxy, set `trustedProxies` to the number you run, or `trustedHeader` to one your edge always overwrites:
 
 ```ts
 rateLimit({ window: "1m", limit: 120, trustedProxies: 1 })
@@ -68,6 +68,6 @@ It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another c
 | -------------------------------------------- | -------------------------- | ------------------------------------------------------------------------------------- |
 | `rateLimit({ window, limit, store?, key? })` | `@hyper/rate-limit`        | Route/app rate-limit middleware.                                                      |
 | `authRateLimit({ window, limit, store? })`   | `@hyper/rate-limit`        | Automatically rate-limits routes with `meta.authEndpoint = true` in isolated buckets. |
-| `memoryLimiter()`                            | `@hyper/rate-limit`        | In-memory limiter store (default).                                                    |
+| `memoryLimiter({ maxEntries? })`             | `@hyper/rate-limit`        | Bounded in-memory limiter store (default: `100_000` keys).                            |
 | `sqliteRateLimit({ path? })`                 | `@hyper/rate-limit/sqlite` | WAL-mode `bun:sqlite` store persistent across restarts.                               |
 | `redisRateLimit({ client?, prefix? })`       | `@hyper/rate-limit/redis`  | One limit shared by several servers.                                                  |

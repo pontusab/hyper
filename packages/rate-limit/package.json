@@ -1,6 +1,6 @@
 {
   "name": "@hyper/rate-limit",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Token-bucket rate limiting for Hyper. In-memory + pluggable stores.",
   "hyper": {

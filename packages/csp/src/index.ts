@@ -78,14 +78,27 @@ export function csp(config: CspConfig = {}): HyperPlugin {
     ...(config.directives as Record<string, readonly string[]> | undefined),
   }
   if (config.reportUri) {
+    if (/[\r\n\0]/.test(config.reportUri)) {
+      throw new Error("@hyper/csp: `reportUri` must not contain control characters.")
+    }
     directives["report-uri"] = [config.reportUri]
+  }
+  for (const name in directives) {
+    const values = directives[name]!
+    for (let i = 0; i < values.length; i++) {
+      if (/[\r\n\0;]/.test(values[i]!)) {
+        throw new Error(
+          `@hyper/csp: directive "${name}" contains an invalid character (CR, LF, NUL, or ';').`,
+        )
+      }
+    }
   }
   const header = config.reportOnly
     ? "content-security-policy-report-only"
     : "content-security-policy"
   const useNonce = config.nonce === true
   const reportToValue = config.reportUri
-    ? `{"group":"csp","max_age":10886400,"endpoints":[{"url":"${config.reportUri}"}]}`
+    ? JSON.stringify({ group: "csp", max_age: 10886400, endpoints: [{ url: config.reportUri }] })
     : null
 
   // Pre-serialize constant CSP directives once at boot to avoid per-request allocations.

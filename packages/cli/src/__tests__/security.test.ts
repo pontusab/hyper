@@ -134,4 +134,13 @@ describe("hyper security --check — auditApp", () => {
     const f = (await auditApp(root)).find((x) => x.id === "sec-auth-rate")!
     expect(f.level).toBe("pass")
   })
+
+  test("fails sec-json-depth when maxJsonDepth is disabled", async () => {
+    const a = app({
+      routes: [route.get("/").handle(() => "ok")],
+      security: { maxJsonDepth: 0 },
+    })
+    const f = (await auditApp(a)).find((x) => x.id === "sec-json-depth")!
+    expect(f.level).toBe("fail")
+  })
 })

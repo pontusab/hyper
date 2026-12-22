@@ -44,6 +44,8 @@ export interface WebhookConfig {
   readonly encoding?: "hex" | "base64"
   /** Optional clock override (epoch seconds) for deterministic tests. */
   readonly nowSec?: () => number
+  /** Largest payload read before its signature is checked. Default: 1 MiB. */
+  readonly maxBytes?: number
 }
 
 export interface WebhookPluginConfig extends WebhookConfig {
@@ -54,8 +56,6 @@ export interface WebhookPluginConfig extends WebhookConfig {
   readonly path: string | readonly string[] | ((pathname: string, req: Request) => boolean)
   /** HTTP methods verified. Default: `["POST"]`. */
   readonly methods?: readonly string[]
-  /** Largest payload read before its signature is checked. Default: 1 MiB. */
-  readonly maxBytes?: number
 }
 
 declare module "@hyper/core" {
@@ -376,7 +376,10 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
 
     let rawBody: Uint8Array
     if (!req.bodyUsed) {
-      rawBody = new Uint8Array(await req.clone().arrayBuffer())
+      rawBody = await readBytesBody(
+        req.clone(),
+        config.maxBytes === undefined ? {} : { maxBytes: config.maxBytes },
+      )
     } else {
       const body = (input as { body?: unknown } | undefined)?.body
       if (typeof body === "string") {

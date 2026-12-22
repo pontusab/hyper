@@ -117,3 +117,12 @@ test("rejects every falsy return value from verify (0, empty string, NaN)", asyn
   expect(okRes.status).toBe(200)
   expect(await okRes.json()).toEqual({ id: "verified" })
 })
+
+test("strips CR/LF and quotes from realm in WWW-Authenticate", async () => {
+  const app = new Hyper()
+    .use(apiKey({ keys: ["k1"], realm: 'my"realm\r\nX-Evil: 1' }))
+    .get("/", () => ok({ ok: true }))
+  const res = await app.fetch(new Request("http://local/"))
+  expect(res.status).toBe(401)
+  expect(res.headers.get("www-authenticate")).toBe('Bearer realm="myrealmX-Evil: 1"')
+})

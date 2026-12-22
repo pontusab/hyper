@@ -33,7 +33,7 @@ import {
   isBunNativePath,
   shadowedPaths,
 } from "./router.ts"
-import { applyDefaultHeaders, assertNoProtoKeys } from "./security.ts"
+import { applyDefaultHeaders, assertJsonDepth, assertNoProtoKeys } from "./security.ts"
 import {
   SchemaValidationError,
   type StandardSchemaV1Props,
@@ -397,6 +397,7 @@ function compileJsonPostHandler(
   bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
   bodyLimitBytes: number,
   rejectProtoKeys: boolean,
+  maxJsonDepth: number,
   isParameterized: boolean,
   useHeaders: boolean,
   rejectMethodOverride: boolean,
@@ -430,6 +431,7 @@ function compileJsonPostHandler(
       if (!(cl > 0)) return dispatchWithEnv(cr, EMPTY_PARAMS, req, false, warmBooted)
       return req.json().then((parsed: unknown): Response | Promise<Response> => {
         try {
+          if (maxJsonDepth > 0 && cl > maxJsonDepth * 2) assertJsonDepth(parsed, maxJsonDepth)
           if (rejectProtoKeys) assertNoProtoKeys(parsed)
           const out = handlerFn(new RequestContext(req, EMPTY_PARAMS, staticCtx, parsed))
           if (typeof out === "string") return new Response(out)
@@ -495,6 +497,7 @@ function compileJsonPostHandler(
     return req.json().then(
       (parsed: unknown): Response | Promise<Response> => {
         try {
+          if (maxJsonDepth > 0 && cl > maxJsonDepth * 2) assertJsonDepth(parsed, maxJsonDepth)
           if (rejectProtoKeys) assertNoProtoKeys(parsed)
           let bodyVal: unknown = parsed
           if (bodyStandard !== null) {
@@ -638,6 +641,7 @@ export function buildBunRoutes(
   useHeaders: boolean,
   hstsEnv: string | false,
   rejectProtoKeys: boolean,
+  maxJsonDepth: number,
 ): BunRoutes {
   const map: BunRoutes = {}
   const groups: PathGroup[] = []
@@ -789,6 +793,7 @@ export function buildBunRoutes(
         cr.bodySchema !== null ? cr.bodySchema["~standard"] : null,
         cr.bodyLimitBytes,
         rejectProtoKeys,
+        maxJsonDepth,
         isParameterized,
         useHeaders,
         rejectMethodOverride,

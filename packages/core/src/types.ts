@@ -357,6 +357,12 @@ export interface SecurityDefaults {
   readonly headers: boolean
   readonly bodyLimitBytes: number
   readonly rejectProtoKeys: boolean
+  /**
+   * Maximum JSON nesting depth accepted by the body parser. Prevents
+   * stack-overflow / CPU DoS from deeply nested payloads. `0` disables.
+   * Default: 64.
+   */
+  readonly maxJsonDepth: number
   readonly serverHeader: false
   /**
    * When true, a request carrying `X-HTTP-Method-Override` or

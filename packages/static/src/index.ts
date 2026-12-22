@@ -13,7 +13,7 @@
  *   new Hyper().use(staticFiles({ root: "./public", spa: true }))
  */
 
-import { stat } from "node:fs/promises"
+import { realpath, stat } from "node:fs/promises"
 import { resolve, sep } from "node:path"
 import { type HyperPlugin, acceptsEncoding, requestPathname } from "@hyper/core"
 
@@ -49,6 +49,12 @@ export interface StaticConfig {
   readonly precompressed?: boolean
   /** Enable HTTP `Range` (`206 Partial Content`) requests. Default: true. */
   readonly range?: boolean
+  /**
+   * Follow symlinks whose target lies outside `root`. Disabled by default so a
+   * symlink inside the static directory cannot expose files like `/etc/passwd`
+   * or `.env` outside the sandbox. Default: false.
+   */
+  readonly followSymlinks?: boolean
   /** Extra headers attached to every static file response. */
   readonly headers?: Readonly<Record<string, string>>
 }
@@ -173,6 +179,24 @@ function createHandler(
 
   const rootDir = resolve(config.root)
   const rootPrefix = rootDir.endsWith(sep) ? rootDir : rootDir + sep
+  const followSymlinks = config.followSymlinks === true
+  let realRootPromise: Promise<string> | null = null
+  const getRealRoot = (): Promise<string> => {
+    if (realRootPromise === null) {
+      realRootPromise = realpath(rootDir).catch(() => rootDir)
+    }
+    return realRootPromise
+  }
+  const isInsideRealRoot = async (absPath: string): Promise<boolean> => {
+    if (followSymlinks) return true
+    try {
+      const [realRoot, realTarget] = await Promise.all([getRealRoot(), realpath(absPath)])
+      const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep
+      return realTarget === realRoot || realTarget.startsWith(realPrefix)
+    } catch {
+      return false
+    }
+  }
   const prefix = normalizePrefix(config.prefix)
   const prefixWithSlash = prefix === "/" ? "/" : `${prefix}/`
   const indexFiles: readonly string[] =
@@ -226,7 +250,9 @@ function createHandler(
         for (const [i, compStat] of stats.entries()) {
           if (!compStat?.isFile() || compStat.size >= serveSize) continue
           if (Math.floor(compStat.mtimeMs / 1000) < sourceSec) continue
-          servePath = absPath + accepted[i]![1]
+          const candidate = absPath + accepted[i]![1]
+          if (!(await isInsideRealRoot(candidate))) continue
+          servePath = candidate
           serveSize = compStat.size
           encoding = accepted[i]![0]
         }
@@ -357,6 +383,7 @@ function createHandler(
 
     const s = stage === "rest" ? null : await statSafe(abs)
     if (s?.isFile()) {
+      if (!(await isInsideRealRoot(abs))) return new Response("Forbidden", { status: 403 })
       return respondFile(req, abs, normalizedRel, s, isHead)
     }
 
@@ -367,7 +394,7 @@ function createHandler(
         const idxAbs = resolveSafe(idxRel)
         if (idxAbs === null) continue
         const idxStat = await statSafe(idxAbs)
-        if (idxStat?.isFile()) {
+        if (idxStat?.isFile() && (await isInsideRealRoot(idxAbs))) {
           return respondFile(req, idxAbs, idxRel, idxStat, isHead)
         }
       }
@@ -381,7 +408,7 @@ function createHandler(
         const spaAbs = resolveSafe(spaFallback)
         if (spaAbs !== null) {
           const spaStat = await statSafe(spaAbs)
-          if (spaStat?.isFile()) {
+          if (spaStat?.isFile() && (await isInsideRealRoot(spaAbs))) {
             return respondFile(req, spaAbs, spaFallback, spaStat, isHead)
           }
         }

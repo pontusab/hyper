@@ -12,10 +12,12 @@
 
 import { HyperError } from "./error.ts"
 import {
-  DEFAULT_BODY_LIMIT_BYTES,
-  PrototypePollutionError,
-  assertNoProtoKeys,
   CONSTRUCTOR_KEY,
+  DEFAULT_BODY_LIMIT_BYTES,
+  DEFAULT_MAX_JSON_DEPTH,
+  PrototypePollutionError,
+  assertJsonDepthText,
+  assertNoProtoKeys,
   isForbiddenJsonKey,
 } from "./security.ts"
 
@@ -35,6 +37,7 @@ function jsonSafeReviver(key: string, value: unknown): unknown {
 export interface ReadBodyOptions {
   readonly maxBytes?: number
   readonly rejectProtoKeys?: boolean
+  readonly maxJsonDepth?: number
 }
 
 /** Read a request body as raw bytes honoring the byte limit. */
@@ -79,18 +82,21 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
 
   const contentLength = req.headers.get("content-length")
   if (contentLength !== null) {
-    const declared = Number(contentLength)
-    if (Number.isFinite(declared)) {
-      if (declared > max) throw payloadTooLarge(declared, max)
-      if (declared === 0) return ""
-      // Valid content-length within limit: use native req.text() fast path.
-      const text = await req.text()
-      // UTF-8 uses at most 3 bytes per UTF-16 code unit (surrogates checked by byteLength).
-      if (text.length * 3 > max) {
-        const actual = Buffer.byteLength(text)
-        if (actual > max) throw payloadTooLarge(actual, max)
+    const trimmed = contentLength.trim()
+    if (trimmed !== "" && /^\d+$/.test(trimmed)) {
+      const declared = Number(trimmed)
+      if (Number.isSafeInteger(declared)) {
+        if (declared > max) throw payloadTooLarge(declared, max)
+        if (declared === 0) return ""
+        // Valid content-length within limit: use native req.text() fast path.
+        const text = await req.text()
+        // UTF-8 uses at most 3 bytes per UTF-16 code unit (surrogates checked by byteLength).
+        if (text.length * 3 > max) {
+          const actual = Buffer.byteLength(text)
+          if (actual > max) throw payloadTooLarge(actual, max)
+        }
+        return text
       }
-      return text
     }
   }
 
@@ -139,6 +145,11 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
 export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): Promise<unknown> {
   const text = await readTextBody(req, opts)
   if (text === "") return undefined
+
+  const maxDepth = opts.maxJsonDepth ?? DEFAULT_MAX_JSON_DEPTH
+  if (maxDepth > 0 && text.length > maxDepth * 2) {
+    assertJsonDepthText(text, maxDepth)
+  }
 
   const checkProto = opts.rejectProtoKeys !== false
   // Skip reviver unless a forbidden key or `\u` escape appears in the raw text.

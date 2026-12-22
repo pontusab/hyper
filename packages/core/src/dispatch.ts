@@ -183,6 +183,7 @@ export async function dispatchFullAsync(
   useHeaders: boolean,
   hstsEnv: string | false,
   rejectProtoKeys: boolean,
+  maxJsonDepth: number,
 ): Promise<Response> {
   // Hooks, middleware, and the handler share this object, so it must belong to this request.
   let ctx: AppContext | undefined
@@ -213,7 +214,15 @@ export async function dispatchFullAsync(
         : out
       res = coerce(resolved, useHeaders)
     } else {
-      const resPromiseOrSync = runPipelineBody(cr, params, req, ctx, rejectProtoKeys, useHeaders)
+      const resPromiseOrSync = runPipelineBody(
+        cr,
+        params,
+        req,
+        ctx,
+        rejectProtoKeys,
+        maxJsonDepth,
+        useHeaders,
+      )
       res = isThenable<Response>(resPromiseOrSync)
         ? cr.timeoutMs > 0
           ? await withTimeout(resPromiseOrSync, cr.timeoutMs)
@@ -284,6 +293,7 @@ async function runPipelineBody(
   req: Request,
   ctx: AppContext,
   rejectProtoKeys: boolean,
+  maxJsonDepth: number,
   useHeaders: boolean,
 ): Promise<Response> {
   const parsedParams =
@@ -302,7 +312,11 @@ async function runPipelineBody(
   }
 
   if (cr.hasBodyMethod && !cr.rawBody) {
-    const raw = await parseBodyAuto(req, { maxBytes: cr.bodyLimitBytes, rejectProtoKeys })
+    const raw = await parseBodyAuto(req, {
+      maxBytes: cr.bodyLimitBytes,
+      rejectProtoKeys,
+      maxJsonDepth,
+    })
     ictx.body = cr.bodySchema !== null ? await parseStandardSync(cr.bodySchema, raw) : raw
   }
 

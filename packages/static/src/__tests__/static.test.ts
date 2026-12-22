@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gzipSync } from "node:zlib"
@@ -199,5 +199,49 @@ describe("@hyper/static", () => {
 
   test("requires a root", () => {
     expect(() => staticFiles({ root: "" })).toThrow(/root/)
+  })
+
+  test("refuses symlinks pointing outside root by default (including precompressed sidecars)", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "hyper-outside-"))
+    const secret = join(outside, "secret.txt")
+    const escapeLink = join(root, "escape.txt")
+    const insideLink = join(root, "inside-link.txt")
+    const precompBase = join(root, "note.txt")
+    const precompGz = join(root, "note.txt.gz")
+    try {
+      await writeFile(secret, "TOP_SECRET_OUTSIDE_ROOT")
+      await symlink(secret, escapeLink)
+      await symlink(join(root, "sub", "data.txt"), insideLink)
+      await writeFile(precompBase, "plain".repeat(100))
+      await symlink(secret, precompGz)
+
+      const locked = new Hyper().use(staticFiles({ root, precompressed: true }))
+      const escaped = await locked.fetch(new Request("http://local/escape.txt"))
+      expect(escaped.status).toBe(403)
+      expect(await escaped.text()).not.toContain("TOP_SECRET")
+
+      // Symlinks staying within root remain allowed.
+      const inside = await locked.fetch(new Request("http://local/inside-link.txt"))
+      expect(inside.status).toBe(200)
+      expect(await inside.text()).toBe("0123456789abcdef")
+
+      // Precompressed sidecar symlink outside root is ignored; plain file is served instead.
+      const pre = await locked.fetch(
+        new Request("http://local/note.txt", { headers: { "accept-encoding": "gzip" } }),
+      )
+      expect(pre.status).toBe(200)
+      expect(pre.headers.get("content-encoding")).toBeNull()
+      expect(await pre.text()).toBe("plain".repeat(100))
+
+      // Explicit opt-in still allows following symlinks when intentionally configured.
+      const optedIn = new Hyper().use(staticFiles({ root, followSymlinks: true }))
+      expect((await optedIn.fetch(new Request("http://local/escape.txt"))).status).toBe(200)
+    } finally {
+      await rm(escapeLink, { force: true })
+      await rm(insideLink, { force: true })
+      await rm(precompBase, { force: true })
+      await rm(precompGz, { force: true })
+      await rm(outside, { recursive: true, force: true })
+    }
   })
 })

@@ -16,7 +16,7 @@
  *   kernel zero-copy `sendfile` and Bun 1.5's native 404/403 status codes.
  */
 
-import type { HyperError } from "./error.ts"
+import { HyperError } from "./error.ts"
 import { DEFAULT_RESPONSE_HEADERS } from "./security.ts"
 import type { BunFileLike, HandlerReturn } from "./types.ts"
 
@@ -130,6 +130,15 @@ export function redirect(
   location: string,
   status: 301 | 302 | 303 | 307 | 308 = 302,
 ): TypedResponse<301 | 302 | 303 | 307 | 308, null> {
+  if (/[\r\n\0]/.test(location)) {
+    throw new HyperError({
+      status: 400,
+      code: "invalid_redirect",
+      message: "Redirect location must not contain control characters.",
+      why: "CR, LF, or NUL bytes in Location headers enable HTTP response splitting / header injection.",
+      fix: "Validate redirect targets against an allow-list and strip line breaks before calling redirect().",
+    })
+  }
   return new Response(null, {
     status,
     headers: { location },

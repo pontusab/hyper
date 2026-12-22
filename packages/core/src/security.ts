@@ -6,10 +6,14 @@
  * globally in `app({ security: {...} })`.
  */
 
+import { HyperError } from "./error.ts"
 import type { SecurityDefaults } from "./types.ts"
 
 /** Default 1 MB body size limit. */
 export const DEFAULT_BODY_LIMIT_BYTES: number = 1_048_576
+
+/** Default maximum JSON nesting depth. */
+export const DEFAULT_MAX_JSON_DEPTH: number = 64
 
 /** Default response headers (sans HSTS; HSTS only added on HTTPS in prod). */
 export const DEFAULT_RESPONSE_HEADERS: Readonly<Record<string, string>> = Object.freeze({
@@ -45,6 +49,7 @@ export const DEFAULT_SECURITY: SecurityDefaults = {
   headers: true,
   bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
   rejectProtoKeys: true,
+  maxJsonDepth: DEFAULT_MAX_JSON_DEPTH,
   serverHeader: false,
   rejectMethodOverride: true,
   requestTimeoutMs: 30_000,
@@ -59,6 +64,7 @@ export const MINIMAL_SECURITY: SecurityDefaults = {
   headers: false,
   bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
   rejectProtoKeys: true,
+  maxJsonDepth: DEFAULT_MAX_JSON_DEPTH,
   serverHeader: false,
   rejectMethodOverride: false,
   requestTimeoutMs: 0,
@@ -219,4 +225,75 @@ export class PrototypePollutionError extends Error {
     this.key = key
     this.path = path
   }
+}
+
+function jsonTooDeepError(maxDepth: number): HyperError {
+  return new HyperError({
+    status: 400,
+    code: "json_too_deep",
+    message: `JSON nesting exceeds the maximum depth of ${maxDepth}.`,
+    why: "Deeply nested JSON payloads can exhaust the call stack or CPU.",
+    fix: "Flatten the payload, or raise `security.maxJsonDepth` if deeper nesting is expected.",
+  })
+}
+
+/**
+ * String-aware single-pass scan checking JSON nesting depth before `JSON.parse()`.
+ * Callers short-circuit when `text.length <= maxDepth * 2`, so typical small payloads
+ * pay zero scanning cost.
+ */
+export function assertJsonDepthText(text: string, maxDepth: number): void {
+  if (maxDepth <= 0 || text.length <= maxDepth * 2) return
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i)
+    if (inString) {
+      if (escaped) {
+        escaped = false
+      } else if (c === 92 /* '\\' */) {
+        escaped = true
+      } else if (c === 34 /* '"' */) {
+        inString = false
+      }
+      continue
+    }
+    if (c === 34 /* '"' */) {
+      inString = true
+    } else if (c === 123 /* '{' */ || c === 91 /* '[' */) {
+      depth++
+      if (depth > maxDepth) throw jsonTooDeepError(maxDepth)
+    } else if (c === 125 /* '}' */ || c === 93 /* ']' */) {
+      if (depth > 0) depth--
+    }
+  }
+}
+
+/**
+ * Bounded-depth check for already-parsed JSON values (used by Bun's native
+ * `req.json()` fast path). Stops at `maxDepth` so it can never overflow the stack.
+ */
+export function assertJsonDepth(value: unknown, maxDepth: number): void {
+  if (maxDepth <= 0 || value === null || typeof value !== "object") return
+  if (exceedsDepth(value, maxDepth)) throw jsonTooDeepError(maxDepth)
+}
+
+function exceedsDepth(value: unknown, remaining: number): boolean {
+  if (value === null || typeof value !== "object") return false
+  if (remaining <= 0) return true
+  const next = remaining - 1
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i]
+      if (item !== null && typeof item === "object" && exceedsDepth(item, next)) return true
+    }
+    return false
+  }
+  const obj = value as Record<string, unknown>
+  for (const key in obj) {
+    const child = obj[key]
+    if (child !== null && typeof child === "object" && exceedsDepth(child, next)) return true
+  }
+  return false
 }

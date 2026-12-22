@@ -19,12 +19,12 @@ export interface FileOptions {
  * detects the BunFile shape and passes through via `sendfile`.
  */
 export function file(path: string, opts: FileOptions = {}): import("bun").BunFile {
-  if (!opts.allowTraversal && hasTraversal(path)) {
+  if (path.includes("\0") || (!opts.allowTraversal && hasTraversal(path))) {
     throw new HyperError({
       status: 400,
       code: "path_traversal",
-      message: "Refusing to serve a path containing '..' segments.",
-      why: "Path traversal is a common attack; Hyper rejects it at the file helper.",
+      message: "Refusing to serve a path containing '..' segments or null bytes.",
+      why: "Path traversal and null-byte truncation are common file-serving attacks; Hyper rejects them at the file helper.",
       fix: "Pass `allowTraversal: true` only when serving from a sandboxed prefix you control.",
     })
   }

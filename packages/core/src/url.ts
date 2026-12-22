@@ -2,6 +2,8 @@
  * Zero-allocation URL, pathname, and query-string helpers for the HTTP hot path.
  */
 
+import { isForbiddenJsonKey } from "./security.ts"
+
 export function isHttpsUrl(u: string): boolean {
   return u.length > 5 && u.charCodeAt(4) === 115 /* 's' */ && u.startsWith("https:")
 }
@@ -84,8 +86,9 @@ export function parseQueryFromRawUrl(rawUrl: string): Record<string, string | st
 }
 
 function addQueryValue(out: Record<string, string | string[]>, key: string, value: string): void {
+  if ((key.length === 9 || key.length === 11) && isForbiddenJsonKey(key)) return
   const existing = out[key]
-  // Own keys only, or `?__proto__=a` would find `Object.prototype`.
+  // Own keys only, or `?toString=a` would find `Object.prototype.toString`.
   if (existing === undefined || !Object.hasOwn(out, key)) {
     out[key] = value
     return

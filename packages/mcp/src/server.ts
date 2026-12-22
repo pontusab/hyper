@@ -20,8 +20,9 @@ import {
   HyperError,
   type JsonSchemaConverter,
   type MCPManifest,
+  PrototypePollutionError,
   clientIp,
-  readTextBody,
+  parseJsonBody,
   trackServer,
 } from "@hyper/core"
 
@@ -143,6 +144,8 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     cfg.manifest ?? app.toMCPManifest(cfg.converters ? { converters: cfg.converters } : {})
   const allowedOrigins = new Set(cfg.allowedOrigins ?? [])
   const maxBytes = app.__config.security?.bodyLimitBytes
+  const maxJsonDepth = app.__config.security?.maxJsonDepth
+  const rejectProtoKeys = app.__config.security?.rejectProtoKeys
   const byName = new Map(manifest.tools.map((t) => [t.name, t]))
   const listedTools = manifest.tools.map((t) => ({
     name: t.name,
@@ -211,9 +214,22 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
 
     let raw: unknown
     try {
-      raw = JSON.parse(await readTextBody(req, maxBytes === undefined ? {} : { maxBytes }))
+      raw = await parseJsonBody(req, {
+        ...(maxBytes !== undefined && { maxBytes }),
+        ...(maxJsonDepth !== undefined && { maxJsonDepth }),
+        ...(rejectProtoKeys !== undefined && { rejectProtoKeys }),
+      })
     } catch (e) {
-      if (e instanceof HyperError) return refuse(e.status, e.message)
+      if (e instanceof PrototypePollutionError) return refuse(400, e.message)
+      if (e instanceof HyperError) {
+        if (e.code === "invalid_json") {
+          return json(
+            { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } },
+            400,
+          )
+        }
+        return refuse(e.status, e.message)
+      }
       return json(
         { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } },
         400,

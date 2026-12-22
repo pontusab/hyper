@@ -137,7 +137,7 @@ export function apiKey(config: ApiKeyConfig): Middleware {
   const verify = config.verify
   const cacheTtlMs = config.cacheTtlMs ?? 0
   const cacheMaxEntries = config.cacheMaxEntries ?? 1000
-  const realm = (config.realm ?? "api").replace(/"/g, "")
+  const realm = (config.realm ?? "api").replace(/["\r\n]/g, "")
 
   const unauthInit: ResponseInit = {
     status: 401,

@@ -64,7 +64,13 @@ function createSweeper<V>(
   }
 }
 
-export function memoryLimiter(): RateLimitStore {
+export interface MemoryLimiterOptions {
+  /** Maximum tracked keys before oldest entries are evicted. Default: 100_000. */
+  readonly maxEntries?: number
+}
+
+export function memoryLimiter(opts: MemoryLimiterOptions = {}): RateLimitStore {
+  const maxEntries = opts.maxEntries ?? 100_000
   const buckets = new Map<string, Bucket>()
   const sweep = createSweeper(buckets, (b, now) => b.reset <= now)
   return {
@@ -72,7 +78,13 @@ export function memoryLimiter(): RateLimitStore {
       const now = Date.now()
       let b = buckets.get(key)
       if (b === undefined || b.reset <= now) {
+        if (b !== undefined) buckets.delete(key)
         sweep(now)
+        while (buckets.size >= maxEntries) {
+          const oldestKey = buckets.keys().next().value
+          if (oldestKey === undefined) break
+          buckets.delete(oldestKey)
+        }
         b = new Bucket(0, now + windowMs)
         buckets.set(key, b)
       }
@@ -161,14 +173,45 @@ function ipKey(opts: ClientIpOptions): (req: Request) => string {
   }
 }
 
-/** One IPv6 customer usually controls a whole /64, so count it as a single caller. */
+/**
+ * One IPv6 customer usually controls a whole /64, so count it as a single caller.
+ * IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d` or `::ffff:hhhh:hhhh`) are unwrapped
+ * to IPv4 so dual-stack servers don't collapse every IPv4 client into one bucket.
+ */
 function ipBucket(ip: string): string {
   if (!ip.includes(":")) return ip
-  const [head = "", tail] = ip.split("::")
+  let s = ip.trim().toLowerCase()
+  if (s.startsWith("[") && s.endsWith("]")) s = s.slice(1, -1)
+  const zone = s.indexOf("%")
+  if (zone !== -1) s = s.slice(0, zone)
+  if (s.startsWith("::ffff:")) {
+    const tail = s.slice(7)
+    if (tail.includes(".")) return tail
+    const hexParts = tail.split(":")
+    if (hexParts.length === 2) {
+      const hi = Number.parseInt(hexParts[0]!, 16)
+      const lo = Number.parseInt(hexParts[1]!, 16)
+      if (
+        Number.isInteger(hi) &&
+        Number.isInteger(lo) &&
+        hi >= 0 &&
+        hi <= 0xffff &&
+        lo >= 0 &&
+        lo <= 0xffff
+      ) {
+        return `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`
+      }
+    }
+  }
+  const [head = "", tail] = s.split("::")
   const left = head === "" ? [] : head.split(":")
   const right = tail ? tail.split(":") : []
   const zeros = new Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0")
-  return `${[...left, ...zeros, ...right].slice(0, 4).join(":")}::/64`
+  const prefix = [...left, ...zeros, ...right].slice(0, 4).map((g) => {
+    const n = Number.parseInt(g, 16)
+    return Number.isNaN(n) ? g : n.toString(16)
+  })
+  return `${prefix.join(":")}::/64`
 }
 
 /**

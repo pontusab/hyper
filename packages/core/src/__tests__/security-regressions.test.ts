@@ -5,13 +5,15 @@
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test"
 import {
+  Hyper,
   HyperError,
   type HyperPlugin,
-  Hyper,
   type Middleware,
   app,
   clientIp,
+  file,
   group,
+  redirect,
   requestPathname,
   route,
   setClientIp,
@@ -362,7 +364,7 @@ describe("composition and re-entrant dispatch", () => {
         return first instanceof Response && first.status === 401 ? next() : first
       }
       const noop: Middleware = ({ next }) => next()
-      const strictAuth: Middleware = ({ next }) => {
+      const strictAuth: Middleware = () => {
         authRuns++
         return new Response("denied", { status: 401 })
       }
@@ -379,5 +381,91 @@ describe("composition and re-entrant dispatch", () => {
       await running?.close(false)
       running = undefined
     }
+  })
+})
+
+describe("boundary hardening", () => {
+  test("deeply nested JSON is rejected with 400 under both fetch() and listen()", async () => {
+    const a = new Hyper().post("/echo", ({ body }) => ({ ok: body !== undefined }))
+    const base = serve(a)
+    const allowed64 = `${"[".repeat(64)}1${"]".repeat(64)}`
+    const tooDeep65 = `${"[".repeat(65)}1${"]".repeat(65)}`
+    const stackKiller = `${'{"a":'.repeat(50_000)}1${"}".repeat(50_000)}`
+    const bracketsInString = JSON.stringify({ note: "[".repeat(200) })
+
+    for (const send of [
+      (body: string) =>
+        a.fetch(
+          new Request("http://local/echo", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body,
+          }),
+        ),
+      (body: string) =>
+        fetch(`${base}/echo`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body,
+        }),
+    ]) {
+      expect((await send(allowed64)).status).toBe(200)
+      expect((await send(bracketsInString)).status).toBe(200)
+      const r65 = await send(tooDeep65)
+      expect(r65.status).toBe(400)
+      expect(await r65.text()).toContain("json_too_deep")
+      const killer = await send(stackKiller)
+      expect(killer.status).toBe(400)
+      expect(await killer.text()).toContain("json_too_deep")
+    }
+  })
+
+  test("malformed Content-Length never drops bodies or bypasses bodyLimitBytes", async () => {
+    const a = new Hyper({ security: { bodyLimitBytes: 16 } }).post("/echo", ({ body }) => ({
+      got: body,
+    }))
+    for (const cl of ["", "-1", "1e2"]) {
+      const small = await a.fetch(
+        new Request("http://local/echo", {
+          method: "POST",
+          headers: { "content-type": "application/json", "content-length": cl },
+          body: '{"a":1}',
+        }),
+      )
+      expect(small.status, `small cl=${JSON.stringify(cl)}`).toBe(200)
+      expect(await small.json()).toEqual({ got: { a: 1 } })
+
+      const big = await a.fetch(
+        new Request("http://local/echo", {
+          method: "POST",
+          headers: { "content-type": "application/json", "content-length": cl },
+          body: JSON.stringify({ x: "a".repeat(64) }),
+        }),
+      )
+      expect(big.status, `big cl=${JSON.stringify(cl)}`).toBe(413)
+    }
+  })
+
+  test("query parsing strips prototype-chain keys", async () => {
+    const a = new Hyper().get("/q", ({ query }) => ({
+      keys: Object.keys(query),
+      ok: query.ok,
+    }))
+    const res = await a.fetch(
+      new Request("http://local/q?__proto__=x&constructor=y&prototype=z&ok=1"),
+    )
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ keys: ["ok"], ok: "1" })
+  })
+
+  test("file() rejects null bytes and redirect() rejects CRLF header injection", async () => {
+    expect(() => file("uploads/report.pdf\0.png")).toThrow(/null bytes/)
+    expect(() => redirect("https://example.com\r\nSet-Cookie: evil=1")).toThrow(
+      /control characters/,
+    )
+    expect(() => redirect("/safe\nHeader: x")).toThrow(/control characters/)
+    const a = new Hyper().get("/r", ({ query }) => redirect(String(query.to ?? "/")))
+    const bad = await a.fetch(new Request("http://local/r?to=https://a.test%0d%0aX-Injected:1"))
+    expect(bad.status).toBe(400)
   })
 })

@@ -182,4 +182,33 @@ describe("@hyper/auth-jwt rejects", () => {
     expect(gone.status).toBe(401)
     expect(gone.body).toContain("unknown_user")
   })
+
+  test("tokens with unsupported RFC 7515 crit headers or malleable non-base64url padding", async () => {
+    const valid = await signJwt({ sub: "u" })
+    expect((await get(valid)).status).toBe(200)
+    // Appending non-base64url chars or '=' padding must not pass verification.
+    expect((await get(`${valid}=`)).status).toBe(401)
+    expect((await get(`${valid}!`)).status).toBe(401)
+
+    // Sign a token declaring an unsupported critical extension (`crit`).
+    const enc = (o: unknown) =>
+      btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
+    const body = `${enc({ alg: "HS256", typ: "JWT", crit: ["x-required"] })}.${enc({ sub: "u" })}`
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(SECRET),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["sign"],
+    )
+    const sig = new Uint8Array(
+      await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(body)),
+    )
+    let s = ""
+    for (let i = 0; i < sig.length; i++) s += String.fromCharCode(sig[i]!)
+    const critToken = `${body}.${btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")}`
+    const res = await get(critToken)
+    expect(res.status).toBe(401)
+    expect(res.body).toContain("invalid_token")
+  })
 })

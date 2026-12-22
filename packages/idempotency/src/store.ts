@@ -49,7 +49,13 @@ function createSweeper<V>(
   }
 }
 
-export function memoryStore(): IdempotencyStore {
+export interface MemoryStoreOptions {
+  /** Maximum cached responses before oldest entries are evicted. Default: 100_000. */
+  readonly maxEntries?: number
+}
+
+export function memoryStore(opts: MemoryStoreOptions = {}): IdempotencyStore {
+  const maxEntries = opts.maxEntries ?? 100_000
   const data = new Map<string, { value: CachedResponse; expires: number }>()
   const locks = new Map<string, number>()
   const sweepData = createSweeper(data, (v, now) => v.expires < now)
@@ -67,6 +73,12 @@ export function memoryStore(): IdempotencyStore {
     set(key, value, ttlMs) {
       const now = Date.now()
       sweepData(now)
+      if (data.has(key)) data.delete(key)
+      while (data.size >= maxEntries) {
+        const oldestKey = data.keys().next().value
+        if (oldestKey === undefined) break
+        data.delete(oldestKey)
+      }
       data.set(key, { value, expires: now + ttlMs })
     },
     lock(key, ttlMs) {
@@ -74,6 +86,11 @@ export function memoryStore(): IdempotencyStore {
       const existing = locks.get(key)
       if (existing && existing >= now) return false
       sweepLocks(now)
+      while (locks.size >= maxEntries) {
+        const oldestKey = locks.keys().next().value
+        if (oldestKey === undefined) break
+        locks.delete(oldestKey)
+      }
       locks.set(key, now + ttlMs)
       return true
     },

@@ -58,23 +58,26 @@ A compressed file older than its original is ignored, so a forgotten rebuild can
 
 ## Options
 
-| Option          | Default        | Description                                                                            |
-| --------------- | -------------- | -------------------------------------------------------------------------------------- |
-| `root`          | Required       | Sandboxed directory on disk to serve files from.                                       |
-| `prefix`        | `"/"`          | URL mount prefix (e.g. `"/assets"`).                                                   |
-| `index`         | `"index.html"` | Directory index file(s), or `false` to disable.                                        |
-| `spa`           | `false`        | `true` answers with `index.html` when no file or route matches, or pass another file.  |
-| `dotfiles`      | `"deny"`       | Dotfiles without a route: `"deny"` → `403`, `"ignore"` → `404`, `"allow"` serves them. |
-| `etag`          | `true`         | Emits fast `size-mtime` weak ETags and responds `304` to `If-None-Match`.              |
-| `lastModified`  | `true`         | Emits `Last-Modified` and responds `304` to `If-Modified-Since`.                       |
-| `maxAge`        | `0`            | Sets `Cache-Control: public, max-age=<n>` in seconds.                                  |
-| `immutable`     | `false`        | Appends `, immutable` to `Cache-Control`.                                              |
-| `cacheControl`  | `undefined`    | Explicit `Cache-Control` string or `(relativePath) => string \| undefined` hook.       |
-| `precompressed` | `false`        | Serves `.zst`, `.br`, or `.gz` sidecars based on `Accept-Encoding`.                    |
-| `range`         | `true`         | Supports `Range` (`206`), and `If-Range` with the `Last-Modified` date.                |
-| `headers`       | `undefined`    | Extra response headers added to every static response.                                 |
+| Option           | Default        | Description                                                                            |
+| ---------------- | -------------- | -------------------------------------------------------------------------------------- |
+| `root`           | Required       | Sandboxed directory on disk to serve files from.                                       |
+| `prefix`         | `"/"`          | URL mount prefix (e.g. `"/assets"`).                                                   |
+| `index`          | `"index.html"` | Directory index file(s), or `false` to disable.                                        |
+| `spa`            | `false`        | `true` answers with `index.html` when no file or route matches, or pass another file.  |
+| `dotfiles`       | `"deny"`       | Dotfiles without a route: `"deny"` → `403`, `"ignore"` → `404`, `"allow"` serves them. |
+| `etag`           | `true`         | Emits fast `size-mtime` weak ETags and responds `304` to `If-None-Match`.              |
+| `lastModified`   | `true`         | Emits `Last-Modified` and responds `304` to `If-Modified-Since`.                       |
+| `maxAge`         | `0`            | Sets `Cache-Control: public, max-age=<n>` in seconds.                                  |
+| `immutable`      | `false`        | Appends `, immutable` to `Cache-Control`.                                              |
+| `cacheControl`   | `undefined`    | Explicit `Cache-Control` string or `(relativePath) => string \| undefined` hook.       |
+| `precompressed`  | `false`        | Serves `.zst`, `.br`, or `.gz` sidecars based on `Accept-Encoding`.                    |
+| `range`          | `true`         | Supports `Range` (`206`), and `If-Range` with the `Last-Modified` date.                |
+| `followSymlinks` | `false`        | Follows symlinks pointing outside `root` when `true`. Refused with `403` by default.   |
+| `headers`        | `undefined`    | Extra response headers added to every static response.                                 |
 
 <Callout title="Path traversal protection" tone="info">
   Paths containing null bytes, backslashes, or `..` segments that escape `root` are rejected with
-  `400` / `403`. Dotfiles like `.env` and `.git` are denied by default.
+  `400` / `403`, and symlinks whose real target lies outside `root` are refused unless
+  `followSymlinks: true` is explicitly enabled. Dotfiles like `.env` and `.git` are denied by
+  default.
 </Callout>

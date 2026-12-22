@@ -83,4 +83,37 @@ describe("signatures", () => {
     expect(verify(`v=${sig.slice(4)}`)).toBe(false)
     expect(verify("v=")).toBe(false)
   })
+
+  test("route-level webhook middleware enforces maxBytes on rawBody routes", async () => {
+    const a = new Hyper().post(
+      "/hook",
+      { rawBody: true, use: [webhook({ provider: "github", secret, maxBytes: 16 })] },
+      ({ ctx }) => ok({ size: ctx.webhook?.rawBody.byteLength ?? 0 }),
+    )
+    const small = '{"ok":1}'
+    expect(
+      (
+        await a.fetch(
+          new Request("http://local/hook", {
+            method: "POST",
+            headers: { "x-hub-signature-256": sign(small) },
+            body: small,
+          }),
+        )
+      ).status,
+    ).toBe(200)
+
+    const oversized = "x".repeat(64)
+    expect(
+      (
+        await a.fetch(
+          new Request("http://local/hook", {
+            method: "POST",
+            headers: { "x-hub-signature-256": sign(oversized) },
+            body: oversized,
+          }),
+        )
+      ).status,
+    ).toBe(413)
+  })
 })

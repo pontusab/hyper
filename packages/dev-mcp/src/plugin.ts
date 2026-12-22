@@ -13,8 +13,11 @@
 
 import {
   type HyperApp,
+  HyperError,
   type HyperPlugin,
+  PrototypePollutionError,
   clientIp,
+  parseJsonBody,
   readTextBody,
   requestPathname,
 } from "@hyper/core"
@@ -95,10 +98,8 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
             { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
           )
         }
-        return req
-          .json()
-          .catch(() => null)
-          .then((body) => {
+        return parseJsonBody(req, { maxBytes: MAX_RECORDED_BODY }).then(
+          (body) => {
             if (!isValidJsonRpc(body)) {
               return new Response(
                 JSON.stringify({
@@ -110,7 +111,23 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
               )
             }
             return handle(body, tools)
-          })
+          },
+          (e) => {
+            const status = e instanceof HyperError ? e.status : 400
+            const message =
+              e instanceof PrototypePollutionError || e instanceof HyperError
+                ? e.message
+                : "bad request"
+            return new Response(
+              JSON.stringify({
+                jsonrpc: "2.0",
+                id: null,
+                error: { code: -32600, message },
+              }),
+              { status, headers: { "content-type": "application/json; charset=utf-8" } },
+            )
+          },
+        )
       },
       async before({ req }) {
         requestIds.set(req, crypto.randomUUID())
@@ -302,7 +319,10 @@ function whyDenied(req: Request, allowed: ReadonlySet<string>): string | null {
   if (ip === null) {
     return "Can't see the caller's IP. Pass the server along: `fetch: (req, server) => app.fetch(req, server)`."
   }
-  if (!ip.startsWith("127.") && !allowed.has(ip)) return `${ip} is not a local address.`
+  const normalizedIp = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip
+  if (!normalizedIp.startsWith("127.") && !allowed.has(normalizedIp) && !allowed.has(ip)) {
+    return `${ip} is not a local address.`
+  }
   // DNS rebinding points an attacker's domain at 127.0.0.1, so a local socket isn't enough.
   const host = extractHostName(req.headers.get("host") ?? new URL(req.url).host)
   if (!allowed.has(host)) return `Host "${host}" is not allowed.`

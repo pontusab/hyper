@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, app, route } from "@hyper/core"
-import { idempotency } from "../index.ts"
+import { idempotency, memoryStore } from "../index.ts"
 
 describe("@hyper/idempotency", () => {
   let calls = 0
@@ -110,5 +110,16 @@ describe("@hyper/idempotency keeps keys apart", () => {
     const all = await Promise.all([post("/orders/1"), post("/orders/1"), post("/orders/1")])
     expect(calls()).toBe(1)
     expect(all.map((r) => r.status).sort()).toEqual([200, 409, 409])
+  })
+
+  test("memoryStore caps cached entries with maxEntries", async () => {
+    const store = memoryStore({ maxEntries: 2 })
+    const entry = { status: 200, headers: {}, body: "ok", createdAt: Date.now() }
+    await store.set("k1", entry, 60_000)
+    await store.set("k2", entry, 60_000)
+    await store.set("k3", entry, 60_000)
+    expect(await store.get("k1")).toBeUndefined()
+    expect(await store.get("k2")).toBeDefined()
+    expect(await store.get("k3")).toBeDefined()
   })
 })

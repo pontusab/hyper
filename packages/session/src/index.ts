@@ -49,7 +49,13 @@ function createSweeper<V>(
   }
 }
 
-export function memorySessions(): SessionStore {
+export interface MemorySessionsOptions {
+  /** Maximum active sessions before oldest entries are evicted. Default: 100_000. */
+  readonly maxEntries?: number
+}
+
+export function memorySessions(opts: MemorySessionsOptions = {}): SessionStore {
+  const maxEntries = opts.maxEntries ?? 100_000
   const m = new Map<string, { data: Record<string, unknown>; expires: number }>()
   const sweep = createSweeper(m, (v, now) => v.expires < now)
   return {
@@ -65,6 +71,12 @@ export function memorySessions(): SessionStore {
     set(id, data, ttlMs) {
       const now = Date.now()
       sweep(now)
+      if (m.has(id)) m.delete(id)
+      while (m.size >= maxEntries) {
+        const oldestKey = m.keys().next().value
+        if (oldestKey === undefined) break
+        m.delete(oldestKey)
+      }
       m.set(id, { data, expires: now + ttlMs })
     },
     destroy(id) {

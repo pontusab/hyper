@@ -174,8 +174,13 @@ function createForwarder(config: ProxyConfig): Forward {
     upstreamUrl.pathname = `${basePath}${normalizedPath}`
     upstreamUrl.search = incomingUrl.search
 
-    // Guard against path-rewrite origin escapes.
-    if (upstreamUrl.origin !== baseTarget.origin) {
+    // Guard against path-rewrite origin escapes and target base-path traversal.
+    if (
+      upstreamUrl.origin !== baseTarget.origin ||
+      (basePath !== "" &&
+        upstreamUrl.pathname !== basePath &&
+        !upstreamUrl.pathname.startsWith(`${basePath}/`))
+    ) {
       return new Response('{"error":"bad_gateway","code":"origin_mismatch"}', {
         status: 502,
         headers: { "content-type": "application/json" },

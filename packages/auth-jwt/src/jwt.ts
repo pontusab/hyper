@@ -142,6 +142,8 @@ export interface ParsedJwt {
   readonly signature: Buffer
 }
 
+const BASE64URL_RE = /^[A-Za-z0-9_-]+$/
+
 export function parseJwt(token: string, allowed: ReadonlySet<string>): ParsedJwt {
   const dot1 = token.indexOf(".")
   if (dot1 <= 0) throw new JwtError("invalid_token", "malformed jwt")
@@ -149,15 +151,28 @@ export function parseJwt(token: string, allowed: ReadonlySet<string>): ParsedJwt
   if (dot2 <= dot1 + 1 || token.indexOf(".", dot2 + 1) !== -1) {
     throw new JwtError("invalid_token", "malformed jwt")
   }
-  const header = parsePart(token.slice(0, dot1)) as unknown as JwtHeader
+  const rawHeader = token.slice(0, dot1)
+  const rawPayload = token.slice(dot1 + 1, dot2)
+  const rawSig = token.slice(dot2 + 1)
+  if (!BASE64URL_RE.test(rawHeader) || !BASE64URL_RE.test(rawPayload)) {
+    throw new JwtError("invalid_token", "malformed jwt")
+  }
+  const header = parsePart(rawHeader) as unknown as JwtHeader & { readonly crit?: unknown }
+  // RFC 7515 §4.1.11: reject tokens declaring critical header extensions we do not implement.
+  if ("crit" in header) {
+    throw new JwtError("invalid_token", "unsupported critical header extension")
+  }
   if (!allowed.has(header.alg)) {
     throw new JwtError("alg_not_allowed", `disallowed alg: ${header.alg}`)
   }
+  if (!BASE64URL_RE.test(rawSig)) {
+    throw new JwtError("invalid_token", "malformed jwt")
+  }
   return {
     header,
-    rawPayload: token.slice(dot1 + 1, dot2),
+    rawPayload,
     signed: token.slice(0, dot2),
-    signature: Buffer.from(token.slice(dot2 + 1), "base64url"),
+    signature: Buffer.from(rawSig, "base64url"),
   }
 }
 

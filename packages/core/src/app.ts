@@ -78,6 +78,7 @@ export function app(config: AppConfig = {}): HyperApp {
     headers: config.security?.headers ?? DEFAULT_SECURITY.headers,
     bodyLimitBytes: config.security?.bodyLimitBytes ?? DEFAULT_SECURITY.bodyLimitBytes,
     rejectProtoKeys: config.security?.rejectProtoKeys ?? DEFAULT_SECURITY.rejectProtoKeys,
+    maxJsonDepth: config.security?.maxJsonDepth ?? DEFAULT_SECURITY.maxJsonDepth,
     serverHeader: false,
     rejectMethodOverride:
       config.security?.rejectMethodOverride ?? DEFAULT_SECURITY.rejectMethodOverride,
@@ -218,6 +219,7 @@ export function app(config: AppConfig = {}): HyperApp {
   const useHeaders = security.headers
   const hstsEnv = security.hstsEnv
   const rejectProtoKeys = security.rejectProtoKeys
+  const maxJsonDepth = security.maxJsonDepth
   const hasLifecycleHooks = hooks.hasBefore || hooks.hasAfter || hooks.hasOnError
 
   const dispatchMatched = (
@@ -272,6 +274,7 @@ export function app(config: AppConfig = {}): HyperApp {
       useHeaders,
       hstsEnv,
       rejectProtoKeys,
+      maxJsonDepth,
     )
   }
 
@@ -412,6 +415,7 @@ export function app(config: AppConfig = {}): HyperApp {
     useHeaders,
     hstsEnv,
     rejectProtoKeys,
+    maxJsonDepth,
   )
 
   const fetchWithCtx = async (req: Request, extra: AppContext): Promise<Response> => {

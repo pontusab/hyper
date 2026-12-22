@@ -202,4 +202,45 @@ describe("@hyper/dev-mcp", () => {
     // Replays need the real values.
     expect(recorder.requests(1)[0]?.body).toContain("hunter2")
   })
+
+  test("enforces body limits, rejects prototype-pollution keys, and handles dual-stack loopback", async () => {
+    const b = app({ routes: [hi], plugins: [devMcp({ enabled: true })] })
+    const sendAs = (ip: string, body: string) => {
+      const req = new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body,
+      })
+      setClientIp(req, ip)
+      return b.fetch(req)
+    }
+
+    // Dual-stack loopback allowed; dual-stack non-loopback rejected.
+    expect(
+      (await sendAs("::ffff:127.0.0.1", '{"jsonrpc":"2.0","id":1,"method":"ping"}')).status,
+    ).toBe(200)
+    expect(
+      (await sendAs("::ffff:10.0.0.1", '{"jsonrpc":"2.0","id":1,"method":"ping"}')).status,
+    ).toBe(403)
+
+    // Prototype pollution rejected.
+    expect(
+      (
+        await sendAs(
+          "127.0.0.1",
+          '{"jsonrpc":"2.0","id":1,"method":"ping","params":{"__proto__":{"p":1}}}',
+        )
+      ).status,
+    ).toBe(400)
+
+    // Oversized JSON-RPC payload rejected with 413.
+    expect(
+      (
+        await sendAs(
+          "127.0.0.1",
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping", params: "x".repeat(70_000) }),
+        )
+      ).status,
+    ).toBe(413)
+  })
 })

@@ -4,6 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - 2026-12-22
+
+Broad security hardening across core and 11 first-party components: JSON nesting depth limits, strict `Content-Length`/query/`file()`/`redirect()` boundary guards, static symlink sandboxing, path-scoped proxy SSRF protection, dual-stack rate-limit isolation, RFC 7515 JWT hardening, bounded in-memory stores, and uniform MCP JSON-RPC input validation.
+
+### Security
+
+- **JSON nesting depth cap (`security.maxJsonDepth`, default `64`).** Deeply nested JSON payloads are rejected with `400 json_too_deep` under both `app.fetch()` and `.listen()` (preventing stack-overflow / CPU DoS), while small payloads skip scanning completely.
+- **Core boundary hardening.** Strict integer validation on `Content-Length` prevents malformed headers (`""`, `"-1"`, `"1e2"`) from dropping bodies or bypassing `bodyLimitBytes`; query parsing strips `__proto__`, `constructor`, and `prototype`; `file()` rejects null bytes; `redirect()` rejects CR/LF/NUL control characters.
+- **`@hyper/static` blocks symlink escapes outside `root`.** Files, index files, SPA fallbacks, and precompressed sidecars are checked with `realpath()` and refused with `403` unless `followSymlinks: true` is opted in.
+- **`@hyper/proxy` blocks path-scoped `target` traversal.** Requests whose rewritten pathname escapes a target URL's base path are refused with `502`.
+- **`@hyper/rate-limit` unwraps dual-stack IPv4-mapped IPv6 addresses (`::ffff:a.b.c.d`)**, canonicalizes IPv6 `/64` prefixes, and bounds `memoryLimiter({ maxEntries })` (`100_000` default) so unique keys cannot exhaust memory.
+- **`@hyper/auth-jwt` rejects RFC 7515 `crit` header extensions and non-base64url token malleability.**
+- **Bounded memory & uniform input validation across components.** Route-level `webhook()` enforces `maxBytes` on `rawBody` routes; `csp()` JSON-encodes `reportUri` and rejects CR/LF/`;` injection at boot; `apiKey()` strips CR/LF from `realm`; `memoryStore()` (`@hyper/idempotency`) and `memorySessions()` (`@hyper/session`) cap entries (`maxEntries`, default `100_000`); `@hyper/mcp` and `@hyper/dev-mcp` parse JSON-RPC bodies through core's `parseJsonBody()` (enforcing size, depth, and prototype-key guards) and recognize dual-stack loopback `::ffff:127.0.0.1`.
+
 ## [1.3.0] - 2026-12-22
 
 Security hardening across core, CLI, session, cache, log, and API key auth, plus single-file `AGENTS.md` agent rules. Some changes tighten behavior: look for **Breaking**.

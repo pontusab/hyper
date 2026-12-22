@@ -28,6 +28,7 @@ The `server` header is suppressed by default (`serverHeader: false`).
 | ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
 | `bodyLimitBytes`       | `1_048_576` (1 MB) | Largest request body. Larger ones get `413`. Can be set per route.                                                     |
 | `rejectProtoKeys`      | `true`             | Rejects JSON keys named `__proto__`, `constructor`, or `prototype` with `400` (`PrototypePollutionError`).             |
+| `maxJsonDepth`         | `64`               | Maximum JSON nesting depth accepted by the body parser (`400 json_too_deep`). Set to `0` to disable.                   |
 | `rejectMethodOverride` | `true`             | Rejects `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `?_method=` smuggling attempts with `400`. |
 | `requestTimeoutMs`     | `30_000` (30 s)    | Aborts stalled handlers and returns `504`. Set to `0` to disable for long-lived streams.                               |
 

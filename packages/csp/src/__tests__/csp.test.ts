@@ -53,4 +53,23 @@ describe("@hyper/csp", () => {
     )
     expect(res.headers.get("report-to")).toContain('"group":"csp"')
   })
+
+  test("rejects directive/header injection characters at boot and JSON-escapes reportUri", async () => {
+    expect(() => csp({ reportUri: "https://a.test/r\r\nX-Injected: 1" })).toThrow(/control/)
+    expect(() => csp({ directives: { "script-src": ["'self'; default-src *"] } })).toThrow(
+      /invalid character/,
+    )
+    expect(() => csp({ directives: { "script-src": ["'self'\nX-Injected: 1"] } })).toThrow(
+      /invalid character/,
+    )
+    const a = app({
+      routes: [route.get("/").handle(() => "ok")],
+      plugins: [csp({ reportUri: 'https://reports.example.com/csp?q="quoted"' })],
+    })
+    const res = await a.fetch(new Request("http://local/"))
+    const parsed = JSON.parse(res.headers.get("report-to")!) as {
+      endpoints: Array<{ url: string }>
+    }
+    expect(parsed.endpoints[0]?.url).toBe('https://reports.example.com/csp?q="quoted"')
+  })
 })

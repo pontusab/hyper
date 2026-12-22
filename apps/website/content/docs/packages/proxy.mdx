@@ -46,7 +46,7 @@ Pass `body` for requests that have one, because it's already been read when the 
 
 | Option                  | Default     | Description                                                                                                                                                           |
 | ----------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `target`                | Required    | Absolute `http:` or `https:` upstream origin/base URL.                                                                                                                |
+| `target`                | Required    | Absolute `http:` or `https:` upstream origin/base URL. Paths cannot traverse above the target's base path (`502`).                                                    |
 | `prefix`                | `undefined` | Forwards every request under this path before routing. Without it, `proxy()` returns a function to call from a handler.                                               |
 | `stripPrefix`           | `false`     | Removes `prefix` from the forwarded pathname before sending upstream.                                                                                                 |
 | `rewritePath`           | Identity    | Custom `(pathname, req) => string` path rewriter.                                                                                                                     |
