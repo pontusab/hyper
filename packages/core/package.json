@@ -1,6 +1,6 @@
 {
   "name": "@hyper/core",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Hyper core — Bun-first, AI-native API framework runtime.",
   "hyper": {

@@ -1,6 +1,6 @@
 {
   "name": "@hyper/static",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Zero-copy static file & SPA server plugin for Hyper powered by Bun.file().",
   "hyper": {
