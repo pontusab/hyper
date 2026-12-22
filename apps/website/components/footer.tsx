@@ -27,6 +27,7 @@ const groups = [
       ["GitHub", "https://github.com/pontusab/hyper"],
       ["Issues", "https://github.com/pontusab/hyper/issues"],
       ["X", "https://x.com/pontusab"],
+      ["Sponsor", "https://github.com/sponsors/pontusab"],
     ],
   },
 ] as const
@@ -52,6 +53,8 @@ export function Footer() {
                 <Link
                   key={href}
                   href={href}
+                  target={href.startsWith("https:") ? "_blank" : undefined}
+                  rel={href.startsWith("https:") ? "noreferrer" : undefined}
                   className="group inline-flex items-center gap-1 text-zinc-400 transition-colors hover:text-white"
                 >
                   {label}

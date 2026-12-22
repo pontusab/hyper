@@ -13,7 +13,8 @@
   <a href="https://hyperjs.ai/docs">Docs</a> ·
   <a href="https://hyperjs.ai/docs/quick-start">Quick Start</a> ·
   <a href="https://hyperjs.ai/docs/packages">Packages</a> ·
-  <a href="./apps/examples">Examples</a>
+  <a href="./apps/examples">Examples</a> ·
+  <a href="https://github.com/sponsors/pontusab">Sponsor</a>
 </p>
 
 ---

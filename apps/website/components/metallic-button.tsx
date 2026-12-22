@@ -147,9 +147,13 @@ export function MetallicButton({
     }
   }, [variant])
 
+  const external = href.startsWith("https:") || href.startsWith("http:")
+
   return (
     <Link
       href={href}
+      target={external ? "_blank" : undefined}
+      rel={external ? "noreferrer" : undefined}
       className={`metal-btn ${variant === "primary" ? "metal-btn-primary" : "metal-btn-dark"} ${className}`}
     >
       <canvas ref={canvasRef} aria-hidden="true" />
