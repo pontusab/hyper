@@ -65,17 +65,17 @@ For larger codebases or plain-object RPC routers, declare routes as immutable va
 
 ```ts title="src/routes/posts.ts"
 import { ok, route } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
 export const listPosts = route
   .get("/posts")
-  .query(z.object({ limit: z.coerce.number().default(20) }))
+  .query(v.object({ limit: v.optional(v.pipe(v.unknown(), v.toNumber()), 20) }))
   .meta({ name: "posts.list", summary: "List recent posts" })
   .handle(({ query }) => ok({ limit: query.limit, items: [] }))
 
 export const getPost = route
   .get("/posts/:id")
-  .params(z.object({ id: z.string().uuid() }))
+  .params(v.object({ id: v.pipe(v.string(), v.uuid()) }))
   .handle(({ params }) => ok({ id: params.id }))
 ```
 

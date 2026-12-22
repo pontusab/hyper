@@ -16,7 +16,7 @@ This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framew
 
 1. Import Hyper modules from `@hyper/<component>` (never `@usehyper/<component>`).
 2. Always return responses through `@hyper/core` helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `html`, `text`, `sse`, `stream`, `file`).
-3. Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`zod`, `valibot`, `arktype`) so routes project automatically to OpenAPI, MCP, `llms.txt`, and typed clients.
+3. Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`valibot`, `zod`, `arktype`) so routes project automatically to OpenAPI, MCP, `llms.txt`, and typed clients. Prefer `valibot` in new projects, and pass `converters: [valibotConverter]` from `@hyper/openapi-valibot` to `openapiHandlers`.
 4. Attach shared services via `.decorate()` and augment `AppContext` via `declare module "@hyper/core" { interface AppContext { ... } }`.
 5. Keep secure-by-default headers, body limits, prototype-pollution guards, and timeouts enabled unless explicitly asked to adjust them.
 6. Use `.ts` extensions on relative imports (`from "./routes/users.ts"`).
@@ -31,7 +31,7 @@ hyper add cors rate-limit log
 hyper add auth-jwt session api-key basic-auth webhook ip-filter
 hyper add static cache compress etag timing circuit-breaker
 hyper add health cron context-storage proxy
-hyper add openapi openapi-zod mcp dev-mcp llms-txt
+hyper add openapi openapi-valibot mcp dev-mcp llms-txt
 hyper diff <component>       # inspect local changes vs upstream
 hyper update <component>     # pull upstream updates safely
 hyper add --info <component> # inspect files, deps, and docs before adding

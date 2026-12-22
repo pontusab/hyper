@@ -34,7 +34,7 @@ export default new Hyper()
     const [user] = await ctx.db.sql`
       SELECT id, email FROM users WHERE id = ${params.id} LIMIT 1
     `
-    return user ? ok(user) : notFound({ message: "User not found" })
+    return user ? ok(user) : notFound({ code: "user_not_found" })
   })
 ```
 

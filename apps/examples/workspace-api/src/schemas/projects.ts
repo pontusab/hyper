@@ -1,34 +1,41 @@
-import { z } from "zod"
+import * as v from "valibot"
+import { Id } from "./common.ts"
 
-export const ListProjectsQuery = z.object({
-  includeArchived: z
-    .enum(["true", "false"])
-    .default("false")
-    .transform((v) => v === "true"),
+const Name = v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(100))
+const Description = v.pipe(v.string(), v.trim(), v.maxLength(500))
+
+export const ListProjectsQuery = v.object({
+  includeArchived: v.optional(
+    v.pipe(
+      v.picklist(["true", "false"]),
+      v.transform((value) => value === "true"),
+    ),
+    "false",
+  ),
 })
 
-export const CreateProjectBody = z.object({
-  slug: z
-    .string()
-    .trim()
-    .toLowerCase()
-    .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case")
-    .min(2)
-    .max(48),
-  name: z.string().trim().min(2).max(100),
-  description: z.string().trim().max(500).default(""),
+export const CreateProjectBody = v.object({
+  slug: v.pipe(
+    v.string(),
+    v.trim(),
+    v.toLowerCase(),
+    v.regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, "Slug must be lowercase kebab-case"),
+    v.minLength(2),
+    v.maxLength(48),
+  ),
+  name: Name,
+  description: v.optional(Description, ""),
 })
 
-export const UpdateProjectBody = z
-  .object({
-    name: z.string().trim().min(2).max(100).optional(),
-    description: z.string().trim().max(500).optional(),
-    archived: z.boolean().optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, {
-    message: "Provide at least one field to update",
-  })
+export const UpdateProjectBody = v.pipe(
+  v.object({
+    name: v.optional(Name),
+    description: v.optional(Description),
+    archived: v.optional(v.boolean()),
+  }),
+  v.check((body) => Object.keys(body).length > 0, "Provide at least one field to update"),
+)
 
-export const AddMemberBody = z.object({
-  userId: z.string().min(1),
+export const AddMemberBody = v.object({
+  userId: Id,
 })

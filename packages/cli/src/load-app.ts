@@ -63,6 +63,15 @@ export async function loadApp(entry: string): Promise<HyperApp | null> {
   return null
 }
 
+function resolveFromCwd(spec: string): string | null {
+  if (typeof Bun === "undefined") return null
+  try {
+    return Bun.resolveSync(spec, process.cwd())
+  } catch {
+    return null
+  }
+}
+
 /**
  * Resolve a Hyper component module from the user's local install (preferred)
  * or fall back to a workspace-resolved import (monorepo dev case).
@@ -71,14 +80,16 @@ export async function loadApp(entry: string): Promise<HyperApp | null> {
  *
  * Resolution order:
  *   1. `<cwd>/<baseDir>/<name>/index.ts`  (user's installed copy)
- *   2. `@hyper/<name>`                    (workspace dev, or user's tsconfig alias)
+ *   2. `@hyper/<name>` from `<cwd>`       (the project's own dependency or alias)
+ *   3. `@hyper/<name>` from the CLI       (workspace dev)
  *
- * Returns `null` if neither works.
+ * Returns `null` if none work.
  */
 export async function loadComponentModule<T>(name: string): Promise<T | null> {
   const config = await readConfig()
   const local = resolve(process.cwd(), config.baseDir, name, "index.ts")
-  for (const spec of [local, `@hyper/${name}`]) {
+  for (const spec of [local, resolveFromCwd(`@hyper/${name}`), `@hyper/${name}`]) {
+    if (spec === null) continue
     try {
       return (await import(spec)) as T
     } catch {

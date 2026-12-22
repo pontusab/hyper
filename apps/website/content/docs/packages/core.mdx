@@ -16,14 +16,16 @@ hyper add core
 
 ```ts title="src/app.ts"
 import { Hyper, created, notFound, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
+
+const CreateUser = v.object({ email: v.pipe(v.string(), v.email()) })
 
 export default new Hyper()
   .get("/health", "ok")
   .get("/users/:id", ({ params }) =>
-    params.id === "1" ? ok({ id: "1" }) : notFound({ message: "Not found" }),
+    params.id === "1" ? ok({ id: "1" }) : notFound({ code: "user_not_found" }),
   )
-  .post("/users", { body: z.object({ email: z.string().email() }) }, ({ body }) =>
+  .post("/users", { body: CreateUser }, ({ body }) =>
     created({ id: crypto.randomUUID(), email: body.email }),
   )
 ```

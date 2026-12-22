@@ -61,12 +61,12 @@ On `route.<verb>` builders, declare expected error statuses with `.throws()` so 
 
 ```ts title="src/routes/users.ts"
 import { ok, route } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
 export const getUser = route
   .get("/users/:id")
   .throws({
-    404: z.object({ code: z.literal("user_not_found"), message: z.string() }),
+    404: v.object({ code: v.literal("user_not_found"), message: v.string() }),
   })
   .handle(({ params }) => ok({ id: params.id }))
 ```

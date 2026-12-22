@@ -4,7 +4,7 @@ seoTitle: Valibot to OpenAPI Converter
 description: Lightweight Valibot SchemaConverter plugin for @hyper/openapi.
 ---
 
-`@hyper/openapi-valibot` converts Valibot schema trees (`object`, `string`, `number`, `boolean`, `array`, `literal`, `picklist`, `enum`, `optional`, `nullish`, `nullable`) directly into JSON Schema for OpenAPI 3.1.
+`@hyper/openapi-valibot` converts Valibot schemas into JSON Schema for OpenAPI. The result describes the input, which is what a client sends.
 
 ## Install
 
@@ -29,3 +29,12 @@ export const oa = openapiHandlers(api.build(), {
 | Export             | Type              | Description                                                              |
 | ------------------ | ----------------- | ------------------------------------------------------------------------ |
 | `valibotConverter` | `SchemaConverter` | Detects Valibot `kind: "schema"` nodes and projects them to JSON Schema. |
+
+## What gets converted
+
+- **Schemas:** objects (including strict, loose, and with rest), arrays, tuples, records, unions, variants, intersections, literals, picklists, enums, and optional or nullable wrappers.
+- **Limits:** `minLength`, `maxLength`, `length`, `nonEmpty`, `minValue`, `maxValue`, `gtValue`, `ltValue`, `integer`, `multipleOf`, and `regex` without flags.
+- **Formats:** `email`, `url`, `uuid`, `ipv4`, `ipv6`, `isoDate`, and `isoTimestamp`.
+- **Metadata:** `title`, `description`, `examples`, and static default values.
+
+`v.pipe(v.unknown(), v.toNumber(), ...)` is documented as a number. Checks that run after `v.transform` are left out, because they apply to the transformed value. `v.check` rules, `lazy`, and `date` have no JSON Schema equivalent here and are not described.

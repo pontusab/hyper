@@ -4,7 +4,7 @@ import { healthPlugin } from "@hyper/health"
 import { idempotency } from "@hyper/idempotency"
 import { type LogDrain, hyperLog, memoryDrain, stdoutDrain } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
-import { zodConverter } from "@hyper/openapi-zod"
+import { valibotConverter } from "@hyper/openapi-valibot"
 import { authRateLimitPlugin } from "@hyper/rate-limit"
 import { timingPlugin } from "@hyper/timing"
 import { type AppConfigValues, loadConfig } from "./config.ts"
@@ -88,13 +88,13 @@ export function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}) {
         .use("/activity", createActivityRoutes()),
     )
 
-  // Project OpenAPI 3.1 spec + interactive Swagger UI from Zod route schemas
+  // Project OpenAPI 3.1 spec + interactive Swagger UI from Valibot route schemas
   const docs = openapiHandlers(app.build(), {
     title: "Hyper Workspace API",
     version: "1.0.0",
     description:
-      "Multi-file Hyper API example with JWT auth, RBAC, Zod validation, idempotency, health probes, and SSE.",
-    converters: [zodConverter],
+      "Multi-file Hyper API example with JWT auth, RBAC, Valibot validation, idempotency, health probes, and SSE.",
+    converters: [valibotConverter],
   })
 
   app.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => docs.docs(req))

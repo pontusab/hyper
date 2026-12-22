@@ -9,9 +9,9 @@ typed event with a stable shape. Secrets marked via
 ```ts
 import { Hyper, created } from "@hyper/core"
 import { hyperLog } from "@hyper/log"
-import { z } from "zod"
+import * as v from "valibot"
 
-const OrderSchema = z.object({ id: z.string(), total: z.number() })
+const OrderSchema = v.object({ id: v.string(), total: v.number() })
 
 export default new Hyper()
   .use(hyperLog({ service: "orders" }))

@@ -25,13 +25,13 @@ curl http://localhost:3000/health
 
 ## Your first route
 
-Open `src/app.ts`:
+Add a validator with `bun add valibot`, then open `src/app.ts`:
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
-export default new Hyper().post("/users", { body: z.object({ name: z.string() }) }, ({ body }) =>
+export default new Hyper().post("/users", { body: v.object({ name: v.string() }) }, ({ body }) =>
   ok({ id: crypto.randomUUID(), name: body.name }),
 )
 ```

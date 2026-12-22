@@ -1,10 +1,10 @@
-import { z } from "zod"
+import * as v from "valibot"
 
-export const CreateNote = z.object({
-  title: z.string().min(1),
-  content: z.string(),
+export const CreateNote = v.object({
+  title: v.pipe(v.string(), v.minLength(1)),
+  content: v.string(),
 })
 
-export const SearchQuery = z.object({
-  q: z.string().min(1),
+export const SearchQuery = v.object({
+  q: v.pipe(v.string(), v.minLength(1)),
 })

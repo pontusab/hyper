@@ -29,7 +29,8 @@
   },
   "devDependencies": {
     "@hyper/openapi": "workspace:*",
-    "@types/bun": "1.5.0"
+    "@types/bun": "1.5.0",
+    "valibot": "1.6.0"
   },
   "engines": {
     "bun": ">=1.5.0"

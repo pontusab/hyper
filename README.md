@@ -26,13 +26,16 @@ cd my-app && bun run dev
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
+
+const CreateUser = v.object({
+  name: v.string(),
+  email: v.pipe(v.string(), v.email()),
+})
 
 export default new Hyper()
   .get("/health", "OK")
-  .post("/users", { body: z.object({ name: z.string(), email: z.email() }) }, ({ body }) =>
-    ok({ id: crypto.randomUUID(), ...body }),
-  )
+  .post("/users", { body: CreateUser }, ({ body }) => ok({ id: crypto.randomUUID(), ...body }))
   .listen(3000)
 ```
 

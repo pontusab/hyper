@@ -41,19 +41,19 @@ curl http://localhost:3000/health
 
 ## Add to an existing Bun project
 
-Initialize Hyper in an existing Bun repository and add core plus your validator (for example `zod`):
+Initialize Hyper in an existing Bun repository and add core plus your validator (for example `valibot`):
 
 ```bash title="Terminal"
 bunx hyper init
 hyper add core
-bun add zod
+bun add valibot
 ```
 
 Create `src/app.ts`:
 
 ```ts title="src/app.ts"
 import { Hyper, created, notFound, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
 const items = new Map<string, { id: string; name: string }>()
 
@@ -61,9 +61,9 @@ export default new Hyper()
   .get("/health", "ok")
   .get("/items/:id", ({ params }) => {
     const item = items.get(params.id)
-    return item ? ok(item) : notFound({ message: "Item not found" })
+    return item ? ok(item) : notFound({ code: "item_not_found" })
   })
-  .post("/items", { body: z.object({ name: z.string().min(1) }) }, ({ body }) => {
+  .post("/items", { body: v.object({ name: v.pipe(v.string(), v.minLength(1)) }) }, ({ body }) => {
     const id = crypto.randomUUID()
     const item = { id, name: body.name }
     items.set(id, item)

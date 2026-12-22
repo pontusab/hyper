@@ -1,43 +1,48 @@
-import { z } from "zod"
-import { CursorPaginationQuery } from "./common.ts"
+import * as v from "valibot"
+import { CursorPaginationQuery, Id, Limit } from "./common.ts"
 
-export const IssueStatusSchema = z.enum(["open", "in_progress", "done", "canceled"])
-export const IssuePrioritySchema = z.enum(["low", "medium", "high", "urgent"])
+export const IssueStatusSchema = v.picklist(["open", "in_progress", "done", "canceled"])
+export const IssuePrioritySchema = v.picklist(["low", "medium", "high", "urgent"])
 
-export const ListIssuesQuery = CursorPaginationQuery.extend({
-  status: IssueStatusSchema.optional(),
-  priority: IssuePrioritySchema.optional(),
-  assigneeId: z.string().min(1).optional(),
-  label: z.string().min(1).optional(),
-  search: z.string().trim().min(1).max(200).optional(),
+const Title = v.pipe(v.string(), v.trim(), v.minLength(3), v.maxLength(200))
+const Description = v.pipe(v.string(), v.trim(), v.maxLength(10_000))
+const Label = v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(32))
+const Labels = v.pipe(v.array(Label), v.maxLength(10))
+
+export const ListIssuesQuery = v.object({
+  ...CursorPaginationQuery.entries,
+  status: v.optional(IssueStatusSchema),
+  priority: v.optional(IssuePrioritySchema),
+  assigneeId: v.optional(Id),
+  label: v.optional(Id),
+  search: v.optional(v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200))),
 })
 
-export const CreateIssueBody = z.object({
-  title: z.string().trim().min(3).max(200),
-  description: z.string().trim().max(10_000).default(""),
-  priority: IssuePrioritySchema.default("medium"),
-  labels: z.array(z.string().trim().min(1).max(32)).max(10).default([]),
-  assigneeId: z.string().min(1).nullable().default(null),
+export const CreateIssueBody = v.object({
+  title: Title,
+  description: v.optional(Description, ""),
+  priority: v.optional(IssuePrioritySchema, "medium"),
+  labels: v.optional(Labels, []),
+  assigneeId: v.optional(v.nullable(Id), null),
 })
 
-export const UpdateIssueBody = z
-  .object({
-    title: z.string().trim().min(3).max(200).optional(),
-    description: z.string().trim().max(10_000).optional(),
-    status: IssueStatusSchema.optional(),
-    priority: IssuePrioritySchema.optional(),
-    labels: z.array(z.string().trim().min(1).max(32)).max(10).optional(),
-    assigneeId: z.string().min(1).nullable().optional(),
-  })
-  .refine((v) => Object.keys(v).length > 0, {
-    message: "Provide at least one field to update",
-  })
+export const UpdateIssueBody = v.pipe(
+  v.object({
+    title: v.optional(Title),
+    description: v.optional(Description),
+    status: v.optional(IssueStatusSchema),
+    priority: v.optional(IssuePrioritySchema),
+    labels: v.optional(Labels),
+    assigneeId: v.optional(v.nullable(Id)),
+  }),
+  v.check((body) => Object.keys(body).length > 0, "Provide at least one field to update"),
+)
 
-export const CreateCommentBody = z.object({
-  body: z.string().trim().min(1).max(4000),
+export const CreateCommentBody = v.object({
+  body: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(4000)),
 })
 
-export const ActivityQuery = z.object({
-  projectId: z.string().min(1).optional(),
-  limit: z.coerce.number().int().min(1).max(100).default(25),
+export const ActivityQuery = v.object({
+  projectId: v.optional(Id),
+  limit: v.optional(Limit, 25),
 })

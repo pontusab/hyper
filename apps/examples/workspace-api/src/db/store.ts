@@ -126,7 +126,7 @@ export class WorkspaceStore implements AsyncDisposable {
     store.createIssue({
       projectId: core.id,
       title: "Document OpenAPI 3.1 projection workflow",
-      description: "Include Zod v4 schema examples in /docs.",
+      description: "Include Valibot schema examples in /docs.",
       priority: "medium",
       labels: ["docs"],
       reporterId: member.id,

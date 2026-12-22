@@ -20,12 +20,14 @@ Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them
 <HumanOnly>
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
+
+const CreateUser = v.object({ email: v.pipe(v.string(), v.email()) })
 
 export default new Hyper()
   .get("/health", "ok")
   .get("/users/:id", ({ params }) => ok({ id: params.id }))
-  .post("/users", { body: z.object({ email: z.string().email() }) }, ({ body }) => ({
+  .post("/users", { body: CreateUser }, ({ body }) => ({
     id: crypto.randomUUID(),
     email: body.email,
   }))
@@ -36,7 +38,7 @@ export default new Hyper()
 
 - **Native Bun routing** — Static and dynamic routes mount onto `Bun.serve({ routes })` instead of running a JavaScript regex trie per request.
 - **Zero-allocation response templates** — Built-in response helpers (`ok`, `created`, `noContent`, `text`, `html`) reuse prebaked native `Headers` instances.
-- **Standard Schema native** — Pass any [Standard Schema v1](https://standardschema.dev) validator (`zod`, `valibot`, `arktype`) for `params`, `query`, `body`, and `headers`.
+- **Standard Schema native** — Pass any [Standard Schema v1](https://standardschema.dev) validator (`valibot`, `zod`, `arktype`) for `params`, `query`, `body`, and `headers`.
 - **Single source of truth** — Declared routes project into typed RPC clients, OpenAPI 3.1 specs, `/llms.txt`, and opt-in MCP tools without maintaining duplicate definitions.
 - **Source-owned components** — `hyper add <component>` writes clean TypeScript into `src/hyper/` so both humans and coding agents can read, debug, and customize every line.
 
@@ -57,7 +59,7 @@ The framework is not. The scaffolder (`create-hyper`) and the CLI (`@usehyper/cl
 
 ### Which validation libraries work with Hyper?
 
-Any library that implements Standard Schema v1, including Zod, Valibot, and ArkType. See [Validation](/docs/validation).
+Any library that implements Standard Schema v1, including Valibot, Zod, and ArkType. The docs and examples use Valibot. See [Validation](/docs/validation).
 
 ### Are my routes exposed to AI agents automatically?
 

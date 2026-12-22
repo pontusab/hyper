@@ -10,7 +10,7 @@
     "setup": "bun ../../../packages/cli/src/bin.ts add core log --force"
   },
   "dependencies": {
-    "zod": "4.3.6"
+    "valibot": "1.6.0"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

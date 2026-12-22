@@ -114,7 +114,7 @@ describe("project routes", () => {
     expect(((await archived.json()) as { archived: boolean }).archived).toBe(true)
   })
 
-  test("validates slugs with Zod and rejects malformed input", async () => {
+  test("validates slugs with Valibot and rejects malformed input", async () => {
     const { app } = createTestApp()
     const admin = await loginAs(app, "ada@acme.dev")
 

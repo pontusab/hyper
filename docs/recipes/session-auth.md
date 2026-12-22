@@ -25,9 +25,12 @@ shorter secrets at boot.
 
 ```ts
 import { Hyper, ok, unauthorized } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
-const LoginSchema = z.object({ email: z.string().email(), password: z.string() })
+const LoginSchema = v.object({
+  email: v.pipe(v.string(), v.email()),
+  password: v.string(),
+})
 
 export default new Hyper()
   .post(

@@ -136,7 +136,7 @@ export async function buildLlmsTxt(): Promise<string> {
     "",
     "- Default-export `new Hyper()` in `src/app.ts` so Bun auto-serves without calling `.listen()`.",
     "- Always return through `@hyper/core` response helpers (`ok`, `created`, `notFound`, `noContent`, etc.).",
-    "- Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`zod`, `valibot`, `arktype`).",
+    "- Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`valibot`, `zod`, `arktype`).",
     "- Verify changes with `bun check && bun test` using in-process `app.fetch(new Request(...))` tests.",
   ]
 

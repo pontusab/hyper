@@ -4,20 +4,25 @@ ArkType `SchemaConverter` for `@hyper/openapi`.
 
 ## Install
 
-`arktype` is added to your `package.json` automatically as a peer dependency.
-
 ```bash
 bunx hyper add openapi openapi-arktype
+bun add arktype
 ```
 
 ## Usage
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { openapiPlugin } from "@hyper/openapi"
+import { openapiHandlers } from "@hyper/openapi"
 import { arktypeConverter } from "@hyper/openapi-arktype"
 
-export default new Hyper().use(openapiPlugin({ converter: arktypeConverter })).listen(3000)
+const app = new Hyper().get("/health", "ok")
+const oa = openapiHandlers(app.build(), { converters: [arktypeConverter] })
+
+app.get("/openapi.json", ({ req }) => oa.spec(req))
+app.get("/docs", ({ req }) => oa.docs(req))
+
+export default app
 ```
 
 ## Docs

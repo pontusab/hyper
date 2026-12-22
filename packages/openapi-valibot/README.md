@@ -4,20 +4,25 @@ Valibot `SchemaConverter` for `@hyper/openapi`.
 
 ## Install
 
-`valibot` is added to your `package.json` automatically as a peer dependency.
-
 ```bash
 bunx hyper add openapi openapi-valibot
+bun add valibot
 ```
 
 ## Usage
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { openapiPlugin } from "@hyper/openapi"
+import { openapiHandlers } from "@hyper/openapi"
 import { valibotConverter } from "@hyper/openapi-valibot"
 
-export default new Hyper().use(openapiPlugin({ converter: valibotConverter })).listen(3000)
+const app = new Hyper().get("/health", "ok")
+const oa = openapiHandlers(app.build(), { converters: [valibotConverter] })
+
+app.get("/openapi.json", ({ req }) => oa.spec(req))
+app.get("/docs", ({ req }) => oa.docs(req))
+
+export default app
 ```
 
 ## Docs

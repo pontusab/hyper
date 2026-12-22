@@ -8,15 +8,21 @@ OpenAPI 3.1 / 3.2 serializer and Scalar API Reference (with optional Swagger UI)
 bunx hyper add openapi
 ```
 
-Zod v4, Valibot, ArkType, and Effect Schema project automatically via Standard JSON Schema v1. For legacy schemas, pair with `openapi-zod`, `openapi-valibot`, or `openapi-arktype`.
+Zod v4, ArkType v2.1+, and Effect Schema project automatically via Standard JSON Schema v1. Valibot does not implement it, so add `openapi-valibot` and pass its converter. For older Zod and ArkType versions, use `openapi-zod` or `openapi-arktype`.
 
 ## Usage
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { openapiPlugin } from "@hyper/openapi"
+import { openapiHandlers } from "@hyper/openapi"
 
-export default new Hyper().use(openapiPlugin({ openapiVersion: "3.2.0" })).listen(3000)
+const app = new Hyper().get("/health", "ok")
+const oa = openapiHandlers(app.build(), { openapiVersion: "3.2.0" })
+
+app.get("/openapi.json", ({ req }) => oa.spec(req))
+app.get("/docs", ({ req }) => oa.docs(req))
+
+export default app
 ```
 
 ## Docs

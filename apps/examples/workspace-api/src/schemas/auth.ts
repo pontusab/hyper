@@ -1,12 +1,14 @@
-import { z } from "zod"
+import * as v from "valibot"
 
-export const RegisterBody = z.object({
-  email: z.string().email().max(255),
-  name: z.string().trim().min(2).max(120),
-  password: z.string().min(8).max(128),
+const Email = v.pipe(v.string(), v.email(), v.maxLength(255))
+
+export const RegisterBody = v.object({
+  email: Email,
+  name: v.pipe(v.string(), v.trim(), v.minLength(2), v.maxLength(120)),
+  password: v.pipe(v.string(), v.minLength(8), v.maxLength(128)),
 })
 
-export const LoginBody = z.object({
-  email: z.string().email().max(255),
-  password: z.string().min(1).max(128),
+export const LoginBody = v.object({
+  email: Email,
+  password: v.pipe(v.string(), v.minLength(1), v.maxLength(128)),
 })

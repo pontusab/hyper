@@ -8,12 +8,14 @@ description: Emit OpenAPI 3.1 / 3.2 JSON specs and serve Scalar API Reference di
 
 Schemas implementing **Standard JSON Schema v1** (`~standard.jsonSchema`, supported natively by Zod v4+, `@hyper/effect` v4, and ArkType v2.1+) are converted automatically with zero extra configuration.
 
+Valibot does not implement Standard JSON Schema, so Valibot schemas need [`valibotConverter`](/docs/packages/openapi-valibot). Without it, they appear in the spec as a plain `{ "type": "object" }`.
+
 ## Install
 
 ```bash title="Terminal"
-hyper add openapi
-# Optional for Zod v3 / Valibot / ArkType v2.0:
-# hyper add openapi-zod openapi-valibot openapi-arktype
+hyper add openapi openapi-valibot
+# Zod v4 and ArkType v2.1+ only need `openapi`.
+# For older versions, add openapi-zod or openapi-arktype.
 ```
 
 ## Serve `/openapi.json` and `/docs`
@@ -23,12 +25,13 @@ Use `openapiHandlers(app, config)` to mount the JSON specification and interacti
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
 import { openapiHandlers } from "@hyper/openapi"
-import { z } from "zod"
+import { valibotConverter } from "@hyper/openapi-valibot"
+import * as v from "valibot"
 
 const api = new Hyper().post(
   "/users",
   {
-    body: z.object({ email: z.email() }),
+    body: v.object({ email: v.pipe(v.string(), v.email()) }),
     meta: { summary: "Create user", tags: ["users"] },
   },
   ({ body }) => ok({ id: crypto.randomUUID(), email: body.email }),
@@ -39,6 +42,7 @@ const oa = openapiHandlers(api.build(), {
   version: "1.0.0",
   openapiVersion: "3.2.0", // or "3.1.0" (default) / "3.1.1"
   specUrl: "/openapi.json",
+  converters: [valibotConverter],
 })
 
 api.get("/openapi.json", ({ req }) => oa.spec(req))
@@ -54,6 +58,8 @@ Export `openapi.json` during CI or release builds without running the server:
 ```bash title="Terminal"
 hyper openapi ./openapi.json --openapi-version 3.2.0
 ```
+
+The command uses whichever `openapi-valibot`, `openapi-zod`, and `openapi-arktype` converters are installed.
 
 ## Schema converters
 

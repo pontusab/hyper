@@ -1,25 +1,30 @@
-import { z } from "zod"
+import * as v from "valibot"
 
-export const ProjectParams = z.object({
-  projectId: z.string().min(1).describe("Project identifier (e.g. prj_0003)"),
+export const Id = v.pipe(v.string(), v.minLength(1))
+
+/** Page size from a query string: coerced to an integer between 1 and 100. */
+export const Limit = v.pipe(v.unknown(), v.toNumber(), v.integer(), v.minValue(1), v.maxValue(100))
+
+export const ProjectParams = v.object({
+  projectId: v.pipe(Id, v.description("Project identifier (e.g. prj_0003)")),
 })
 
-export const IssueParams = z.object({
-  projectId: z.string().min(1).describe("Project identifier"),
-  issueId: z.string().min(1).describe("Issue identifier (e.g. iss_0004)"),
+export const IssueParams = v.object({
+  projectId: v.pipe(Id, v.description("Project identifier")),
+  issueId: v.pipe(Id, v.description("Issue identifier (e.g. iss_0004)")),
 })
 
-export const CursorPaginationQuery = z.object({
-  cursor: z.string().min(1).optional().describe("Opaque cursor returned by the previous page"),
-  limit: z.coerce.number().int().min(1).max(100).default(20).describe("Maximum items per page"),
+export const CursorPaginationQuery = v.object({
+  cursor: v.optional(v.pipe(Id, v.description("Opaque cursor returned by the previous page"))),
+  limit: v.optional(v.pipe(Limit, v.description("Maximum items per page")), 20),
 })
 
-export const ErrorEnvelopeSchema = z.object({
-  error: z.object({
-    status: z.number(),
-    code: z.string(),
-    message: z.string(),
-    why: z.string().optional(),
-    fix: z.string().optional(),
+export const ErrorEnvelopeSchema = v.object({
+  error: v.object({
+    status: v.number(),
+    code: v.string(),
+    message: v.string(),
+    why: v.optional(v.string()),
+    fix: v.optional(v.string()),
   }),
 })

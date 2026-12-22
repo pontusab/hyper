@@ -16,10 +16,10 @@
     "@hyper/idempotency": "workspace:*",
     "@hyper/log": "workspace:*",
     "@hyper/openapi": "workspace:*",
-    "@hyper/openapi-zod": "workspace:*",
+    "@hyper/openapi-valibot": "workspace:*",
     "@hyper/rate-limit": "workspace:*",
     "@hyper/timing": "workspace:*",
-    "zod": "4.3.6"
+    "valibot": "1.6.0"
   },
   "devDependencies": {
     "@hyper/testing": "workspace:*",

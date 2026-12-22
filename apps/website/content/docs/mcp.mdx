@@ -10,13 +10,13 @@ Routes are **never** exposed over MCP by default. Annotate individual routes wit
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
 export const api = new Hyper()
   .get(
     "/orders/:id",
     {
-      params: z.object({ id: z.string() }),
+      params: v.object({ id: v.string() }),
       meta: {
         name: "orders.get",
         mcp: { description: "Fetch an order by ID" },

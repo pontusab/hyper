@@ -30,7 +30,7 @@ bun run bench
 src/
   adapter.ts        # Bun.serve entry
   app.ts            # routes + handlers
-  schemas.ts        # zod inputs
+  schemas.ts        # valibot inputs
   store.ts          # in-memory store
   hyper/            # gitignored — installed by `hyper add`
     core/

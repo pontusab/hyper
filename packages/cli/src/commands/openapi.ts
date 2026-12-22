@@ -7,10 +7,28 @@
 
 import { mkdir, writeFile } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
+import type { SchemaConverter } from "@hyper/openapi"
 import type { ParsedArgs } from "../args.ts"
 import { isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp, loadComponentModule } from "../load-app.ts"
+
+const CONVERTERS = [
+  ["openapi-valibot", "valibotConverter"],
+  ["openapi-zod", "zodConverter"],
+  ["openapi-arktype", "arktypeConverter"],
+] as const
+
+/** Use whichever `openapi-*` converters the project has installed. */
+async function loadInstalledConverters(): Promise<SchemaConverter[]> {
+  const found: SchemaConverter[] = []
+  for (const [component, exportName] of CONVERTERS) {
+    const m = await loadComponentModule<Record<string, SchemaConverter | undefined>>(component)
+    const converter = m?.[exportName]
+    if (converter !== undefined) found.push(converter)
+  }
+  return found
+}
 
 export async function runOpenapi(args: ParsedArgs): Promise<number> {
   const entry = await resolveEntry(args.positional.slice(1))
@@ -42,7 +60,9 @@ export async function runOpenapi(args: ParsedArgs): Promise<number> {
   let doc: unknown
   const m = await loadComponentModule<typeof import("@hyper/openapi")>("openapi")
   if (m) {
+    const converters = await loadInstalledConverters()
     doc = m.generate(app, {
+      ...(converters.length > 0 && { converters }),
       ...(typeof args.flags.title === "string" && { title: args.flags.title }),
       ...(typeof args.flags.version === "string" && { version: args.flags.version }),
       ...(openapiVersion !== undefined && { openapiVersion }),

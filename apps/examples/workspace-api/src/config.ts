@@ -1,32 +1,37 @@
-import { z } from "zod"
+import * as v from "valibot"
 
 const DEV_JWT_SECRET = "hyper-workspace-dev-secret-change-me-in-production-32b"
 
-const ConfigSchema = z.object({
-  port: z.coerce.number().int().min(1).max(65535).default(3000),
-  nodeEnv: z.enum(["development", "test", "production"]).default("development"),
-  jwtSecret: z.string().min(32).default(DEV_JWT_SECRET),
-  jwtIssuer: z.string().min(1).default("hyper-workspace-api"),
-  jwtTtlSec: z.coerce.number().int().positive().default(3600),
-  corsOrigins: z
-    .string()
-    .default("http://localhost:3000,http://localhost:3001")
-    .transform((raw) =>
-      raw
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean),
+const PositiveInt = v.pipe(v.unknown(), v.toNumber(), v.integer(), v.minValue(1))
+
+const ConfigSchema = v.object({
+  port: v.optional(v.pipe(PositiveInt, v.maxValue(65535)), 3000),
+  nodeEnv: v.optional(v.picklist(["development", "test", "production"]), "development"),
+  jwtSecret: v.optional(v.pipe(v.string(), v.minLength(32)), DEV_JWT_SECRET),
+  jwtIssuer: v.optional(v.pipe(v.string(), v.minLength(1)), "hyper-workspace-api"),
+  jwtTtlSec: v.optional(PositiveInt, 3600),
+  corsOrigins: v.optional(
+    v.pipe(
+      v.string(),
+      v.transform((raw) =>
+        raw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
     ),
-  authRateLimit: z.coerce.number().int().positive().default(20),
+    "http://localhost:3000,http://localhost:3001",
+  ),
+  authRateLimit: v.optional(PositiveInt, 20),
 })
 
-export type AppConfigValues = z.infer<typeof ConfigSchema>
+export type AppConfigValues = v.InferOutput<typeof ConfigSchema>
 
 export function loadConfig(
   env: Record<string, string | undefined> = process.env,
   overrides: Partial<AppConfigValues> = {},
 ): AppConfigValues {
-  const parsed = ConfigSchema.parse({
+  const parsed = v.parse(ConfigSchema, {
     port: env.PORT,
     nodeEnv: env.NODE_ENV,
     jwtSecret: env.JWT_SECRET,

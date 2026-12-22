@@ -45,7 +45,7 @@ describe("operations, observability & OpenAPI", () => {
     expect(denied.headers.get("access-control-allow-origin")).toBeNull()
   })
 
-  test("projects OpenAPI 3.1 spec with Zod schemas and renders /docs", async () => {
+  test("projects OpenAPI 3.1 spec with Valibot schemas and renders /docs", async () => {
     const { app } = createTestApp()
 
     const specRes = await call(app, "GET", "/openapi.json")

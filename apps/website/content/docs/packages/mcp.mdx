@@ -17,12 +17,12 @@ hyper add mcp
 ```ts title="src/mcp.ts"
 import { Hyper, ok } from "@hyper/core"
 import { auditMcp, formatAuditHuman, mcpServer } from "@hyper/mcp"
-import { z } from "zod"
+import * as v from "valibot"
 
 const api = new Hyper().get(
   "/orders/:id",
   {
-    params: z.object({ id: z.string() }),
+    params: v.object({ id: v.string() }),
     meta: { name: "orders.get", mcp: { description: "Fetch an order by ID" } },
   },
   ({ params }) => ok({ id: params.id, status: "paid" }),

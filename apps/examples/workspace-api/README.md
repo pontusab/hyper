@@ -7,7 +7,7 @@ A production-structured, multi-file Hyper API demonstrating recommended patterns
 - **Modular route composition** — Feature sub-apps (`auth`, `projects`, `issues`, `activity`) mounted cleanly in `src/app.ts` via `.use(prefix, subApp)`.
 - **Typed `AppContext` & lifecycle** — Singleton services attached via `.decorate()`, per-request `x-request-id` via `.derive()`, and `Symbol.asyncDispose` for graceful shutdown.
 - **Auth & RBAC** — HS256 JWT verification via `@hyper/auth-jwt`, role guards (`member` / `admin`), and project membership authorization.
-- **Validation & structured errors** — Zod v4 schemas for `params`, `query`, and `body`, paired with domain `HyperError` factories carrying `code`, `why`, and `fix`.
+- **Validation & structured errors** — Valibot schemas for `params`, `query`, and `body`, paired with domain `HyperError` factories carrying `code`, `why`, and `fix`.
 - **Production middleware & plugins**:
   - `@hyper/health` (`/livez`, `/readyz`, `/healthz` with store readiness checks)
   - `@hyper/cors` (explicit allow-list)
@@ -15,7 +15,7 @@ A production-structured, multi-file Hyper API demonstrating recommended patterns
   - `@hyper/idempotency` (`Idempotency-Key` safe replay on `POST` mutations)
   - `@hyper/timing` (`Server-Timing` spans via `ctx.timing?.measure(...)`)
   - `@hyper/log` (wide-event structured logging)
-  - `@hyper/openapi` + `@hyper/openapi-zod` (OpenAPI 3.1 spec at `/openapi.json` & Swagger UI at `/docs`)
+  - `@hyper/openapi` + `@hyper/openapi-valibot` (OpenAPI 3.1 spec at `/openapi.json` & Swagger UI at `/docs`)
 - **Real-time Server-Sent Events** — Live workspace activity stream at `/api/v1/activity/stream`.
 - **In-process test suite** — Multi-file `bun test` suite using `@hyper/testing` (`call`, `assertResponse`) with isolated app instances per test.
 
@@ -24,7 +24,7 @@ A production-structured, multi-file Hyper API demonstrating recommended patterns
 ```text
 src/
 ├── app.ts                    # App composition, plugins, OpenAPI, Bun auto-serve default export
-├── config.ts                 # Zod-validated runtime configuration
+├── config.ts                 # Valibot-validated runtime configuration
 ├── context.ts                # Shared AppContext augmentation (`declare module "@hyper/core"`)
 ├── errors.ts                 # Domain HyperError factories (code, why, fix)
 ├── db/
