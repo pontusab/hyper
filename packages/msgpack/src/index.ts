@@ -13,7 +13,7 @@
  * HTTP semantics are preserved; only the wire format changes.
  */
 
-import { HyperError, type Middleware } from "@hyper/core"
+import { type HandlerReturn, HyperError, type Middleware, coerce } from "@hyper/core"
 import { MsgpackDecodeError, decode, encode } from "./codec.ts"
 
 export { MsgpackDecodeError, decode, encode } from "./codec.ts"
@@ -21,7 +21,7 @@ export { MsgpackDecodeError, decode, encode } from "./codec.ts"
 export const CONTENT_TYPE = "application/msgpack"
 
 const MSGPACK_200_INIT: ResponseInit = {
-  headers: { "content-type": CONTENT_TYPE },
+  headers: { "content-type": CONTENT_TYPE, vary: "Accept" },
 }
 
 function isThenable<T>(v: unknown): v is PromiseLike<T> {
@@ -32,8 +32,21 @@ function isThenable<T>(v: unknown): v is PromiseLike<T> {
   )
 }
 
+/** Streams, files, and empty results are left to core, which knows how to send them. */
+function isData(out: unknown): boolean {
+  if (out === null || out === undefined) return false
+  if (typeof out !== "object" || Array.isArray(out)) return true
+  const o = out as { stream?: unknown; [Symbol.asyncIterator]?: unknown }
+  return (
+    Object.getPrototypeOf(out) === Object.prototype &&
+    o.stream === undefined &&
+    o[Symbol.asyncIterator] === undefined
+  )
+}
+
 function encodeOutput(out: unknown): Response | Promise<Response> {
   if (!(out instanceof Response)) {
+    if (!isData(out)) return encodeOutput(coerce(out as HandlerReturn))
     const bytes = encode(out) as Uint8Array<ArrayBuffer>
     return new Response(bytes, MSGPACK_200_INIT)
   }
@@ -43,6 +56,7 @@ function encodeOutput(out: unknown): Response | Promise<Response> {
       const bytes = encode(body) as Uint8Array<ArrayBuffer>
       const headers = new Headers(out.headers)
       headers.set("content-type", CONTENT_TYPE)
+      headers.append("vary", "Accept")
       headers.set("content-length", String(bytes.byteLength))
       return new Response(bytes, { status: out.status, headers })
     })

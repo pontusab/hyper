@@ -12,7 +12,7 @@
 
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { applyComponents, createRegistryClient } from "../registry/index.ts"
+import { applyComponents, compareVersions, createRegistryClient } from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 export async function runUpdate(args: ParsedArgs): Promise<number> {
@@ -48,6 +48,7 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   }
 
   const candidates: { name: string; from: string; to: string }[] = []
+  const older: { name: string; installed: string; available: string }[] = []
   const missingTargets: string[] = []
   const fetchFailures: string[] = []
 
@@ -62,7 +63,10 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       fetchFailures.push(name)
       continue
     }
-    if (latest.version !== cur.version) {
+    const order = compareVersions(latest.version, cur.version)
+    if (order < 0) {
+      older.push({ name, installed: cur.version, available: latest.version })
+    } else if (latest.version !== cur.version) {
       candidates.push({ name, from: cur.version, to: latest.version })
     }
   }
@@ -83,10 +87,19 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
     if (!isJson(args.flags)) ui.warn(`Failed to fetch latest manifest for "${name}"`)
   }
 
+  if (older.length > 0 && !isJson(args.flags)) {
+    for (const o of older) {
+      ui.warn(`Kept ${o.name} ${o.installed}: the registry offers the older ${o.available}`)
+    }
+    console.error(
+      `   ${ui.err.dim(`If ${config.registryUrl} can't be reached, the CLI uses the copy it came with.`)}`,
+    )
+  }
+
   if (candidates.length === 0) {
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ updated: [], dryRun }))
-    } else {
+      console.log(JSON.stringify({ updated: [], ...(older.length > 0 && { older }), dryRun }))
+    } else if (older.length === 0 && fetchFailures.length === 0) {
       console.log(`${ui.out.green(ui.out.sym.ok)} Everything is up-to-date.`)
     }
     return 0
@@ -158,9 +171,21 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   }
 
   if (!dryRun) await writeLock(outcome.lock)
+  if (!isJson(args.flags)) for (const w of outcome.warnings) ui.warn(w)
 
   if (isJson(args.flags)) {
-    console.log(JSON.stringify({ updated: candidates, written: outcome.written, dryRun }, null, 2))
+    console.log(
+      JSON.stringify(
+        {
+          updated: candidates,
+          written: outcome.written,
+          ...(older.length > 0 && { older }),
+          dryRun,
+        },
+        null,
+        2,
+      ),
+    )
     return 0
   }
 

@@ -41,6 +41,35 @@ export default new Hyper()
   })
 ```
 
+## More than one server
+
+The in-memory and SQLite stores belong to one machine. Behind a load balancer, keep sessions in Redis:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { session } from "@hyper/session"
+import { redisSessions } from "@hyper/session/redis"
+
+export default new Hyper().use(
+  session({ secret: process.env.SESSION_SECRET!, store: redisSessions() }),
+)
+```
+
+It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+
+## What gets saved
+
+Only what you pass to `ctx.session.set()` is saved, on top of what's stored at that moment, so two requests that change different keys keep both. Changing an object you got from the session isn't enough; set it again:
+
+```ts
+const cart = ctx.session.get<string[]>("cart") ?? []
+ctx.session.set("cart", [...cart, "sku_1"])
+```
+
+Nothing is saved when the handler throws, except that `destroy()` still signs the user out.
+
+A custom store can add `touch(id, ttlMs)`, which extends a session without writing its data. Without it, every request reads the data again and writes it back.
+
 ## Exports
 
 | Export                                               | Entrypoint              | Purpose                                                                        |
@@ -49,4 +78,5 @@ export default new Hyper()
 | `csrfGuard()`                                        | `@hyper/session`        | Rejects mutating requests missing a matching `x-csrf-token` header with `403`. |
 | `memorySessions()`                                   | `@hyper/session`        | In-memory store for tests and ephemeral apps.                                  |
 | `sqliteSessions({ path? })`                          | `@hyper/session/sqlite` | Persistent WAL-mode `bun:sqlite` session store.                                |
+| `redisSessions({ client?, prefix? })`                | `@hyper/session/redis`  | Shared store for several servers.                                              |
 | `validateSessionSecret` / `MIN_SESSION_SECRET_BYTES` | `@hyper/session`        | Enforces 32-byte minimum secret length unless `allowShortSecret: true`.        |

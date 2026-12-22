@@ -6,7 +6,8 @@
 import { RequestContext } from "./context.ts"
 import { type ContextBlueprint, applyDeriveSync } from "./decorate.ts"
 import { HyperError, asHyperError } from "./error.ts"
-import { parseBodyAuto } from "./request.ts"
+import { clientIp, setClientIp } from "./client-ip.ts"
+import { limitBody, parseBodyAuto, payloadTooLarge } from "./request.ts"
 import { coerce, consumePrebakedFlag, errorResponse } from "./response.ts"
 import {
   PrototypePollutionError,
@@ -18,6 +19,7 @@ import {
   issuePath,
   type StandardSchemaV1,
   isThenable,
+  parseQuery,
   parseStandardSync,
 } from "./standard-schema.ts"
 import { withTimeout } from "./timeout.ts"
@@ -53,24 +55,32 @@ export class BootedState {
 type PreRouteHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["preRoute"]>
 type BeforeHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["before"]>
 type AfterHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["after"]>
+type OnNotFoundHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["onNotFound"]>
 type OnErrorHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["onError"]>
+type OnResponseHookFn = NonNullable<NonNullable<HyperPlugin["request"]>["onResponse"]>
 
 export class HookPlugins {
   readonly preRoute: readonly PreRouteHookFn[]
   readonly before: readonly BeforeHookFn[]
   readonly after: readonly AfterHookFn[]
+  readonly onNotFound: readonly OnNotFoundHookFn[]
   readonly onError: readonly OnErrorHookFn[]
+  readonly onResponse: readonly OnResponseHookFn[]
   readonly hasPreRoute: boolean
   readonly hasBefore: boolean
   readonly hasAfter: boolean
+  readonly hasOnNotFound: boolean
   readonly hasOnError: boolean
+  readonly hasOnResponse: boolean
   /** A plugin already reports unhandled errors, so core shouldn't print them too. */
   readonly reportsErrors: boolean
   constructor(plugins: readonly HyperPlugin[]) {
     const preRoute: PreRouteHookFn[] = []
     const before: BeforeHookFn[] = []
     const after: AfterHookFn[] = []
+    const onNotFound: OnNotFoundHookFn[] = []
     const onError: OnErrorHookFn[] = []
+    const onResponse: OnResponseHookFn[] = []
     let reportsErrors = false
     for (let i = 0; i < plugins.length; i++) {
       if (plugins[i]!.reportsErrors === true) reportsErrors = true
@@ -79,16 +89,22 @@ export class HookPlugins {
       if (r.preRoute !== undefined) preRoute.push(r.preRoute)
       if (r.before !== undefined) before.push(r.before)
       if (r.after !== undefined) after.push(r.after)
+      if (r.onNotFound !== undefined) onNotFound.push(r.onNotFound)
       if (r.onError !== undefined) onError.push(r.onError)
+      if (r.onResponse !== undefined) onResponse.push(r.onResponse)
     }
     this.preRoute = preRoute
     this.before = before
     this.after = after
+    this.onNotFound = onNotFound
     this.onError = onError
+    this.onResponse = onResponse
     this.hasPreRoute = preRoute.length > 0
     this.hasBefore = before.length > 0
     this.hasAfter = after.length > 0
+    this.hasOnNotFound = onNotFound.length > 0
     this.hasOnError = onError.length > 0
+    this.hasOnResponse = onResponse.length > 0
     this.reportsErrors = reportsErrors
   }
 }
@@ -116,6 +132,9 @@ export class CompiledRoute {
   readonly hasAnyInput: boolean
   readonly zeroArg: boolean
   readonly timeoutMs: number
+  readonly bodyLimitBytes: number
+  /** The handler reads `req.body` itself. */
+  readonly rawBody: boolean
   readonly routeOverrides: Record<string, string> | null
   readonly hasMiddleware: boolean
 
@@ -141,6 +160,14 @@ export class CompiledRoute {
     this.zeroArg = !this.hasAnyInput && !this.hasMiddleware && route.handler.length === 0
     const metaTimeout = route.meta.timeoutMs
     this.timeoutMs = typeof metaTimeout === "number" ? metaTimeout : security.requestTimeoutMs
+    this.bodyLimitBytes = route.meta.bodyLimitBytes ?? security.bodyLimitBytes
+    this.rawBody = route.meta.rawBody === true
+    if (this.rawBody && this.bodySchema !== null) {
+      throw new Error(
+        `hyper: ${route.method} ${route.path} has both \`rawBody\` and a body schema. ` +
+          "Why: a raw body isn't parsed, so nothing would check it. Fix: remove one of them.",
+      )
+    }
     this.routeOverrides = route.meta.headers ?? null
   }
 }
@@ -155,15 +182,18 @@ export async function dispatchFullAsync(
   hasDerives: boolean,
   useHeaders: boolean,
   hstsEnv: string | false,
-  bodyLimitBytes: number,
   rejectProtoKeys: boolean,
 ): Promise<Response> {
   // Hooks, middleware, and the handler share this object, so it must belong to this request.
-  const ctx = (hasDerives
-    ? await applyDeriveSync(booted.blueprint, booted.staticCtx, booted.env, req)
-    : { ...booted.staticCtx }) as unknown as AppContext
+  let ctx: AppContext | undefined
 
   try {
+    if (hasDerives) {
+      const derived = applyDeriveSync(booted.blueprint, booted.staticCtx, booted.env, req)
+      ctx = (isThenable(derived) ? await derived : derived) as unknown as AppContext
+    } else {
+      ctx = { ...booted.staticCtx } as unknown as AppContext
+    }
     if (hooks.hasBefore) {
       for (let i = 0; i < hooks.before.length; i++) {
         const r = hooks.before[i]!({ req, ctx, route: cr.route })
@@ -183,15 +213,7 @@ export async function dispatchFullAsync(
         : out
       res = coerce(resolved, useHeaders)
     } else {
-      const resPromiseOrSync = runPipelineBody(
-        cr,
-        params,
-        req,
-        ctx,
-        bodyLimitBytes,
-        rejectProtoKeys,
-        useHeaders,
-      )
+      const resPromiseOrSync = runPipelineBody(cr, params, req, ctx, rejectProtoKeys, useHeaders)
       res = isThenable<Response>(resPromiseOrSync)
         ? cr.timeoutMs > 0
           ? await withTimeout(resPromiseOrSync, cr.timeoutMs)
@@ -216,9 +238,15 @@ export async function dispatchFullAsync(
     )
   } catch (e) {
     if (hooks.hasOnError) {
+      // Still unset when it was `derive()` that failed.
+      ctx ??= { ...booted.staticCtx } as unknown as AppContext
       for (let i = 0; i < hooks.onError.length; i++) {
-        const r = hooks.onError[i]!({ req, ctx, error: e, route: cr.route })
-        if (isThenable(r)) await r
+        try {
+          const r = hooks.onError[i]!({ req, ctx, error: e, route: cr.route })
+          if (isThenable(r)) await r
+        } catch (hookError) {
+          console.error("hyper: onError hook failed", hookError)
+        }
       }
     }
     return handleErrorSync(e, https, useHeaders, hstsEnv, hooks.reportsErrors)
@@ -236,12 +264,25 @@ function ownedContext(
   return ictx
 }
 
+/** A declared length is enforced by HTTP itself. A chunked body is counted as it's read. */
+function withBodyLimit(req: Request, maxBytes: number): Request {
+  const declared = req.headers.get("content-length")
+  if (declared !== null) {
+    if (Number(declared) > maxBytes) throw payloadTooLarge(Number(declared), maxBytes)
+    return req
+  }
+  if (req.body === null) return req
+  const limited = new Request(req, { body: limitBody(req.body, maxBytes) })
+  const ip = clientIp(req)
+  if (ip !== null) setClientIp(limited, ip)
+  return limited
+}
+
 async function runPipelineBody(
   cr: CompiledRoute,
   params: Record<string, string>,
   req: Request,
   ctx: AppContext,
-  bodyLimitBytes: number,
   rejectProtoKeys: boolean,
   useHeaders: boolean,
 ): Promise<Response> {
@@ -250,14 +291,18 @@ async function runPipelineBody(
       ? ((await parseStandardSync(cr.paramsSchema, params)) as Record<string, string>)
       : params
 
-  const ictx = ownedContext(req, parsedParams, ctx)
+  const ictx = ownedContext(
+    cr.rawBody ? withBodyLimit(req, cr.bodyLimitBytes) : req,
+    parsedParams,
+    ctx,
+  )
 
   if (cr.querySchema !== null) {
-    ictx._query = await parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))
+    ictx._query = await parseQuery(cr.querySchema["~standard"], parseQueryFromRawUrl(req.url))
   }
 
-  if (cr.hasBodyMethod) {
-    const raw = await parseBodyAuto(req, { maxBytes: bodyLimitBytes, rejectProtoKeys })
+  if (cr.hasBodyMethod && !cr.rawBody) {
+    const raw = await parseBodyAuto(req, { maxBytes: cr.bodyLimitBytes, rejectProtoKeys })
     ictx.body = cr.bodySchema !== null ? await parseStandardSync(cr.bodySchema, raw) : raw
   }
 
@@ -273,16 +318,6 @@ async function runPipelineBody(
 
   const result = await cr.handler(ictx)
   return coerce(result, useHeaders)
-}
-
-export function bodyTooLargeError(actual: number, limit: number): HyperError {
-  return new HyperError({
-    status: 413,
-    code: "body_too_large",
-    message: `Request body exceeds the ${limit}-byte limit (got ${actual} bytes).`,
-    why: "Hyper caps request bodies by default to prevent memory-exhaustion DoS.",
-    fix: "Send a smaller payload, or raise the limit via `app({ security: { bodyLimitBytes } })`.",
-  })
 }
 
 export function invalidJsonError(err: unknown): HyperError {
@@ -340,6 +375,9 @@ export function finalizeSlow(
   })
 }
 
+/** What reading a body throws once it passes Bun's `maxRequestBodySize`. */
+const BUN_BODY_LIMIT = "Request body exceeded maxRequestBodySize"
+
 export function handleErrorSync(
   e: unknown,
   https: boolean,
@@ -359,6 +397,13 @@ export function handleErrorSync(
       message: e.message,
       why: "Request JSON contained a forbidden prototype-chain key (__proto__, constructor, or prototype).",
       fix: "Remove forbidden keys from the JSON payload.",
+    })
+  } else if (e instanceof Error && e.message === BUN_BODY_LIMIT) {
+    err = new HyperError({
+      status: 413,
+      code: "body_too_large",
+      message: "Request body exceeds the server's limit.",
+      fix: "Send a smaller payload, or raise `bodyLimitBytes`.",
     })
   } else {
     err = asHyperError(e)
@@ -405,6 +450,49 @@ export function methodOverrideRejected(which: string): Response {
       },
     }),
     { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
+  )
+}
+
+/** Runs `onResponse` hooks. A failing hook is logged, and the response still goes out. */
+export function applyOnResponse(
+  hooks: HookPlugins,
+  req: Request,
+  out: Response | Promise<Response>,
+): Response | Promise<Response> {
+  if (isThenable<Response>(out)) return out.then((res) => applyOnResponse(hooks, req, res))
+  const failed = (e: unknown): void => console.error("hyper: onResponse hook failed", e)
+  let pending: Promise<void> | null = null
+  for (const hook of hooks.onResponse) {
+    const run = (): void | Promise<void> => hook({ req, res: out })
+    try {
+      if (pending !== null) pending = pending.then(run).catch(failed)
+      else {
+        const r = run()
+        if (isThenable<void>(r)) pending = r.catch(failed)
+      }
+    } catch (e) {
+      failed(e)
+    }
+  }
+  return pending === null ? out : pending.then(() => out)
+}
+
+/** The path exists, but not for this method. `OPTIONS` asks for exactly that list. */
+export function methodNotAllowedResponse(
+  method: string,
+  pathname: string,
+  allow: string,
+): Response {
+  if (method === "OPTIONS") return new Response(null, { status: 204, headers: { allow } })
+  return new Response(
+    JSON.stringify({
+      error: {
+        status: 405,
+        code: "method_not_allowed",
+        message: `${method} is not supported for ${pathname}. Allowed: ${allow}.`,
+      },
+    }),
+    { status: 405, headers: { "content-type": "application/json; charset=utf-8", allow } },
   )
 }
 

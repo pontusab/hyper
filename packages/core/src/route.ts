@@ -20,6 +20,7 @@ export interface BuilderState {
   meta: RouteMeta
   middleware: readonly Middleware[]
   errors?: Record<string, StandardSchemaV1>
+  responses?: Record<number, StandardSchemaV1>
   throws?: Record<number, StandardSchemaV1>
 }
 
@@ -165,6 +166,25 @@ export class RouteBuilder<
     })
   }
 
+  /** Largest body this route accepts (overrides `security.bodyLimitBytes`). */
+  bodyLimit(bytes: number): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    if (!Number.isFinite(bytes) || bytes < 0) {
+      throw new Error(`route.bodyLimit(${bytes}): must be a non-negative number of bytes`)
+    }
+    return new RouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      meta: { ...this.#state.meta, bodyLimitBytes: bytes },
+    })
+  }
+
+  /** Leave the body unread, so the handler can stream `req.body`. */
+  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return new RouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      meta: { ...this.#state.meta, rawBody: true },
+    })
+  }
+
   /**
    * Short-circuit to a constant Response. Mounted natively on `Bun.serve({ routes })`
    * so Bun's Rust HTTP layer serves it directly with zero JS execution. With middleware
@@ -210,6 +230,17 @@ export class RouteBuilder<
     return new RouteBuilder(this.#method, this.#path, {
       ...this.#state,
       middleware: [...this.#state.middleware, mw],
+    })
+  }
+
+  /**
+   * Declare what the route returns, per HTTP status. Used by OpenAPI and the generated
+   * client; the response itself isn't validated.
+   */
+  responses(map: Record<number, StandardSchemaV1>): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return new RouteBuilder(this.#method, this.#path, {
+      ...this.#state,
+      responses: { ...(this.#state.responses ?? {}), ...map },
     })
   }
 
@@ -260,6 +291,7 @@ export class RouteBuilder<
       ...(state.headers !== undefined && { headers: state.headers }),
       meta: state.meta,
       handler,
+      ...(state.responses !== undefined && { responses: state.responses }),
       ...(state.throws !== undefined && { throws: state.throws }),
       ...(state.errors !== undefined && { errors: state.errors }),
       ...(middlewareTags.length > 0 && { middlewareTags }),

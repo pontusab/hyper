@@ -63,6 +63,10 @@ function compileOriginResolver(originCfg: CorsConfig["origin"]): (origin: string
   return (o) => (allowSet.has(o) ? o : null)
 }
 
+function isPreflight(req: Request): boolean {
+  return req.method === "OPTIONS" && req.headers.has("access-control-request-method")
+}
+
 const PREFLIGHT_DENIED_INIT: ResponseInit = {
   status: 204,
   headers: new Headers({ vary: "Origin, Access-Control-Request-Headers" }),
@@ -94,9 +98,7 @@ export function cors(config: CorsConfig): HyperPlugin {
     name: "@hyper/cors",
     request: {
       preRoute({ req }) {
-        if (req.method !== "OPTIONS" || !req.headers.has("access-control-request-method")) {
-          return
-        }
+        if (!isPreflight(req)) return
         const origin = req.headers.get("origin")
         if (!origin) return new Response(null, PREFLIGHT_DENIED_INIT)
         if (wildcardPreflightInit !== null) return new Response(null, wildcardPreflightInit)
@@ -112,7 +114,9 @@ export function cors(config: CorsConfig): HyperPlugin {
         if (credentials) headers.set("access-control-allow-credentials", "true")
         return new Response(null, { status: 204, headers })
       },
-      after({ req, res }) {
+      // Also covers errors and 404s, which a browser would otherwise hide from the page.
+      onResponse({ req, res }) {
+        if (isPreflight(req)) return
         const rh = res.headers
         // Also without CORS headers, or a shared cache would reuse that copy for allowed origins.
         if (config.origin !== "*") rh.append("vary", "Origin")
@@ -127,6 +131,3 @@ export function cors(config: CorsConfig): HyperPlugin {
     },
   }
 }
-
-/** @deprecated Use {@link cors}. */
-export const corsPlugin: typeof cors = cors

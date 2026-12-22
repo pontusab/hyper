@@ -92,15 +92,15 @@ export default new Hyper().use(posts)
 
 ## Polymorphic `.use()`
 
-| Argument                      | Behavior                                                             |
-| ----------------------------- | -------------------------------------------------------------------- |
-| `(prefix, subApp)`            | Mounts all routes and middleware of `subApp` under `prefix`.         |
-| `subApp` (`Hyper`)            | Merges `subApp` using its own `prefix`.                              |
-| `Route` or `Route[]`          | Appends standalone `route.<verb>` handlers.                          |
-| `GroupBuilder` / `RouteGroup` | Flattens a `group("/prefix")` tree into the app.                     |
-| `HyperPlugin`                 | Installs lifecycle hooks (`preRoute`, `before`, `after`, `onError`). |
-| `Middleware` function         | Appends route middleware to routes registered on this instance.      |
-| ESM namespace object          | Recursively collects all exported `Route` values.                    |
+| Argument                      | Behavior                                                                           |
+| ----------------------------- | ---------------------------------------------------------------------------------- |
+| `(prefix, subApp)`            | Mounts all routes and middleware of `subApp` under `prefix`.                       |
+| `subApp` (`Hyper`)            | Merges `subApp` using its own `prefix`.                                            |
+| `Route` or `Route[]`          | Appends standalone `route.<verb>` handlers.                                        |
+| `GroupBuilder` / `RouteGroup` | Flattens a `group("/prefix")` tree into the app.                                   |
+| `HyperPlugin`                 | Installs lifecycle hooks (`preRoute`, `before`, `after`, `onError`, `onNotFound`). |
+| `Middleware` function         | Appends route middleware to routes registered on this instance.                    |
+| ESM namespace object          | Recursively collects all exported `Route` values.                                  |
 
 ## Server options
 
@@ -117,12 +117,13 @@ export default new Hyper({
 }).get("/health", "ok")
 ```
 
-| Option               | Default                                   | Notes                                                   |
-| -------------------- | ----------------------------------------- | ------------------------------------------------------- |
-| `port`               | `process.env.PORT ?? 3000`                | Listening port.                                         |
-| `hostname`           | `"0.0.0.0"` in prod, `"localhost"` in dev | Bind address.                                           |
-| `idleTimeout`        | `10`                                      | Bun `idleTimeout` in seconds.                           |
-| `maxRequestBodySize` | `security.bodyLimitBytes` (`1 MB`)        | Enforced natively by `Bun.serve`.                       |
-| `reusePort`          | `false`                                   | Enables `SO_REUSEPORT` for multi-worker scaling.        |
-| `http2` / `tls`      | `undefined`                               | Native HTTP/2 + TLS pass-through to `Bun.serve`.        |
-| `drain`              | `true`                                    | Traps `SIGTERM`/`SIGINT` and drains in-flight requests. |
+| Option                    | Default                                            | Notes                                                            |
+| ------------------------- | -------------------------------------------------- | ---------------------------------------------------------------- |
+| `port`                    | `process.env.PORT ?? 3000`                         | Listening port.                                                  |
+| `hostname`                | `"0.0.0.0"` in prod, `"localhost"` in dev          | Bind address.                                                    |
+| `idleTimeout`             | `10`                                               | Bun `idleTimeout` in seconds.                                    |
+| `maxRequestBodySize`      | The largest `bodyLimitBytes` of any route (`1 MB`) | Hard limit for the whole server, enforced by `Bun.serve`.        |
+| `reusePort`               | `false`                                            | Enables `SO_REUSEPORT` for multi-worker scaling.                 |
+| `http2` / `http3` / `tls` | `undefined`                                        | Passed to `Bun.serve`. HTTP/3 needs `tls` and an open UDP port.  |
+| `drain`                   | `true`                                             | Traps `SIGTERM`/`SIGINT` and drains in-flight requests.          |
+| `drainTimeoutMs`          | `9000`                                             | How long a signal waits for open requests. Only for `.listen()`. |

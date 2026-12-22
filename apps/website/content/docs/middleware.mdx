@@ -121,11 +121,16 @@ export const healthGate: HyperPlugin = {
 }
 ```
 
-| Hook                                          | Timing                            | Can short-circuit?        |
-| --------------------------------------------- | --------------------------------- | ------------------------- |
-| `build(app)`                                  | Once when `app()` finalizes       | No                        |
-| `context(env)`                                | Once at boot to extend `ctx`      | No                        |
-| `request.preRoute({ req })`                   | Before route lookup               | Yes — return a `Response` |
-| `request.before({ req, ctx, route })`         | After route match, before handler | Throw `HyperError`        |
-| `request.after({ req, ctx, res, route })`     | After handler produces `Response` | Mutate headers            |
-| `request.onError({ req, ctx, error, route })` | When a route or middleware throws | Observe/log               |
+| Hook                                          | Timing                                  | Can short-circuit?        |
+| --------------------------------------------- | --------------------------------------- | ------------------------- |
+| `build(app)`                                  | Once when `app()` finalizes             | No                        |
+| `context(env)`                                | Once at boot to extend `ctx`            | No                        |
+| `request.preRoute({ req })`                   | Before route lookup                     | Yes — return a `Response` |
+| `request.before({ req, ctx, route })`         | After route match, before handler       | Throw `HyperError`        |
+| `request.after({ req, ctx, res, route })`     | After handler produces `Response`       | Mutate headers            |
+| `request.onError({ req, ctx, error, route })` | When a route or middleware throws       | Observe/log               |
+| `request.onNotFound({ req })`                 | No route answers, before `404` or `405` | Yes — return a `Response` |
+| `request.onResponse({ req, res })`            | Last, for every response                | Mutate headers            |
+| `dispose()`                                   | When the app closes                     | No                        |
+
+`after` runs only when a route succeeds. Use `onResponse` for headers every response needs: it also covers errors, `404`, `405`, and responses from `preRoute`. If it or `onError` throws, the error is logged and the response is sent anyway.

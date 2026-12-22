@@ -43,14 +43,20 @@ Put auth in front of a route like `/admin/drain`, since anyone who can call it t
 
 When `setDraining(true)` is called during rolling deploys, `/readyz` immediately flips to `503 Service Unavailable` (`status: "draining"`) while `/livez` continues returning `200 OK` until in-flight traffic completes.
 
+A check that shouldn't take the instance out of rotation, such as one for a cache, can be optional. It's reported, but `/readyz` stays `200` when it fails:
+
+```ts
+health({ checks: { redis: { check: () => redis.ping(), required: false } } })
+```
+
 ## Options
 
-| Option          | Default      | Description                                                                         |
-| --------------- | ------------ | ----------------------------------------------------------------------------------- |
-| `path`          | `"/healthz"` | Combined health report path, or `false` to disable.                                 |
-| `livenessPath`  | `"/livez"`   | Fast zero-check liveness probe path, or `false` to disable.                         |
-| `readinessPath` | `"/readyz"`  | Dependency + drain-aware readiness probe path, or `false` to disable.               |
-| `checks`        | `{}`         | Named check functions returning `void`, `boolean`, or `{ ok, message?, details? }`. |
-| `timeoutMs`     | `3000`       | Per-check timeout in milliseconds.                                                  |
-| `cacheMs`       | `0`          | Cache check results for N ms to shield databases from aggressive probes.            |
-| `exposeErrors`  | `false`      | Include messages and details of failed checks in responses. They are always logged. |
+| Option          | Default      | Description                                                                                                   |
+| --------------- | ------------ | ------------------------------------------------------------------------------------------------------------- |
+| `path`          | `"/healthz"` | Combined health report path, or `false` to disable.                                                           |
+| `livenessPath`  | `"/livez"`   | Fast zero-check liveness probe path, or `false` to disable.                                                   |
+| `readinessPath` | `"/readyz"`  | Dependency + drain-aware readiness probe path, or `false` to disable.                                         |
+| `checks`        | `{}`         | Named check functions returning `void`, `boolean`, or `{ ok, message?, details? }`, or `{ check, required }`. |
+| `timeoutMs`     | `3000`       | Per-check timeout in milliseconds.                                                                            |
+| `cacheMs`       | `0`          | Cache check results for N ms to shield databases from aggressive probes.                                      |
+| `exposeErrors`  | `false`      | Include messages and details of failed checks in responses. They are always logged.                           |

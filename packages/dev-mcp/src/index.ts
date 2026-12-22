@@ -7,5 +7,5 @@
  * envs (see `devMcp`).
  */
 
-export { buildTools, devMcp, devMcpPlugin, DevRecorder } from "./plugin.ts"
+export { buildTools, devMcp, DevRecorder } from "./plugin.ts"
 export type { DevMcpConfig, DevTool, RecordedError, RecordedRequest } from "./plugin.ts"

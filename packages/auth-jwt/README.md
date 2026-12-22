@@ -1,6 +1,6 @@
 # @hyper/auth-jwt
 
-JWT auth plugin for Hyper — bearer-token verification, typed `ctx.user`, role/scope guards.
+JWT auth plugin for Hyper — bearer-token verification with a shared secret, a public key, or a JWKS endpoint, and typed `ctx.user`.
 
 ## Install
 

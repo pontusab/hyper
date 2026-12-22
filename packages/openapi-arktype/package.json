@@ -1,6 +1,6 @@
 {
   "name": "@hyper/openapi-arktype",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "SchemaConverter for ArkType to @hyper/openapi.",
   "hyper": {

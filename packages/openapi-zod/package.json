@@ -1,10 +1,10 @@
 {
   "name": "@hyper/openapi-zod",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "SchemaConverter for Zod (v3 + v4) to @hyper/openapi.",
   "hyper": {
-    "title": "OpenAPI · Zod"
+    "title": "OpenAPI \u00b7 Zod"
   },
   "license": "MIT",
   "repository": {
@@ -31,8 +31,10 @@
     "@hyper/openapi": "workspace:*"
   },
   "devDependencies": {
+    "@hyper/core": "workspace:*",
     "@hyper/openapi": "workspace:*",
-    "@types/bun": "1.5.0"
+    "@types/bun": "1.5.0",
+    "zod": "4.6.7"
   },
   "engines": {
     "bun": ">=1.5.0"

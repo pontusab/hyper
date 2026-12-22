@@ -27,14 +27,7 @@ function getDecoder(): TextDecoder {
 
 function jsonSafeReviver(key: string, value: unknown): unknown {
   if (isForbiddenJsonKey(key)) {
-    throw new HyperError({
-      status: 400,
-      code: "proto_pollution",
-      message: `Refusing body containing dangerous key "${key}".`,
-      why: "The body contains a prototype-pollution vector.",
-      fix: "Remove the __proto__ / constructor / prototype key from the payload.",
-      cause: new PrototypePollutionError(key, []),
-    })
+    throw new PrototypePollutionError(key, [])
   }
   return value
 }
@@ -160,13 +153,13 @@ export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): P
   try {
     parsed = needsGuard ? JSON.parse(text, jsonSafeReviver) : JSON.parse(text)
   } catch (e) {
-    if (e instanceof HyperError) throw e
+    if (e instanceof PrototypePollutionError) throw e
     throw new HyperError({
       status: 400,
       code: "invalid_json",
       message: "Request body is not valid JSON.",
-      why: "The body failed JSON.parse.",
-      fix: "Send a JSON payload matching the declared schema.",
+      why: e instanceof Error ? e.message : String(e),
+      fix: "Ensure the payload is well-formed JSON and the Content-Type header matches.",
       cause: e,
     })
   }
@@ -174,14 +167,20 @@ export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): P
   return parsed
 }
 
+/** `application/json`, and formats built on it such as `application/vnd.api+json`. */
+export function isJsonType(contentType: string): boolean {
+  if (contentType === "application/json") return true
+  const semi = contentType.indexOf(";")
+  const type = (semi < 0 ? contentType : contentType.slice(0, semi)).trim().toLowerCase()
+  return type === "application/json" || type.endsWith("+json")
+}
+
 /** Auto-detect the right body parser from content-type. */
 export async function parseBodyAuto(req: Request, opts: ReadBodyOptions = {}): Promise<unknown> {
   const rawCt = req.headers.get("content-type")
   if (!rawCt) return parseJsonBody(req, opts)
+  if (isJsonType(rawCt)) return parseJsonBody(req, opts)
   const ct = rawCt.toLowerCase()
-  if (ct.startsWith("application/json") || ct.startsWith("application/ld+json")) {
-    return parseJsonBody(req, opts)
-  }
   if (ct.startsWith("text/")) {
     return readTextBody(req, opts)
   }
@@ -212,12 +211,29 @@ export async function parseBodyAuto(req: Request, opts: ReadBodyOptions = {}): P
   return (await readBytesBody(req, opts)).buffer
 }
 
-function payloadTooLarge(got: number, max: number): HyperError {
+/** The body as it arrives, failing once it passes the limit. */
+export function limitBody(
+  body: ReadableStream<Uint8Array>,
+  maxBytes: number,
+): ReadableStream<Uint8Array> {
+  let total = 0
+  return body.pipeThrough(
+    new TransformStream<Uint8Array, Uint8Array>({
+      transform(chunk, controller) {
+        total += chunk.byteLength
+        if (total > maxBytes) controller.error(payloadTooLarge(total, maxBytes))
+        else controller.enqueue(chunk)
+      },
+    }),
+  )
+}
+
+export function payloadTooLarge(got: number, max: number): HyperError {
   return new HyperError({
     status: 413,
-    code: "payload_too_large",
-    message: `Request body is ${got} bytes, limit is ${max}.`,
-    why: "Bodies exceed Hyper's configured maxBytes.",
-    fix: "Send a smaller payload, or raise the limit via `app({ security: { bodyLimitBytes } })`.",
+    code: "body_too_large",
+    message: `Request body exceeds the ${max}-byte limit (got ${got} bytes).`,
+    why: "Hyper caps request bodies by default to prevent memory-exhaustion DoS.",
+    fix: "Send a smaller payload, or raise `bodyLimitBytes` for this route or in `security`.",
   })
 }

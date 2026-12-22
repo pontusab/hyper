@@ -3,14 +3,14 @@
  * registry components from the project and update `hyper.lock.json`.
  *
  * Refuses to remove a component that another installed component still
- * depends on (unless `--force` is passed).
+ * depends on, or whose files were edited (unless `--force` is passed).
  */
 
-import { readdir, rm } from "node:fs/promises"
+import { readFile, readdir, rm } from "node:fs/promises"
 import { dirname, resolve } from "node:path"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { createRegistryClient } from "../registry/index.ts"
+import { createRegistryClient, sha256 } from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 export async function runRemove(args: ParsedArgs): Promise<number> {
@@ -108,10 +108,34 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
     }
   }
 
+  const cwd = process.cwd()
   const filesToRemove: string[] = []
+  const edited: { path: string; component: string }[] = []
   for (const name of targets) {
     const entry = lock.components[name]!
-    for (const f of entry.files) filesToRemove.push(f.path)
+    for (const f of entry.files) {
+      filesToRemove.push(f.path)
+      const contents = await readFile(resolve(cwd, f.path), "utf8").catch(() => null)
+      if (contents !== null && (await sha256(contents)) !== f.sha256) {
+        edited.push({ path: f.path, component: name })
+      }
+    }
+  }
+
+  if (edited.length > 0 && !force) {
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: "conflicts", conflicts: edited }, null, 2))
+      return 1
+    }
+    ui.error("Remove blocked by local modifications", {
+      hint: `Inspect with ${ui.err.cmd("hyper diff")} or delete them anyway with ${ui.err.cmd("hyper remove --force")}.`,
+    })
+    for (const f of edited) {
+      console.error(
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${f.path}  ${ui.err.dim(`(${f.component})`)}`,
+      )
+    }
+    return 1
   }
 
   if (mode.interactive && !dryRun && !mode.consent) {
@@ -125,7 +149,6 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
     }
   }
 
-  const cwd = process.cwd()
   const dirsToPrune = new Set<string>()
   if (!dryRun) {
     for (const rel of filesToRemove) {

@@ -8,7 +8,7 @@
  * JSON Pointer resolves validly against the OpenAPI document root.
  */
 
-import type { HyperApp, Route, RouteExample } from "@hyper/core"
+import type { HyperApp, Route, RouteExample, StandardSchemaV1 } from "@hyper/core"
 import {
   type JsonSchema,
   type SchemaConverter,
@@ -51,6 +51,7 @@ interface OpenAPIOperation {
   readonly deprecated?: boolean
   readonly parameters?: readonly OpenAPIParam[]
   readonly requestBody?: {
+    readonly required?: boolean
     readonly content: Record<string, { schema: JsonSchema; examples?: Record<string, unknown> }>
   }
   readonly responses: Record<
@@ -252,8 +253,9 @@ function convertSchema(
   schema: unknown,
   registry: ComponentRegistry,
   hintName: string,
+  side?: "output",
 ): JsonSchema {
-  const raw = firstConverter(converters, schema).toJsonSchema(schema)
+  const raw = firstConverter(converters, schema).toJsonSchema(schema, side)
   return hoistSchema(raw, registry, hintName)
 }
 
@@ -328,7 +330,7 @@ function buildOperation(
       name,
       in: "path",
       required: true,
-      ...(sub !== undefined && { schema: sub }),
+      schema: sub ?? { type: "string" },
     })
   }
   if (r.query) {
@@ -343,6 +345,7 @@ function buildOperation(
     const schema = convertSchema(converters, r.body, registry, `${hint}_Body`)
     const examples = buildBodyExamples(r.meta.examples as readonly RouteExample[] | undefined)
     requestBody = {
+      ...(!acceptsMissing(r.body) && { required: true }),
       content: {
         "application/json": {
           schema,
@@ -355,15 +358,31 @@ function buildOperation(
   const responseExamples = buildResponseExamples(
     r.meta.examples as readonly RouteExample[] | undefined,
   )
-  const responses: OpenAPIOperation["responses"] = {
-    "200": {
+  const responses: OpenAPIOperation["responses"] = {}
+  const declared = Object.entries(r.responses ?? {})
+  for (const [status, schema] of declared) {
+    responses[status] = {
       description: "success",
-      ...(responseExamples !== undefined
-        ? {
-            content: { "application/json": { example: responseExamples } },
-          }
-        : {}),
-    },
+      content: {
+        "application/json": {
+          schema: convertSchema(
+            converters,
+            schema,
+            registry,
+            `${hint}_Response_${status}`,
+            "output",
+          ),
+        },
+      },
+    }
+  }
+  if (declared.length === 0) responses["200"] = { description: "success" }
+  if (responseExamples !== undefined) {
+    // Integer keys iterate in ascending order, so this is the lowest declared status.
+    const first = Object.values(responses)[0]!
+    first.content = {
+      "application/json": { ...first.content?.["application/json"], example: responseExamples },
+    }
   }
 
   if (r.throws) {
@@ -396,6 +415,18 @@ function buildOperation(
     responses,
     ...(sunset && { "x-sunset": sunset }),
     ...(meta.version !== undefined && { "x-version": meta.version }),
+  }
+}
+
+/** Whether a request without a body passes validation. */
+function acceptsMissing(schema: unknown): boolean {
+  try {
+    const result = (schema as StandardSchemaV1)["~standard"].validate(undefined)
+    if (!(result instanceof Promise)) return !result.issues?.length
+    result.catch(() => {})
+    return false
+  } catch {
+    return false
   }
 }
 

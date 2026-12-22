@@ -1,7 +1,7 @@
 ---
 title: Registry
 seoTitle: Source-Owned Component Registry
-description: Add source-owned TypeScript components into src/hyper/, inspect local diffs, and update cleanly with version pinning.
+description: Add source-owned TypeScript components into src/hyper/, inspect local diffs, and update when you choose.
 ---
 
 Instead of hiding middleware and infrastructure behind opaque `node_modules` packages, the Hyper registry copies clean TypeScript source files straight into your repository (`src/hyper/`). You can read, debug, type-check, and modify every line.
@@ -21,7 +21,7 @@ hyper search sqlite
 
 ## Track changes & update
 
-Hyper records installed component versions and checksums in `hyper.json`.
+Hyper records installed component versions and checksums in `hyper.lock.json`.
 
 ```bash title="Terminal"
 # See your local edits compared to the upstream registry source
@@ -31,23 +31,17 @@ hyper diff auth-jwt
 hyper update auth-jwt
 ```
 
-## Version pinning
+## Versions
 
-Pin a component to a specific registry version in `hyper.json` or via `@version`:
+Components change only when you run `hyper update`, and their source is in your repository, so you don't need to pin versions. Commit `hyper.lock.json`: it's how the CLI tells your edits from its own files. To go back to an earlier version, restore the files and the lockfile from Git.
 
-```bash title="Terminal"
-hyper add session@1.0.0
-```
+The folder, import alias, and registry are set in `hyper.config.json`:
 
-```json title="hyper.json"
+```json title="hyper.config.json"
 {
-  "$schema": "https://hyperjs.ai/schema/hyper.json",
-  "outDir": "src/hyper",
-  "components": {
-    "auth-jwt": { "version": "1.0.0" },
-    "session": { "version": "1.0.0" },
-    "rate-limit": { "version": "1.0.0" }
-  }
+  "registryUrl": "https://hyperjs.ai",
+  "baseDir": "src/hyper",
+  "alias": "@hyper"
 }
 ```
 

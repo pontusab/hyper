@@ -9,6 +9,9 @@
 
 import { type HyperPlugin, clientIp, requestPathname } from "@hyper/core"
 
+/** Forwards a request. Pass the handler's `body` for methods that have one. */
+export type Forward = (req: Request, body?: unknown) => Promise<Response>
+
 export interface ProxyConfig {
   /** Upstream origin or base URL (e.g. `"https://api.internal:8080"`). */
   readonly target: string
@@ -108,17 +111,48 @@ const FORWARDED_HEADERS = [
  *
  * With `prefix`, returns a plugin that forwards every matching request before
  * routing: `app.use(proxy({ prefix: "/api", target }))`. Without it, returns a
- * function to call from a route handler: `({ req }) => forward(req)`.
+ * function to call from a route handler: `({ req, body }) => forward(req, body)`. The body
+ * is needed because core has read it by then. JSON is sent on re-serialized; to pass on
+ * the exact bytes, for example for a signature check, use `prefix`.
  */
 export function proxy(config: ProxyPluginConfig): HyperPlugin
-export function proxy(config: ProxyConfig): (req: Request) => Promise<Response>
-export function proxy(
-  config: ProxyConfig | ProxyPluginConfig,
-): HyperPlugin | ((req: Request) => Promise<Response>) {
+export function proxy(config: ProxyConfig): Forward
+export function proxy(config: ProxyConfig | ProxyPluginConfig): HyperPlugin | Forward {
   return "prefix" in config ? prefixProxy(config) : createForwarder(config)
 }
 
-function createForwarder(config: ProxyConfig): (req: Request) => Promise<Response> {
+function hasContent(method: string): boolean {
+  return method !== "GET" && method !== "HEAD"
+}
+
+/** Turns a body core has already parsed back into one `fetch` can send. */
+function restoreBody(req: Request, body: unknown, headers: Headers): BodyInit | undefined {
+  if (body === undefined) {
+    const length = req.headers.get("content-length")
+    if (req.bodyUsed && length !== "0") {
+      throw new TypeError(
+        "@hyper/proxy: the request body was already read. Fix: pass it along, " +
+          "`({ req, body }) => forward(req, body)`, or use `proxy({ prefix, target })`.",
+      )
+    }
+    return undefined
+  }
+  headers.delete("content-length")
+  if (body instanceof FormData) {
+    headers.delete("content-type") // fetch adds a new one with the right boundary.
+    return body
+  }
+  if (typeof body === "string" && !headers.get("content-type")?.includes("json")) return body
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body) || body instanceof Blob) {
+    return body as BodyInit
+  }
+  if (headers.get("content-type")?.startsWith("application/x-www-form-urlencoded")) {
+    return new URLSearchParams(body as Record<string, string>)
+  }
+  return JSON.stringify(body)
+}
+
+function createForwarder(config: ProxyConfig): Forward {
   const baseTarget = validateTarget(config.target)
   const basePath = baseTarget.pathname === "/" ? "" : baseTarget.pathname.replace(/\/+$/, "")
   const timeoutMs = config.timeoutMs ?? 30_000
@@ -131,7 +165,7 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
   const onResponse = config.onResponse
   const fetcher = config.fetcher ?? fetch
 
-  return async (req: Request): Promise<Response> => {
+  return async (req, parsedBody) => {
     const incomingUrl = new URL(req.url)
     const rewritten = rewritePath ? rewritePath(incomingUrl.pathname, req) : incomingUrl.pathname
     const normalizedPath = rewritten.startsWith("/") ? rewritten : `/${rewritten}`
@@ -173,9 +207,18 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
     onRequest?.(outHeaders, req, upstreamUrl)
 
     const method = req.method
-    const hasBody = method !== "GET" && method !== "HEAD" && req.body !== null
-    const signal =
-      timeoutMs > 0 ? AbortSignal.any([req.signal, AbortSignal.timeout(timeoutMs)]) : req.signal
+    const body = !hasContent(method)
+      ? undefined
+      : req.bodyUsed || parsedBody !== undefined
+        ? restoreBody(req, parsedBody, outHeaders)
+        : (req.body ?? undefined)
+    // Only until the response starts: a long download or event stream isn't a stuck upstream.
+    const timeout = new AbortController()
+    const timer =
+      timeoutMs > 0
+        ? setTimeout(() => timeout.abort(new DOMException("Timed out", "TimeoutError")), timeoutMs)
+        : undefined
+    const signal = AbortSignal.any([req.signal, timeout.signal])
 
     let upstreamRes: Response
     try {
@@ -184,10 +227,11 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
         headers: outHeaders,
         redirect,
         signal,
-        ...(hasBody && { body: req.body }),
+        ...(body !== undefined && { body }),
       })
     } catch (err) {
-      const isTimeout = err instanceof DOMException && err.name === "TimeoutError"
+      const isTimeout =
+        timeout.signal.aborted || (err instanceof DOMException && err.name === "TimeoutError")
       return new Response(
         JSON.stringify({
           error: isTimeout ? "gateway_timeout" : "bad_gateway",
@@ -197,6 +241,8 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
           headers: { "content-type": "application/json" },
         },
       )
+    } finally {
+      clearTimeout(timer)
     }
 
     const resHeaders = new Headers(upstreamRes.headers)
@@ -241,6 +287,3 @@ function prefixProxy(config: ProxyPluginConfig): HyperPlugin {
     },
   }
 }
-
-/** @deprecated Use {@link proxy} with a `prefix`. */
-export const proxyPlugin: (config: ProxyPluginConfig) => HyperPlugin = prefixProxy

@@ -37,3 +37,5 @@ const value = decode(bytes)
 | `msgpack()`                       | Content-negotiated middleware preserving HTTP status codes and headers.                                                 |
 | `encode(value)` / `decode(bytes)` | Standalone encoder and decoder. `decode` throws `MsgpackDecodeError` on invalid, too deeply nested, or oversized input. |
 | `CONTENT_TYPE`                    | `"application/msgpack"`.                                                                                                |
+
+Values become what JSON would make of them: a `Date` is an ISO string, `toJSON()` is used, and `undefined` properties are left out. Streams, files, and errors aren't encoded. `decode` refuses 64-bit integers that JavaScript can't hold exactly.

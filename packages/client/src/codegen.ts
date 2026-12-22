@@ -5,8 +5,9 @@
  *   client.js       — a runtime proxy wrapping fetchTransport
  *   client.d.ts     — a typed method for every route
  *
- * Inputs are typed from the route's schemas. Responses aren't: a handler's return
- * type isn't in the manifest, so callers name it, as in `api.users.get<User>(...)`.
+ * Inputs are typed from the route's schemas, and results from its `responses`. Without
+ * those the result is `unknown`, since a handler's return type isn't in the manifest, and
+ * callers name it, as in `api.users.get<User>(...)`.
  *
  * Live-watch integration (hyper dev) is added in the CLI; this module stays
  * a pure function so it can be called from tests and from build pipelines.
@@ -179,7 +180,10 @@ export interface RequestOptions {
   signal?: AbortSignal
 }
 ${result}
-/** Responses are \`unknown\` until you name their type: \`api.users.get<User>(...)\`. */
+/**
+ * Routes without declared \`responses\` return \`unknown\` until you name the type:
+ * \`api.users.get<User>(...)\`.
+ */
 export interface Client ${dtsLiteral(root, 0, resultTypes)}
 
 export const ${rootName}: Client
@@ -209,10 +213,19 @@ function leafType(route: ManifestRoute, resultTypes: boolean, pad: string): stri
     ? `Result<T, ${union(route.throws ?? [])}, ${union(route.errors ?? [])}>`
     : "T"
   return `{
-${pad}<T = unknown>(input${optional ? "?" : ""}: ${type} & RequestOptions): Promise<${output}>
+${pad}<T = ${outputType(route)}>(input${optional ? "?" : ""}: ${type} & RequestOptions): Promise<${output}>
 ${pad}readonly method: ${JSON.stringify(route.method)}
 ${pad}readonly path: ${JSON.stringify(route.path)}
 ${pad.slice(2)}}`
+}
+
+function outputType(route: ManifestRoute): string {
+  const types = Object.entries(route.responses ?? {})
+    .filter(([status]) => status.startsWith("2"))
+    .map(([, r]) => (r.jsonSchema ? schemaToTs(r.jsonSchema) : "unknown"))
+  return types.length === 0 || types.includes("unknown")
+    ? "unknown"
+    : [...new Set(types)].join(" | ")
 }
 
 function inputType(route: ManifestRoute): { type: string; optional: boolean } {

@@ -31,6 +31,67 @@ Middleware protects the routes registered **after** it, so put public routes suc
   explicitly set for local tests.
 </Callout>
 
+### Tokens from an identity provider
+
+Auth0, Clerk, Cognito, Entra ID, and similar services sign tokens with a private key and publish the public ones. Pass their JWKS address instead of a secret:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { authJwt } from "@hyper/auth-jwt"
+
+export default new Hyper()
+  .use(
+    authJwt({
+      jwksUrl: "https://acme.eu.auth0.com/.well-known/jwks.json",
+      issuer: "https://acme.eu.auth0.com/",
+      audience: "https://api.example.com",
+    }),
+  )
+  .get("/me", ({ ctx }) => ok({ user: ctx.user }))
+```
+
+Always set `issuer` and `audience`: without them, a token the provider issued for another app is accepted too. For a single fixed key, use `publicKey` with a PEM string or a JWK. See [`@hyper/auth-jwt`](/docs/packages/auth-jwt) for the supported algorithms.
+
+## Roles and permissions
+
+There is no role component, because what a role means depends on your data. A guard is a few lines of middleware:
+
+```ts title="src/middleware/roles.ts"
+import { type Middleware, createError } from "@hyper/core"
+
+export function requireRole(...allowed: readonly string[]): Middleware {
+  return ({ ctx, next }) => {
+    const role = (ctx.user as { role?: string } | undefined)?.role
+    if (!role || !allowed.includes(role)) {
+      throw createError({
+        status: 403,
+        code: "forbidden",
+        message: "You don't have access to this.",
+        fix: `Use an account with one of these roles: ${allowed.join(", ")}.`,
+      })
+    }
+    return next()
+  }
+}
+```
+
+Add it after authentication, to a route or to a whole sub-app:
+
+```ts title="src/app.ts"
+import { authJwt } from "@hyper/auth-jwt"
+import { Hyper, noContent, route } from "@hyper/core"
+import { requireRole } from "./middleware/roles"
+
+const removeUser = route
+  .delete("/users/:id")
+  .use(requireRole("admin"))
+  .handle(() => noContent())
+
+export default new Hyper().use(authJwt({ secret: process.env.JWT_SECRET! })).use(removeUser)
+```
+
+A role in the token stays valid until the token expires. If removing a role has to take effect at once, look the user up with `loadUser` instead of trusting the claim. Access to a single record, such as "members of this project", belongs in the handler, where the record is loaded. The [workspace-api example](https://github.com/pontusab/hyper/tree/main/apps/examples/workspace-api) does both.
+
 ## Cookie sessions & CSRF (`@hyper/session`)
 
 Use `session()` with `sqliteSessions({ path })` (backed by `bun:sqlite`) or `memorySessions()`, paired with `csrfGuard()` for cookie-authenticated mutations:
@@ -95,6 +156,14 @@ export default new Hyper()
 ```
 
 `authRateLimit()` only covers routes marked `meta: { authEndpoint: true }`.
+
+To count per user instead of per address, pass `key`. `rateLimit()` sees `ctx.user` when it's added after the auth middleware:
+
+```ts
+rateLimit({ window: "1m", limit: 600, key: (req, ctx) => String(ctx.user?.id) })
+```
+
+`authRateLimit()` runs before all middleware, so its `key` sees values from `.derive()` but not `ctx.user`.
 
 ## Behind a proxy
 

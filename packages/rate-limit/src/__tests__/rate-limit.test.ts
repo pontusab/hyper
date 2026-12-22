@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { app, route, setClientIp } from "@hyper/core"
+import { describe, expect, spyOn, test } from "bun:test"
+import { Hyper, app, ok, route, setClientIp } from "@hyper/core"
 import { authRateLimit, rateLimit } from "../index.ts"
 
 describe("@hyper/rate-limit", () => {
@@ -122,5 +122,67 @@ describe("@hyper/rate-limit keys", () => {
   test("IPv6 callers share a budget per /64", async () => {
     const requests = ["2001:db8::1", "2001:db8::ffff", "2001:db8:0:1::1"].map((ip) => ({ ip }))
     expect(await statuses(config, requests)).toEqual([200, 429, 200])
+  })
+})
+
+describe("key(req, ctx)", () => {
+  const status = async (a: Hyper, user: string, method = "GET") =>
+    (await a.fetch(new Request("http://local/", { method, headers: { "x-user": user } }))).status
+
+  test("rateLimit can count per signed-in user", async () => {
+    const a = new Hyper()
+      .use(({ ctx, req, next }) => {
+        ;(ctx as { user?: unknown }).user = { sub: req.headers.get("x-user") }
+        return next()
+      })
+      .use(
+        rateLimit({
+          window: "1m",
+          limit: 1,
+          key: (_req, ctx) => (ctx as unknown as { user: { sub: string } }).user.sub,
+        }),
+      )
+      .get("/", () => ok({})) as unknown as Hyper
+    expect(await status(a, "ann")).toBe(200)
+    expect(await status(a, "bob")).toBe(200)
+    expect(await status(a, "ann")).toBe(429)
+  })
+
+  test("authRateLimit sees derived values", async () => {
+    const a = new Hyper()
+      .derive(({ req }) => ({ tenant: req.headers.get("x-user") ?? "" }))
+      .use(
+        authRateLimit({
+          limit: 1,
+          key: (_req, ctx) => (ctx as unknown as { tenant: string }).tenant,
+        }),
+      )
+      .post("/", { meta: { authEndpoint: true } }, () => ok({})) as unknown as Hyper
+    expect(await status(a, "ann", "POST")).toBe(200)
+    expect(await status(a, "bob", "POST")).toBe(200)
+    expect(await status(a, "ann", "POST")).toBe(429)
+  })
+})
+
+describe("windows and stores", () => {
+  test("an invalid window fails at startup", () => {
+    expect(() => rateLimit({ window: "soon", limit: 1 })).toThrow(/invalid duration/)
+  })
+
+  test("an async store works, and its errors aren't swallowed", async () => {
+    const quiet = spyOn(console, "error").mockImplementation(() => {})
+    const make = (take: () => Promise<{ allowed: boolean; remaining: number; resetMs: number }>) =>
+      new Hyper()
+        .use(rateLimit({ window: 1000, limit: 1, key: () => "k", store: { take } }))
+        .get("/", () => ok({}))
+    const send = (a: ReturnType<typeof make>) => a.fetch(new Request("http://local/"))
+    const allowed = await send(make(async () => ({ allowed: true, remaining: 0, resetMs: 1500 })))
+    expect(allowed.status).toBe(200)
+    expect(allowed.headers.get("ratelimit-reset")).toBe("2")
+    const denied = await send(make(async () => ({ allowed: false, remaining: 0, resetMs: 1500 })))
+    expect(denied.status).toBe(429)
+    const broken = await send(make(() => Promise.reject(new Error("store down"))))
+    expect(broken.status).toBe(500)
+    quiet.mockRestore()
   })
 })

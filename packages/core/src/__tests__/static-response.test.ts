@@ -10,14 +10,14 @@ describe("route.staticResponse() + Bun.serve native static routes", () => {
     expect(await res.json()).toEqual({ ok: true })
   })
 
-  test("routes map projects the static Response directly (not a fn)", () => {
+  test("routes map mounts the static Response itself (not a fn)", () => {
     const r = route.get("/robots.txt").staticResponse(
       new Response("User-agent: *\nDisallow:\n", {
         headers: { "content-type": "text/plain" },
       }),
     )
     const a = app({ routes: [r] })
-    expect(a.routes["/robots.txt"]).toBeInstanceOf(Response)
+    expect(a.routes["/robots.txt"]).toHaveProperty("GET", expect.any(Response))
   })
 
   test("tags kind='static' on the route list", () => {

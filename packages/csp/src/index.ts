@@ -116,10 +116,14 @@ export function csp(config: CspConfig = {}): HyperPlugin {
   const coop = extraHeaders?.crossOriginOpenerPolicy
   const corp = extraHeaders?.crossOriginResourcePolicy
 
-  const after: NonNullable<NonNullable<HyperPlugin["request"]>["after"]> = ({ ctx, res }) => {
+  const nonces = new WeakMap<Request, string>()
+  const onResponse: NonNullable<NonNullable<HyperPlugin["request"]>["onResponse"]> = ({
+    req,
+    res,
+  }) => {
     const rh = res.headers
     if (useNonce) {
-      const n = (ctx as { cspNonce?: string }).cspNonce
+      const n = nonces.get(req)
       if (n) {
         const nonceTok = `'nonce-${n}'`
         const dyn = `${scriptBase}${nonceTok}; ${styleBase}${nonceTok}`
@@ -144,12 +148,14 @@ export function csp(config: CspConfig = {}): HyperPlugin {
     name: "@hyper/csp",
     request: useNonce
       ? {
-          before({ ctx }) {
-            ;(ctx as { cspNonce?: string }).cspNonce = randomNonce()
+          before({ req, ctx }) {
+            const nonce = randomNonce()
+            nonces.set(req, nonce)
+            ;(ctx as { cspNonce?: string }).cspNonce = nonce
           },
-          after,
+          onResponse,
         }
-      : { after },
+      : { onResponse },
   }
 }
 
@@ -165,6 +171,3 @@ function serialize(directives: Record<string, readonly string[]>): string {
 function randomNonce(): string {
   return randomBytes(16).toString("base64url")
 }
-
-/** @deprecated Use {@link csp}. */
-export const cspPlugin: typeof csp = csp

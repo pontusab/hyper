@@ -477,3 +477,74 @@ describe("@hyper/openapi", () => {
     expect(elapsed).toBeLessThan(2000)
   })
 })
+
+describe("declared responses", () => {
+  const schema = (input: object, output?: object) => ({
+    "~standard": {
+      version: 1 as const,
+      vendor: "t",
+      validate: (value: unknown) => ({ value }),
+      jsonSchema: { input: () => input, ...(output && { output: () => output }) },
+    },
+  })
+  const doc = (r: Parameters<typeof app>[0]) => generate(app(r))
+
+  test("replace the default 200, with the output side of the schema", () => {
+    const out = doc({
+      routes: [
+        route
+          .post("/users")
+          .responses({
+            201: schema({ type: "string" }, { type: "object", required: ["id"] }),
+            202: schema({ type: "string" }),
+          })
+          .throws({ 409: schema({ type: "object" }) })
+          .handle(() => ({ id: "1" })),
+      ],
+    })
+    const responses = out.paths["/users"]!.post!.responses
+    expect(Object.keys(responses)).toEqual(["201", "202", "409"])
+    expect(responses["201"]!.content!["application/json"]!.schema).toEqual({
+      type: "object",
+      required: ["id"],
+    })
+    // Without an output side, the input side is the best description there is.
+    expect(responses["202"]!.content!["application/json"]!.schema).toEqual({ type: "string" })
+    expect(assertAllRefsResolve(out as never)).toBe(0)
+  })
+
+  test("carry the route's example, and routes without them keep 200", () => {
+    const example = { name: "ok", output: { status: 201, body: { id: "1" } } }
+    const out = doc({
+      routes: [
+        route
+          .post("/a")
+          .responses({ 201: schema({ type: "object" }) })
+          .example(example as never)
+          .handle(() => ({ id: "1" })),
+        route.get("/b").handle(() => ({})),
+      ],
+    })
+    expect(out.paths["/a"]!.post!.responses["201"]!.content!["application/json"]).toEqual({
+      schema: { type: "object" },
+      example: { id: "1" },
+    })
+    expect(out.paths["/b"]!.get!.responses).toEqual({ "200": { description: "success" } })
+  })
+
+  test("recursive response schemas resolve", () => {
+    const tree = {
+      type: "object",
+      properties: { children: { type: "array", items: { $ref: "#" } } },
+    }
+    const out = doc({
+      routes: [
+        route
+          .get("/tree")
+          .responses({ 200: schema(tree) })
+          .handle(() => ({})),
+      ],
+    })
+    expect(assertAllRefsResolve(out as never)).toBeGreaterThan(0)
+  })
+})

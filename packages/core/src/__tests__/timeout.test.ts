@@ -8,7 +8,7 @@ const code = (e: unknown): string | undefined => (e as { code?: string }).code
 
 describe("settle", () => {
   for (const ms of [0, 50, 30_000]) {
-    test(`ms=${ms}: maps values and errors, and rejects when a continuation throws`, async () => {
+    test(`ms=${ms}: maps values and errors, also ones the continuation throws`, async () => {
       expect(
         await settle(
           Promise.resolve(1),
@@ -31,9 +31,9 @@ describe("settle", () => {
         () => {
           throw new Error("boom")
         },
-        () => "swallowed",
+        (e) => (e as Error).message,
       )
-      await expect(boom).rejects.toThrow("boom")
+      expect(await boom).toBe("boom")
     })
   }
 

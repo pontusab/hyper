@@ -1,6 +1,6 @@
 {
   "name": "@hyper/rate-limit",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Token-bucket rate limiting for Hyper. In-memory + pluggable stores.",
   "hyper": {
@@ -25,6 +25,10 @@
     "./sqlite": {
       "types": "./src/sqlite.ts",
       "import": "./src/sqlite.ts"
+    },
+    "./redis": {
+      "types": "./src/redis.ts",
+      "import": "./src/redis.ts"
     }
   },
   "scripts": {

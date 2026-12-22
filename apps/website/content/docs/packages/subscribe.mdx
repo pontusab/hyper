@@ -33,6 +33,22 @@ const ticker = subscribe(
 export default new Hyper().use(ticker)
 ```
 
+`signal` is aborted when the client disconnects. Pass it to whatever you wait for, such as `fetch` or a queue, so the generator stops. Events are produced about as fast as the client reads them, with at most around 1 KB ready in advance.
+
+## Reconnecting
+
+Browsers reconnect on their own and send the `id` of the last event they got. It's passed to the handler as `lastEventId`, so the stream can continue from there:
+
+```ts
+const orders = subscribe("/events/orders", async function* ({ signal, lastEventId }) {
+  for await (const order of ordersAfter(lastEventId, signal)) {
+    yield { id: order.id, data: order, retry: 2000 }
+  }
+})
+```
+
+`retry` tells the browser how many milliseconds to wait first. While there's nothing to send, a comment goes out every 5 seconds so that the connection isn't closed as idle; change it with `keepAliveMs`.
+
 ## Testing subscriptions with `collect()`
 
 ```ts title="test/subscribe.test.ts"

@@ -281,11 +281,28 @@ export function verifyWebhookSignature(
 function compilePathMatcher(
   path: WebhookPluginConfig["path"],
 ): (pathname: string, req: Request) => boolean {
-  if (typeof path === "function") return path
+  if (typeof path === "function") return (p, req) => path(decodePath(p), req)
   // Guard both forms, so a trailing slash in the config can't leave the route unverified.
   const trim = (p: string): string => (p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p)
-  const set = new Set((typeof path === "string" ? [path] : path).map(trim))
-  return (p) => set.has(trim(p))
+  const paths = typeof path === "string" ? [path] : path
+  const pattern = paths.find((p) => /[:*]/.test(p))
+  if (pattern !== undefined) {
+    // Compared literally it would match nothing, so every payload would go unverified.
+    throw new TypeError(
+      `webhook: \`path\` can't contain route patterns, got "${pattern}". Use a function instead, such as \`(path) => path.startsWith("/webhooks/")\`.`,
+    )
+  }
+  const set = new Set(paths.map(trim))
+  return (p) => set.has(trim(decodePath(p)))
+}
+
+/** The router decodes params, so `/webhooks/%73tripe` reaches `/webhooks/:name` as "stripe". */
+function decodePath(pathname: string): string {
+  try {
+    return decodeURIComponent(pathname)
+  } catch {
+    return pathname
+  }
 }
 
 /**
@@ -389,6 +406,3 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
     return next()
   }
 }
-
-/** @deprecated Use {@link webhook} with a `path`. */
-export const webhookPlugin: (config: WebhookPluginConfig) => HyperPlugin = webhookAtPath

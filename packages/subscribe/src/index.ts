@@ -12,23 +12,33 @@
  */
 
 import { route, sse } from "@hyper/core"
-import type { CallableRoute, RouteMeta } from "@hyper/core"
+import type { CallableRoute, RouteMeta, SseEvent } from "@hyper/core"
 
 export interface SubscribeEvent<T = unknown> {
   readonly event?: string
   readonly data: T
   readonly id?: string
+  /** How long the browser waits before reconnecting, in milliseconds. */
+  readonly retry?: number
 }
 
 export type SubscribeHandler<T> = (args: {
   req: Request
   signal: AbortSignal
+  /** The `id` of the last event the client got, when it reconnects. */
+  lastEventId: string | null
 }) => AsyncIterable<SubscribeEvent<T>>
 
 export interface SubscribeOptions {
   readonly name?: string
   readonly description?: string
   readonly meta?: RouteMeta
+  /** How often to send a keep-alive comment while idle. `0` turns it off. Default: 5000. */
+  readonly keepAliveMs?: number
+}
+
+function lastEventId(req: Request): string | null {
+  return req.headers.get("last-event-id") || null
 }
 
 /**
@@ -51,19 +61,34 @@ export function subscribe<T>(
     .meta(meta)
     .handle(async (c) => {
       const controller = new AbortController()
-      const signal = controller.signal
-      c.req.signal.addEventListener("abort", () => controller.abort(), { once: true })
-      const source = handler({ req: c.req, signal })
-      const stringified = (async function* () {
-        for await (const ev of source) {
-          yield {
-            data: typeof ev.data === "string" ? ev.data : JSON.stringify(ev.data),
-            ...(ev.event && { event: ev.event }),
-            ...(ev.id && { id: ev.id }),
+      const signal = AbortSignal.any([c.req.signal, controller.signal])
+      const events = handler({ req: c.req, signal, lastEventId: lastEventId(c.req) })[
+        Symbol.asyncIterator
+      ]()
+      const source: AsyncIterableIterator<SseEvent> = {
+        [Symbol.asyncIterator]: () => source,
+        async next() {
+          const step = await events.next()
+          if (step.done) return { done: true, value: undefined }
+          const { data, event, id, retry } = step.value
+          return {
+            done: false,
+            value: {
+              data: typeof data === "string" ? data : (JSON.stringify(data) ?? "null"),
+              ...(event && { event }),
+              ...(id && { id }),
+              ...(retry !== undefined && { retry }),
+            },
           }
-        }
-      })()
-      return sse(stringified)
+        },
+        // Abort first: a generator waiting on the signal can't return until it fires.
+        async return() {
+          controller.abort()
+          await events.return?.()
+          return { done: true, value: undefined }
+        },
+      }
+      return sse(source, opts.keepAliveMs !== undefined ? { keepAliveMs: opts.keepAliveMs } : {})
     }) as unknown as CallableRoute
 }
 
@@ -77,11 +102,15 @@ export async function collect<T>(
   req: Request = new Request("http://local/"),
 ): Promise<readonly SubscribeEvent<T>[]> {
   const out: SubscribeEvent<T>[] = []
+  if (n <= 0) return out
   const ctrl = new AbortController()
-  for await (const ev of handler({ req, signal: ctrl.signal })) {
-    out.push(ev)
-    if (out.length >= n) break
+  try {
+    for await (const ev of handler({ req, signal: ctrl.signal, lastEventId: lastEventId(req) })) {
+      out.push(ev)
+      if (out.length >= n) break
+    }
+  } finally {
+    ctrl.abort()
   }
-  ctrl.abort()
   return out
 }

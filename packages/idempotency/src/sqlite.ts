@@ -1,9 +1,11 @@
 /**
  * bun:sqlite-backed IdempotencyStore — persistent across process restarts
- * and suitable for single-node production. For multi-node, use Redis.
+ * and suitable for single-node production. For multi-node, use `@hyper/idempotency/redis`.
  */
 
 import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { dirname } from "node:path"
 import type { CachedResponse, IdempotencyStore } from "./store.ts"
 
 export interface SqliteIdempotencyOptions {
@@ -15,7 +17,10 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
   readonly close: () => void
 } {
   const path = opts.path ?? "./.hyper/idempotency.sqlite"
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
   db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_idempotency (
@@ -47,6 +52,7 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
     `INSERT INTO hyper_idempotency_locks (k, expires_at) VALUES (?, ?)
      ON CONFLICT(k) DO UPDATE SET expires_at = excluded.expires_at WHERE expires_at < ?`,
   )
+  const stmtRenew = db.prepare("UPDATE hyper_idempotency_locks SET expires_at = ? WHERE k = ?")
   const stmtLockDel = db.prepare("DELETE FROM hyper_idempotency_locks WHERE k = ?")
   const stmtSweep = db.prepare("DELETE FROM hyper_idempotency WHERE expires_at < ?")
   const stmtSweepLocks = db.prepare("DELETE FROM hyper_idempotency_locks WHERE expires_at < ?")
@@ -56,6 +62,9 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
     stmtSweep.run(t)
     stmtSweepLocks.run(t)
   }
+  // Most keys are never used again, so clear the expired ones now and then.
+  sweep()
+  let writes = 0
 
   return {
     get(key) {
@@ -89,6 +98,7 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
         Date.now() + ttlMs,
         value.fingerprint ?? null,
       )
+      if (++writes % 1000 === 0) sweep()
     },
     lock(key, ttlMs) {
       const t = Date.now()
@@ -96,6 +106,9 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
     },
     unlock(key) {
       stmtLockDel.run(key)
+    },
+    renew(key, ttlMs) {
+      stmtRenew.run(Date.now() + ttlMs, key)
     },
     sweep,
     close: () => db.close(),

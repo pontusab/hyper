@@ -116,4 +116,6 @@ export const media = new Hyper()
   .get("/logo.png", () => file("./public/logo.png"))
 ```
 
+While `sse()` has nothing to send, it sends a comment every 5 seconds, so that Bun and proxies don't close the connection as idle. `sse(events, { keepAliveMs })` changes that, and `0` turns it off. An event can also have an `id`, which browsers send back as `Last-Event-ID` when they reconnect, and `retry`, the milliseconds to wait first. With [`@hyper/subscribe`](/docs/packages/subscribe) that ID is passed to your handler.
+
 `file(path)` delegates to `Bun.file(path)` so Bun handles range requests, MIME detection, kernel `sendfile`, and missing-file `404` responses natively.

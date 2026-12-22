@@ -40,7 +40,27 @@ rateLimit({ window: "1m", limit: 120, trustedProxies: 1 })
 authRateLimit({ trustedHeader: "cf-connecting-ip" })
 ```
 
-`authRateLimit()` runs before route middleware. A route with its own `rateLimit()` gets both limits.
+To count something other than the address, pass `key`. Return the same string for requests that share a limit:
+
+```ts
+rateLimit({ window: "1m", limit: 600, key: (req, ctx) => String(ctx.user?.id) })
+```
+
+`authRateLimit()` runs before all middleware, so its `key` sees values from `.derive()` but not `ctx.user`. A route with its own `rateLimit()` gets both limits.
+
+## More than one server
+
+The in-memory and SQLite stores belong to one machine. With several servers, each would allow the full limit. Count in Redis instead:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { rateLimit } from "@hyper/rate-limit"
+import { redisRateLimit } from "@hyper/rate-limit/redis"
+
+export default new Hyper().use(rateLimit({ window: "1m", limit: 120, store: redisRateLimit() }))
+```
+
+It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
 
 ## Exports
 
@@ -50,3 +70,4 @@ authRateLimit({ trustedHeader: "cf-connecting-ip" })
 | `authRateLimit({ window, limit, store? })`   | `@hyper/rate-limit`        | Automatically rate-limits routes with `meta.authEndpoint = true` in isolated buckets. |
 | `memoryLimiter()`                            | `@hyper/rate-limit`        | In-memory limiter store (default).                                                    |
 | `sqliteRateLimit({ path? })`                 | `@hyper/rate-limit/sqlite` | WAL-mode `bun:sqlite` store persistent across restarts.                               |
+| `redisRateLimit({ client?, prefix? })`       | `@hyper/rate-limit/redis`  | One limit shared by several servers.                                                  |

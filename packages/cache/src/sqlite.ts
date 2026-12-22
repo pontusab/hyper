@@ -10,6 +10,8 @@
  */
 
 import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { dirname } from "node:path"
 import type { CacheEntry, CacheStore } from "./index.ts"
 
 export interface SqliteCacheOptions {
@@ -25,7 +27,10 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
 } {
   const path = opts.path ?? "./.hyper/cache.sqlite"
   const maxEntries = opts.maxEntries ?? 100_000
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
   db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_cache (

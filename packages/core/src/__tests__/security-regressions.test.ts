@@ -126,7 +126,7 @@ describe("middleware can't be skipped", () => {
       )
     }
     expect(await (await fetch(`${base}/open`)).text()).toBe("public")
-    expect(a.routes["/open"]).toBeInstanceOf(Response)
+    expect(a.routes["/open"]).toHaveProperty("GET", expect.any(Response))
   })
 
   test("static responses run plugin hooks", async () => {

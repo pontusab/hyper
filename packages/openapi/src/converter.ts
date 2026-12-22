@@ -15,15 +15,35 @@ export type JsonSchema = Record<string, unknown>
 export interface SchemaConverter {
   readonly name: string
   readonly canHandle: (s: unknown) => boolean
-  readonly toJsonSchema: (s: unknown) => JsonSchema
+  /** `side` is `"output"` for responses, where defaults are filled in. Default: `"input"`. */
+  readonly toJsonSchema: (s: unknown, side?: "input" | "output") => JsonSchema
+}
+
+interface JsonSchemaOptions {
+  readonly target: string
+  readonly libraryOptions?: Record<string, unknown>
+}
+
+/** Zod refuses the whole schema when one field, such as a date, has no JSON Schema form. */
+const LIBRARY_OPTIONS = {
+  unrepresentable: "any",
+  override({ zodSchema, jsonSchema }: { zodSchema?: ZodLike; jsonSchema?: JsonSchema }) {
+    if (jsonSchema === undefined || zodSchema?._zod?.def?.type !== "date") return
+    jsonSchema.type = "string"
+    jsonSchema.format = "date-time"
+  },
+}
+
+interface ZodLike {
+  readonly _zod?: { readonly def?: { readonly type?: string } }
 }
 
 interface StandardJsonSchemaLike {
   readonly "~standard": {
     readonly version: 1
     readonly jsonSchema: {
-      readonly input: (opts: { readonly target: string }) => JsonSchema
-      readonly output?: (opts: { readonly target: string }) => JsonSchema
+      readonly input: (opts: JsonSchemaOptions) => JsonSchema
+      readonly output?: (opts: JsonSchemaOptions) => JsonSchema
     }
   }
 }
@@ -56,11 +76,11 @@ export function stripJsonSchemaDialect(schema: JsonSchema): JsonSchema {
 export const standardJsonSchemaConverter: SchemaConverter = {
   name: "standard-json-schema",
   canHandle: isStandardJsonSchema,
-  toJsonSchema: (s) => {
+  toJsonSchema: (s, side = "input") => {
     const std = (s as StandardJsonSchemaLike)["~standard"].jsonSchema
     for (const target of ["draft-2020-12", "openapi-3.0"] as const) {
       try {
-        const out = std.input({ target })
+        const out = (std[side] ?? std.input)({ target, libraryOptions: LIBRARY_OPTIONS })
         if (isPlainRecord(out)) return stripJsonSchemaDialect(out)
       } catch {
         // Try next supported JSON Schema target.

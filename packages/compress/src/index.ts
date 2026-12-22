@@ -4,22 +4,34 @@
  * Wired as middleware (not a plugin) because we need to return a new
  * Response. Inspect the handler's response, negotiate the encoding
  * (zstd → br → gzip), and compress in a single sync pass using Bun 1.5's
- * native Rust zstd / node:zlib brotli / gzip.
+ * native Rust zstd / node:zlib brotli / gzip. A body that is still being produced is
+ * compressed chunk by chunk instead, and each chunk is sent on right away.
  *
  * Defaults follow the "safe-by-default" philosophy:
  *   - Only compress text/*, application/json, javascript, xml, svg, wasm.
  *     No images/video/audio.
  *   - Skip responses smaller than 1 KB (overhead dominates).
+ *   - Skip event streams, partial (206) responses, and `Cache-Control: no-transform`.
  *   - Always set `Vary: Accept-Encoding` when we might compress.
  */
 
+import { Readable, pipeline } from "node:stream"
 import {
   brotliCompressSync,
+  createBrotliCompress,
+  createGzip,
+  createZstdCompress,
   gzipSync,
   constants as zlibConstants,
   zstdCompressSync,
 } from "node:zlib"
-import { type HandlerReturn, type Middleware, coerce, isThenable } from "@hyper/core"
+import {
+  type HandlerReturn,
+  type Middleware,
+  acceptsEncoding,
+  coerce,
+  isThenable,
+} from "@hyper/core"
 
 export interface CompressConfig {
   readonly threshold?: number
@@ -87,6 +99,49 @@ function isPlainJsonValue(v: unknown): boolean {
   return o.stream === undefined && o[ASYNC_ITER] === undefined
 }
 
+/** A body that wasn't complete when it was first read. */
+interface UnfinishedBody {
+  readonly reader: ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>
+  readonly first: Uint8Array<ArrayBuffer>
+  readonly second: ReturnType<ReadableStreamDefaultReader<Uint8Array<ArrayBuffer>>["read"]>
+}
+
+/** The whole body if it's already in memory. Otherwise what's needed to read the rest. */
+async function readWhole(
+  body: ReadableStream<Uint8Array<ArrayBuffer>>,
+): Promise<Uint8Array<ArrayBuffer> | UnfinishedBody> {
+  const reader = body.getReader()
+  const { value: first, done } = await reader.read()
+  if (done) return new Uint8Array(0)
+  const second = reader.read()
+  // Handled where it's awaited, which may be later.
+  second.catch(() => {})
+  const next = await Promise.race([second, new Promise<null>((r) => setImmediate(r, null))])
+  return next?.done === true ? first : { reader, first, second }
+}
+
+async function* chunksOf({ reader, first, second }: UnfinishedBody): AsyncGenerator<Uint8Array> {
+  yield first
+  let step = await second
+  while (!step.done) {
+    yield step.value
+    step = await reader.read()
+  }
+}
+
+/** `length` is `null` when it isn't known yet. */
+function encodedHeaders(res: Response, enc: string, length: number | null): Headers {
+  const headers = new Headers(res.headers)
+  headers.set("content-encoding", enc)
+  if (length === null) headers.delete("content-length")
+  else headers.set("content-length", length.toString())
+  headers.append("vary", "Accept-Encoding")
+  // A strong ETag promises identical bytes, which no longer holds.
+  const etag = headers.get("etag")
+  if (etag !== null && !etag.startsWith("W/")) headers.set("etag", `W/${etag}`)
+  return headers
+}
+
 export function compress(config: CompressConfig = {}): Middleware {
   const threshold = config.threshold ?? 1024
   const preferZstd = config.zstd ?? true
@@ -119,6 +174,21 @@ export function compress(config: CompressConfig = {}): Middleware {
     return (
       enc === "br" ? brotliCompressSync(body, brOpts) : gzipSync(body, gzipOpts)
     ) as Uint8Array<ArrayBuffer>
+  }
+
+  const encodeStream = (source: UnfinishedBody, enc: "zstd" | "br" | "gzip"): ReadableStream => {
+    // Flushing after every write keeps a chunk from waiting for the next one.
+    const encoder =
+      enc === "zstd"
+        ? createZstdCompress({ ...zstdOpts, flush: zlibConstants.ZSTD_e_flush })
+        : enc === "br"
+          ? createBrotliCompress({ ...brOpts, flush: zlibConstants.BROTLI_OPERATION_FLUSH })
+          : createGzip({ ...gzipOpts, flush: zlibConstants.Z_SYNC_FLUSH })
+    // Also runs when the client leaves, so the handler's stream stops too.
+    encoder.once("close", () => void source.reader.cancel().catch(() => {}))
+    // Errors reach the client through `encoder`.
+    pipeline(Readable.from(chunksOf(source), { highWaterMark: 1 }), encoder, () => {})
+    return Readable.toWeb(encoder) as unknown as ReadableStream
   }
 
   const compressRawString = (
@@ -170,9 +240,11 @@ export function compress(config: CompressConfig = {}): Middleware {
     res: Response,
     enc: "zstd" | "br" | "gzip",
   ): Response | Promise<Response> => {
-    if (res.headers.has("content-encoding")) return res
+    if (res.body === null || res.status === 206 || res.headers.has("content-encoding")) return res
+    if (res.headers.get("cache-control")?.toLowerCase().includes("no-transform")) return res
     const rawCt = res.headers.get("content-type")
     if (!rawCt || !isCompressibleType(rawCt.toLowerCase(), types)) return res
+    if (rawCt.toLowerCase().startsWith("text/event-stream")) return res
 
     // Sync zero-copy bypass when Content-Length is known and below threshold.
     const clHeader = res.headers.get("content-length")
@@ -183,7 +255,15 @@ export function compress(config: CompressConfig = {}): Middleware {
       }
     }
 
-    return res.bytes().then((body) => {
+    return readWhole(res.body).then((read) => {
+      if (!(read instanceof Uint8Array)) {
+        return new Response(encodeStream(read, enc), {
+          status: res.status,
+          statusText: res.statusText,
+          headers: encodedHeaders(res, enc, null),
+        })
+      }
+      const body = read
       // Always signal negotiation even if we don't compress.
       if (body.byteLength < threshold) {
         const hh = new Headers(res.headers)
@@ -196,14 +276,10 @@ export function compress(config: CompressConfig = {}): Middleware {
       }
 
       const encoded = encodeBytes(body, enc)
-      const headers = new Headers(res.headers)
-      headers.set("content-encoding", enc)
-      headers.set("content-length", encoded.byteLength.toString())
-      headers.append("vary", "Accept-Encoding")
       return new Response(encoded as BodyInit, {
         status: res.status,
         statusText: res.statusText,
-        headers,
+        headers: encodedHeaders(res, enc, encoded.byteLength),
       })
     })
   }
@@ -211,13 +287,12 @@ export function compress(config: CompressConfig = {}): Middleware {
   return ({ req, next }) => {
     const rawAe = req.headers.get("accept-encoding")
     if (!rawAe) return next()
-    const ae = rawAe.toLowerCase()
     const enc: "zstd" | "br" | "gzip" | null =
-      preferZstd && ae.includes("zstd")
+      preferZstd && acceptsEncoding(rawAe, "zstd")
         ? "zstd"
-        : preferBrotli && ae.includes("br")
+        : preferBrotli && acceptsEncoding(rawAe, "br")
           ? "br"
-          : ae.includes("gzip")
+          : acceptsEncoding(rawAe, "gzip")
             ? "gzip"
             : null
     if (enc === null) return next()

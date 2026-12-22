@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { sqliteRateLimit } from "../sqlite.ts"
 
 describe("@hyper/rate-limit/sqlite", () => {
@@ -20,4 +23,20 @@ describe("@hyper/rate-limit/sqlite", () => {
     expect(other.allowed).toBe(true)
     s.close()
   })
+})
+
+test("creates the folder of its database, and counts across connections", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hyper-rate-"))
+  try {
+    const path = join(dir, "new", "rate.sqlite")
+    const a = sqliteRateLimit({ path })
+    const b = sqliteRateLimit({ path })
+    expect((await a.take("k", 2, 60_000)).allowed).toBe(true)
+    expect((await b.take("k", 2, 60_000)).allowed).toBe(true)
+    expect((await a.take("k", 2, 60_000)).allowed).toBe(false)
+    a.close()
+    b.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

@@ -263,6 +263,3 @@ export function llmsTxt(config: LlmsTxtConfig = {}): HyperPlugin {
     },
   }
 }
-
-/** @deprecated Use {@link llmsTxt}. */
-export const llmsTxtPlugin: typeof llmsTxt = llmsTxt

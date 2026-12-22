@@ -58,8 +58,14 @@ export default new Hyper({
 Compiled binaries (`hyper build`) and programmatic `.listen()` calls install `SIGTERM` and `SIGINT` handlers by default (`drain: true`):
 
 1. Stops accepting new connections via `server.stop(false)`.
-2. Waits for in-flight requests to finish.
-3. Disposes every decorated resource implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()`.
+2. Waits up to 9 seconds for open requests, then closes them. An event stream would otherwise never finish.
+3. Disposes every decorated resource implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()`, then plugins: cron jobs stop and log drains send what they hold.
+
+Docker kills a container after 10 seconds and Kubernetes after 30. For longer requests, raise both that limit and `.listen({ drainTimeoutMs: 25_000 })`. A second signal exits at once.
+
+## When startup fails
+
+If a `.decorate()` factory or a plugin fails, for example because the database isn't up yet, the request gets a `500` and the next one tries again. Whatever had been opened is disposed first.
 
 ## Minimal Dockerfile
 

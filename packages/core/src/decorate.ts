@@ -36,8 +36,24 @@ export async function resolveStaticContext<Env>(
 ): Promise<{ ctx: Record<string, unknown>; dispose: () => Promise<void> }> {
   const merged: Record<string, unknown> = {}
   const disposers: Array<() => Promise<void>> = []
+  const dispose = async (): Promise<void> => {
+    for (let i = disposers.length - 1; i >= 0; i--) {
+      try {
+        await disposers[i]?.()
+      } catch (err) {
+        console.error("hyper: disposer failed:", err)
+      }
+    }
+  }
   for (const f of bp.decorators) {
-    const added = await f(env)
+    let added: unknown
+    try {
+      added = await f(env)
+    } catch (e) {
+      // The next request starts over, so don't leave what was already opened behind.
+      await dispose()
+      throw e
+    }
     if (added && typeof added === "object") {
       for (const [k, v] of Object.entries(added as Record<string, unknown>)) {
         merged[k] = v
@@ -53,18 +69,7 @@ export async function resolveStaticContext<Env>(
       }
     }
   }
-  return {
-    ctx: merged,
-    async dispose() {
-      for (let i = disposers.length - 1; i >= 0; i--) {
-        try {
-          await disposers[i]?.()
-        } catch (err) {
-          console.error("hyper: disposer failed:", err)
-        }
-      }
-    },
-  }
+  return { ctx: merged, dispose }
 }
 
 /**

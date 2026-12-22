@@ -28,9 +28,9 @@ function isArkType(s: unknown): s is ArkType {
 export const arktypeConverter: SchemaConverter = {
   name: "arktype",
   canHandle: isArkType,
-  toJsonSchema: (s) => {
+  toJsonSchema: (s, side) => {
     if (standardJsonSchemaConverter.canHandle(s)) {
-      return standardJsonSchemaConverter.toJsonSchema(s)
+      return standardJsonSchemaConverter.toJsonSchema(s, side)
     }
     const t = s as ArkType
     try {

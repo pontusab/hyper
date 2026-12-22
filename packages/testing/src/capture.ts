@@ -4,12 +4,12 @@
  * contracts (what routes emit, what redaction shape, etc.).
  *
  * We don't import @hyper/log here to keep the peer-dep boundary clean;
- * instead we install a plugin with a request.after hook that drains
- * whatever structured log the ctx exposes. Users can additionally plug
+ * instead we install a plugin that records every response, including
+ * errors and unmatched routes. Users can additionally plug
  * @hyper/log's `captureDrain` for full fidelity.
  */
 
-import type { HyperApp, HyperPlugin, TestOverrides } from "@hyper/core"
+import type { HyperApp, HyperPlugin, Route, TestOverrides } from "@hyper/core"
 
 export interface CapturedEvent {
   readonly method: string
@@ -43,16 +43,21 @@ export function captureEvents(
   readonly capture: EventCapture
 } {
   const events: CapturedEvent[] = []
+  const routes = new WeakMap<Request, Route>()
+  const remember = ({ req, route }: { req: Request; route?: Route }): void => {
+    if (route) routes.set(req, route)
+  }
   let stopped = false
   const plugin: HyperPlugin = {
     name: "@hyper/testing:capture",
     request: {
-      after({ req, res, route }) {
+      before: remember,
+      onError: remember,
+      onResponse({ req, res }) {
         if (stopped) return
-        const url = new URL(req.url)
         events.push({
           method: req.method,
-          path: route?.path ?? url.pathname,
+          path: routes.get(req)?.path ?? new URL(req.url).pathname,
           status: res.status,
           durationMs: 0,
         })

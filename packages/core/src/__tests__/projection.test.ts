@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, created, notFound, ok, route } from "../index.ts"
+import { Hyper, app, created, notFound, ok, route } from "../index.ts"
 
 describe("projection", () => {
   const health = route
@@ -66,5 +66,52 @@ describe("projection", () => {
   test("invoke() returns {status,data,headers} on 404", async () => {
     const r = await a.invoke({ method: "GET", path: "/nope" })
     expect(r.status).toBe(404)
+  })
+})
+
+describe("declared responses", () => {
+  const schema = (json: object) =>
+    ({
+      "~standard": {
+        version: 1,
+        vendor: "fake",
+        validate: (value: unknown) => ({ value }),
+        jsonSchema: { input: () => ({ type: "string" }), output: () => json },
+      },
+    }) as never
+
+  test("reach the manifests with their output schema, from options and the builder", () => {
+    const user = { type: "object", properties: { id: { type: "string" } } }
+    const a = new Hyper()
+      .post("/a", { responses: { 201: schema(user) } }, () => created({ id: "1" }))
+      .use(
+        route
+          .post("/b")
+          .responses({ 200: schema(user) })
+          .responses({ 202: schema({}) })
+          .handle(() => ok({ id: "1" })),
+      )
+    const [ra, rb] = a.toClientManifest().routes
+    expect(ra!.responses?.["201"]?.jsonSchema).toEqual(user)
+    expect(Object.keys(rb!.responses ?? {})).toEqual(["200", "202"])
+    expect(Object.keys(a.toOpenAPI().paths["/a"]!.post!.responses)).toEqual(["201"])
+  })
+
+  test("manifest options work before build() too", () => {
+    const body = {
+      "~standard": { version: 1, vendor: "x", validate: (value: unknown) => ({ value }) },
+    }
+    const converters = [
+      { canHandle: () => true, toJsonSchema: () => ({ type: "number" }) },
+    ] as never
+    const a = new Hyper().post(
+      "/",
+      { body: body as never, meta: { mcp: { description: "d" } } },
+      () => ok({}),
+    )
+    expect(a.toClientManifest({ converters }).routes[0]!.body?.jsonSchema).toEqual({
+      type: "number",
+    })
+    expect(JSON.stringify(a.toMCPManifest({ converters }))).toContain('"number"')
   })
 })

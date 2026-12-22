@@ -88,7 +88,9 @@ in the manifest becomes `import { ok } from "@/lib/hyper/core"` on disk.
 
 `hyper update` only overwrites files that are clean against the
 lockfile. Edited files are reported as conflicts unless you pass
-`--force`. Always commit before `--force`.
+`--force`. Always commit before `--force`. It never installs an older version than the
+lockfile has, which matters when the registry is unreachable and the CLI falls back to its
+bundled copy.
 
 ## CLI commands
 
@@ -119,6 +121,11 @@ Flags:
 - `--info` — print readme + files + deps for each component, install nothing
 - `--list` — list the entire registry catalog
 - `--json`
+
+### `hyper remove <component>...`
+
+Deletes the component's files and its lockfile entry. Refuses when another component needs it or
+when you edited a file, unless you pass `--force`.
 
 ### `hyper diff <component>`
 

@@ -171,6 +171,12 @@ export function compileIpMatcher(rules: readonly string[]): CompiledIpMatcher {
     const slash = raw.indexOf("/")
     const addr = slash === -1 ? raw : raw.slice(0, slash)
     const prefixStr = slash === -1 ? null : raw.slice(slash + 1)
+    // `Number("")` is 0, so "10.0.0.0/" would otherwise match every address.
+    if (prefixStr !== null && !/^\d{1,3}$/.test(prefixStr)) {
+      throw new Error(
+        `@hyper/ip-filter: invalid CIDR prefix in "${raw}". Fix: write a number after the slash, such as "10.0.0.0/8".`,
+      )
+    }
 
     const parsed = parseIpNormalized(addr)
     if (parsed === null) {
@@ -181,9 +187,13 @@ export function compileIpMatcher(rules: readonly string[]): CompiledIpMatcher {
     }
 
     if (parsed.kind === 4) {
-      const bits = prefixStr === null ? 32 : Number(prefixStr)
+      // `::ffff:10.0.0.0/104` is 10.0.0.0/8 written as IPv6.
+      const offset = addr.includes(":") ? 96 : 0
+      const bits = prefixStr === null ? 32 : Number(prefixStr) - offset
       if (!Number.isInteger(bits) || bits < 0 || bits > 32) {
-        throw new Error(`@hyper/ip-filter: invalid IPv4 CIDR prefix "${raw}" (must be 0..32).`)
+        throw new Error(
+          `@hyper/ip-filter: invalid IPv4 CIDR prefix "${raw}" (must be ${offset}..${offset + 32}).`,
+        )
       }
       const mask = bits === 0 ? 0 : (~0 << (32 - bits)) >>> 0
       v4Rules.push({ net: (parsed.value & mask) >>> 0, mask })

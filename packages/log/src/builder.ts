@@ -48,6 +48,12 @@ class LogBuilderImpl implements LogBuilder {
     if (opts.scope) fields.scope = opts.scope
   }
 
+  /** A separate event with the fields so far. The request event still follows. */
+  #event(level: LogLevel, msg: string, f: Record<string, unknown> | undefined): void {
+    const event = createLogBuilder({ ...this.#opts, parentFields: { ...this.#fields, ...f } })
+    event.level(level).finish(msg)
+  }
+
   #emit(msg: string | undefined): void {
     if (this.#finished) return
     this.#finished = true
@@ -63,8 +69,14 @@ class LogBuilderImpl implements LogBuilder {
     for (const k in fields) {
       rawEvent[k] = fields[k]
     }
-    const event = opts.render(rawEvent as LogEvent)
-    if (!opts.sample(event)) return
+    let event: LogEvent
+    try {
+      event = opts.render(rawEvent as LogEvent)
+      if (!opts.sample(event)) return
+    } catch (e) {
+      // A field that can't be read (a throwing getter) must not fail the request.
+      event = { ts: rawEvent.ts as string, level, msg: msg ?? "", log_error: String(e) }
+    }
     const drains = opts.drains
     for (let i = 0; i < drains.length; i++) {
       try {
@@ -107,21 +119,15 @@ class LogBuilderImpl implements LogBuilder {
   }
 
   info(msg: string, f?: Record<string, unknown>): void {
-    if (f) Object.assign(this.#fields, f)
-    this.#hintLevel = "info"
-    this.#emit(msg)
+    this.#event("info", msg, f)
   }
 
   warn(msg: string, f?: Record<string, unknown>): void {
-    if (f) Object.assign(this.#fields, f)
-    this.#hintLevel = "warn"
-    this.#emit(msg)
+    this.#event("warn", msg, f)
   }
 
   error(msg: string, f?: Record<string, unknown>): void {
-    if (f) Object.assign(this.#fields, f)
-    this.#hintLevel = "error"
-    this.#emit(msg)
+    this.#event("error", msg, f)
   }
 }
 

@@ -23,30 +23,42 @@ export async function* subscribe(
     headers: { accept: "text/event-stream", ...opts.headers },
     ...(opts.signal ? { signal: opts.signal } : {}),
   })
+  if (!res.ok) {
+    await res.body?.cancel()
+    throw Object.assign(new Error(`sse: HTTP ${res.status}`), { status: res.status })
+  }
   if (!res.body) throw new Error("sse: empty response body")
 
   const decoder = new TextDecoder()
   const reader = res.body.getReader()
   let buf = ""
+  // Lines may end in \r\n, and a chunk may end between the two.
+  let heldReturn = ""
   try {
     while (true) {
       const { value, done } = await reader.read()
       if (done) break
-      buf += decoder.decode(value, { stream: true })
+      const text = heldReturn + decoder.decode(value, { stream: true })
+      heldReturn = text.endsWith("\r") ? "\r" : ""
+      buf += text.slice(0, text.length - heldReturn.length).replace(/\r\n?/g, "\n")
       let idx = buf.indexOf("\n\n")
       while (idx >= 0) {
         const raw = buf.slice(0, idx)
         buf = buf.slice(idx + 2)
-        yield parseSseEvent(raw)
+        const event = parseSseEvent(raw)
+        if (event !== null) yield event
         idx = buf.indexOf("\n\n")
       }
     }
   } finally {
+    // Otherwise the server keeps sending to a loop that has ended.
+    await reader.cancel().catch(() => {})
     reader.releaseLock()
   }
 }
 
-function parseSseEvent(raw: string): { type: string; data: string; id?: string } {
+/** `null` for a block without data, such as a keep-alive comment. */
+function parseSseEvent(raw: string): { type: string; data: string; id?: string } | null {
   let type = "message"
   const dataLines: string[] = []
   let id: string | undefined
@@ -59,5 +71,6 @@ function parseSseEvent(raw: string): { type: string; data: string; id?: string }
     else if (k === "data") dataLines.push(v)
     else if (k === "id") id = v
   }
+  if (dataLines.length === 0) return null
   return { type, data: dataLines.join("\n"), ...(id !== undefined && { id }) }
 }

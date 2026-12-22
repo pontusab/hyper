@@ -258,6 +258,12 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         force,
         dryRun: false,
       })
+      if (outcome.conflicts.length > 0) {
+        const paths = outcome.conflicts.map((c) => c.path).join(", ")
+        throw new Error(
+          `these files already exist and differ: ${paths}. Pass --force to replace them`,
+        )
+      }
       await writeLock(outcome.lock, cwd)
       componentsInstalled = outcome.components.map((c) => c.name)
       installPeerDeps = outcome.peerDeps as Record<string, string>

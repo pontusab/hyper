@@ -42,9 +42,11 @@ All four input surfaces are supported:
 | Option    | Source                      | Notes                                                                                               |
 | --------- | --------------------------- | --------------------------------------------------------------------------------------------------- |
 | `params`  | URL path parameters (`:id`) | Overrides inferred `Record<string, string>` type with schema output.                                |
-| `query`   | URL search parameters       | Values arrive as strings; convert numbers with `v.pipe(v.unknown(), v.toNumber())`.                 |
+| `query`   | URL search parameters       | Strings; convert numbers with `v.pipe(v.unknown(), v.toNumber())`. A repeated key is a list.        |
 | `body`    | Parsed JSON request body    | Enforces `bodyLimitBytes` and rejects `__proto__`/`constructor`/`prototype` keys before validation. |
 | `headers` | Lowercased request headers  | Useful for required tokens, API versions, or idempotency keys.                                      |
+
+`?tag=a&tag=b` arrives as `["a", "b"]`. For `?tag=a`, `v.array(v.string())` gets `["a"]`: a single value the schema refuses is tried again as a list. A repeated key where the schema wants one value is a `400`.
 
 ## Choosing a validator
 

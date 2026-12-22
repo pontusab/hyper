@@ -8,20 +8,9 @@
  * forward the request to `fetchRequestHandler` from @trpc/server instead.
  */
 
-import type { HyperPlugin, Middleware } from "@hyper/core"
+import type { Middleware } from "@hyper/core"
 import { callProcedure, proceduresOf, statusOf } from "./call.ts"
 import type { TrpcBridgeOptions, TrpcRouterLike } from "./types.ts"
-
-/** @deprecated Does nothing. Mount `trpcHandler(router)` on a route instead. */
-export function trpcPlugin<Ctx = unknown>(
-  _router: TrpcRouterLike,
-  _opts: TrpcBridgeOptions<Ctx> = {},
-): HyperPlugin {
-  return {
-    name: "@hyper/trpc",
-    build() {},
-  }
-}
 
 /**
  * Build a fetch-compatible handler you can mount as a Hyper route:

@@ -80,7 +80,7 @@ describe("Bun.serve end-to-end", () => {
     expect(res.headers.get("x-content-type-options")).toBe("nosniff")
   })
 
-  test("multi-method native route dispatches GET/POST and returns 404 JSON on unmatched verb", async () => {
+  test("multi-method native route dispatches GET/POST and returns 405 JSON on unmatched verb", async () => {
     const api = app({
       routes: [
         route.get("/items").handle(() => ok({ method: "GET" })),
@@ -103,7 +103,8 @@ describe("Bun.serve end-to-end", () => {
     expect(await rPost.json()).toEqual({ method: "POST", body: { name: "widget" } })
 
     const rDel = await fetch(`${s.url}/items`, { method: "DELETE" })
-    expect(rDel.status).toBe(404)
+    expect(rDel.status).toBe(405)
+    expect(rDel.headers.get("allow")).toBe("GET, HEAD, POST, OPTIONS")
     expect(rDel.headers.get("x-content-type-options")).toBe("nosniff")
   })
 

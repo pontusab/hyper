@@ -11,16 +11,22 @@
  * plus the same middleware.
  */
 
-import { RouteBuilder, applyMiddleware, isThenable } from "@hyper/core"
-import type { HyperPlugin, Middleware } from "@hyper/core"
+import { HyperError, RouteBuilder, applyMiddleware, isThenable } from "@hyper/core"
+import type { AppContext, HyperPlugin, Middleware, MiddlewareArgs } from "@hyper/core"
+import { type JwksOptions, JwksUnavailableError, compileJwksVerifier } from "./jwks.ts"
 import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
 
+export { JwksUnavailableError, compileJwksVerifier } from "./jwks.ts"
+export type { JwksOptions, JwksVerifier, JwksVerifyOptions } from "./jwks.ts"
 export { JwtError, compileJwtVerifier, verifyJwt, verifyJwtSync } from "./jwt.ts"
 export type {
   CompiledJwtVerifier,
+  HmacAlgorithm,
   JwtAlgorithm,
   JwtHeader,
   JwtPayload,
+  PublicJwk,
+  PublicKeyAlgorithm,
   VerifyOptions,
 } from "./jwt.ts"
 
@@ -33,7 +39,8 @@ export interface AuthUser {
   readonly scope?: string | readonly string[]
 }
 
-export interface AuthJwtConfig extends VerifyOptions {
+/** Set one of `secret`, `publicKey`, or `jwksUrl`. */
+export interface AuthJwtConfig extends VerifyOptions, Partial<JwksOptions> {
   /** Optional: map verified payload → ctx.user. Returning `null` or `undefined` rejects the request. */
   readonly loadUser?: (payload: JwtPayload) => unknown | Promise<unknown>
   /** Optional: where to look for the token. Default: Authorization: Bearer … */
@@ -90,21 +97,28 @@ const UNAUTH_HEADERS = new Headers({
 const UNAUTH_INIT: ResponseInit = { status: 401, headers: UNAUTH_HEADERS }
 
 export function authJwt(config: AuthJwtConfig): Middleware {
-  validateJwtSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
   const extract = config.extract ?? defaultExtract
-  const verifier = compileJwtVerifier(config)
+  const verifier = compileVerifier(config)
   const loadUser = config.loadUser
 
   const mw: Middleware = ({ ctx, req, next }) => {
     const token = extract(req)
     if (!token) return unauthorized("missing_token")
-    let payload: JwtPayload
+    let verified: ReturnType<typeof verifier.verify>
     try {
-      payload = verifier.verify(token).payload
+      verified = verifier.verify(token)
     } catch (e) {
-      if (e instanceof JwtError) return unauthorized(e.code)
-      throw e
+      return rejected(e)
     }
+    if (!isThenable<{ payload: JwtPayload }>(verified)) return signIn(verified.payload, ctx, next)
+    return verified.then((v) => signIn(v.payload, ctx, next), rejected)
+  }
+
+  const signIn = (
+    payload: JwtPayload,
+    ctx: AppContext,
+    next: MiddlewareArgs["next"],
+  ): ReturnType<Middleware> => {
     const mutCtx = ctx as { jwt?: JwtPayload; user?: unknown }
     mutCtx.jwt = payload
     if (loadUser !== undefined) {
@@ -125,6 +139,31 @@ export function authJwt(config: AuthJwtConfig): Middleware {
   }
   ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/auth-jwt"
   return mw
+}
+
+function compileVerifier(config: AuthJwtConfig) {
+  if (config.jwksUrl !== undefined) {
+    if (config.secret !== undefined || config.publicKey !== undefined) {
+      throw new Error("@hyper/auth-jwt: set only one of `secret`, `publicKey`, and `jwksUrl`.")
+    }
+    return compileJwksVerifier({ ...config, jwksUrl: config.jwksUrl })
+  }
+  if (config.publicKey === undefined) {
+    validateJwtSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
+  }
+  return compileJwtVerifier(config)
+}
+
+function rejected(e: unknown): Response {
+  if (e instanceof JwtError) return unauthorized(e.code)
+  if (e instanceof JwksUnavailableError) {
+    throw new HyperError({
+      status: 503,
+      code: "auth_unavailable",
+      message: "Sign-in can't be checked right now. Try again shortly.",
+    })
+  }
+  throw e
 }
 
 function defaultExtract(req: Request): string | null {

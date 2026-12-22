@@ -25,6 +25,11 @@ export interface MatchResult<T extends RouteLike = Route> {
   readonly params: Record<string, string>
 }
 
+/** Stands in for a method to match a path that has a route for any of them. */
+const ANY_METHOD = "*"
+
+const METHODS: readonly HttpMethod[] = ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
+
 export const EMPTY_PARAMS: Record<string, string> = Object.freeze(
   Object.create(null) as Record<string, string>,
 ) as Record<string, string>
@@ -243,6 +248,25 @@ export class Router<T extends RouteLike = Route> {
     return slots.lookup(method)
   }
 
+  /** `Allow` header value for a path, or null when no route has it. */
+  allow(pathname: string): string | null {
+    // Most requests that end up here have no route at all, and one walk is enough to tell.
+    if (
+      !this.#staticRoutes.has(pathname) &&
+      (!this.#hasDynamic || !walkInline(this.#root, pathname, ANY_METHOD)?.node.slots)
+    ) {
+      return null
+    }
+    const methods = METHODS.filter((m) => this.find(m, pathname) !== null)
+    if (methods.length === 0) return null
+    if (!methods.includes("OPTIONS")) methods.push("OPTIONS")
+    return methods.join(", ")
+  }
+
+  /**
+   * Finds the most specific route that handles `method`. Like Bun's router, a path that
+   * matches but lacks the method doesn't hide a less specific one that has it.
+   */
   find(method: HttpMethod, pathname: string): MatchResult<T> | null {
     // O(1) exact static map fast path — skips string slicing & trie walk.
     const staticSlots = this.#staticRoutes.get(pathname)
@@ -252,7 +276,7 @@ export class Router<T extends RouteLike = Route> {
     }
     if (!this.#hasDynamic) return null
 
-    const matched = walkInline(this.#root, pathname)
+    const matched = walkInline(this.#root, pathname, method)
     if (matched === null || matched.node.slots === null) return null
     const route = matched.node.slots.lookup(method)
     if (route === null) return null
@@ -280,6 +304,59 @@ export function isBunNativePath(path: string): boolean {
     if (parsed !== null && !parsed.isPure) return false
   }
   return true
+}
+
+/**
+ * Paths Bun can't be given, because a pattern or wildcard only Hyper's router knows should win
+ * for some of the same URLs. With `/files/:id` and `/files/:name.json`, Bun would send
+ * `/files/a.json` to the first.
+ */
+export function shadowedPaths(paths: readonly string[]): ReadonlySet<string> {
+  const ours = paths.filter((p) => !isBunNativePath(p)).map(shapeOf)
+  const native = new Map<string, readonly SegmentShape[]>()
+  for (const p of paths) if (isBunNativePath(p) && hasPathParams(p)) native.set(p, shapeOf(p))
+  const shadowed = new Set<string>()
+  // A path that moves to Hyper's router can in turn be hidden by one that stayed.
+  for (let i = 0; i < ours.length; i++) {
+    for (const [path, shape] of native) {
+      if (!winsOver(ours[i]!, shape)) continue
+      native.delete(path)
+      shadowed.add(path)
+      ours.push(shape)
+    }
+  }
+  return shadowed
+}
+
+/** Lower ranks match first: static, pattern, param, wildcard. */
+interface SegmentShape {
+  readonly rank: 0 | 1 | 2 | 3
+  readonly text: string
+  readonly regex: RegExp | null
+}
+
+function shapeOf(path: string): readonly SegmentShape[] {
+  return splitPath(path).map((text) => {
+    if (text.startsWith("*")) return { rank: 3, text, regex: null }
+    const parsed = parsePatternSegment(text)
+    if (parsed === null) return { rank: 0, text, regex: null }
+    return parsed.isPure ? { rank: 2, text, regex: null } : { rank: 1, text, regex: parsed.regex }
+  })
+}
+
+/** Whether some URL matches both, and `a` is the more specific of the two. */
+function winsOver(a: readonly SegmentShape[], b: readonly SegmentShape[]): boolean {
+  let order = 0
+  for (let i = 0; ; i++) {
+    const x = a[i]
+    const y = b[i]
+    if (x === undefined && y === undefined) return order < 0
+    if (x === undefined || y === undefined) return false
+    if (order === 0) order = x.rank - y.rank
+    if (x.rank === 3) return order < 0
+    if (x.rank === 0 && y.rank === 0 && x.text !== y.text) return false
+    if (x.regex !== null && y.rank === 0 && !x.regex.test(y.text)) return false
+  }
 }
 
 /** Returns true if `path` has at least one `:param` segment. */
@@ -312,7 +389,11 @@ function splitPath(path: string): string[] {
 /**
  * Zero-allocation walker for the static prefix of dynamic paths.
  */
-function walkInline<T extends RouteLike>(root: TrieNode<T>, pathname: string): WalkHit<T> | null {
+function walkInline<T extends RouteLike>(
+  root: TrieNode<T>,
+  pathname: string,
+  method: string,
+): WalkHit<T> | null {
   let i = pathname.charCodeAt(0) === 47 /* '/' */ ? 1 : 0
   const len = pathname.length
   let node: TrieNode<T> = root
@@ -337,7 +418,7 @@ function walkInline<T extends RouteLike>(root: TrieNode<T>, pathname: string): W
       i = j + 1
       continue
     }
-    return walkWithParams(node, pathname, i)
+    return walkWithParams(node, pathname, i, method)
   }
   return new WalkHit<T>(node, null)
 }
@@ -346,10 +427,11 @@ function walkWithParams<T extends RouteLike>(
   startNode: TrieNode<T>,
   pathname: string,
   startIndex: number,
+  method: string,
 ): WalkHit<T> | null {
   const keys: string[] = []
   const vals: string[] = []
-  const hit = walkRecur(startNode, pathname, startIndex, keys, vals)
+  const hit = walkRecur(startNode, pathname, startIndex, method, keys, vals)
   if (hit === null) return null
   if (keys.length === 0) return new WalkHit<T>(hit, null)
   const params: Record<string, string> = {}
@@ -357,6 +439,10 @@ function walkWithParams<T extends RouteLike>(
     params[keys[k]!] = vals[k]!
   }
   return new WalkHit<T>(hit, params)
+}
+
+function handles<T extends RouteLike>(node: TrieNode<T>, method: string): boolean {
+  return node.slots !== null && (method === ANY_METHOD || node.slots.lookup(method) !== null)
 }
 
 /**
@@ -367,11 +453,12 @@ function walkRecur<T extends RouteLike>(
   node: TrieNode<T>,
   pathname: string,
   i: number,
+  method: string,
   keys: string[],
   vals: string[],
 ): TrieNode<T> | null {
   const len = pathname.length
-  if (i > len) return node
+  if (i > len) return handles(node, method) ? node : null
   let j = i
   while (j < len && pathname.charCodeAt(j) !== 47) j++
   const seg = pathname.slice(i, j)
@@ -380,8 +467,7 @@ function walkRecur<T extends RouteLike>(
   // 1) Static (most specific) wins first.
   const stat = node.statics.get(seg)
   if (stat !== undefined) {
-    if (nextIndex > len) return stat
-    const r = walkRecur(stat, pathname, nextIndex, keys, vals)
+    const r = walkRecur(stat, pathname, nextIndex, method, keys, vals)
     if (r !== null) return r
   }
 
@@ -400,8 +486,7 @@ function walkRecur<T extends RouteLike>(
         keys.push(name)
         vals.push(value === undefined ? "" : decodeSegment(value))
       }
-      if (nextIndex > len) return mp.node
-      const r = walkRecur(mp.node, pathname, nextIndex, keys, vals)
+      const r = walkRecur(mp.node, pathname, nextIndex, method, keys, vals)
       if (r !== null) return r
       keys.length = mark
       vals.length = mark
@@ -414,15 +499,14 @@ function walkRecur<T extends RouteLike>(
     const mark = keys.length
     keys.push(pure.name)
     vals.push(decodeSegment(seg))
-    if (nextIndex > len) return pure.node
-    const r = walkRecur(pure.node, pathname, nextIndex, keys, vals)
+    const r = walkRecur(pure.node, pathname, nextIndex, method, keys, vals)
     if (r !== null) return r
     keys.length = mark
     vals.length = mark
   }
 
   // 3) Wildcard catch-all.
-  if (node.wildcard !== null && i < len) {
+  if (node.wildcard !== null && i < len && handles(node.wildcard, method)) {
     keys.push("*")
     vals.push(decodeSegment(pathname.slice(i)))
     return node.wildcard

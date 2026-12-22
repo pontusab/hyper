@@ -15,7 +15,7 @@
 
 import { stat } from "node:fs/promises"
 import { resolve, sep } from "node:path"
-import { type HyperPlugin, requestPathname } from "@hyper/core"
+import { type HyperPlugin, acceptsEncoding, requestPathname } from "@hyper/core"
 
 export interface StaticConfig {
   /** Directory on disk to serve files from. */
@@ -41,7 +41,11 @@ export interface StaticConfig {
   readonly immutable?: boolean
   /** Explicit `Cache-Control` header value or per-path resolver. Overrides `maxAge`/`immutable`. */
   readonly cacheControl?: string | ((relativePath: string) => string | undefined)
-  /** Serve precompressed `.zst`, `.br`, or `.gz` sidecar files when accepted. Default: false. */
+  /**
+   * Serve the smallest accepted `.zst`, `.br`, or `.gz` file next to the original. Ones
+   * older than the original are ignored. Create them with `hyper compress <dir>`.
+   * Default: false.
+   */
   readonly precompressed?: boolean
   /** Enable HTTP `Range` (`206 Partial Content`) requests. Default: true. */
   readonly range?: boolean
@@ -146,6 +150,19 @@ async function statSafe(path: string): Promise<import("node:fs").Stats | null> {
  * the request does not match a file so callers can fall through to routing.
  */
 export function serveStatic(config: StaticConfig): (req: Request) => Promise<Response | undefined> {
+  const handle = createHandler(config)
+  return (req) => handle(req, "all")
+}
+
+/**
+ * `"files"` answers only for files that exist. `"rest"` covers what else `serveStatic()` does:
+ * refusing dotfiles and bad paths, and the SPA fallback. The plugin asks the app's routes between.
+ */
+type Stage = "all" | "files" | "rest"
+
+function createHandler(
+  config: StaticConfig,
+): (req: Request, stage: Stage) => Promise<Response | undefined> {
   if (!config.root || config.root.trim() === "") {
     throw new Error(
       "@hyper/static: `root` directory is required. " +
@@ -202,18 +219,16 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
     if (precompressed) {
       const rawAe = req.headers.get("accept-encoding")
       if (rawAe) {
-        const ae = rawAe.toLowerCase()
-        for (let i = 0; i < PRECOMPRESSED_CANDIDATES.length; i++) {
-          const cand = PRECOMPRESSED_CANDIDATES[i]!
-          if (!ae.includes(cand[0])) continue
-          const compPath = absPath + cand[1]
-          const compStat = await statSafe(compPath)
-          if (compStat?.isFile()) {
-            servePath = compPath
-            serveSize = compStat.size
-            encoding = cand[0]
-            break
-          }
+        const accepted = PRECOMPRESSED_CANDIDATES.filter(([name]) => acceptsEncoding(rawAe, name))
+        const stats = await Promise.all(accepted.map(([, ext]) => statSafe(absPath + ext)))
+        // Whole seconds, because some file systems and archives store no more than that.
+        const sourceSec = Math.floor(fileStat.mtimeMs / 1000)
+        for (const [i, compStat] of stats.entries()) {
+          if (!compStat?.isFile() || compStat.size >= serveSize) continue
+          if (Math.floor(compStat.mtimeMs / 1000) < sourceSec) continue
+          servePath = absPath + accepted[i]![1]
+          serveSize = compStat.size
+          encoding = accepted[i]![0]
         }
       }
     }
@@ -267,7 +282,11 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
 
     if (enableRange && serveSize > 0) {
       const rangeHeader = req.headers.get("range")
-      if (rangeHeader !== null) {
+      // A client resuming a download sends the date it has. If the file changed since, a part of
+      // the new one would be glued to the old one. Weak ETags aren't exact enough to compare.
+      const ifRange = req.headers.get("if-range")
+      const unchanged = ifRange === null || ifRange === headers.get("last-modified")
+      if (rangeHeader !== null && unchanged) {
         const parsed = parseByteRange(rangeHeader, serveSize)
         if (parsed === "invalid") {
           headers.set("content-range", `bytes */${serveSize}`)
@@ -289,7 +308,9 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
     return new Response(isHead ? null : fileHandle, { status: 200, headers })
   }
 
-  return async (req: Request): Promise<Response | undefined> => {
+  return async (req, stage) => {
+    const refuse = (text: string, status: number): Response | undefined =>
+      stage === "files" ? undefined : new Response(text, { status })
     const method = req.method
     if (method !== "GET" && method !== "HEAD") return undefined
     const isHead = method === "HEAD"
@@ -310,11 +331,11 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
     try {
       decoded = decodeURIComponent(subPath)
     } catch {
-      return new Response("Bad Request", { status: 400 })
+      return refuse("Bad Request", 400)
     }
 
     if (decoded.includes("\0") || decoded.includes("\\")) {
-      return new Response("Bad Request", { status: 400 })
+      return refuse("Bad Request", 400)
     }
 
     const normalizedRel = decoded.replace(/^\/+/, "")
@@ -324,17 +345,17 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
       normalizedRel.includes("/../") ||
       normalizedRel.endsWith("/..")
     ) {
-      return new Response("Forbidden", { status: 403 })
+      return refuse("Forbidden", 403)
     }
     if (normalizedRel.length > 0 && hasDotSegment(normalizedRel)) {
-      if (dotfiles === "deny") return new Response("Forbidden", { status: 403 })
+      if (dotfiles === "deny") return refuse("Forbidden", 403)
       if (dotfiles === "ignore") return undefined
     }
 
     const abs = resolveSafe(normalizedRel)
-    if (abs === null) return new Response("Forbidden", { status: 403 })
+    if (abs === null) return refuse("Forbidden", 403)
 
-    const s = await statSafe(abs)
+    const s = stage === "rest" ? null : await statSafe(abs)
     if (s?.isFile()) {
       return respondFile(req, abs, normalizedRel, s, isHead)
     }
@@ -352,7 +373,7 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
       }
     }
 
-    if (spaFallback !== null) {
+    if (spaFallback !== null && stage !== "files") {
       const lastSlash = normalizedRel.lastIndexOf("/")
       const lastSeg = lastSlash === -1 ? normalizedRel : normalizedRel.slice(lastSlash + 1)
       // Do not serve SPA HTML for missing asset files with extensions (e.g. `.js`, `.css`, `.png`).
@@ -372,19 +393,16 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
 }
 
 /**
- * Hyper plugin that serves static files before dynamic routing via `preRoute`.
+ * Hyper plugin that serves static files. A file wins over a route with the same path, and a
+ * route wins over the SPA fallback.
  */
 export function staticFiles(config: StaticConfig): HyperPlugin {
-  const handler = serveStatic(config)
+  const handle = createHandler(config)
   return {
     name: "@hyper/static",
     request: {
-      preRoute({ req }) {
-        return handler(req)
-      },
+      preRoute: ({ req }) => handle(req, "files"),
+      onNotFound: ({ req }) => handle(req, "rest"),
     },
   }
 }
-
-/** @deprecated Use {@link staticFiles}. */
-export const staticPlugin: typeof staticFiles = staticFiles

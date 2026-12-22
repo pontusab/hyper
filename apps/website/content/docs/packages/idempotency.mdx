@@ -37,11 +37,30 @@ A key belongs to the caller and URL that used it:
 
 Cookies are not stored or replayed.
 
+Server errors, thrown errors, and `408`, `409`, `425`, and `429` aren't stored either, so a retry runs the handler again. If your handler can fail halfway, such as after charging a card, pass the same key on to the payment provider.
+
+## More than one server
+
+The in-memory and SQLite stores belong to one machine. A retry can reach another server, so with several of them the keys belong in Redis:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { idempotency } from "@hyper/idempotency"
+import { redisIdempotency } from "@hyper/idempotency/redis"
+
+export default new Hyper().use(idempotency({ store: redisIdempotency() }))
+```
+
+It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+
+If you write your own store, give it `renew(key, ttlMs)`. Without it, a handler slower than `lockMs` can run twice.
+
 ## Options
 
-| Option    | Default                                       | Description                                                                                    |
-| --------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `store`   | `memoryStore()`                               | `IdempotencyStore` implementation (`sqliteIdempotency({ path })` for single-node persistence). |
-| `ttlMs`   | `86_400_000` (24 h)                           | Replay retention window in milliseconds.                                                       |
-| `scope`   | User, session, API key, or credential headers | `({ req, ctx }) => string` identifying the caller. It must stay the same across a retry.       |
-| `methods` | `["POST", "PUT", "PATCH", "DELETE"]`          | HTTP methods inspected for `Idempotency-Key`.                                                  |
+| Option    | Default                                       | Description                                                                                                            |
+| --------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `store`   | `memoryStore()`                               | `IdempotencyStore` implementation (`sqliteIdempotency({ path })` for one server, `redisIdempotency()` for several).    |
+| `ttlMs`   | `86_400_000` (24 h)                           | Replay retention window in milliseconds.                                                                               |
+| `lockMs`  | `300_000` (5 min)                             | How long a key stays locked after a crash. While the handler runs, the lock is renewed, so a slow one isn't run twice. |
+| `scope`   | User, session, API key, or credential headers | `({ req, ctx }) => string` identifying the caller. It must stay the same across a retry.                               |
+| `methods` | `["POST", "PUT", "PATCH", "DELETE"]`          | HTTP methods inspected for `Idempotency-Key`.                                                                          |

@@ -19,7 +19,7 @@ import type { Route, RouteMeta } from "./types.ts"
 export interface SchemaDescriptor {
   readonly kind: "unknown" | "object" | "string" | "number" | "boolean" | "array"
   readonly properties?: Record<string, SchemaDescriptor>
-  /** What the caller sends. Missing when the schema can't describe itself. */
+  /** What goes over the wire. Missing when the schema can't describe itself. */
   readonly jsonSchema?: Record<string, unknown>
 }
 
@@ -37,6 +37,8 @@ export interface ProjectedRoute {
   readonly params?: SchemaDescriptor
   readonly query?: SchemaDescriptor
   readonly body?: SchemaDescriptor
+  /** Success shapes declared via `.responses({ status: schema })`. */
+  readonly responses?: Readonly<Record<string, SchemaDescriptor>>
   /** Thrown HTTP status codes declared via `.throws(status, schema)`. */
   readonly throws?: readonly number[]
   /** Named error codes declared via `.errors({ code: schema })`. */
@@ -64,6 +66,9 @@ export function projectRoute(r: Route): ProjectedRoute {
         .filter((n) => Number.isFinite(n))
     : undefined
   const errors = r.errors ? Object.keys(r.errors) : undefined
+  const responses = r.responses
+    ? Object.fromEntries(Object.keys(r.responses).map((s) => [s, new UnknownSchemaDescriptor()]))
+    : undefined
   const base: ProjectedRoute = {
     method: r.method,
     path: r.path,
@@ -77,6 +82,7 @@ export function projectRoute(r: Route): ProjectedRoute {
     ...(params && { params }),
     ...(query && { query }),
     ...(body && { body }),
+    ...(responses && { responses }),
     ...(throws && throws.length > 0 && { throws }),
     ...(errors && errors.length > 0 && { errors }),
   }
@@ -170,9 +176,9 @@ export function toOpenAPI(
           content: { "application/json": { schema: { type: "object" } } },
         },
       }),
-      responses: {
-        "200": { description: "success" },
-      },
+      responses: Object.fromEntries(
+        Object.keys(r.responses ?? { 200: null }).map((s) => [s, { description: "success" }]),
+      ),
     }
     if (!paths[p]) paths[p] = {}
     paths[p][r.method.toLowerCase()] = operation
@@ -210,7 +216,7 @@ export interface MCPTool {
 /** Turns a validation schema into JSON Schema. The `openapi-*` components export these. */
 export interface JsonSchemaConverter {
   readonly canHandle: (schema: unknown) => boolean
-  readonly toJsonSchema: (schema: unknown) => Record<string, unknown>
+  readonly toJsonSchema: (schema: unknown, side?: "input" | "output") => Record<string, unknown>
 }
 
 /** Options for manifests that describe route inputs. */
@@ -224,22 +230,44 @@ export interface ManifestConfig {
 
 type JsonObject = Record<string, unknown>
 
+interface JsonSchemaOptions {
+  readonly target: string
+  readonly libraryOptions?: Record<string, unknown>
+}
+
+/** Zod refuses the whole schema when one field, such as a date, has no JSON Schema form. */
+const LIBRARY_OPTIONS = {
+  unrepresentable: "any",
+  override({ zodSchema, jsonSchema }: { zodSchema?: ZodLike; jsonSchema?: JsonObject }) {
+    if (jsonSchema === undefined || zodSchema?._zod?.def?.type !== "date") return
+    jsonSchema.type = "string"
+    jsonSchema.format = "date-time"
+  },
+}
+
+interface ZodLike {
+  readonly _zod?: { readonly def?: { readonly type?: string } }
+}
+
 function describeSchema(
   schema: unknown,
   converters: readonly JsonSchemaConverter[],
+  side: "input" | "output" = "input",
 ): JsonObject | undefined {
-  for (const c of converters) if (c.canHandle(schema)) return c.toJsonSchema(schema)
+  for (const c of converters) if (c.canHandle(schema)) return c.toJsonSchema(schema, side)
   const std = (
     schema as {
-      "~standard"?: { jsonSchema?: { input?: (o: { target: string }) => JsonObject } }
+      "~standard"?: {
+        jsonSchema?: Record<typeof side, ((o: JsonSchemaOptions) => JsonObject) | undefined>
+      }
     }
   )["~standard"]
   try {
     const { $schema: _dialect, ...out } =
-      std?.jsonSchema?.input?.({ target: "draft-2020-12" }) ?? {}
+      std?.jsonSchema?.[side]?.({ target: "draft-2020-12", libraryOptions: LIBRARY_OPTIONS }) ?? {}
     return Object.keys(out).length > 0 ? out : undefined
   } catch {
-    // Some types, such as dates, have no JSON Schema form.
+    // Some types have no JSON Schema form.
     return undefined
   }
 }
@@ -301,8 +329,8 @@ export function toClientManifest(
   routes: readonly Route[],
   cfg: ManifestConfig = {},
 ): ClientManifest {
-  const describe = (schema: unknown): { jsonSchema?: JsonObject } => {
-    const jsonSchema = describeSchema(schema, cfg.converters ?? [])
+  const describe = (schema: unknown, side?: "output"): { jsonSchema?: JsonObject } => {
+    const jsonSchema = describeSchema(schema, cfg.converters ?? [], side)
     return jsonSchema ? { jsonSchema } : {}
   }
   return {
@@ -316,6 +344,14 @@ export function toClientManifest(
           ...(p.params && { params: { ...p.params, ...describe(r.params) } }),
           ...(p.query && { query: { ...p.query, ...describe(r.query) } }),
           ...(p.body && { body: { ...p.body, ...describe(r.body) } }),
+          ...(r.responses && {
+            responses: Object.fromEntries(
+              Object.entries(r.responses).map(([status, schema]) => [
+                status,
+                { kind: "unknown" as const, ...describe(schema, "output") },
+              ]),
+            ),
+          }),
         }
       }),
   }

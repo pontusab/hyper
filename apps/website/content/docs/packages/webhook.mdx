@@ -35,6 +35,8 @@ export default new Hyper()
 
 Without `path`, `webhook()` is middleware for a single route. JSON bodies are already parsed by then, so it checks a re-serialized copy, which can reject a valid signature.
 
+`path` is an exact path, not a route pattern. One with `:` or `*` throws at startup; for several, pass a list or a function.
+
 ## Built-in providers
 
 | Provider     | Headers verified                                                       | Replay protection    |

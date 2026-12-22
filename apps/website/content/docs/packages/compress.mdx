@@ -38,3 +38,7 @@ export default new Hyper()
 | `brotli`    | `true`                             | Fall back to `br` when `zstd` is unavailable.      |
 | `types`     | `text/*`, JSON, JS, XML, SVG, WASM | Extra MIME prefixes to treat as compressible.      |
 | `level`     | `{ zstd: 3, brotli: 5, gzip: 6 }`  | Per-codec compression levels.                      |
+
+A response that's still being produced, such as `stream()`, is compressed chunk by chunk, and each chunk is sent right away. `threshold` doesn't apply to it, because its size isn't known.
+
+Encodings the client refuses with `q=0` aren't used. Event streams, partial (`206`) responses, and responses marked `no-transform` or already encoded are sent as they are. A strong `ETag` becomes weak, since the bytes differ.

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gzipSync } from "node:zlib"
@@ -12,8 +12,9 @@ describe("@hyper/static", () => {
   beforeAll(async () => {
     root = await mkdtemp(join(tmpdir(), "hyper-static-"))
     await writeFile(join(root, "index.html"), "<h1>Hello Hyper</h1>")
-    await writeFile(join(root, "app.js"), "console.log('hi');")
-    await writeFile(join(root, "app.js.gz"), gzipSync(Buffer.from("console.log('hi');")))
+    const js = "console.log('hi');".repeat(100)
+    await writeFile(join(root, "app.js"), js)
+    await writeFile(join(root, "app.js.gz"), gzipSync(js))
     await writeFile(join(root, ".env"), "SECRET=1")
     await mkdir(join(root, "sub"), { recursive: true })
     await writeFile(join(root, "sub", "data.txt"), "0123456789abcdef")
@@ -103,5 +104,100 @@ describe("@hyper/static", () => {
     expect(head.status).toBe(200)
     expect(head.headers.get("content-length")).toBe("16")
     expect(await head.text()).toBe("")
+  })
+
+  describe("precompressed", () => {
+    const get = async (path: string, encodings: string) =>
+      new Hyper()
+        .use(staticFiles({ root, precompressed: true }))
+        .fetch(new Request(`http://local/${path}`, { headers: { "accept-encoding": encodings } }))
+
+    beforeAll(async () => {
+      await writeFile(join(root, "a.css"), "x".repeat(1000))
+      await writeFile(join(root, "a.css.zst"), "z".repeat(300))
+      await writeFile(join(root, "a.css.br"), "b".repeat(200))
+      await writeFile(join(root, "a.css.gz"), "g".repeat(400))
+      await writeFile(join(root, "big.css"), "x".repeat(10))
+      await writeFile(join(root, "big.css.gz"), "g".repeat(50))
+      await writeFile(join(root, "old.css"), "new".repeat(100))
+      await writeFile(join(root, "old.css.gz"), "stale")
+      const past = new Date(Date.now() - 60_000)
+      await utimes(join(root, "old.css.gz"), past, past)
+    })
+
+    test("serves the smallest file the client accepts", async () => {
+      expect((await get("a.css", "gzip, br, zstd")).headers.get("content-encoding")).toBe("br")
+      expect((await get("a.css", "gzip, zstd")).headers.get("content-encoding")).toBe("zstd")
+      expect((await get("a.css", "*")).headers.get("content-encoding")).toBe("br")
+      const res = await get("a.css", "gzip")
+      expect(res.headers.get("content-type")).toContain("text/css")
+      expect(res.headers.get("content-length")).toBe("400")
+    })
+
+    test("q=0 refuses an encoding", async () => {
+      expect((await get("a.css", "br;q=0, gzip")).headers.get("content-encoding")).toBe("gzip")
+      const none = await get("a.css", "br;q=0, gzip;q=0")
+      expect(none.headers.get("content-encoding")).toBeNull()
+      expect(none.headers.get("vary")).toBe("Accept-Encoding")
+      expect(await none.text()).toBe("x".repeat(1000))
+    })
+
+    test("ignores files older or bigger than the original", async () => {
+      expect(await (await get("old.css", "gzip")).text()).toBe("new".repeat(100))
+      expect((await get("big.css", "gzip")).headers.get("content-encoding")).toBeNull()
+    })
+
+    test("each encoding has its own ETag", async () => {
+      const tags = await Promise.all(
+        ["br", "gzip", "identity"].map(async (e) => (await get("a.css", e)).headers.get("etag")),
+      )
+      expect(new Set(tags).size).toBe(3)
+    })
+  })
+
+  test("refuses dotfiles, and hides them with dotfiles: ignore", async () => {
+    for (const path of ["/.env", "/%2eenv", "/sub/.git/config"]) {
+      const res = await new Hyper()
+        .use(staticFiles({ root }))
+        .fetch(new Request(`http://local${path}`))
+      expect(res.status, path).toBe(403)
+    }
+    const hidden = await new Hyper()
+      .use(staticFiles({ root, dotfiles: "ignore" }))
+      .fetch(new Request("http://local/.env"))
+    expect(hidden.status).toBe(404)
+  })
+
+  test("a null byte or broken escape is refused, not a crash", async () => {
+    const app = new Hyper().use(staticFiles({ root }))
+    for (const path of ["/index.html%00.js", "/%E0%A4%A"]) {
+      const res = await app.fetch(new Request(`http://local${path}`))
+      expect(res.status, path).toBeGreaterThanOrEqual(400)
+      expect(res.status, path).toBeLessThan(500)
+    }
+  })
+
+  test("a prefix only matches whole segments", async () => {
+    const app = new Hyper().use(staticFiles({ root, prefix: "/assets" }))
+    expect((await app.fetch(new Request("http://local/assets/app.js"))).status).toBe(200)
+    expect((await app.fetch(new Request("http://local/assetsapp.js"))).status).toBe(404)
+    expect((await app.fetch(new Request("http://local/app.js"))).status).toBe(404)
+  })
+
+  test("If-Modified-Since and suffix ranges", async () => {
+    const app = new Hyper().use(staticFiles({ root }))
+    const url = "http://local/sub/data.txt"
+    const lastModified = (await app.fetch(new Request(url))).headers.get("last-modified")!
+    const same = await app.fetch(
+      new Request(url, { headers: { "if-modified-since": lastModified } }),
+    )
+    expect(same.status).toBe(304)
+    const tail = await app.fetch(new Request(url, { headers: { range: "bytes=-4" } }))
+    expect(tail.status).toBe(206)
+    expect(await tail.text()).toBe("cdef")
+  })
+
+  test("requires a root", () => {
+    expect(() => staticFiles({ root: "" })).toThrow(/root/)
   })
 })

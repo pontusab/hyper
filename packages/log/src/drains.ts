@@ -3,12 +3,13 @@
  *
  * - `stdoutDrain()` — NDJSON to stdout (zero-dep, default).
  * - `memoryDrain()` — collects events for tests.
- * - `fileDrain(path)` — appends NDJSON lines to a file via Bun.file.
+ * - `fileDrain(path)` — appends NDJSON lines to a file.
  * - `axiomDrain({ dataset, token })` — batched HTTP POST to Axiom.
  *
  * Drains are fire-and-forget. Errors are swallowed by the builder.
  */
 
+import { appendFile } from "node:fs/promises"
 import type { LogDrain, LogEvent } from "./types.ts"
 
 export function stdoutDrain(): LogDrain {
@@ -38,15 +39,31 @@ export function memoryDrain(): LogDrain & { readonly events: LogEvent[] } {
 }
 
 export function fileDrain(path: string): LogDrain {
+  let pending = ""
+  let writing: Promise<void> | null = null
+  const writeAll = async (): Promise<void> => {
+    try {
+      while (pending !== "") {
+        const chunk = pending
+        pending = ""
+        await appendFile(path, chunk)
+      }
+    } finally {
+      writing = null
+    }
+  }
+  const flush = async (): Promise<void> => {
+    if (pending !== "") writing ??= writeAll()
+    await writing
+  }
   return {
     name: `file:${path}`,
-    async write(event) {
-      if (typeof Bun === "undefined") return
-      const file = Bun.file(path)
-      const writer = file.writer()
-      writer.write(`${JSON.stringify(event)}\n`)
-      await writer.end()
+    write(event) {
+      pending += `${JSON.stringify(event)}\n`
+      return flush()
     },
+    flush,
+    close: flush,
   }
 }
 
@@ -65,14 +82,9 @@ export function axiomDrain(cfg: AxiomDrainConfig): LogDrain {
   let buf: LogEvent[] = []
   let timer: ReturnType<typeof setTimeout> | null = null
 
-  const flush = async (): Promise<void> => {
-    if (buf.length === 0) return
-    const batch = buf
-    buf = []
-    if (timer) {
-      clearTimeout(timer)
-      timer = null
-    }
+  const sending = new Set<Promise<void>>()
+
+  const send = async (batch: readonly LogEvent[]): Promise<void> => {
     try {
       await fetch(endpoint, {
         method: "POST",
@@ -85,6 +97,26 @@ export function axiomDrain(cfg: AxiomDrainConfig): LogDrain {
     } catch {
       // Drop on network error; logs are best-effort.
     }
+  }
+
+  /** Also waits for batches already on their way, or an exiting process would cut them off. */
+  const flush = async (): Promise<void> => {
+    if (buf.length > 0) {
+      const batch = send(takeBatch())
+      sending.add(batch)
+      void batch.then(() => sending.delete(batch))
+    }
+    await Promise.all(sending)
+  }
+
+  const takeBatch = (): LogEvent[] => {
+    const batch = buf
+    buf = []
+    if (timer) {
+      clearTimeout(timer)
+      timer = null
+    }
+    return batch
   }
 
   return {

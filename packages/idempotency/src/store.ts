@@ -1,8 +1,8 @@
 /**
  * IdempotencyStore — pluggable cache backend.
  *
- * We ship an in-memory TTL store by default. Production deployments
- * bind a Redis/KeyDB adapter via `.store(...)`.
+ * We ship an in-memory TTL store by default. `/sqlite` survives restarts, and `/redis`
+ * is for more than one server.
  */
 
 export interface CachedResponse {
@@ -20,6 +20,11 @@ export interface IdempotencyStore {
   /** Returns true if the key was *newly* locked. Used for request-in-flight races. */
   lock(key: string, ttlMs: number): boolean | Promise<boolean>
   unlock(key: string): void | Promise<void>
+  /**
+   * Extends a lock while the handler is still running. Without it, a handler slower than
+   * `lockMs` can run twice.
+   */
+  renew?(key: string, ttlMs: number): void | Promise<void>
 }
 
 /**
@@ -74,6 +79,9 @@ export function memoryStore(): IdempotencyStore {
     },
     unlock(key) {
       locks.delete(key)
+    },
+    renew(key, ttlMs) {
+      if (locks.has(key)) locks.set(key, Date.now() + ttlMs)
     },
   }
 }

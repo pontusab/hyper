@@ -5,6 +5,7 @@ import { runAdd } from "./commands/add.ts"
 import { runBench } from "./commands/bench.ts"
 import { runBuild } from "./commands/build.ts"
 import { runClient } from "./commands/client.ts"
+import { runCompress } from "./commands/compress.ts"
 import { runDev } from "./commands/dev.ts"
 import { runDiff } from "./commands/diff.ts"
 import { runDoctor } from "./commands/doctor.ts"
@@ -70,6 +71,8 @@ async function main(): Promise<number> {
       return runEnvCheck(args)
     case "routes":
       return runRoutes(args)
+    case "compress":
+      return runCompress(args)
     case "client":
       return runClient(args)
     case "mcp":

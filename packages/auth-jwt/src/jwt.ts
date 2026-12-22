@@ -1,16 +1,30 @@
 /**
- * Minimal HS256/HS384/HS512 verify-only JWT implementation.
+ * Verify-only JWT implementation: HMAC with a shared `secret`, or RSA, ECDSA, and Ed25519
+ * with a `publicKey` or a provider's JWKS (see `jwks.ts`).
  *
- * We explicitly do NOT sign — in 2026 all first-party auth flows issue
- * tokens through the OAuth provider; server-side we just verify.
+ * The kind of key decides which algorithms are possible. A public key never verifies an
+ * HMAC token, because anyone could sign one with it.
  *
- * For RS/ES we expose a verify hook — consumers plug in their JWKS
- * resolver via `jwks(url)` utility.
+ * It doesn't sign: tokens come from your auth provider or login route.
  */
 
-import { createHmac, timingSafeEqual } from "node:crypto"
+import {
+  KeyObject,
+  createHmac,
+  createPublicKey,
+  verify as cryptoVerify,
+  timingSafeEqual,
+} from "node:crypto"
 
-export type JwtAlgorithm = "HS256" | "HS384" | "HS512"
+export type HmacAlgorithm = "HS256" | "HS384" | "HS512"
+export type PublicKeyAlgorithm = "RS256" | "RS384" | "RS512" | "ES256" | "ES384" | "EdDSA"
+export type JwtAlgorithm = HmacAlgorithm | PublicKeyAlgorithm
+
+/** A public key in JSON form, as listed in a JWKS. */
+export interface PublicJwk {
+  readonly kty: string
+  readonly [field: string]: unknown
+}
 
 export interface JwtHeader {
   readonly alg: string
@@ -30,7 +44,11 @@ export interface JwtPayload {
 }
 
 export interface VerifyOptions {
+  /** Shared secret for HS256, HS384, and HS512. */
   readonly secret?: string | Uint8Array
+  /** Public key for RS*, ES*, and EdDSA: PEM text, a JWK, or a `KeyObject`. */
+  readonly publicKey?: string | PublicJwk | KeyObject
+  /** Default: `["HS256"]` with a secret, otherwise every algorithm the public key supports. */
   readonly algorithms?: readonly JwtAlgorithm[]
   readonly issuer?: string
   readonly audience?: string
@@ -46,10 +64,146 @@ export class JwtError extends Error {
   }
 }
 
-const HMAC_ALG: Record<JwtAlgorithm, "sha256" | "sha384" | "sha512"> = {
+const HMAC_ALG: Record<HmacAlgorithm, "sha256" | "sha384" | "sha512"> = {
   HS256: "sha256",
   HS384: "sha384",
   HS512: "sha512",
+}
+
+interface PublicKeyAlg {
+  readonly hash: "sha256" | "sha384" | "sha512" | null
+  readonly keyType: "rsa" | "ec" | "ed25519"
+  readonly curve?: string
+}
+
+const PUBLIC_KEY_ALG: Record<PublicKeyAlgorithm, PublicKeyAlg> = {
+  RS256: { hash: "sha256", keyType: "rsa" },
+  RS384: { hash: "sha384", keyType: "rsa" },
+  RS512: { hash: "sha512", keyType: "rsa" },
+  ES256: { hash: "sha256", keyType: "ec", curve: "prime256v1" },
+  ES384: { hash: "sha384", keyType: "ec", curve: "secp384r1" },
+  EdDSA: { hash: null, keyType: "ed25519" },
+}
+
+const MIN_RSA_BITS = 2048
+
+/** Loads a public key, refusing kinds no supported algorithm can use. */
+export function toPublicKey(key: string | PublicJwk | KeyObject): KeyObject {
+  let out: KeyObject
+  if (key instanceof KeyObject) out = key.type === "private" ? createPublicKey(key) : key
+  else if (typeof key === "string") out = createPublicKey(key)
+  else out = createPublicKey({ key: key as never, format: "jwk" })
+  const bits = out.asymmetricKeyDetails?.modulusLength
+  if (bits !== undefined && bits < MIN_RSA_BITS) {
+    throw new Error(`@hyper/auth-jwt: RSA key is ${bits} bits; minimum is ${MIN_RSA_BITS}.`)
+  }
+  if (!Object.keys(PUBLIC_KEY_ALG).some((alg) => keySupports(out, alg))) {
+    throw new Error(
+      "@hyper/auth-jwt: unsupported public key. Use RSA, EC P-256, EC P-384, or Ed25519.",
+    )
+  }
+  return out
+}
+
+export function keySupports(key: KeyObject, alg: string): boolean {
+  if (!Object.hasOwn(PUBLIC_KEY_ALG, alg)) return false
+  const want = PUBLIC_KEY_ALG[alg as PublicKeyAlgorithm]
+  return (
+    key.asymmetricKeyType === want.keyType &&
+    (want.curve === undefined || key.asymmetricKeyDetails?.namedCurve === want.curve)
+  )
+}
+
+/** Allowed algorithms for one kind of key. Listing one the key can't use is a config error. */
+export function allowedAlgorithms(
+  algorithms: readonly JwtAlgorithm[] | undefined,
+  kind: "secret" | "public",
+): ReadonlySet<string> {
+  const possible = Object.keys(kind === "secret" ? HMAC_ALG : PUBLIC_KEY_ALG)
+  if (algorithms === undefined) return kind === "secret" ? DEFAULT_ALGS : new Set(possible)
+  const wrong = algorithms.filter((a) => !possible.includes(a))
+  if (wrong.length > 0) {
+    const fix =
+      kind === "secret"
+        ? "RS*, ES*, and EdDSA tokens need `publicKey` or `jwksUrl`"
+        : "HS* tokens need `secret`"
+    throw new Error(
+      `@hyper/auth-jwt: ${wrong.join(", ")} can't be verified with a ${kind === "secret" ? "secret" : "public key"}. Supported: ${possible.join(", ")}. Fix: ${fix}.`,
+    )
+  }
+  return new Set(algorithms)
+}
+
+export interface ParsedJwt {
+  readonly header: JwtHeader
+  /** Unverified until the signature has been checked. */
+  readonly rawPayload: string
+  readonly signed: string
+  readonly signature: Buffer
+}
+
+export function parseJwt(token: string, allowed: ReadonlySet<string>): ParsedJwt {
+  const dot1 = token.indexOf(".")
+  if (dot1 <= 0) throw new JwtError("invalid_token", "malformed jwt")
+  const dot2 = token.indexOf(".", dot1 + 1)
+  if (dot2 <= dot1 + 1 || token.indexOf(".", dot2 + 1) !== -1) {
+    throw new JwtError("invalid_token", "malformed jwt")
+  }
+  const header = parsePart(token.slice(0, dot1)) as unknown as JwtHeader
+  if (!allowed.has(header.alg)) {
+    throw new JwtError("alg_not_allowed", `disallowed alg: ${header.alg}`)
+  }
+  return {
+    header,
+    rawPayload: token.slice(dot1 + 1, dot2),
+    signed: token.slice(0, dot2),
+    signature: Buffer.from(token.slice(dot2 + 1), "base64url"),
+  }
+}
+
+export function checkPublicKeySignature(jwt: ParsedJwt, key: KeyObject): void {
+  const alg = jwt.header.alg
+  if (!keySupports(key, alg)) {
+    throw new JwtError("alg_not_allowed", `key can't verify alg: ${alg}`)
+  }
+  const { hash } = PUBLIC_KEY_ALG[alg as PublicKeyAlgorithm]
+  const ok = cryptoVerify(
+    hash,
+    Buffer.from(jwt.signed),
+    { key, dsaEncoding: "ieee-p1363" },
+    jwt.signature,
+  )
+  if (!ok) throw new JwtError("bad_signature", "jwt signature mismatch")
+}
+
+/** Checks `exp`, `nbf`, `iss`, and `aud`. Call it only after the signature. */
+export function checkClaims(
+  rawPayload: string,
+  options: Pick<VerifyOptions, "issuer" | "audience" | "clockToleranceSec">,
+): JwtPayload {
+  const { issuer, audience } = options
+  const skew = options.clockToleranceSec ?? 30
+  const payload = parsePart(rawPayload) as JwtPayload
+  const now = Math.floor(Date.now() / 1000)
+  // `"exp": "1700000000"` would otherwise be skipped, giving a token that never expires.
+  if (!isNumericDate(payload.exp) || !isNumericDate(payload.nbf)) {
+    throw new JwtError("invalid_token", "exp and nbf must be numbers")
+  }
+  if (typeof payload.exp === "number" && now > payload.exp + skew) {
+    throw new JwtError("expired", "jwt expired")
+  }
+  if (typeof payload.nbf === "number" && now + skew < payload.nbf) {
+    throw new JwtError("not_yet_valid", "jwt not yet valid")
+  }
+  if (issuer && payload.iss !== issuer) {
+    throw new JwtError("bad_issuer", `issuer ${payload.iss ?? ""} != ${issuer}`)
+  }
+  if (audience) {
+    const aud = payload.aud
+    const ok = Array.isArray(aud) ? aud.includes(audience) : aud === audience
+    if (!ok) throw new JwtError("bad_audience", "aud mismatch")
+  }
+  return payload
 }
 
 function parsePart(part: string): Record<string, unknown> {
@@ -76,71 +230,43 @@ export interface CompiledJwtVerifier {
 }
 
 /**
- * Pre-compile JWT verification options (secret Buffer + allowed alg Set)
- * once at startup so per-request HMAC verification runs synchronously via
- * native `createHmac` + SIMD `Buffer.from(..., "base64url")` with zero
- * WebCrypto `importKey` / Promise / TextEncoder overhead.
+ * Prepares the key and options once, so verifying a token per request is a single
+ * synchronous native call without WebCrypto's `importKey` or promises.
  */
 export function compileJwtVerifier(options: VerifyOptions): CompiledJwtVerifier {
-  const allowed = options.algorithms ? new Set<string>(options.algorithms) : DEFAULT_ALGS
+  if (options.publicKey !== undefined) {
+    if (options.secret !== undefined) {
+      throw new Error("@hyper/auth-jwt: set either `secret` or `publicKey`, not both.")
+    }
+    const key = toPublicKey(options.publicKey)
+    const allowed = allowedAlgorithms(options.algorithms, "public")
+    return {
+      verify(token) {
+        const jwt = parseJwt(token, allowed)
+        checkPublicKeySignature(jwt, key)
+        return { header: jwt.header, payload: checkClaims(jwt.rawPayload, options) }
+      },
+    }
+  }
+
+  const allowed = allowedAlgorithms(options.algorithms, "secret")
+  const secret = options.secret
   const secretBuf =
-    options.secret === undefined
+    secret === undefined
       ? null
-      : typeof options.secret === "string"
-        ? Buffer.from(options.secret, "utf8")
-        : Buffer.from(options.secret.buffer, options.secret.byteOffset, options.secret.byteLength)
-  const issuer = options.issuer
-  const audience = options.audience
-  const skew = options.clockToleranceSec ?? 30
-
+      : typeof secret === "string"
+        ? Buffer.from(secret, "utf8")
+        : Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength)
   return {
-    verify(token: string): { header: JwtHeader; payload: JwtPayload } {
-      const dot1 = token.indexOf(".")
-      if (dot1 <= 0) throw new JwtError("invalid_token", "malformed jwt")
-      const dot2 = token.indexOf(".", dot1 + 1)
-      if (dot2 <= dot1 + 1 || token.indexOf(".", dot2 + 1) !== -1) {
-        throw new JwtError("invalid_token", "malformed jwt")
-      }
-
-      const h = token.slice(0, dot1)
-      const p = token.slice(dot1 + 1, dot2)
-      const sig = token.slice(dot2 + 1)
-
-      const header = parsePart(h) as unknown as JwtHeader
-      const alg = header.alg as JwtAlgorithm
-      if (!allowed.has(alg)) throw new JwtError("alg_not_allowed", `disallowed alg: ${alg}`)
-
-      const hmacAlg = HMAC_ALG[alg]
-      if (!hmacAlg) throw new JwtError("alg_unsupported", `unsupported alg: ${alg}`)
+    verify(token) {
+      const jwt = parseJwt(token, allowed)
       if (secretBuf === null) throw new JwtError("no_secret", "secret required for HMAC")
-
-      const expected = createHmac(hmacAlg, secretBuf).update(token.slice(0, dot2)).digest()
-      const actual = Buffer.from(sig, "base64url")
-      if (expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+      const hash = HMAC_ALG[jwt.header.alg as HmacAlgorithm]
+      const expected = createHmac(hash, secretBuf).update(jwt.signed).digest()
+      if (expected.length !== jwt.signature.length || !timingSafeEqual(expected, jwt.signature)) {
         throw new JwtError("bad_signature", "jwt signature mismatch")
       }
-
-      const payload = parsePart(p) as JwtPayload
-      const now = Math.floor(Date.now() / 1000)
-      // `"exp": "1700000000"` would otherwise be skipped, giving a token that never expires.
-      if (!isNumericDate(payload.exp) || !isNumericDate(payload.nbf)) {
-        throw new JwtError("invalid_token", "exp and nbf must be numbers")
-      }
-      if (typeof payload.exp === "number" && now > payload.exp + skew) {
-        throw new JwtError("expired", "jwt expired")
-      }
-      if (typeof payload.nbf === "number" && now + skew < payload.nbf) {
-        throw new JwtError("not_yet_valid", "jwt not yet valid")
-      }
-      if (issuer && payload.iss !== issuer) {
-        throw new JwtError("bad_issuer", `issuer ${payload.iss ?? ""} != ${issuer}`)
-      }
-      if (audience) {
-        const aud = payload.aud
-        const ok = Array.isArray(aud) ? aud.includes(audience) : aud === audience
-        if (!ok) throw new JwtError("bad_audience", "aud mismatch")
-      }
-      return { header, payload }
+      return { header: jwt.header, payload: checkClaims(jwt.rawPayload, options) }
     },
   }
 }

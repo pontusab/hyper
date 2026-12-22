@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { sqliteCache } from "../sqlite.ts"
 
 describe("@hyper/cache/sqlite", () => {
@@ -31,4 +34,15 @@ describe("@hyper/cache/sqlite", () => {
     expect(await s.get("c")).toBeDefined()
     s.close()
   })
+})
+
+test("creates the folder of its database", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "hyper-cache-"))
+  try {
+    const store = sqliteCache({ path: join(dir, "new", "cache.sqlite") })
+    expect(await store.get("missing")).toBeUndefined()
+    store.close()
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
 })

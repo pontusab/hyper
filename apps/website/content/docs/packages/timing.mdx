@@ -32,10 +32,10 @@ Register `timing()` first so it measures the middleware after it. It also works 
 
 ## Exports & options
 
-| Export               | Purpose                                                                                       |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| `timing(cfg?)`       | Middleware attaching `ctx.timing` and writing `Server-Timing`.                                |
-| `timingPlugin(cfg?)` | The same as a plugin. It covers every route in the app, including those registered before it. |
+| Export               | Purpose                                                                                                           |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `timing(cfg?)`       | Middleware attaching `ctx.timing` and writing `Server-Timing`.                                                    |
+| `timingPlugin(cfg?)` | The same as a plugin. It covers every route in the app, including those registered before it and those that fail. |
 
 | Option             | Default   | Description                                                               |
 | ------------------ | --------- | ------------------------------------------------------------------------- |

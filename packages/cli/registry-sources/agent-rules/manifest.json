@@ -1,8 +1,8 @@
 {
   "name": "agent-rules",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "title": "Agent rules",
-  "description": "Grok Build / Claude Code / Codex rules teaching AI assistants how to compose Hyper routes, plugins, and middleware correctly.",
+  "description": "AGENTS.md and rules teaching AI coding agents how to compose Hyper routes, plugins, and middleware correctly.",
   "registryDeps": [],
   "peerDeps": {},
   "optionalPeerDeps": {},

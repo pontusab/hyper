@@ -99,13 +99,12 @@ export class RequestContext implements InternalHandlerCtx {
     return rh
   }
 
-  cookies(): import("bun").CookieMap {
-    const e = this._ensureExtra()
-    let c = e.cookies
-    if (c === null) {
-      c = new Bun.CookieMap(this.req.headers.get("cookie") ?? "")
-      e.cookies = c
+  /** Bound on access, so `({ cookies }) => cookies()` works like `c.cookies()`. */
+  get cookies(): () => import("bun").CookieMap {
+    return () => {
+      const e = this._ensureExtra()
+      e.cookies ??= new Bun.CookieMap(this.req.headers.get("cookie") ?? "")
+      return e.cookies
     }
-    return c
   }
 }

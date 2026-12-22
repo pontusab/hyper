@@ -85,6 +85,24 @@ export async function resolveDeps(
   return order
 }
 
+/** Negative when `a` is older than `b`. A pre-release is older than its release. */
+export function compareVersions(a: string, b: string): number {
+  const parse = (v: string): { core: number[]; pre: string } => {
+    const [main = "", ...pre] = v.split("+")[0]!.split("-")
+    return { core: main.split(".").map((n) => Number.parseInt(n, 10) || 0), pre: pre.join("-") }
+  }
+  const x = parse(a)
+  const y = parse(b)
+  for (let i = 0; i < 3; i++) {
+    const diff = (x.core[i] ?? 0) - (y.core[i] ?? 0)
+    if (diff !== 0) return diff
+  }
+  if (x.pre === y.pre) return 0
+  if (x.pre === "") return 1
+  if (y.pre === "") return -1
+  return x.pre.localeCompare(y.pre, "en", { numeric: true })
+}
+
 async function readIfExists(path: string): Promise<string | null> {
   try {
     return await readFile(path, "utf8")
@@ -93,7 +111,7 @@ async function readIfExists(path: string): Promise<string | null> {
   }
 }
 
-async function sha256(s: string): Promise<string> {
+export async function sha256(s: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, "0"))
@@ -128,10 +146,26 @@ export async function applyComponents(
   const peerDeps: Record<string, string> = {}
   const optionalPeerDeps: Record<string, string> = {}
   const warnings: string[] = []
+  // Written at the end, and only without conflicts: components are tested as a set, so a new
+  // `cors` next to an old `core` could break the app.
+  const pending: { abs: string; contents: string }[] = []
 
   const componentsByName: Record<string, LockedComponent> = { ...opts.lock.components }
 
+  // The offline copy bundled with the CLI can be older than what's installed.
+  const isOlder = (c: RegistryComponent): boolean => {
+    const installed = opts.lock.components[c.name]
+    return installed !== undefined && compareVersions(c.version, installed.version) < 0
+  }
+
   for (const c of components) {
+    if (isOlder(c)) {
+      const { version } = opts.lock.components[c.name]!
+      warnings.push(
+        `${c.name}: kept ${version}, because the registry offers the older ${c.version}. Remove it first to go back.`,
+      )
+      continue
+    }
     Object.assign(peerDeps, c.peerDeps)
     Object.assign(optionalPeerDeps, c.optionalPeerDeps)
 
@@ -171,20 +205,14 @@ export async function applyComponents(
           conflicts.push({ path: relPath, component: c.name })
           continue
         }
-        if (!opts.dryRun) {
-          await mkdir(dirname(abs), { recursive: true })
-          await writeFile(abs, rewritten)
-        }
+        pending.push({ abs, contents: rewritten })
         written.push({ path: relPath, component: c.name, reason: "updated" })
         lockedFiles.push({ path: relPath, sha256: newHash })
         continue
       }
 
       // Net-new file.
-      if (!opts.dryRun) {
-        await mkdir(dirname(abs), { recursive: true })
-        await writeFile(abs, rewritten)
-      }
+      pending.push({ abs, contents: rewritten })
       written.push({ path: relPath, component: c.name, reason: "new" })
       lockedFiles.push({ path: relPath, sha256: newHash })
     }
@@ -202,6 +230,13 @@ export async function applyComponents(
     }
   }
 
+  if (!opts.dryRun && conflicts.length === 0) {
+    for (const { abs, contents } of pending) {
+      await mkdir(dirname(abs), { recursive: true })
+      await writeFile(abs, contents)
+    }
+  }
+
   const lock: HyperLock = {
     schema: 1,
     registryUrl: opts.config.registryUrl,
@@ -212,13 +247,18 @@ export async function applyComponents(
   const conflictedNames = new Set(conflicts.map((x) => x.component))
   const envVarsToAdd: Record<string, string> = {}
   for (const c of components) {
-    if (!c.envVars || conflictedNames.has(c.name)) continue
+    if (!c.envVars || conflictedNames.has(c.name) || isOlder(c)) continue
     for (const [k, v] of Object.entries(c.envVars)) {
       if (!(k in envVarsToAdd)) envVarsToAdd[k] = v
     }
   }
   const envPath = ".env.local"
-  const envSummary = await applyEnvVars(opts.cwd, envPath, envVarsToAdd, opts.dryRun)
+  const envSummary = await applyEnvVars(
+    opts.cwd,
+    envPath,
+    envVarsToAdd,
+    opts.dryRun || conflicts.length > 0,
+  )
 
   return {
     written,

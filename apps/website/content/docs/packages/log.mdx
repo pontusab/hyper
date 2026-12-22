@@ -47,13 +47,20 @@ export default new Hyper()
 
 Unhandled errors are logged with their message and stack, because the client only receives a generic `500`.
 
+## Extra events
+
+`ctx.log.set()` adds fields to the request's event. `ctx.log.info()`, `.warn()`, and `.error()` write a separate event right away, with the fields set so far; the request's own event still follows.
+
+A thrown `HyperError` below `500` is logged as a warning, anything else as an error.
+
 ## Exports
 
-| Export                                                     | Purpose                                                                        |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------ |
-| `log(config)`                                              | Plugin attaching `ctx.log` and emitting one wide event per request.            |
-| `wrapBunSql(sql, () => ctx.log)`                           | Logs a `db.query` event per `Bun.sql` query. Import from `@hyper/log/bun-sql`. |
-| `prismaLogExtension(() => ctx.log)`                        | The same for Prisma, through `$extends()`. Import from `@hyper/log/prisma`.    |
-| `wrapQueries(obj, () => ctx.log)`                          | The same for each method call on an object, such as a repository.              |
-| `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests).                   |
-| `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.                   |
+| Export                                                     | Purpose                                                                                                            |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `log(config)`                                              | Plugin attaching `ctx.log` and emitting one wide event per request.                                                |
+| `wrapBunSql(sql, () => ctx.log)`                           | Logs a `db.query` event per `Bun.sql` query, also inside `begin()`. Import from `@hyper/log/bun-sql`.              |
+| `prismaLogExtension(() => ctx.log)`                        | The same for Prisma, through `$extends()`. Import from `@hyper/log/prisma`.                                        |
+| `wrapAiModel(model, () => ctx.log)`                        | Logs an `ai` event with token counts per AI SDK call. Import from `@hyper/log/ai`.                                 |
+| `wrapQueries(obj, () => ctx.log)`                          | The same for each method call on an object, such as a repository.                                                  |
+| `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests). Closing the app closes them, which sends what's left. |
+| `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.                                                       |

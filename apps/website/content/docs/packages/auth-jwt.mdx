@@ -33,6 +33,30 @@ Middleware protects the routes registered **after** it, so put public routes suc
 
 Pass `loadUser(payload)` to look up the user behind the token. Returning `null` or `undefined` rejects the request with `401 unknown_user`, so tokens of deleted users stop working.
 
+## Public keys and JWKS
+
+Use one of these instead of `secret` when someone else signs the tokens:
+
+```ts
+authJwt({ jwksUrl: "https://acme.eu.auth0.com/.well-known/jwks.json", issuer, audience })
+authJwt({ publicKey: process.env.JWT_PUBLIC_KEY!, issuer, audience })
+```
+
+| Option         | Default          | Description                                                                  |
+| -------------- | ---------------- | ---------------------------------------------------------------------------- |
+| `jwksUrl`      | `undefined`      | Address of the signer's public keys. Must be `https`, except on localhost.   |
+| `jwksMaxAgeMs` | `600_000` (10 m) | How long keys are kept. A token with an unknown key ID refreshes them early. |
+| `publicKey`    | `undefined`      | PEM string, JWK, or `KeyObject`.                                             |
+| `algorithms`   | From the key     | Narrows what's accepted.                                                     |
+
+RS256, RS384, RS512, ES256, ES384, and EdDSA are supported. The key decides which algorithms are possible, so a token can't pick a weaker one, and RSA keys need at least 2048 bits. If the provider is down, known keys keep working; with no keys at all, requests get `503 auth_unavailable`.
+
+Set `issuer` and `audience`. Without them, a token the provider issued for another app is accepted too.
+
+## Roles
+
+This component only answers who the caller is. For what they may do, see [Roles and permissions](/docs/auth#roles-and-permissions).
+
 `authJwt()` also works on a sub-app or an individual `route.<verb>`.
 
 ## Exports & options

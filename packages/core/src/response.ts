@@ -95,12 +95,8 @@ export interface TypedResponse<S extends number, B> extends Response {
 // 2xx helpers
 
 export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
-  if (!init) {
-    return trackPrebaked(
-      body === null || body === undefined
-        ? new Response(null, INIT_JSON_200)
-        : Response.json(body, INIT_JSON_200),
-    ) as TypedResponse<200, B>
+  if (!init && body !== null && body !== undefined) {
+    return trackPrebaked(Response.json(body, INIT_JSON_200)) as TypedResponse<200, B>
   }
   return jsonResponse(200, body, init) as TypedResponse<200, B>
 }
@@ -219,73 +215,154 @@ function sseField(value: string): string {
   return value.replace(/[\r\n\0]/g, "")
 }
 
-/** Server-Sent Events response. Pass an AsyncIterable of {data, event?, id?}. */
-export function sse(
-  source: AsyncIterable<{ data: string; event?: string; id?: string }>,
-  init?: ResponseInit,
-): Response {
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for await (const ev of source) {
-          let chunk = ""
-          if (ev.id) chunk += `id: ${sseField(ev.id)}\n`
-          if (ev.event) chunk += `event: ${sseField(ev.event)}\n`
-          for (const line of ev.data.split(/\r\n|\r|\n/)) chunk += `data: ${line}\n`
-          chunk += "\n"
-          controller.enqueue(getEncoder().encode(chunk))
-        }
-      } catch (err) {
-        controller.error(err)
-        return
-      }
-      controller.close()
-    },
-  })
-  const headers = mergeHeaders(init?.headers, {
+export interface SseEvent {
+  readonly data: string
+  readonly event?: string
+  /** Sent back by the browser as `Last-Event-ID` when it reconnects. */
+  readonly id?: string
+  /** How long the browser waits before reconnecting, in milliseconds. */
+  readonly retry?: number
+}
+
+export interface SseInit extends ResponseInit {
+  /**
+   * How often to send a comment while there's nothing else to send, so that Bun's `idleTimeout`
+   * (10 s by default) and proxies don't close the connection. `0` turns it off. Default: 5000.
+   */
+  readonly keepAliveMs?: number
+}
+
+/** Server-Sent Events response. Pass an AsyncIterable of {data, event?, id?, retry?}. */
+export function sse(source: AsyncIterable<SseEvent>, init: SseInit = {}): Response {
+  const { keepAliveMs = 5_000, ...rest } = init
+  const encode = (ev: SseEvent): Uint8Array => {
+    let chunk = ""
+    if (ev.retry !== undefined && Number.isFinite(ev.retry))
+      chunk += `retry: ${Math.max(0, Math.trunc(ev.retry))}\n`
+    if (ev.id) chunk += `id: ${sseField(ev.id)}\n`
+    if (ev.event) chunk += `event: ${sseField(ev.event)}\n`
+    for (const line of ev.data.split(/\r\n|\r|\n/)) chunk += `data: ${line}\n`
+    return getEncoder().encode(`${chunk}\n`)
+  }
+  const ping =
+    keepAliveMs > 0 ? { ms: keepAliveMs, bytes: getEncoder().encode(": ping\n\n") } : null
+  const stream = pullFrom(source, encode, ping)
+  const headers = mergeHeaders(rest.headers, {
     "content-type": "text/event-stream",
     "cache-control": "no-cache, no-transform",
     "x-accel-buffering": "no",
   })
-  return new Response(stream, { ...init, status: init?.status ?? 200, headers })
+  return new Response(stream, { ...rest, status: rest.status ?? 200, headers })
 }
 
 /** Generic streaming response (AsyncIterable of strings or bytes). */
 export function stream(source: AsyncIterable<string | Uint8Array>, init?: ResponseInit): Response {
-  const readable = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      try {
-        for await (const chunk of source) {
-          controller.enqueue(typeof chunk === "string" ? getEncoder().encode(chunk) : chunk)
-        }
-      } catch (err) {
-        controller.error(err)
-        return
-      }
-      controller.close()
-    },
-  })
+  const readable = pullFrom(source, (chunk) =>
+    typeof chunk === "string" ? getEncoder().encode(chunk) : chunk,
+  )
   return new Response(readable, { ...init, status: init?.status ?? 200 })
+}
+
+/** Bytes to have ready before the client asks, so that small chunks don't each wait their turn. */
+const READ_AHEAD = 1024
+
+/** Reads the source about as fast as the client does, and stops it when the client leaves. */
+function pullFrom<T>(
+  source: AsyncIterable<T>,
+  encode: (value: T) => Uint8Array,
+  ping: { readonly ms: number; readonly bytes: Uint8Array } | null = null,
+): ReadableStream<Uint8Array> {
+  const it = source[Symbol.asyncIterator]()
+  let cancelled = false
+  let waiting = false
+  let failure: { readonly error: unknown } | null = null
+  let timer: ReturnType<typeof setInterval> | null = null
+  const stopPing = (): void => {
+    if (timer !== null) clearInterval(timer)
+    timer = null
+  }
+  // One timer covers many events, since starting one for each costs more than sending it. It
+  // stops at the first tick that finds nobody waiting, so an abandoned stream doesn't keep it.
+  const startPing = (controller: ReadableStreamDefaultController<Uint8Array>): void => {
+    if (ping === null || timer !== null) return
+    timer = setInterval(() => {
+      if (!waiting) stopPing()
+      // A client that hasn't read what's there yet doesn't need a comment on top.
+      else if (controller.desiredSize === READ_AHEAD) controller.enqueue(ping.bytes)
+    }, ping.ms)
+  }
+  // Not awaited: a generator only sees `return()` once its current `await` settles.
+  const stop = (): void => {
+    void Promise.resolve(it.return?.()).catch(() => {})
+  }
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        do {
+          if (failure !== null) {
+            // Failing a stream drops what the client hasn't read, so let it read that first.
+            if (controller.desiredSize !== READ_AHEAD) return
+            throw failure.error
+          }
+          startPing(controller)
+          let step: IteratorResult<T>
+          waiting = true
+          try {
+            step = await it.next()
+          } catch (error) {
+            stopPing()
+            failure = { error }
+            continue
+          } finally {
+            waiting = false
+          }
+          if (cancelled) return
+          if (step.done) {
+            stopPing()
+            controller.close()
+            return
+          }
+          let bytes: Uint8Array
+          try {
+            bytes = encode(step.value)
+          } catch (error) {
+            stopPing()
+            stop()
+            failure = { error }
+            continue
+          }
+          controller.enqueue(bytes)
+        } while ((controller.desiredSize ?? 0) > 0)
+      },
+      cancel() {
+        cancelled = true
+        stopPing()
+        stop()
+      },
+    },
+    { highWaterMark: READ_AHEAD, size: (chunk) => chunk!.byteLength },
+  )
 }
 
 // Internal helpers
 
 export function jsonResponse(status: number, body: unknown, init?: ResponseInit): Response {
+  // Calling an empty body JSON makes clients fail on parsing it, and lose the status.
+  if (body === null || body === undefined) {
+    const headers = mergeHeadersFromPrebaked(
+      PREBAKED_SECURITY_HEADERS,
+      DEFAULT_RESPONSE_HEADERS,
+      init?.headers,
+    )
+    return trackPrebaked(new Response(null, { ...init, status, headers }))
+  }
   if (!init) {
     const resInit = jsonInitForStatus(status)
-    return trackPrebaked(
-      body === null || body === undefined
-        ? new Response(null, resInit)
-        : Response.json(body, resInit),
-    )
+    return trackPrebaked(Response.json(body, resInit))
   }
   const headers = mergeHeadersFromPrebaked(PREBAKED_JSON_HEADERS, JSON_HEADERS_REC, init.headers)
   const mergedInit: ResponseInit = { ...init, status, headers }
-  return trackPrebaked(
-    body === null || body === undefined
-      ? new Response(null, mergedInit)
-      : Response.json(body, mergedInit),
-  )
+  return trackPrebaked(Response.json(body, mergedInit))
 }
 
 function mergeHeadersFromPrebaked(

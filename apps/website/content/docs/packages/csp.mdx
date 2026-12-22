@@ -32,6 +32,8 @@ export default new Hyper()
   .get("/", ({ ctx }) => html(`<script nonce="${ctx.cspNonce}">console.log("ok")</script>`))
 ```
 
+The headers are on every response, including errors and `404`s.
+
 ## Options
 
 | Option       | Default             | Description                                                                                           |

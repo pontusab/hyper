@@ -65,6 +65,10 @@ export interface RouteMeta {
   action?: boolean
   /** Per-route hard timeout in milliseconds. Overrides `security.requestTimeoutMs`. */
   timeoutMs?: number
+  /** Largest body this route accepts. Overrides `security.bodyLimitBytes`. */
+  bodyLimitBytes?: number
+  /** Leave the body unread, so the handler can stream `req.body`. `body` is then `undefined`. */
+  rawBody?: boolean
   /** Examples — OpenAPI, MCP few-shot, client JSDoc, contract tests. */
   examples?: readonly RouteExample[]
   [k: string]: unknown
@@ -110,6 +114,8 @@ export interface Route<M extends HttpMethod = HttpMethod> {
   readonly headers?: StandardSchemaV1
   readonly meta: RouteMeta
   readonly handler: RouteHandler
+  /** Declared success shapes keyed by HTTP status (projection surface, not validated). */
+  readonly responses?: Record<number, StandardSchemaV1>
   /** Declared thrown-error shapes keyed by HTTP status (projection surface). */
   readonly throws?: Record<number, StandardSchemaV1>
   /** Named error-code catalog (projection surface). */
@@ -223,6 +229,13 @@ export interface HyperPlugin {
     readonly preRoute?: (args: {
       req: Request
     }) => Response | undefined | Promise<Response | undefined>
+    /**
+     * Fires when no route answers the request, before the `404` or `405`. Returning a Response
+     * sends that instead, for a fallback page.
+     */
+    readonly onNotFound?: (args: {
+      req: Request
+    }) => Response | undefined | Promise<Response | undefined>
     readonly before?: (args: {
       req: Request
       ctx: AppContext
@@ -240,6 +253,11 @@ export interface HyperPlugin {
       error: unknown
       route?: Route
     }) => void | Promise<void>
+    /**
+     * Fires last, for every response: errors, unmatched routes, and responses from
+     * `preRoute` too, unlike `after`. For headers that must always be present.
+     */
+    readonly onResponse?: (args: { req: Request; res: Response }) => void | Promise<void>
   }
   readonly context?: (env: unknown) => object | Promise<object>
 }
@@ -258,7 +276,7 @@ export interface InvokeInput {
   readonly query?: Record<string, unknown>
   readonly body?: unknown
   readonly headers?: Record<string, string>
-  /** Optional pre-set AppContext (bypasses decorate/derive). Useful for tests. */
+  /** Values put on `ctx` after `.decorate()` and `.derive()`, replacing theirs. For tests. */
   readonly ctx?: AppContext
   /** Caller address reported by `clientIp()` inside the invoked route. */
   readonly clientIp?: string

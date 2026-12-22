@@ -59,6 +59,18 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
   return {
     name: "@hyper/log",
     reportsErrors: true,
+    async dispose() {
+      // Batching drains still hold the last events.
+      await Promise.all(
+        drains.map(async (drain) => {
+          try {
+            await (drain.close ?? drain.flush)?.call(drain)
+          } catch (e) {
+            console.error(`@hyper/log: closing drain "${drain.name}" failed:`, e)
+          }
+        }),
+      )
+    },
     request: {
       before({ req, ctx }) {
         const startedAt = clock()
@@ -116,7 +128,9 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
         if (!log) return
         const durMs = ctxAny._logStartedAt ? clock() - ctxAny._logStartedAt : undefined
         const err = error as Partial<Error> & { code?: string; why?: string; fix?: string }
+        const status = error instanceof HyperError ? error.status : 500
         log.set({
+          status,
           ...(durMs !== undefined ? { duration_ms: durMs } : {}),
           ...(route ? { route: route.path, method: route.method } : {}),
           err: {
@@ -129,11 +143,8 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
             ...(!(error instanceof HyperError) && { stack: err?.stack }),
           },
         })
-        log.level("error").finish("request_error")
+        log.level(status >= 500 ? "error" : "warn").finish("request_error")
       },
     },
   }
 }
-
-/** @deprecated Use {@link log}. */
-export const hyperLog: typeof log = log

@@ -6,6 +6,107 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-22
+
+Fixes from a round of issues and wider tests. Some change behavior: look for **Breaking**.
+
+### Added
+
+- `authJwt()` verifies tokens signed with a private key: `jwksUrl` for identity providers such as Auth0, Clerk, or Cognito, and `publicKey` for a single key. RS256/384/512, ES256/384, and EdDSA.
+- `responses` on a route describes what it sends. OpenAPI, MCP manifests, and generated clients use it, so `api.users.get()` is typed without naming the type.
+- `hyper compress <dir>` writes `.zst`, `.br`, and `.gz` files for `staticFiles({ precompressed: true })`.
+- `traceHeaders(c)` in `otel` passes a trace on to other services.
+- `rateLimit()` and `authRateLimit()` pass `ctx` to `key`, to count per user.
+- Optional health checks: `{ check, required: false }` is reported without failing `/readyz`.
+- `http3` server option.
+- `request.onResponse` plugin hook, which runs for every response, including errors and `404`.
+- `lockMs` option in `idempotency()`.
+- Redis stores for more than one server: `@hyper/session/redis`, `/rate-limit/redis`, `/cache/redis`, and `/idempotency/redis`. They use Bun's built-in client.
+- `bodyLimitBytes` and `rawBody` per route, so an upload can be larger than other requests and streamed instead of held in memory.
+- `retry` on events in `sse()` and `subscribe()`, and `lastEventId` in `subscribe()` handlers.
+- `touch(id, ttlMs)` on session stores, to extend a session without writing its data.
+- `acceptsEncoding()` in core.
+- `request.onNotFound` plugin hook, for fallback pages.
+- `renew(key, ttlMs)` on idempotency stores.
+- `drainTimeoutMs` in `listen()`.
+- `converters` in `snapshotManifest()`.
+- A guide to roles and permissions.
+
+### Changed
+
+- **Breaking:** a path that exists with other methods returns `405` and `Allow` instead of `404`. `OPTIONS` on it returns `204`.
+- **Breaking:** static text routes such as `.get("/health", "ok")` answer only their own method (and `HEAD`). They answered every method.
+- **Breaking:** `otel()` continues the trace in an incoming `traceparent` header. Set `acceptTraceparent: false` on public APIs.
+- **Breaking:** `idempotency()` no longer stores server errors, `408`, `409`, `425`, or `429`, so a retry runs the handler.
+- **Breaking:** `ctx.log.info()`, `.warn()`, and `.error()` write their own event. They ended the request's event, so its status and duration were lost, and later calls were dropped.
+- **Breaking:** `session()` saves only what was passed to `ctx.session.set()`. Changing an object from `ctx.session.get()` without setting it again was saved by some stores.
+- **Breaking:** an oversized body has the error code `body_too_large` everywhere. Some requests got `payload_too_large`.
+- **Breaking:** a repeated query key is a list. `?tag=a&tag=b` gave only `"b"`; it's now `["a", "b"]`, and a `400` if the schema wants one value.
+- **Breaking:** the client sends strings as JSON unless you set a `content-type` header. They arrived as invalid JSON.
+- **Breaking:** on `SIGTERM`, requests still open after 9 seconds are closed, so that cleanup always runs.
+- **Breaking:** `hyper remove` refuses to delete files you changed. Pass `--force`.
+- `hyper build` always builds. Its cache missed changes in imported files.
+- The `proxy()` timeout covers only the wait for a response, not the download.
+- Responses without a body, such as `notFound()`, no longer claim to be JSON.
+- `application/*+json` bodies are parsed as JSON everywhere, and types that only contain the word, such as `application/x-ndjson`, nowhere.
+- `cron()` prints the error of a failed job that has no `onError`.
+- `compress()` compresses streams as they arrive instead of waiting for the end.
+- `log()` records declared errors below `500` as warnings, and adds the status to error events.
+- `staticFiles()` sends the smallest compressed file the client accepts, and ignores ones older than the original.
+- `csp()` and `timingPlugin()` cover errors.
+- `hyper add` and `hyper update` write nothing when a changed file would be overwritten. They wrote the other files.
+
+### Removed
+
+- **Breaking:** the names deprecated in 1.1.0: `corsPlugin`, `cspPlugin`, `cronPlugin`, `healthPlugin`, `llmsTxtPlugin`, `hyperLog`, `devMcpPlugin`, `authRateLimitPlugin`, `staticPlugin`, `proxyPlugin`, and `webhookPlugin`. Use `cors`, `csp`, `cron`, `health`, `llmsTxt`, `log`, `devMcp`, `authRateLimit`, `staticFiles`, `proxy`, and `webhook`.
+- **Breaking:** `trpcPlugin()` and `openapiPlugin()`, which did nothing. Use `trpcHandler()` and `openapiHandlers()`.
+
+### Fixed
+
+- A route no longer hides another with the same shape and a different method: `GET /users/:id` and `DELETE /users/me` both work.
+- `listen()` picks the same route as `app.fetch()`. With `/files/:id` and `/files/:name.json`, `/files/a.json` went to the first in production and the second in tests.
+- `sse()` and `subscribe()` keep idle connections open. Bun closed them after about 10 seconds.
+- A slow request that only reads the session no longer undoes changes made meanwhile, and `destroy()` signs the user out even if the handler then throws.
+- `cron()`: `preventOverlap: false` works, skipped runs are counted, and an error in `onError` no longer stops the job.
+- `SIGTERM` and `SIGINT` dispose database pools and plugins. The process exited without it. `cron()` stops its jobs and `log()` sends what its drains hold.
+- A failed start is tried again on the next request. One failed connection made every later request fail until a restart.
+- Errors in `.derive()`, in an `onError` hook, and from values JSON can't hold, such as a `BigInt`, reach `onError` and the client as a `500`.
+- `staticFiles({ spa: true })` no longer hides routes, and `/.well-known/` routes work next to it.
+- `staticFiles()` supports `If-Range`. Resuming a download after the file changed gave a damaged file.
+- `idempotency()` renews its lock while the handler runs, so a slow payment isn't made twice.
+- `etag()` keeps `Set-Cookie` on a `304`.
+- The client and `invoke()` send lists, dates, forms, and binary data correctly, and keep the status of errors without a body.
+- `subscribe()` in the client disconnects when you leave the loop, throws on an error status, and reads streams with CRLF line endings.
+- `app.invoke({ ctx })` uses `ctx`, so `asUser()` works in tests.
+- `captureEvents()` records errors and unmatched routes, `snapshotManifest()` notices changes in Valibot schemas, and `fuzzRoute()` passes healthy `GET` routes.
+- OpenAPI: path parameters always have a schema, as the standard requires, bodies are marked as required, and a Zod date no longer removes the schema of the whole object.
+- `hyper update` never installs an older version, which it did when the registry couldn't be reached.
+- The startup message shows the installed version of core. It always said `1.0.0`.
+- The docs described pinning versions in `hyper.json`, which never existed.
+- An upload cut off by the size limit no longer prints an unhandled error.
+- `ctx.cookies()` works when destructured.
+- CORS headers are sent on errors and `404`, so browsers can read them.
+- `sse()`, `stream()`, and `subscribe()` stop the source when the client disconnects, and wait for slow clients instead of buffering without limit. If the source fails, what it sent before that still arrives.
+- `compress()` respects `q=0`, and leaves event streams, `206`, and `no-transform` responses alone.
+- `cache()` no longer stores a `206`, which gave later callers part of a file. `If-None-Match` lists work.
+- `idempotency()` replays binary responses intact.
+- `fileDrain()` appends. Each event overwrote the file.
+- `log()` writes dates, errors, URLs, and maps instead of `{}`, and an object that contains itself no longer fails the request.
+- `wrapBunSql()` supports `sql.begin()`, `sql({ ... })`, `.values()`, `sql.unsafe()`, and nested fragments, which all failed.
+- `wrapAiModel()` reports token counts from AI SDK 5 and later, and from streams.
+- The SQLite stores create their folder, so the documented `./.hyper/` paths work in a new project, and wait for other processes instead of failing. Expired sessions and idempotency keys are removed.
+- `proxy()` can forward a `POST` from a handler with `forward(req, body)`. It returned `502`.
+- `cron()`: `MON-SUN` and `5-7` are accepted, jobs inside a daylight saving change run once, and the day after one isn't skipped.
+- `createCircuitBreaker().execute()` counts a `5xx` response as a failure, and a probe that never finishes no longer blocks the circuit forever.
+- `msgpack()` matches JSON for dates and `undefined`, passes streams and files through, and decodes 32-bit floats and 64-bit integers.
+- `timing()` accepts descriptions outside ASCII, which failed the request. `etag()` leaves `206` alone.
+- A session created and destroyed in the same request isn't saved.
+
+### Security
+
+- **`webhook({ path })` checks encoded paths.** With a route like `/hooks/:name`, `/hooks/%73tripe` reached the handler without a signature check. **Breaking:** a `path` with `:` or `*` throws at startup; it matched nothing, so payloads went unverified.
+- **`ipFilter()` refuses incomplete ranges.** `10.0.0.0/` matched every IPv4 address. **Breaking:** it throws at startup.
+
 ## [1.1.0] - 2026-12-22
 
 This release fixes several security problems, and some fixes change behavior. Look for **Breaking** below before updating. Components already in your project change only when you run `hyper update`.

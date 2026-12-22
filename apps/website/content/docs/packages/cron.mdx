@@ -41,21 +41,25 @@ export default new Hyper()
 
 ## Exports & options
 
-| Export               | Purpose                                                                                        |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `cron(jobs)`         | Starts configured jobs at boot and exposes `ctx.cron` (`get`, `trigger`, `stopAll`, `status`). |
-| `createCron(config)` | Creates a standalone controllable `CronJob` (`start`, `stop`, `trigger`, `stats`).             |
-| `parseCron(expr)`    | Compiles a cron expression into a `CronSchedule` with `.nextRun(from, tz)`.                    |
+| Export               | Purpose                                                                                                                         |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `cron(jobs)`         | Starts configured jobs at boot, stops them when the app closes, and exposes `ctx.cron` (`get`, `trigger`, `stopAll`, `status`). |
+| `createCron(config)` | Creates a standalone controllable `CronJob` (`start`, `stop`, `trigger`, `stats`).                                              |
+| `parseCron(expr)`    | Compiles a cron expression into a `CronSchedule` with `.nextRun(from, tz)`.                                                     |
 
-| Option           | Default     | Description                                                                 |
-| ---------------- | ----------- | --------------------------------------------------------------------------- |
-| `name`           | Required    | Unique job identifier.                                                      |
-| `schedule`       | Required    | 5/6-field cron expression, preset (`@daily`, `@hourly`), or `@every <dur>`. |
-| `run`            | Required    | Sync or async job handler.                                                  |
-| `timezone`       | Local TZ    | IANA timezone such as `"UTC"` or `"America/New_York"`.                      |
-| `preventOverlap` | `true`      | Skips a tick if the previous execution is still in flight.                  |
-| `runOnInit`      | `false`     | Runs once immediately when started.                                         |
-| `maxRuns`        | Unlimited   | Auto-stops the job after N executions.                                      |
-| `unref`          | `true`      | Calls `.unref()` on internal timers so tests and CLIs exit cleanly.         |
-| `autoStart`      | `true`      | Automatically starts the job when mounted via `cron`.                       |
-| `onError`        | `undefined` | Callback `(error, name) => void` invoked when `run()` throws or rejects.    |
+| Option           | Default          | Description                                                                    |
+| ---------------- | ---------------- | ------------------------------------------------------------------------------ |
+| `name`           | Required         | Unique job identifier.                                                         |
+| `schedule`       | Required         | 5/6-field cron expression, preset (`@daily`, `@hourly`), or `@every <dur>`.    |
+| `run`            | Required         | Sync or async job handler.                                                     |
+| `timezone`       | Local TZ         | IANA timezone such as `"UTC"` or `"America/New_York"`.                         |
+| `preventOverlap` | `true`           | Skips a tick while the previous run is still going. `false` lets runs overlap. |
+| `runOnInit`      | `false`          | Runs once immediately when started.                                            |
+| `maxRuns`        | Unlimited        | Auto-stops the job after N executions.                                         |
+| `unref`          | `true`           | Calls `.unref()` on internal timers so tests and CLIs exit cleanly.            |
+| `autoStart`      | `true`           | Automatically starts the job when mounted via `cron`.                          |
+| `onError`        | Prints the error | Callback `(error, name) => void` when `run()` throws or rejects.               |
+
+## Daylight saving time
+
+With a `timezone`, a job set to a time that's skipped in spring runs right after the skipped hour, and one set to a time that repeats in autumn runs once. Jobs that run every few minutes or every hour keep their pace.

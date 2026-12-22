@@ -8,6 +8,6 @@
  * installed. Users pass their real router and we narrow at the call site.
  */
 
-export { sharedCtxMiddleware, trpcHandler, trpcPlugin } from "./bridge.ts"
+export { sharedCtxMiddleware, trpcHandler } from "./bridge.ts"
 export { trpcToHyper } from "./to-hyper.ts"
 export type { TrpcBridgeOptions, TrpcRouterLike, TrpcToHyperOptions } from "./types.ts"

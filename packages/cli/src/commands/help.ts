@@ -74,7 +74,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       "Remove installed registry components from your repo and update hyper.lock.json. Alias: `hyper rm`.",
     options: [
       ["-n, --dry-run", "Preview files that would be removed"],
-      ["-f, --force", "Remove even if another installed component depends on it"],
+      ["-f, --force", "Remove even if files were edited or another component needs it"],
       ["-y, --yes", "Skip confirmation prompt"],
       ["--json", "Emit JSON outcome"],
     ],
@@ -159,7 +159,6 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       ["--explain[=<mode>]", "Print Bun AOT diagnostics (text, json, allocations, guards, trim)"],
       ["--aot-order <file>", "Profile-guided AOT layout order file"],
       ["--aot-record-order", "Build instrumented binary that records layout order"],
-      ["-f, --force", "Bypass the build cache"],
       ["--json", "Emit JSON build summary"],
     ],
     examples: ["hyper build", "hyper build src/app.ts --strict", "hyper build --bundle --minify"],
@@ -268,6 +267,14 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
     ],
     examples: ["hyper bench --path /health", "hyper bench --tests --json"],
   },
+  compress: {
+    usage: "hyper compress <dir> [--json]",
+    summary:
+      "Write .zst, .br, and .gz files next to static assets, for `staticFiles({ precompressed: true })`. Files that are up to date are skipped.",
+    options: [["--json", "Emit JSON summary"]],
+    examples: ["hyper compress public"],
+    docs: "https://hyperjs.ai/docs/packages/static",
+  },
   version: {
     usage: "hyper version [--json]",
     summary: "Print Hyper CLI version, Bun version, and host platform.",
@@ -313,6 +320,7 @@ Inspect & Generate:
   mcp [entry]           Serve or audit MCP tool surface (--audit, --manifest)
   env [entry]           Validate environment against declared schema
   bench [entry]         Run in-process latency & throughput benchmark
+  compress <dir>        Precompress static assets
   version               Print Hyper + Bun versions
 
 Global Options:
@@ -419,6 +427,7 @@ export async function runHelp(args?: ParsedArgs, targetCommand?: string): Promis
     ["mcp [entry]", "Serve or audit MCP tool surface (--audit, --manifest)"],
     ["env [entry]", "Validate environment against declared schema"],
     ["bench [entry]", "Run in-process latency & throughput benchmark"],
+    ["compress <dir>", "Precompress static assets"],
     ["version", "Print Hyper + Bun versions"],
   ])
   section("Global Options", [

@@ -46,3 +46,5 @@ export default new Hyper().use(contextStorage()).get("/audit", async () => ok(aw
 | `setResponseHeader` | `true`                     | Echoes the request ID on the HTTP response.                               |
 | `generateId`        | `() => Bun.randomUUIDv7()` | Custom request ID generator.                                              |
 | `maxIdLength`       | `128`                      | Maximum accepted length for incoming request ID headers.                  |
+
+A request that fails with a thrown error has no `X-Request-Id` on its response. The ID is still available to loggers.

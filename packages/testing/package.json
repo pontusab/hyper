@@ -1,8 +1,8 @@
 {
   "name": "@hyper/testing",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
-  "description": "Testing helpers for Hyper apps — app.test, fakeRequest, matchers, memory stores, fuzz.",
+  "description": "Testing helpers for Hyper apps \u2014 app.test, fakeRequest, matchers, memory stores, fuzz.",
   "hyper": {
     "title": "Testing"
   },
@@ -47,7 +47,8 @@
     "@hyper/core": "workspace:*",
     "@hyper/log": "workspace:*",
     "@types/bun": "1.5.0",
-    "expect-type": "1.2.2"
+    "expect-type": "1.2.2",
+    "valibot": "1.6.0"
   },
   "engines": {
     "bun": ">=1.5.0"

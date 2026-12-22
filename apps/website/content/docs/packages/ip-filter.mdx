@@ -31,6 +31,8 @@ export default new Hyper()
 
 `ipFilterPlugin()` checks every request before routing, including routes registered before it and paths that don't exist. To restrict only a sub-app or a single route, use the `ipFilter()` middleware. Use `compileIpMatcher(rules)` to reuse the compiled CIDR matcher anywhere.
 
+A rule that isn't a valid address or range, such as `10.0.0.0/`, throws at startup.
+
 ## Options
 
 | Option           | Default         | Description                                                                           |

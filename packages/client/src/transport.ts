@@ -17,38 +17,61 @@ export interface FetchTransportConfig {
   readonly decode?: (res: Response) => Promise<unknown>
 }
 
-const defaultEncode = (body: unknown): BodyInit | undefined => {
+/** Strings are JSON too, unless the caller set a content type and so encoded the body already. */
+function encodeBody(body: unknown, headers: Headers): BodyInit | undefined {
   if (body === undefined || body === null) return undefined
-  if (typeof body === "string" || body instanceof ArrayBuffer || body instanceof Uint8Array) {
+  if (body instanceof FormData) {
+    headers.delete("content-type") // fetch adds one with the right boundary.
+    return body
+  }
+  if (body instanceof URLSearchParams || body instanceof Blob || body instanceof ReadableStream) {
+    return body
+  }
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    if (!headers.has("content-type")) headers.set("content-type", "application/octet-stream")
     return body as BodyInit
   }
+  if (typeof body === "string" && headers.has("content-type")) return body
+  if (!headers.has("content-type")) headers.set("content-type", "application/json")
   return JSON.stringify(body)
 }
 
 const defaultDecode = async (res: Response): Promise<unknown> => {
   const ct = res.headers.get("content-type") ?? ""
-  if (ct.includes("application/json")) return res.json()
+  if (/^application\/([^;]+\+)?json\b/i.test(ct)) {
+    const text = await res.text()
+    if (text === "") return undefined
+    try {
+      return JSON.parse(text)
+    } catch (e) {
+      // The status says more than a complaint about the body of an error page.
+      if (!res.ok) return text
+      throw e
+    }
+  }
   if (ct.startsWith("text/")) return res.text()
-  if (res.status === 204) return undefined
-  return res.arrayBuffer()
+  const bytes = await res.arrayBuffer()
+  return ct === "" && bytes.byteLength === 0 ? undefined : bytes
 }
 
 export function fetchTransport(cfg: FetchTransportConfig): Transport {
-  const encode = cfg.encode ?? defaultEncode
   const decode = cfg.decode ?? defaultDecode
   const fetchImpl = cfg.fetch ?? globalThis.fetch.bind(globalThis)
   const cleanBase = cfg.baseUrl.replace(/\/+$/, "")
   return {
     async request(input: TransportRequest): Promise<TransportResponse> {
-      const headers: Record<string, string> = {
-        "content-type": "application/json",
-        ...(typeof cfg.headers === "function" ? await cfg.headers() : cfg.headers),
-        ...input.headers,
+      const headers = new Headers(
+        typeof cfg.headers === "function" ? await cfg.headers() : cfg.headers,
+      )
+      for (const [name, value] of Object.entries(input.headers ?? {})) headers.set(name, value)
+      if (cfg.encode && !headers.has("content-type")) {
+        headers.set("content-type", "application/json")
       }
-      const body = encode(input.body)
+      const body = cfg.encode ? cfg.encode(input.body) : encodeBody(input.body, headers)
       const url = joinUrl(cleanBase, input.url)
-      const init: RequestInit = { method: input.method, headers }
+      const init: RequestInit & { duplex?: "half" } = { method: input.method, headers }
       if (body !== undefined) init.body = body
+      if (body instanceof ReadableStream) init.duplex = "half"
       if (input.signal) init.signal = input.signal
       const res = await fetchImpl(url, init)
       const data = await decode(res)

@@ -55,6 +55,8 @@ function buildNotModified(res: Response, etagValue: string, retained: readonly s
     const val = res.headers.get(name)
     if (val !== null) headers.set(name, val)
   }
+  // A session cookie renewed on this request would be lost otherwise.
+  for (const cookie of res.headers.getSetCookie()) headers.append("set-cookie", cookie)
   headers.set("etag", etagValue)
   return new Response(null, { status: 304, headers })
 }
@@ -66,8 +68,9 @@ export function etag(config: ETagConfig = {}): Middleware {
 
   const processResponse = async (req: Request, out: HandlerReturn): Promise<Response> => {
     const res = out instanceof Response ? out : coerce(out)
-    // Only tag successful cacheable responses (skip 204, 304, 4xx, 5xx).
-    if (res.status !== 200 && res.status !== 203 && res.status !== 206) return res
+    // Only tag complete successful responses. A 206 holds part of the file, and its ETag
+    // has to be the one of the whole.
+    if (res.status !== 200 && res.status !== 203) return res
 
     const cc = res.headers.get("cache-control")
     if (cc !== null && cc.toLowerCase().includes("no-store")) return res

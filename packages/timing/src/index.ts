@@ -78,7 +78,11 @@ function sanitizeToken(name: string): string {
 }
 
 function escapeDesc(desc: string): string {
-  return desc.replace(/\\/g, "\\\\").replace(/"/g, '\\"')
+  // Headers only carry ASCII safely; anything else would fail the request.
+  return desc
+    .replace(/[^\x20-\x7e]/g, "?")
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
 }
 
 class TimingRecorder implements ServerTiming {
@@ -181,7 +185,7 @@ function resolveCrossOrigin(crossOrigin: boolean | string | undefined): string |
 
 /**
  * App-wide `HyperPlugin` that attaches `ctx.timing` and appends the
- * `Server-Timing` header on every matched response.
+ * `Server-Timing` header on every matched response, including errors.
  */
 export function timingPlugin(config: TimingConfig = {}): HyperPlugin {
   const includeTotal = config.total ?? true
@@ -207,7 +211,7 @@ export function timingPlugin(config: TimingConfig = {}): HyperPlugin {
         recorders.set(req, rec)
         ;(ctx as { timing?: ServerTiming }).timing = rec
       },
-      after({ req, res }) {
+      onResponse({ req, res }) {
         const rec = recorders.get(req)
         if (rec === undefined) return
         const headerVal = rec.toHeader(totalName, totalDesc)

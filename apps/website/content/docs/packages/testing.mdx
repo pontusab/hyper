@@ -54,11 +54,12 @@ describe("users", () => {
 
 ## Primary exports
 
-| Export                                          | Purpose                                                                                                 |
-| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`, `ip`).          |
-| `assertResponse(res)`                           | Fluent chain: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`, `.hasText()`, `.isError()`. |
-| `asUser(id \| user)` / `mockCtx` / `mockPlugin` | Stubs for authenticated context and plugin replacement in `app.test()`.                                 |
-| `useTestClock` / `advanceTime`                  | Deterministic clock override for TTL and expiry tests.                                                  |
-| `memoryDb` / `memoryKv` / `memoryRateLimiter`   | Fast in-memory test doubles.                                                                            |
-| `captureEvents` / `snapshotManifest`            | Wide-event log capture and OpenAPI/MCP/client contract snapshots.                                       |
+| Export                                          | Purpose                                                                                                                                             |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`, `ip`).                                                      |
+| `assertResponse(res)`                           | Fluent chain: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`, `.hasText()`, `.isError()`.                                             |
+| `asUser(id \| user)` / `mockCtx` / `mockPlugin` | `asUser()` signs in for `app.invoke({ ctx })`. The others stub `ctx` and plugins in `app.test()`.                                                   |
+| `useTestClock` / `advanceTime`                  | Deterministic clock override for TTL and expiry tests.                                                                                              |
+| `memoryDb` / `memoryKv` / `memoryRateLimiter`   | Fast in-memory test doubles.                                                                                                                        |
+| `captureEvents(app)`                            | Records the method, route, and status of every response, including errors and `404`.                                                                |
+| `snapshotManifest(app, { converters? })`        | OpenAPI, MCP, and client contract in one snapshot. For validators without JSON Schema, pass a converter; otherwise their own structure is recorded. |

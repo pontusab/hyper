@@ -1,6 +1,6 @@
 {
   "name": "@hyper/llms-txt",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Auto-generates and serves pre-rendered /llms.txt and /llms-full.txt documentation directly from Hyper's route graph.",
   "hyper": {

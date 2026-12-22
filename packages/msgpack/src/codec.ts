@@ -2,7 +2,10 @@
  * Minimal MessagePack encoder/decoder.
  *
  * Covers the subset Hyper traffic uses in practice:
- *   nil, bool, int (8/16/32/64 signed), float64, string, bin, array, map.
+ *   nil, bool, int, float, string, bin, array, map.
+ *
+ * Values encode as they would in JSON: `toJSON()` is used when present (so a `Date` is an
+ * ISO string), and properties that are undefined or functions are left out.
  *
  * Not a drop-in for `@msgpack/msgpack` — no extensions, timestamps, or
  * BigInts. If your payload needs more than this, plug in the full codec
@@ -82,11 +85,11 @@ export function decode(bytes: Uint8Array): unknown {
 }
 
 function write(w: MsgPackWriter, v: unknown): void {
-  if (v === null || v === undefined) {
+  const t = typeof v
+  if (v === null || t === "undefined" || t === "function" || t === "symbol") {
     w.u8(0xc0)
     return
   }
-  const t = typeof v
   if (t === "boolean") {
     w.u8(v ? 0xc3 : 0xc2)
     return
@@ -113,6 +116,11 @@ function write(w: MsgPackWriter, v: unknown): void {
     return
   }
   if (t === "object") {
+    const toJson = (v as { toJSON?: unknown }).toJSON
+    if (typeof toJson === "function") {
+      write(w, toJson.call(v))
+      return
+    }
     writeMap(w, v as Record<string, unknown>)
     return
   }
@@ -251,7 +259,10 @@ function writeArray(w: MsgPackWriter, arr: readonly unknown[]): void {
 }
 
 function writeMap(w: MsgPackWriter, o: Record<string, unknown>): void {
-  const keys = Object.keys(o)
+  const keys = Object.keys(o).filter((k) => {
+    const t = typeof o[k]
+    return t !== "undefined" && t !== "function" && t !== "symbol"
+  })
   const n = keys.length
   if (n <= 15) {
     w.u8(0x80 | n)
@@ -306,6 +317,20 @@ function read(bytes: Uint8Array, dv: DataView, c: Cursor): unknown {
   }
   if (b === 0xd2) {
     const v = dv.getInt32(c.i, false)
+    c.i += 4
+    return v
+  }
+  if (b === 0xcf || b === 0xd3) {
+    const v = Number(b === 0xcf ? dv.getBigUint64(c.i, false) : dv.getBigInt64(c.i, false))
+    // Rounding an ID to a nearby one would be worse than refusing it.
+    if (!Number.isSafeInteger(v)) {
+      throw new MsgpackDecodeError("integer is too big, send it as a string")
+    }
+    c.i += 8
+    return v
+  }
+  if (b === 0xca) {
+    const v = dv.getFloat32(c.i, false)
     c.i += 4
     return v
   }

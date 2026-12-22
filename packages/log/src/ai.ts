@@ -1,6 +1,6 @@
 /**
  * AI SDK wrapper — emits one event per generateText/streamText call with
- * token counts, model, latency, and a hash of the prompt (not the content).
+ * token counts, model, and latency. The prompt and the answer aren't logged.
  *
  * Usage:
  *   const wrappedModel = wrapAiModel(openai("gpt-4o-mini"), () => ctx.log)
@@ -21,6 +21,30 @@ interface AiModelLike {
   doStream?: (...args: any[]) => Promise<any>
 }
 
+type Tokens = number | { readonly total?: number }
+
+/** AI SDK 4 says `promptTokens`, later versions `inputTokens`, as an object since 6. */
+interface Usage {
+  readonly promptTokens?: number
+  readonly completionTokens?: number
+  readonly inputTokens?: Tokens
+  readonly outputTokens?: Tokens
+}
+
+const count = (t: Tokens | undefined): number | undefined => (typeof t === "object" ? t.total : t)
+
+/** Passes the stream through and reports once, when it ends. Usage is in the `finish` part. */
+function onUsage(record: (usage: Usage | undefined) => void): TransformStream {
+  let usage: Usage | undefined
+  return new TransformStream({
+    transform(part, controller) {
+      if (part?.type === "finish") usage = part.usage
+      controller.enqueue(part)
+    },
+    flush: () => record(usage),
+  })
+}
+
 export function wrapAiModel<M extends AiModelLike>(model: M, getLog: GetLog): M {
   const base = {
     provider: model.provider,
@@ -33,18 +57,21 @@ export function wrapAiModel<M extends AiModelLike>(model: M, getLog: GetLog): M 
       const log = getLog()
       try {
         const out = await fn.apply(model, args)
-        const usage = (out as { usage?: { promptTokens?: number; completionTokens?: number } })
-          ?.usage
-        log
-          ?.child("ai")
-          .set({
-            ...base,
-            kind,
-            took_ms: performance.now() - start,
-            prompt_tokens: usage?.promptTokens,
-            completion_tokens: usage?.completionTokens,
-          })
-          .finish()
+        const record = (usage: Usage | undefined): void =>
+          log
+            ?.child("ai")
+            .set({
+              ...base,
+              kind,
+              took_ms: performance.now() - start,
+              prompt_tokens: count(usage?.inputTokens ?? usage?.promptTokens),
+              completion_tokens: count(usage?.outputTokens ?? usage?.completionTokens),
+            })
+            .finish()
+        if (out?.stream instanceof ReadableStream) {
+          return { ...out, stream: out.stream.pipeThrough(onUsage(record)) }
+        }
+        record(out?.usage)
         return out
       } catch (e) {
         log
@@ -63,8 +90,8 @@ export function wrapAiModel<M extends AiModelLike>(model: M, getLog: GetLog): M 
   }
 
   return new Proxy(model, {
-    get(target, prop, receiver) {
-      const v = Reflect.get(target, prop, receiver)
+    get(target, prop) {
+      const v = Reflect.get(target, prop, target)
       if (prop === "doGenerate" && typeof v === "function") {
         return wrap(v as (...a: any[]) => Promise<any>, "generate")
       }

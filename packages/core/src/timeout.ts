@@ -76,6 +76,7 @@ export function timeoutError(ms: number): HyperError {
  * Runs the continuation inside the race instead of chaining `.then()` onto it,
  * which saves a Promise, two closures, and a microtask hop per async request.
  * On timeout `onErr` receives the 504 error and the late result is dropped.
+ * It also receives what `onOk` throws, such as a value JSON can't hold.
  */
 export function settle<T, R>(
   promise: PromiseLike<T>,
@@ -83,8 +84,15 @@ export function settle<T, R>(
   onOk: (value: T) => R | PromiseLike<R>,
   onErr: (err: unknown) => R | PromiseLike<R>,
 ): Promise<R> {
-  if (!(ms > 0)) return Promise.resolve(promise).then(onOk, onErr)
-  if (ms < 1000) return withTimer(promise, ms).then(onOk, onErr)
+  if (!(ms > 0) || ms < 1000) {
+    return (ms > 0 ? withTimer(promise, ms) : Promise.resolve(promise)).then((value) => {
+      try {
+        return onOk(value)
+      } catch (e) {
+        return onErr(e)
+      }
+    }, onErr)
+  }
   return new Promise<R>((resolve, reject) => {
     const fail = (err: unknown): void => {
       try {
@@ -104,7 +112,7 @@ export function settle<T, R>(
         try {
           resolve(onOk(value))
         } catch (e) {
-          reject(e)
+          fail(e)
         }
       },
       (err) => {

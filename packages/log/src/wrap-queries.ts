@@ -3,8 +3,8 @@
  * on any object exposing async methods. Works out-of-the-box with Drizzle,
  * Prisma, Bun.sql wrappers, and hand-rolled repositories.
  *
- * The contract is minimal: every method is wrapped; synchronous methods
- * are passed through. Errors are logged at `error` level.
+ * The contract is minimal: every method call is timed, sync or async.
+ * Errors are logged at `error` level.
  */
 
 import type { LogBuilder } from "./types.ts"
@@ -13,8 +13,9 @@ type GetLog = () => LogBuilder | undefined
 
 export function wrapQueries<T extends Record<string, any>>(db: T, getLog: GetLog): T {
   return new Proxy(db, {
-    get(target, prop, receiver) {
-      const v = Reflect.get(target, prop, receiver)
+    get(target, prop) {
+      // Read from the target, since getters may use private fields.
+      const v = Reflect.get(target, prop, target)
       if (typeof v !== "function") return v
       return (...args: unknown[]) => {
         const start = performance.now()

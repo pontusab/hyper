@@ -49,6 +49,7 @@ describe("@hyper/context-storage", () => {
       new Request("http://local/id", { headers: { "x-request-id": 'bad "quoted" id' } }),
     )
     const body = (await res.json()) as { id: string }
-    expect(body.id).not.toContain("bad")
+    // A random ID can contain "bad", which is valid hex.
+    expect(body.id).toMatch(/^[0-9a-f-]{36}$/)
   })
 })

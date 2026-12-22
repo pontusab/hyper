@@ -35,3 +35,7 @@ export default new Hyper()
 | `weak`            | `true`                | Emits weak ETags (`W/"..."`). Pass `false` for strong ETags (`"..."`).       |
 | `minBytes`        | `0`                   | Minimum body size in bytes before hashing.                                   |
 | `retainedHeaders` | RFC 9110 default list | Response headers preserved on `304` (`cache-control`, `etag`, `vary`, etc.). |
+
+A `304` keeps every `Set-Cookie`, so a renewed session isn't lost.
+
+Only complete `200` and `203` responses get a tag. Event streams and `Cache-Control: no-store` are left alone. The body is read into memory to hash it, so don't use this on large downloads.

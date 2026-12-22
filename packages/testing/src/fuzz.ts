@@ -13,6 +13,8 @@ import { fakeRequest } from "./request.ts"
 
 export interface FuzzCase {
   readonly name: string
+  /** Skipped for `GET` and `HEAD`, which have no body. */
+  readonly needsBody?: boolean
   /** Expected status range. Default: 4xx. */
   readonly expectStatus?: (status: number) => boolean
   /** Builds a Request for the given route target. */
@@ -24,11 +26,13 @@ const OVERSIZED_BODY = "x".repeat(2 * 1024 * 1024) // 2 MB (> 1 MB default)
 const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "proto-pollution via __proto__",
+    needsBody: true,
     build: (m, p) =>
       fakeRequest(m, p, { json: JSON.parse('{"__proto__": {"polluted": true}, "ok": 1}') }),
   },
   {
     name: "proto-pollution via constructor.prototype",
+    needsBody: true,
     build: (m, p) =>
       fakeRequest(m, p, {
         json: JSON.parse('{"constructor": {"prototype": {"p": 1}}}'),
@@ -36,11 +40,13 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   },
   {
     name: "oversized body (>1MB)",
+    needsBody: true,
     build: (m, p) => fakeRequest(m, p, { text: OVERSIZED_BODY }),
     expectStatus: (s) => s === 413 || (s >= 400 && s < 500),
   },
   {
     name: "malformed JSON",
+    needsBody: true,
     expectStatus: (s) => s === 400,
     build: (m, p) =>
       new Request(new URL(`http://local${p}`), {
@@ -73,16 +79,19 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "null byte in path",
     build: (m, _p) => fakeRequest(m, "/users/\x00id"),
-    expectStatus: (s) => s >= 400 && s < 500,
+    // An app with `/users/:id` may well answer this.
+    expectStatus: (s) => s < 500,
   },
   {
     name: "empty JSON body",
+    needsBody: true,
     build: (m, p) =>
       fakeRequest(m, p, { text: "", headers: { "content-type": "application/json" } }),
     expectStatus: (s) => s < 500,
   },
   {
     name: "duplicate content-length",
+    needsBody: true,
     build: (m, p) =>
       new Request(new URL(`http://local${p}`), {
         method: m,
@@ -119,7 +128,8 @@ export async function fuzzRoute(
   opts: { readonly rounds?: number; readonly extraCases?: readonly FuzzCase[] } = {},
 ): Promise<FuzzReport> {
   const [method, path] = entry.split(" ") as [HttpMethod, string]
-  const cases = [...ATTACK_CASES, ...(opts.extraCases ?? [])]
+  const hasBody = method !== "GET" && method !== "HEAD"
+  const cases = [...ATTACK_CASES, ...(opts.extraCases ?? [])].filter((c) => hasBody || !c.needsBody)
   const rounds = Math.max(1, opts.rounds ?? 1)
   const passed: FuzzResult[] = []
   const failed: FuzzResult[] = []

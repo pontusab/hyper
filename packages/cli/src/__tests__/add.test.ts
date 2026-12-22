@@ -110,6 +110,28 @@ describe("hyper add", () => {
   })
 })
 
+describe("conflicts", () => {
+  test("one edited file stops the whole install, so versions never mix", async () => {
+    const dir = await setupProject()
+    await withCwd(dir, async () => {
+      const add = (name: string, flags = {}) =>
+        runAdd({ command: "add", positional: [name], flags })
+      expect(await add("core")).toBe(0)
+      const edited = join(dir, "src/hyper/core/index.ts")
+      await writeFile(edited, "// mine\n")
+      const lock = await readFile(join(dir, "hyper.lock.json"), "utf8")
+
+      expect(await add("cors")).toBe(1)
+      expect(await Bun.file(join(dir, "src/hyper/cors/index.ts")).exists()).toBe(false)
+      expect(await readFile(edited, "utf8")).toBe("// mine\n")
+      expect(await readFile(join(dir, "hyper.lock.json"), "utf8")).toBe(lock)
+
+      expect(await add("cors", { force: true })).toBe(0)
+      expect(await Bun.file(join(dir, "src/hyper/cors/index.ts")).exists()).toBe(true)
+    })
+  })
+})
+
 describe("hyper diff", () => {
   test("detects drift against the registry", async () => {
     const dir = await setupProject()

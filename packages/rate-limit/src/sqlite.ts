@@ -1,9 +1,11 @@
 /**
  * bun:sqlite-backed RateLimitStore — survives process restart; well-
- * suited for single-node deployments. For multi-node, use Redis.
+ * suited for single-node deployments. For multi-node, use `@hyper/rate-limit/redis`.
  */
 
 import { Database } from "bun:sqlite"
+import { mkdirSync } from "node:fs"
+import { dirname } from "node:path"
 import type { RateLimitResult, RateLimitStore } from "./index.ts"
 
 export interface SqliteRateLimitOptions {
@@ -15,7 +17,10 @@ export function sqliteRateLimit(opts: SqliteRateLimitOptions = {}): RateLimitSto
   readonly close: () => void
 } {
   const path = opts.path ?? "./.hyper/rate-limit.sqlite"
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
   db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_rl (

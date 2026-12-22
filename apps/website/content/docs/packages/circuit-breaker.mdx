@@ -45,6 +45,8 @@ export const charge = () => stripeBreaker.execute(() => callStripe())
 
 Thrown `HyperError`s below `500`, such as a `404`, are the caller's mistake and don't count as failures.
 
+A `Response` returned to `execute()`, such as from `fetch`, counts as a failure when `isFailure` says so. If a probe never finishes, another is allowed after `resetTimeoutMs`.
+
 ## Options
 
 | Option              | Default                      | Description                                                   |

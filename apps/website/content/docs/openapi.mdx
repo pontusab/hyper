@@ -51,6 +51,26 @@ api.get("/docs", ({ req }) => oa.docs(req))
 export default api
 ```
 
+## Describe responses
+
+The return type of a handler isn't known at runtime, so declare what it sends with `responses`:
+
+```ts title="src/users.ts"
+import { Hyper, created } from "@hyper/core"
+import * as v from "valibot"
+
+const User = v.object({ id: v.string(), email: v.string() })
+const CreateUser = v.object({ email: v.pipe(v.string(), v.email()) })
+
+export const users = new Hyper().post(
+  "/users",
+  { body: CreateUser, responses: { 201: User } },
+  ({ body }) => created({ id: crypto.randomUUID(), email: body.email }),
+)
+```
+
+They replace the default `200` in the spec, and [generated clients](/docs/client) use them as the result type. On `route.<verb>` builders the method is `.responses({ 201: User })`. The schemas are documentation: responses aren't checked against them.
+
 ## Static spec generation via CLI
 
 Export `openapi.json` during CI or release builds without running the server:
@@ -72,6 +92,8 @@ The command uses whichever `openapi-valibot`, `openapi-zod`, and `openapi-arktyp
 | Effect Schema                | `@hyper/effect`             | `effectSchemaConverter`                   |
 
 If your app mixes schema libraries across sub-apps, pass multiple converters in the `converters` array; `@hyper/openapi` checks explicit converters first and automatically falls back to `standardJsonSchemaConverter`.
+
+With Zod, `z.date()` and `z.coerce.date()` are documented as `date-time` strings, and types without a JSON Schema form, such as `z.bigint()`, as `{}`.
 
 ## Route metadata fields
 

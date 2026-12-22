@@ -27,12 +27,14 @@ import {
   BootedState,
   CompiledRoute,
   HookPlugins,
+  applyOnResponse,
   checkMethodOverride,
   dispatchFullAsync,
   finalizeFast,
   finalizeSlow,
   handleErrorSync,
   hasBody,
+  methodNotAllowedResponse,
   methodOverrideRejected,
   notFoundRouteResponse,
 } from "./dispatch.ts"
@@ -51,6 +53,7 @@ import {
 import { coerce } from "./response.ts"
 import { EMPTY_PARAMS, Router } from "./router.ts"
 import { DEFAULT_SECURITY } from "./security.ts"
+import { isJsonType } from "./request.ts"
 import { type StandardSchemaV1, isThenable } from "./standard-schema.ts"
 import { settle } from "./timeout.ts"
 import type {
@@ -145,7 +148,6 @@ export function app(config: AppConfig = {}): HyperApp {
   const blueprint: ContextBlueprint = { decorators, derives }
 
   let bootedPromise: Promise<BootedState> | null = null
-  let bootedError: unknown = null
   let bootedCache: BootedState | null =
     !envRequired && decorators.length === 0 && !hasBootPlugins
       ? new BootedState({}, {}, noopAsync, blueprint)
@@ -158,18 +160,23 @@ export function app(config: AppConfig = {}): HyperApp {
 
     const { ctx: staticCtx, dispose } = await resolveStaticContext(blueprint, env)
 
-    for (let i = 0; i < plugins.length; i++) {
-      const p = plugins[i]!
-      if (p.context) {
-        const added = await p.context(env)
-        if (added && typeof added === "object") {
-          for (const [k, v] of Object.entries(added as Record<string, unknown>)) {
-            staticCtx[k] = v
+    try {
+      for (let i = 0; i < plugins.length; i++) {
+        const p = plugins[i]!
+        if (p.context) {
+          const added = await p.context(env)
+          if (added && typeof added === "object") {
+            for (const [k, v] of Object.entries(added as Record<string, unknown>)) {
+              staticCtx[k] = v
+            }
           }
         }
+        const onBuild = p.build
+        if (onBuild) await onBuild(instance)
       }
-      const onBuild = p.build
-      if (onBuild) await onBuild(instance)
+    } catch (e) {
+      await dispose()
+      throw e
     }
 
     return new BootedState(env, staticCtx, dispose, blueprint)
@@ -177,7 +184,6 @@ export function app(config: AppConfig = {}): HyperApp {
 
   const ensureBootedAsync = async (): Promise<BootedState> => {
     if (bootedCache !== null) return bootedCache
-    if (bootedError !== null) throw bootedError
     if (bootedPromise === null) {
       bootedPromise = boot().then(
         (s) => {
@@ -185,7 +191,8 @@ export function app(config: AppConfig = {}): HyperApp {
           return s
         },
         (e) => {
-          bootedError = e
+          // Something may not be up yet, such as the database, so the next request tries again.
+          bootedPromise = null
           throw e
         },
       )
@@ -196,7 +203,6 @@ export function app(config: AppConfig = {}): HyperApp {
   const rejectMethodOverride = security.rejectMethodOverride
   const useHeaders = security.headers
   const hstsEnv = security.hstsEnv
-  const bodyLimitBytes = security.bodyLimitBytes
   const rejectProtoKeys = security.rejectProtoKeys
   const hasLifecycleHooks = hooks.hasBefore || hooks.hasAfter || hooks.hasOnError
 
@@ -251,7 +257,6 @@ export function app(config: AppConfig = {}): HyperApp {
       hasDerives,
       useHeaders,
       hstsEnv,
-      bodyLimitBytes,
       rejectProtoKeys,
     )
   }
@@ -267,7 +272,7 @@ export function app(config: AppConfig = {}): HyperApp {
     return withEnv(booted.env, () => dispatchMatched(cr, params, req, https, booted))
   }
 
-  const fetch = (req: Request, server?: unknown): Response | Promise<Response> => {
+  const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== undefined) trackServer(server)
     const rawUrl = req.url
     const https = isHttpsUrl(rawUrl)
@@ -280,6 +285,9 @@ export function app(config: AppConfig = {}): HyperApp {
     }
     return fetchWarm(req, rawUrl, https, bootedCache)
   }
+  const fetch = hooks.hasOnResponse
+    ? (req: Request, server?: unknown) => applyOnResponse(hooks, req, handleFetch(req, server))
+    : handleFetch
 
   const fetchWarm = (
     req: Request,
@@ -340,14 +348,45 @@ export function app(config: AppConfig = {}): HyperApp {
 
     const match = router.find(method as HttpMethod, pathname)
     if (match === null) {
-      return finalizeSlow(notFoundRouteResponse(method, pathname), https, useHeaders, hstsEnv, null)
+      return hooks.hasOnNotFound
+        ? runNotFound(req, method, pathname, https)
+        : noRoute(method, pathname, https)
     }
     return dispatchWithEnv(match.route, match.params, req, https, booted)
   }
 
+  const noRoute = (method: string, pathname: string, https: boolean): Response => {
+    const allow = getRouter().allow(pathname)
+    const res =
+      allow === null
+        ? notFoundRouteResponse(method, pathname)
+        : methodNotAllowedResponse(method, pathname, allow)
+    return finalizeSlow(res, https, useHeaders, hstsEnv, null)
+  }
+
+  const runNotFound = async (
+    req: Request,
+    method: string,
+    pathname: string,
+    https: boolean,
+  ): Promise<Response> => {
+    try {
+      for (let i = 0; i < hooks.onNotFound.length; i++) {
+        const r = await hooks.onNotFound[i]!({ req })
+        if (r instanceof Response) return finalizeSlow(r, https, useHeaders, hstsEnv, null)
+      }
+    } catch (e) {
+      return handleErrorSync(e, https, useHeaders, hstsEnv)
+    }
+    return noRoute(method, pathname, https)
+  }
+
   const routes = buildBunRoutes(
     compiledRoutes,
-    fetch,
+    (req, https, booted) => {
+      const rawUrl = req.url
+      return matchAndDispatch(req, rawUrl, rawUrl.indexOf("?"), https, booted)
+    },
     () => bootedCache,
     ensureBootedAsync,
     dispatchWithEnv,
@@ -358,9 +397,22 @@ export function app(config: AppConfig = {}): HyperApp {
     rejectMethodOverride,
     useHeaders,
     hstsEnv,
-    bodyLimitBytes,
     rejectProtoKeys,
   )
+
+  const fetchWithCtx = async (req: Request, extra: AppContext): Promise<Response> => {
+    const run = async (): Promise<Response> => {
+      try {
+        const b = await ensureBootedAsync()
+        const ctx = { ...b.staticCtx, ...extra }
+        const last = { decorators, derives: [...derives, () => extra] }
+        return await fetchWarm(req, req.url, false, new BootedState(b.env, ctx, b.dispose, last))
+      } catch (e) {
+        return handleErrorSync(e, false, useHeaders, hstsEnv)
+      }
+    }
+    return hooks.hasOnResponse ? applyOnResponse(hooks, req, run()) : run()
+  }
 
   const invoke = async (input: InvokeInput): Promise<InvokeResult> => {
     const rawPath = input.path.startsWith("/") ? input.path : `/${input.path}`
@@ -381,27 +433,24 @@ export function app(config: AppConfig = {}): HyperApp {
     const url = new URL(`http://local${resolvedPath}`)
     if (input.query) {
       for (const [k, v] of Object.entries(input.query)) {
-        if (v !== undefined) url.searchParams.set(k, String(v))
+        for (const item of Array.isArray(v) ? v : [v]) {
+          if (item === undefined) continue
+          url.searchParams.append(k, item instanceof Date ? item.toISOString() : String(item))
+        }
       }
     }
-    const init: RequestInit = {
+    const headers = new Headers(input.headers)
+    const body = hasBody(input.method) ? encodeInvokeBody(input.body, headers) : undefined
+    const req = new Request(url, {
       method: input.method,
-      ...(input.headers ? { headers: input.headers } : {}),
-      ...(input.body !== undefined && hasBody(input.method)
-        ? {
-            body: typeof input.body === "string" ? input.body : JSON.stringify(input.body),
-            headers: {
-              "content-type": "application/json",
-              ...(input.headers ?? {}),
-            },
-          }
-        : {}),
-    }
-    const req = new Request(url, init)
+      headers,
+      ...(body !== undefined && { body }),
+    })
     if (input.clientIp !== undefined) setClientIp(req, input.clientIp)
-    const res = await fetch(req)
-    const ct = res.headers.get("content-type") ?? ""
-    const data = ct.includes("application/json") ? await res.json() : await res.text()
+    const res = await (input.ctx === undefined ? fetch(req) : fetchWithCtx(req, input.ctx))
+    const text = await res.text()
+    const isJson = isJsonType(res.headers.get("content-type") ?? "")
+    const data = isJson ? (text === "" ? null : JSON.parse(text)) : text
     return { status: res.status, data, headers: res.headers }
   }
 
@@ -414,9 +463,9 @@ export function app(config: AppConfig = {}): HyperApp {
   const dispose = async (): Promise<void> => {
     if (disposed) return
     disposed = true
-    if (bootedCache !== null) {
-      await bootedCache.dispose()
-    }
+    // A start still under way opens things too, so wait for it.
+    const booted = bootedCache ?? (await bootedPromise?.catch(() => null))
+    await booted?.dispose()
     for (let i = plugins.length - 1; i >= 0; i--) {
       const fn = plugins[i]?.dispose
       if (fn !== undefined) {
@@ -442,6 +491,25 @@ export function app(config: AppConfig = {}): HyperApp {
     dispose,
   }
   return instance
+}
+
+/** Strings are JSON too, unless the caller set a content type and so encoded the body already. */
+function encodeInvokeBody(body: unknown, headers: Headers): BodyInit | undefined {
+  if (body === undefined) return undefined
+  if (body instanceof FormData) {
+    headers.delete("content-type") // `Request` adds one with the right boundary.
+    return body
+  }
+  if (body instanceof URLSearchParams || body instanceof Blob || body instanceof ReadableStream) {
+    return body
+  }
+  if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) {
+    if (!headers.has("content-type")) headers.set("content-type", "application/octet-stream")
+    return body as BodyInit
+  }
+  if (typeof body === "string" && headers.has("content-type")) return body
+  if (!headers.has("content-type")) headers.set("content-type", "application/json")
+  return JSON.stringify(body)
 }
 
 function collectPlainRouter(router: PlainRouterConfig, out: Route[]): void {

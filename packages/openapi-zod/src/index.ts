@@ -132,8 +132,8 @@ function toJson(schema: ZodLike): JsonSchema {
 export const zodConverter: SchemaConverter = {
   name: "zod",
   canHandle: isZod,
-  toJsonSchema: (s) =>
+  toJsonSchema: (s, side) =>
     standardJsonSchemaConverter.canHandle(s)
-      ? standardJsonSchemaConverter.toJsonSchema(s)
+      ? standardJsonSchemaConverter.toJsonSchema(s, side)
       : toJson(s as ZodLike),
 }

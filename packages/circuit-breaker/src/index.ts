@@ -38,7 +38,10 @@ export interface CircuitBreakerConfig {
   readonly halfOpenMaxProbes?: number
   /** Consecutive successful probes required to close from `half-open`. Default: 1. */
   readonly successThreshold?: number
-  /** Custom predicate to classify a `Response` as failure. Default: `res.status >= 500`. */
+  /**
+   * Which responses count as failures, both from routes and from `execute(() => fetch(...))`.
+   * Default: `res.status >= 500`.
+   */
   readonly isFailure?: (res: Response) => boolean
   /** Custom fallback when the circuit is open. Default: `503 Service Unavailable` JSON. */
   readonly fallback?: (req: Request, stats: CircuitStats) => HandlerReturn | Promise<HandlerReturn>
@@ -105,6 +108,7 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
   let windowStart = 0
   let halfOpenSuccesses = 0
   let halfOpenInFlight = 0
+  let lastProbeAt = 0
   let totalRequests = 0
   let totalFailures = 0
   let totalRejected = 0
@@ -156,9 +160,12 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
       }
     }
     if (halfOpenInFlight >= halfOpenMaxProbes) {
-      return { allowed: false, isProbe: false }
+      // A probe that never settles must not keep the breaker open forever.
+      if (clock() - lastProbeAt < resetTimeoutMs) return { allowed: false, isProbe: false }
+      halfOpenInFlight = 0
     }
     halfOpenInFlight += 1
+    lastProbeAt = clock()
     return { allowed: true, isProbe: true }
   }
 
@@ -197,6 +204,12 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
     else onFailure(isProbe)
   }
 
+  const settle = <T>(out: T, isProbe: boolean): T => {
+    if (out instanceof Response && isFailure(out)) onFailure(isProbe)
+    else onSuccess(isProbe)
+    return out
+  }
+
   const execute = <T>(fn: () => T | Promise<T>): T | Promise<T> => {
     totalRequests += 1
     const attempt = canAttempt()
@@ -212,31 +225,18 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
       const result = fn()
       if (isThenable<T>(result)) {
         return result.then(
-          (val) => {
-            onSuccess(attempt.isProbe)
-            return val
-          },
+          (val) => settle(val, attempt.isProbe),
           (err) => {
             onThrown(err, attempt.isProbe)
             throw err
           },
         )
       }
-      onSuccess(attempt.isProbe)
-      return result
+      return settle(result, attempt.isProbe)
     } catch (err) {
       onThrown(err, attempt.isProbe)
       throw err
     }
-  }
-
-  const handleOutput = (out: HandlerReturn, isProbe: boolean): HandlerReturn => {
-    if (out instanceof Response && isFailure(out)) {
-      onFailure(isProbe)
-    } else {
-      onSuccess(isProbe)
-    }
-    return out
   }
 
   const middleware = (): Middleware => {
@@ -251,14 +251,14 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
         const out = next()
         if (isThenable<HandlerReturn>(out)) {
           return out.then(
-            (v) => handleOutput(v, attempt.isProbe),
+            (v) => settle(v, attempt.isProbe),
             (err) => {
               onThrown(err, attempt.isProbe)
               throw err
             },
           )
         }
-        return handleOutput(out, attempt.isProbe)
+        return settle(out, attempt.isProbe)
       } catch (err) {
         onThrown(err, attempt.isProbe)
         throw err

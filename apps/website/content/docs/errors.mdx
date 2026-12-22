@@ -71,6 +71,10 @@ export const getUser = route
   .handle(({ params }) => ok({ id: params.id }))
 ```
 
+## Unknown paths and methods
+
+A path no route matches is a `404` with `code: "not_found"`. A path that exists with other methods is a `405` with `code: "method_not_allowed"`, and an `Allow` header lists them. An `OPTIONS` request to such a path gets an empty `204` with the same header, unless you have a route or a plugin like `cors()` that answers it.
+
 ## Observing errors
 
 Use the `onError` middleware helper or a plugin's `request.onError` hook to report errors to logs, Sentry, or OpenTelemetry without changing wire serialization:

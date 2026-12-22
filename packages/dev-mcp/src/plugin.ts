@@ -313,6 +313,3 @@ function whyDenied(req: Request, allowed: ReadonlySet<string>): string | null {
   }
   return null
 }
-
-/** @deprecated Use {@link devMcp}. */
-export const devMcpPlugin: typeof devMcp = devMcp

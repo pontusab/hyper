@@ -40,3 +40,5 @@ export default new Hyper()
 | `exposeHeaders`  | `undefined`                                    | Response headers exposed to browser scripts.                                          |
 | `maxAge`         | `600`                                          | Preflight cache duration in seconds.                                                  |
 | `allowAnyOrigin` | `false`                                        | Required explicit acknowledgment to enable `origin: "*"`.                             |
+
+Errors and `404` responses carry the headers too, so browser code can read them.

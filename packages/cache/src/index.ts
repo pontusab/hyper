@@ -33,7 +33,8 @@ export interface CacheEntry {
 
 export interface CacheStore {
   get(key: string): CacheEntry | undefined | Promise<CacheEntry | undefined>
-  set(key: string, value: CacheEntry): void | Promise<void>
+  /** After `ttlMs` the entry is no longer used, so a store may drop it. */
+  set(key: string, value: CacheEntry, ttlMs?: number): void | Promise<void>
 }
 
 export interface MemoryCacheOptions {
@@ -148,7 +149,7 @@ export function cache(config: CacheConfig): Middleware {
       : null
 
   const lead = (key: string, next: Next): Promise<Fetched> => {
-    const fetched = refresh(next, store, key)
+    const fetched = refresh(next, store, key, staleLimitMs)
     const shared = fetched.then(
       (r) => r.entry,
       () => undefined,
@@ -164,8 +165,8 @@ export function cache(config: CacheConfig): Middleware {
     age: number,
     ifNoneMatch: string | null,
   ): Response =>
-    ifNoneMatch !== null && ifNoneMatch === entry.etag
-      ? notModified(entry.etag)
+    ifNoneMatch !== null && matches(ifNoneMatch, entry.etag)
+      ? notModified(entry, cacheControl)
       : materialize(entry, mode, Math.floor(age / 1000), cacheControl)
 
   const handleWithEntry = async (
@@ -210,7 +211,8 @@ export function cache(config: CacheConfig): Middleware {
 
 /** Whether one caller's response is safe to give to another. */
 function isShareable(res: Response): boolean {
-  if (!res.ok) return false
+  // A 206 is one client's slice of the body.
+  if (!res.ok || res.status === 206) return false
   const h = res.headers
   if (h.has("set-cookie")) return false
   if (/\b(private|no-store|no-cache)\b/i.test(h.get("cache-control") ?? "")) return false
@@ -220,7 +222,12 @@ function isShareable(res: Response): boolean {
   return vary === null || (vary.toLowerCase() === "accept-encoding" && !h.has("content-encoding"))
 }
 
-async function refresh(next: Next, store: CacheStore, key: string): Promise<Fetched> {
+async function refresh(
+  next: Next,
+  store: CacheStore,
+  key: string,
+  ttlMs: number,
+): Promise<Fetched> {
   const out = await next()
   const res = out instanceof Response ? out : coerce(out)
   if (!isShareable(res)) return { response: res }
@@ -236,7 +243,7 @@ async function refresh(next: Next, store: CacheStore, key: string): Promise<Fetc
     etag: `W/"${etagOfSync(body)}"`,
     createdAt: Date.now(),
   }
-  const saved = store.set(key, entry)
+  const saved = store.set(key, entry, ttlMs)
   if (isThenable(saved)) await saved
   return { entry }
 }
@@ -257,8 +264,19 @@ function materialize(
   return new Response(entry.body, { status: entry.status, headers: h })
 }
 
-function notModified(etag: string): Response {
-  return new Response(null, { status: 304, headers: { etag } })
+/** `If-None-Match` holds `*` or a list of tags, compared without their weak marker. */
+function matches(header: string, etag: string): boolean {
+  if (header.trim() === "*") return true
+  const opaque = (tag: string): string => tag.trim().replace(/^W\//, "")
+  return header.split(",").some((tag) => opaque(tag) === opaque(etag))
+}
+
+function notModified(entry: CacheEntry, cacheControl: string | null): Response {
+  const headers = new Headers({ etag: entry.etag })
+  const { vary } = entry.headers
+  if (vary !== undefined) headers.set("vary", vary)
+  if (cacheControl !== null) headers.set("cache-control", cacheControl)
+  return new Response(null, { status: 304, headers })
 }
 
 function etagOfSync(buf: Uint8Array<ArrayBuffer>): string {

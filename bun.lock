@@ -115,7 +115,7 @@
     },
     "packages/auth-jwt": {
       "name": "@hyper/auth-jwt",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -137,7 +137,7 @@
     },
     "packages/cache": {
       "name": "@hyper/cache",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -148,7 +148,7 @@
     },
     "packages/circuit-breaker": {
       "name": "@hyper/circuit-breaker",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -159,7 +159,7 @@
     },
     "packages/cli": {
       "name": "@usehyper/cli",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "bin": {
         "hyper": "bin/hyper.js",
       },
@@ -174,7 +174,7 @@
     },
     "packages/client": {
       "name": "@hyper/client",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -185,7 +185,7 @@
     },
     "packages/compress": {
       "name": "@hyper/compress",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -207,7 +207,7 @@
     },
     "packages/core": {
       "name": "@hyper/core",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@types/bun": "1.5.0",
         "expect-type": "1.2.2",
@@ -215,7 +215,7 @@
     },
     "packages/cors": {
       "name": "@hyper/cors",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -226,7 +226,7 @@
     },
     "packages/create-hyper": {
       "name": "create-hyper",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "bin": {
         "create-hyper": "bin/create-hyper.js",
       },
@@ -236,7 +236,7 @@
     },
     "packages/cron": {
       "name": "@hyper/cron",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -247,7 +247,7 @@
     },
     "packages/csp": {
       "name": "@hyper/csp",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -258,7 +258,7 @@
     },
     "packages/dev-mcp": {
       "name": "@hyper/dev-mcp",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -284,7 +284,7 @@
     },
     "packages/etag": {
       "name": "@hyper/etag",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -295,7 +295,7 @@
     },
     "packages/health": {
       "name": "@hyper/health",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -306,7 +306,7 @@
     },
     "packages/idempotency": {
       "name": "@hyper/idempotency",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -317,7 +317,7 @@
     },
     "packages/ip-filter": {
       "name": "@hyper/ip-filter",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -328,7 +328,7 @@
     },
     "packages/llms-txt": {
       "name": "@hyper/llms-txt",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -339,7 +339,7 @@
     },
     "packages/log": {
       "name": "@hyper/log",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -361,7 +361,7 @@
     },
     "packages/msgpack": {
       "name": "@hyper/msgpack",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -372,7 +372,7 @@
     },
     "packages/openapi": {
       "name": "@hyper/openapi",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -383,7 +383,7 @@
     },
     "packages/openapi-arktype": {
       "name": "@hyper/openapi-arktype",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/openapi": "workspace:*",
         "@types/bun": "1.5.0",
@@ -394,7 +394,7 @@
     },
     "packages/openapi-valibot": {
       "name": "@hyper/openapi-valibot",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/openapi": "workspace:*",
         "@types/bun": "1.5.0",
@@ -406,10 +406,12 @@
     },
     "packages/openapi-zod": {
       "name": "@hyper/openapi-zod",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
+        "@hyper/core": "workspace:*",
         "@hyper/openapi": "workspace:*",
         "@types/bun": "1.5.0",
+        "zod": "4.6.7",
       },
       "peerDependencies": {
         "@hyper/openapi": "workspace:*",
@@ -417,9 +419,11 @@
     },
     "packages/otel": {
       "name": "@hyper/otel",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
+        "@opentelemetry/api": "1.10.0",
+        "@opentelemetry/sdk-trace-base": "2.12.0",
         "@types/bun": "1.5.0",
       },
       "peerDependencies": {
@@ -428,7 +432,7 @@
     },
     "packages/proxy": {
       "name": "@hyper/proxy",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -439,7 +443,7 @@
     },
     "packages/rate-limit": {
       "name": "@hyper/rate-limit",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -450,7 +454,7 @@
     },
     "packages/session": {
       "name": "@hyper/session",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -461,7 +465,7 @@
     },
     "packages/static": {
       "name": "@hyper/static",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -472,7 +476,7 @@
     },
     "packages/subscribe": {
       "name": "@hyper/subscribe",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -483,12 +487,13 @@
     },
     "packages/testing": {
       "name": "@hyper/testing",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/log": "workspace:*",
         "@types/bun": "1.5.0",
         "expect-type": "1.2.2",
+        "valibot": "1.6.0",
       },
       "peerDependencies": {
         "@hyper/core": "workspace:*",
@@ -497,7 +502,7 @@
     },
     "packages/timing": {
       "name": "@hyper/timing",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -508,10 +513,12 @@
     },
     "packages/trpc": {
       "name": "@hyper/trpc",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
+        "@trpc/server": "11.37.2",
         "@types/bun": "1.5.0",
+        "zod": "4.6.7",
       },
       "peerDependencies": {
         "@hyper/core": "workspace:*",
@@ -523,7 +530,7 @@
     },
     "packages/webhook": {
       "name": "@hyper/webhook",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -735,7 +742,17 @@
 
     "@next/swc-win32-x64-msvc": ["@next/swc-win32-x64-msvc@16.5.3", "", { "os": "win32", "cpu": "x64" }, "sha512-TwnpMTU8jLdN/bPCQpCebVV/8piHpVtp8hbKWoowMWNJnclFgWAgO9kfdqiFTes8E7CofNZSgOL6rgHh8NodUA=="],
 
-    "@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
+    "@opentelemetry/api": ["@opentelemetry/api@1.10.0", "", {}, "sha512-lMkyes8iHrG+mk6WH7X70MdCLI2RS0FwNBY1PyQ8UemaijE2m5mv5A0Niy3HtbYTFrgkUEQjFMXmSAk2hQDuPQ=="],
+
+    "@opentelemetry/core": ["@opentelemetry/core@2.12.0", "", { "dependencies": { "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.0.0 <1.10.0" } }, "sha512-1HsSAuvT4/my0QrXWsyXFdWjKaPeCHsismKZgEEIb8NK13LP6DrMRlsUbvD/0F9mDWK3xDom9AMv3IscxgOnOQ=="],
+
+    "@opentelemetry/resources": ["@opentelemetry/resources@2.12.0", "", { "dependencies": { "@opentelemetry/core": "2.12.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.3.0 <1.10.0" } }, "sha512-+rSRoOdln6NhXTVcBdHSlZxJDNzwxadeweK2ltZO3tVtfp6aklABc06xclDk6ovRR+EiGgIcSbh/6NgjFhnb3A=="],
+
+    "@opentelemetry/sdk-trace": ["@opentelemetry/sdk-trace@2.12.0", "", { "dependencies": { "@opentelemetry/core": "2.12.0", "@opentelemetry/resources": "2.12.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.3.0 <1.10.0" } }, "sha512-ImVuRQ6faOsTi1Wna88s2avgrrf/iDgXPigIeynkUhjstMuoQUDOJXgkez2j1mlU4btjXcXBGa+q7qKFYR3GsA=="],
+
+    "@opentelemetry/sdk-trace-base": ["@opentelemetry/sdk-trace-base@2.12.0", "", { "dependencies": { "@opentelemetry/core": "2.12.0", "@opentelemetry/resources": "2.12.0", "@opentelemetry/sdk-trace": "2.12.0", "@opentelemetry/semantic-conventions": "^1.29.0" }, "peerDependencies": { "@opentelemetry/api": ">=1.3.0 <1.10.0" } }, "sha512-JOERgZCxRM06FEJ5kEWxlSRChah6MmXDx3KwCruqEv/iEyLkTokCSemf2y1w8oIHtfrr8EVTpzebq/31vn2Cpg=="],
+
+    "@opentelemetry/semantic-conventions": ["@opentelemetry/semantic-conventions@1.45.0", "", {}, "sha512-aOP45mbcOKbQVvFWfQmgoOPT8R2iwbbbgl83k4CujGV9BrJhFr3qG55MFpwFs4YLabpuW3HhzUY9eQxPlDqaZw=="],
 
     "@swc/helpers": ["@swc/helpers@0.5.24", "", {}, "sha512-6tcXo4kA8HgGO7AVmawB57RYi/piBPYVHVcO6dXjX+SZw8GoHmi262sp4v2Ha2kNP9Cx84qei27yT+fjS1lxgg=="],
 
@@ -768,6 +785,8 @@
     "@tailwindcss/oxide-win32-x64-msvc": ["@tailwindcss/oxide-win32-x64-msvc@4.3.5", "", { "os": "win32", "cpu": "x64" }, "sha512-XiKFfIy1RWe7qK4WqByxNW7Oz1/nkOy8o/BWhHminyV1PmpUd8Eedj5v2A8h2kpqeVlz6xRnwk9Fr/ZXNLcZfg=="],
 
     "@tailwindcss/postcss": ["@tailwindcss/postcss@4.3.5", "", { "dependencies": { "@alloc/quick-lru": "^5.2.0", "@tailwindcss/node": "4.3.5", "@tailwindcss/oxide": "4.3.5", "postcss": "^8.5.25", "tailwindcss": "4.3.5" } }, "sha512-FAV37Tlx9wBiT/hkfgVD0Q6CWsP2oUX3lf28nrfjW8+ksILjnpuFulUqWDfNR4/ZiEHHDRBX8DUTzD1Rys687A=="],
+
+    "@trpc/server": ["@trpc/server@11.37.2", "", { "peerDependencies": { "@types/aws-lambda": "*", "@types/express": "*", "@types/ws": "*", "fastify": "*", "next": "*", "typescript": ">=5.7.2" }, "optionalPeers": ["@types/aws-lambda", "@types/express", "@types/ws", "fastify", "next"] }, "sha512-JiDQhI5lFWBf2x0uBEVFrKCLaaBGMSCBgM92SCOWH11SHcfw57Uh8GUpV9veYQ7r7y17lrIxOachtxE3kPZt5A=="],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
@@ -1230,6 +1249,16 @@
     "@jridgewell/gen-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
 
     "@jridgewell/trace-mapping/@jridgewell/sourcemap-codec": ["@jridgewell/sourcemap-codec@1.5.5", "", {}, "sha512-cYQ9310grqxueWbl+WuIUIaiUaDcj7WOq5fVhEljNVgRfOUhY9fy2zTvfoqWsnebh8Sl70VScFbICvJnLKB0Og=="],
+
+    "@modelcontextprotocol/server/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
+
+    "@opentelemetry/core/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
+
+    "@opentelemetry/resources/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
+
+    "@opentelemetry/sdk-trace/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
+
+    "@opentelemetry/sdk-trace-base/@opentelemetry/api": ["@opentelemetry/api@1.9.1", "", {}, "sha512-gLyJlPHPZYdAk1JENA9LeHejZe1Ti77/pTeFm/nMXmQH/HFZlcS/O2XJB+L8fkbrNSqhdtlvjBVjxwUYanNH5Q=="],
 
     "@tailwindcss/oxide-wasm32-wasi/@emnapi/core": ["@emnapi/core@1.11.3", "", { "dependencies": { "@emnapi/wasi-threads": "1.2.3", "tslib": "^2.4.0" }, "bundled": true }, "sha512-zLpS5asjEb7lq8jYLq37N6XKaE41DIexlY1rF/z4/tIl3wo13Sqm28fRyfIsKZD+NZ8mM5RoKkpW/rBcuoSZSg=="],
 

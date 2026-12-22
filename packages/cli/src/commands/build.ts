@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process"
-import { createHash } from "node:crypto"
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, relative, resolve } from "node:path"
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
@@ -59,34 +58,6 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
   if (trim && noCompileRuntime) {
     ui.error("--trim cannot be combined with --no-compile-runtime")
     return 2
-  }
-
-  const flagsKey = JSON.stringify({
-    aot,
-    trim,
-    noCompileRuntime,
-    smol,
-    strict,
-    minify,
-    dts,
-    aotOrder: aotOrder ?? null,
-    aotRecordOrder,
-    outfile: explicitOutfile ?? null,
-  })
-  const cacheKey = await computeCacheKey(entry, flagsKey)
-  const cacheFile = join(absOut, ".hyper-cache.json")
-  const cached = await readJsonOrNull<{ key: string; summary: unknown }>(cacheFile)
-  const bypassCache = boolFlag(args.flags, "force", "f") || explain !== undefined
-  if (!bypassCache && cached?.key === cacheKey) {
-    if (isJson(args.flags)) {
-      console.log(JSON.stringify(cached.summary))
-    } else {
-      const s = ui.out
-      console.log(
-        `${s.green(s.sym.ok)} ${s.bold("build cached")} ${s.gray(s.sym.arrow)} ${s.cyan(relative(process.cwd(), absOut) || absOut)}  ${s.dim(`(key ${cacheKey.slice(0, 8)}, --force to rebuild)`)}`,
-      )
-    }
-    return 0
   }
 
   let artifacts: string[]
@@ -194,9 +165,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     sizeBytes: totalBytes,
     routeCount: app?.routeList.length ?? 0,
     durationMs: elapsedMs,
-    cacheKey,
   }
-  await writeFile(cacheFile, JSON.stringify({ key: cacheKey, summary }))
   if (isJson(args.flags)) {
     console.log(JSON.stringify(summary))
   } else {
@@ -210,41 +179,6 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     )
   }
   return 0
-}
-
-async function computeCacheKey(entry: string, flagsKey: string): Promise<string> {
-  const h = createHash("sha256")
-  h.update(entry)
-  h.update(flagsKey)
-  await hashFile(h, entry)
-  await hashFile(h, resolve(process.cwd(), "tsconfig.json"))
-  await hashFile(h, resolve(process.cwd(), "package.json"))
-  await hashFile(h, resolve(process.cwd(), "bun.lock"))
-  await hashFile(h, resolve(process.cwd(), "bun.lockb"))
-  return h.digest("hex")
-}
-
-async function hashFile(h: import("node:crypto").Hash, path: string): Promise<void> {
-  try {
-    const s = await stat(path)
-    h.update(path)
-    h.update(s.mtimeMs.toString())
-    if (s.size < 1024 * 1024) {
-      const buf = await readFile(path)
-      h.update(buf)
-    }
-  } catch {
-    h.update(`missing:${path}`)
-  }
-}
-
-async function readJsonOrNull<T>(path: string): Promise<T | null> {
-  try {
-    const buf = await readFile(path, "utf8")
-    return JSON.parse(buf) as T
-  } catch {
-    return null
-  }
 }
 
 function runSpawn(cmd: string, args: readonly string[]): Promise<number> {

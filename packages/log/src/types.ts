@@ -26,7 +26,7 @@ export interface LogBuilder {
   level(l: LogLevel): LogBuilder
   /** Manually finish; normally called by the plugin on response. */
   finish(msg?: string): void
-  /** Convenience shortcuts. Avoid in hot path — prefer `.set()`. */
+  /** Emit a separate event right away. For the request's own event, use `.set()`. */
   info(msg: string, fields?: Record<string, unknown>): void
   warn(msg: string, fields?: Record<string, unknown>): void
   error(msg: string, fields?: Record<string, unknown>): void

@@ -26,7 +26,7 @@ The `server` header is suppressed by default (`serverHeader: false`).
 
 | Guard                  | Default            | Behavior                                                                                                               |
 | ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `bodyLimitBytes`       | `1_048_576` (1 MB) | Enforced by both `Bun.serve({ maxRequestBodySize })` and the JSON parser. Oversized payloads return `413`.             |
+| `bodyLimitBytes`       | `1_048_576` (1 MB) | Largest request body. Larger ones get `413`. Can be set per route.                                                     |
 | `rejectProtoKeys`      | `true`             | Rejects JSON keys named `__proto__`, `constructor`, or `prototype` with `400` (`PrototypePollutionError`).             |
 | `rejectMethodOverride` | `true`             | Rejects `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `?_method=` smuggling attempts with `400`. |
 | `requestTimeoutMs`     | `30_000` (30 s)    | Aborts stalled handlers and returns `504`. Set to `0` to disable for long-lived streams.                               |
@@ -40,13 +40,30 @@ import { Hyper } from "@hyper/core"
 
 export default new Hyper({
   security: {
-    bodyLimitBytes: 5 * 1024 * 1024, // 5 MB for upload endpoints
+    bodyLimitBytes: 256 * 1024, // 256 KB
     requestTimeoutMs: 60_000,
   },
 }).get("/health", "ok")
 ```
 
 ### Behind a trusted edge proxy (`MINIMAL_SECURITY`)
+
+Raising the limit for the whole app also raises it for login and other public routes. For uploads, set it on the route instead. Add `rawBody: true` to stream the body rather than hold it in memory:
+
+```ts title="src/videos.ts"
+import { Hyper, created } from "@hyper/core"
+
+export const videos = new Hyper().post(
+  "/videos",
+  { bodyLimitBytes: 50_000_000, rawBody: true },
+  async ({ req }) => {
+    await Bun.write("./video.mp4", new Response(req.body))
+    return created({ stored: true })
+  },
+)
+```
+
+With `rawBody`, `body` is `undefined`, a `body` schema isn't allowed, and the limit applies while you read.
 
 If an edge proxy (Cloudflare, Envoy, nginx) already sets response headers, enforces timeouts, and blocks method overrides, pass `MINIMAL_SECURITY` to strip per-request header overhead while keeping `bodyLimitBytes` and `rejectProtoKeys` active:
 

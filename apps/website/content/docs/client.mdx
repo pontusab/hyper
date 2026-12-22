@@ -32,7 +32,13 @@ const user = await api.users.get<User>({ params: { id: "u_1" } })
 
 ### Inputs and outputs
 
-Inputs are typed from each route's `params`, `query`, and `body` schemas. Responses are `unknown` until you name their type, as with `get<User>` above, because a handler's return type can't be read from the running app.
+Inputs are typed from each route's `params`, `query`, and `body` schemas. Results are typed from the route's `responses`:
+
+```ts
+new Hyper().get("/users/:id", { responses: { 200: User } }, ({ params }) => ok(find(params.id)))
+```
+
+Without `responses`, a result is `unknown` until you name its type, as with `get<User>` above, because a handler's return type can't be read from the running app.
 
 ### Method names
 
@@ -85,7 +91,12 @@ const res = await client.call({
 })
 ```
 
+## What gets sent
+
+- **Query:** a list repeats its key, so `{ tag: ["a", "b"] }` becomes `?tag=a&tag=b`. Dates are sent in ISO format.
+- **Body:** objects and strings are sent as JSON. `FormData`, `URLSearchParams`, `Blob`, bytes, and streams are sent as they are. To send a string as it is, set its `content-type` header.
+
 ## SSE subscriptions & TanStack Query
 
-- **Server-Sent Events**: `import { subscribe } from "@hyper/client"` wraps `EventSource` / streaming `fetch` with typed event payloads and automatic abort cleanup.
+- **Server-Sent Events**: `import { subscribe } from "@hyper/client"` reads events with `fetch`, so it can send headers. It throws when the server answers with an error, and disconnects when you leave the loop.
 - **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` builds query keys and options from a generated method: `useQuery(queryOptions(api.users.get, { params: { id } }))`.

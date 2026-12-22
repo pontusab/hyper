@@ -1,4 +1,4 @@
-/** JSON Schema to TypeScript, for the inputs of generated client methods. */
+/** JSON Schema to TypeScript, for the inputs and results of generated client methods. */
 
 export type JsonSchema = Readonly<Record<string, unknown>>
 

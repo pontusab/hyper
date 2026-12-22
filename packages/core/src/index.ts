@@ -86,6 +86,9 @@ export type {
 export { clientIp, setClientIp, trackServer } from "./client-ip.ts"
 export type { ClientIpOptions } from "./client-ip.ts"
 
+// Content negotiation
+export { acceptsEncoding } from "./accept.ts"
+
 // URL
 export { requestPathname } from "./url.ts"
 
@@ -115,7 +118,7 @@ export {
   unauthorized,
   unprocessable,
 } from "./response.ts"
-export type { TypedResponse } from "./response.ts"
+export type { SseEvent, SseInit, TypedResponse } from "./response.ts"
 
 // File
 export { file } from "./file.ts"

@@ -8,43 +8,72 @@
  */
 
 import { type HandlerReturn, type Middleware, isThenable } from "@hyper/core"
+import {
+  type OtelContext,
+  type SpanContextLike,
+  rememberSpan,
+  remoteContext,
+} from "./propagation.ts"
 import { SloRecorder } from "./slo.ts"
 
+export { traceHeaders } from "./propagation.ts"
+export type { OtelContext, SpanContextLike } from "./propagation.ts"
 export { SloRecorder } from "./slo.ts"
 export type { SloTarget } from "./slo.ts"
 
 export interface OtelConfig {
   readonly tracer?: TracerLike
   readonly recorder?: SloRecorder
+  /**
+   * Continue the caller's trace when the request has a `traceparent` header. Set `false`
+   * for public APIs, where any client could pick the trace ID and force sampling.
+   * Default: true.
+   */
+  readonly acceptTraceparent?: boolean
 }
+
+/** `SpanKind.SERVER` in `@opentelemetry/api`. */
+const SPAN_KIND_SERVER = 1
 
 interface SpanLike {
   setAttribute(key: string, value: unknown): void
   setStatus(status: { code: number; message?: string }): void
   end(): void
   recordException?(e: unknown): void
+  spanContext?(): SpanContextLike
 }
 
 interface TracerLike {
-  startSpan(name: string, options?: { attributes?: Record<string, unknown> }): SpanLike
+  startSpan(
+    name: string,
+    options?: { kind?: number; attributes?: Record<string, unknown> },
+    context?: OtelContext,
+  ): SpanLike
 }
 
 export function otel(config: OtelConfig = {}): Middleware {
   const recorder = config.recorder ?? new SloRecorder()
   const tracer = config.tracer
+  const acceptTraceparent = config.acceptTraceparent ?? true
 
   return ({ req, path, next }) => {
     const span =
       tracer !== undefined
-        ? tracer.startSpan(`${req.method} ${path}`, {
-            attributes: {
-              "http.request.method": req.method,
-              "http.route": path,
-              // Query strings can carry tokens.
-              "url.full": req.url.split("?", 1)[0]!,
+        ? tracer.startSpan(
+            `${req.method} ${path}`,
+            {
+              kind: SPAN_KIND_SERVER,
+              attributes: {
+                "http.request.method": req.method,
+                "http.route": path,
+                // Query strings can carry tokens.
+                "url.full": req.url.split("?", 1)[0]!,
+              },
             },
-          })
+            acceptTraceparent ? remoteContext(req) : undefined,
+          )
         : undefined
+    if (span !== undefined) rememberSpan(req, span)
     const t0 = performance.now()
     const finishOk = (out: HandlerReturn): HandlerReturn => {
       const dt = performance.now() - t0

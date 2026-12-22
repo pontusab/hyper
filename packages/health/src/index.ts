@@ -23,8 +23,14 @@ export type HealthCheckFn = () =>
       | { readonly ok: boolean; readonly message?: string; readonly details?: unknown }
     >
 
+/** A check, or one whose failure is reported without failing the probe. */
+export type HealthCheck =
+  HealthCheckFn | { readonly check: HealthCheckFn; readonly required?: boolean }
+
 export interface HealthCheckResult {
   readonly status: "pass" | "fail"
+  /** `false` when the app stays ready without it. */
+  readonly required?: false
   readonly durationMs: number
   readonly message?: string
   readonly details?: unknown
@@ -44,8 +50,11 @@ export interface HealthConfig {
   readonly livenessPath?: string | false
   /** Readiness probe path. Set `false` to disable. Default: `"/readyz"`. */
   readonly readinessPath?: string | false
-  /** Named dependency checks executed in parallel for readiness & health. */
-  readonly checks?: Readonly<Record<string, HealthCheckFn>>
+  /**
+   * Named dependency checks executed in parallel for readiness & health. For a dependency
+   * the app can run without, pass `{ check, required: false }`.
+   */
+  readonly checks?: Readonly<Record<string, HealthCheck>>
   /** Timeout per check in milliseconds. Default: `3000`. */
   readonly timeoutMs?: number
   /** Cache check results for N ms to prevent probe storms. Default: `0` (no cache). */
@@ -60,7 +69,7 @@ export interface HealthConfig {
 export interface HealthController {
   readonly draining: boolean
   setDraining(draining: boolean): void
-  registerCheck(name: string, fn: HealthCheckFn): void
+  registerCheck(name: string, check: HealthCheck): void
   removeCheck(name: string): void
   runChecks(): Promise<HealthReport>
 }
@@ -137,7 +146,7 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
   const timeoutMs = config.timeoutMs ?? 3_000
   const cacheMs = config.cacheMs ?? 0
   const exposeErrors = config.exposeErrors ?? false
-  const checkMap = new Map<string, HealthCheckFn>(Object.entries(config.checks ?? {}))
+  const checkMap = new Map<string, HealthCheck>(Object.entries(config.checks ?? {}))
 
   const failing = new Set<string>()
   let draining = false
@@ -152,19 +161,24 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
 
     const entries = [...checkMap.entries()]
     const results = await Promise.all(
-      entries.map(async ([name, fn]) => [name, await runSingleCheck(fn, timeoutMs)] as const),
+      entries.map(async ([name, entry]) => {
+        const check = typeof entry === "function" ? entry : entry.check
+        const res = await runSingleCheck(check, timeoutMs)
+        const optional = typeof entry !== "function" && entry.required === false
+        return [name, optional ? { ...res, required: false as const } : res] as const
+      }),
     )
 
     const checks: Record<string, HealthCheckResult> = {}
     let allOk = true
     for (let i = 0; i < results.length; i++) {
-      const [name, res] = results[i]!
+      const [name, res]: readonly [string, HealthCheckResult] = results[i]!
       if (res.status === "pass") {
         failing.delete(name)
         checks[name] = res
         continue
       }
-      allOk = false
+      if (res.required !== false) allOk = false
       // Log once per outage: probes run every few seconds.
       if (!failing.has(name)) console.error(`hyper: health check "${name}" failed:`, res.message)
       failing.add(name)
@@ -195,8 +209,8 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
       draining = val
       cachedReport = null
     },
-    registerCheck(name: string, fn: HealthCheckFn): void {
-      checkMap.set(name, fn)
+    registerCheck(name: string, check: HealthCheck): void {
+      checkMap.set(name, check)
       cachedReport = null
     },
     removeCheck(name: string): void {
@@ -252,6 +266,3 @@ export function health(config: HealthConfig = {}): HyperPlugin {
     },
   }
 }
-
-/** @deprecated Use {@link health}. */
-export const healthPlugin: typeof health = health

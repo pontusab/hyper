@@ -1,6 +1,6 @@
 {
   "name": "@hyper/dev-mcp",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "description": "Dev-mode app-as-MCP server — expose /.hyper/mcp with introspection + replay tools.",
   "hyper": {

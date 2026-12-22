@@ -44,6 +44,8 @@ api.get("/docs", ({ req }) => oa.docs(req))
 export default api
 ```
 
+Declare what a route sends with [`responses`](/docs/openapi#describe-responses). Without it, the spec has an untyped `200`.
+
 ## Exports
 
 | Export                                 | Purpose                                                                                                                |

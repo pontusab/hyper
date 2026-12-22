@@ -63,5 +63,3 @@ hyper routes     # inspect compiled route table
 - Complete docs bundle: `https://hyperjs.ai/llms-full.txt`
 - Any docs page as raw Markdown: `https://hyperjs.ai/docs/<slug>.md`
 - Hosted registry MCP server: `https://hyperjs.ai/mcp`
-
-> Using Claude Code? Claude reads `AGENTS.md` automatically, or you can reference it from `CLAUDE.md` with `@AGENTS.md`.

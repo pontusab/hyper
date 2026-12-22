@@ -75,13 +75,17 @@ export function applyPathParams(
   })
 }
 
+/** Lists repeat the key: `{ tag: ["a", "b"] }` is `tag=a&tag=b`. */
 function encodeQuery(q: Record<string, unknown>): string {
   let out = ""
   for (const k in q) {
     const v = q[k]
-    if (v === undefined || v === null) continue
-    if (out.length > 0) out += "&"
-    out += `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`
+    for (const item of Array.isArray(v) ? v : [v]) {
+      if (item === undefined || item === null) continue
+      if (out.length > 0) out += "&"
+      const text = item instanceof Date ? item.toISOString() : String(item)
+      out += `${encodeURIComponent(k)}=${encodeURIComponent(text)}`
+    }
   }
   return out
 }

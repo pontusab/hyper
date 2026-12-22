@@ -3,7 +3,7 @@
  * usually at /openapi.json and /docs.
  */
 
-import type { HyperApp, HyperPlugin } from "@hyper/core"
+import type { HyperApp } from "@hyper/core"
 import { type GenerateConfig, type OpenAPIDoc, generate } from "./generate.ts"
 import { type ScalarHtmlOptions, scalarHtml } from "./scalar.ts"
 import { swaggerHtml } from "./swagger.ts"
@@ -14,14 +14,6 @@ export type OpenApiUi = "scalar" | "swagger"
 export interface OpenApiPluginConfig extends GenerateConfig, ScalarHtmlOptions {
   /** Interactive API documentation UI to serve from `docs`. Default: `"scalar"`. */
   readonly ui?: OpenApiUi
-}
-
-/** @deprecated Does nothing. Mount the handlers from `openapiHandlers(app)` instead. */
-export function openapiPlugin(_config: OpenApiPluginConfig = {}): HyperPlugin {
-  return {
-    name: "@hyper/openapi",
-    build() {},
-  }
 }
 
 const SPEC_INIT: ResponseInit = {

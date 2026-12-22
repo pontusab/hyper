@@ -4,7 +4,7 @@ seoTitle: AGENTS.md Rules for Coding Agents
 description: Drop AGENTS.md and .grok/rules/hyper.md into your repository so coding agents write idiomatic Hyper code.
 ---
 
-`agent-rules` is a registry module that installs project-level instructions for AI coding assistants (Grok Build, Claude Code, Codex, and agents reading `AGENTS.md`). It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
+`agent-rules` is a registry module that installs project-level instructions for AI coding agents, whichever tool you use. It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
 
 ## Install
 
@@ -14,10 +14,10 @@ bunx hyper add agent-rules
 
 This writes two files to your project root:
 
-| File                   | Target                                                        |
-| ---------------------- | ------------------------------------------------------------- |
-| `AGENTS.md`            | Project-wide conventions read by Grok Build and coding agents |
-| `.grok/rules/hyper.md` | Scoped Grok Build rule for Hyper routes and conventions       |
+| File                   | Contents                                                     |
+| ---------------------- | ------------------------------------------------------------ |
+| `AGENTS.md`            | Project-wide conventions for any coding agent                |
+| `.grok/rules/hyper.md` | Hyper route patterns and examples, for tools that read rules |
 
 ## What it teaches agents
 

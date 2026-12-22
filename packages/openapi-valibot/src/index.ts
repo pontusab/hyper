@@ -251,8 +251,8 @@ function toJson(v: ValibotSchema): JsonSchema {
 export const valibotConverter: SchemaConverter = {
   name: "valibot",
   canHandle: isValibot,
-  toJsonSchema: (s) =>
+  toJsonSchema: (s, side) =>
     standardJsonSchemaConverter.canHandle(s)
-      ? standardJsonSchemaConverter.toJsonSchema(s)
+      ? standardJsonSchemaConverter.toJsonSchema(s, side)
       : toJson(s as ValibotSchema),
 }

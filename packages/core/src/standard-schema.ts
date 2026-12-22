@@ -91,6 +91,53 @@ function unwrapStandardResult<O>(result: StandardSchemaV1Result<O>): O {
 }
 
 /**
+ * Validate a parsed query string. `?tag=a` could be a single value or a list with one item, and
+ * only the schema knows which, so a string it refuses is tried again as a list.
+ */
+export function parseQuery<O>(
+  std: StandardSchemaV1Props<unknown, O>,
+  query: Record<string, string | string[]>,
+): O | Promise<O> {
+  const result = std.validate(query)
+  if (isThenable<StandardSchemaV1Result<O>>(result)) {
+    return Promise.resolve(result).then(async (r) =>
+      unwrapStandardResult(await retryAsLists(std, query, r)),
+    )
+  }
+  if (result.issues === undefined || result.issues.length === 0) return unwrapStandardResult(result)
+  const retried = retryAsLists(std, query, result)
+  return isThenable<StandardSchemaV1Result<O>>(retried)
+    ? Promise.resolve(retried).then(unwrapStandardResult)
+    : unwrapStandardResult(retried)
+}
+
+function retryAsLists<O>(
+  std: StandardSchemaV1Props<unknown, O>,
+  query: Record<string, string | string[]>,
+  first: StandardSchemaV1Result<O>,
+): StandardSchemaV1Result<O> | Promise<StandardSchemaV1Result<O>> {
+  if (first.issues === undefined || first.issues.length === 0) return first
+  const lists: Record<string, string | string[]> = { ...query }
+  let changed = false
+  for (const issue of first.issues) {
+    const key = issuePath(issue)[0]
+    if (key === undefined || !Object.hasOwn(query, key)) continue
+    const value = query[key]!
+    if (typeof value !== "string") continue
+    lists[key] = [value]
+    changed = true
+  }
+  if (!changed) return first
+  // The first issues describe what the client sent, so they're the ones to report.
+  const pick = (r: StandardSchemaV1Result<O>): StandardSchemaV1Result<O> =>
+    r.issues !== undefined && r.issues.length > 0 ? first : r
+  const second = std.validate(lists)
+  return isThenable<StandardSchemaV1Result<O>>(second)
+    ? Promise.resolve(second).then(pick)
+    : pick(second)
+}
+
+/**
  * Run a Standard Schema against `value`. Returns the parsed value or
  * throws a `SchemaValidationError` with the issues attached so the
  * error mapper can project to a 400 with why/fix.

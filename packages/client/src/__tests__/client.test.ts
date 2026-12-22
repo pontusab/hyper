@@ -133,7 +133,7 @@ describe("generated client", () => {
         version: 1,
         vendor: "test",
         validate: (value: unknown) => ({ value }),
-        jsonSchema: { input: () => schema },
+        jsonSchema: { input: () => schema, output: () => schema },
       },
     }) as unknown as import("@hyper/core").StandardSchemaV1
 
@@ -153,6 +153,25 @@ describe("generated client", () => {
         }),
       },
       ({ body }) => ok(body),
+    )
+    .get(
+      "/teams/:id",
+      {
+        meta: { name: "teams.get" },
+        responses: {
+          200: jsonSchema({
+            type: "object",
+            properties: { id: { type: "string" }, size: { type: "number" } },
+            required: ["id", "size"],
+          }),
+          202: jsonSchema({
+            type: "object",
+            properties: { pending: { const: true } },
+            required: ["pending"],
+          }),
+        },
+      },
+      ({ params }) => ok({ id: params.id, size: 3 }),
     )
     .build()
 
@@ -240,5 +259,29 @@ api.users.create({ body: { email: "a", role: "owner" } })
 `,
     )
     expect(types).toContain("No type errors")
+  })
+
+  test("declared responses type the result, and naming a type still works", async () => {
+    const { api, types } = await load(
+      false,
+      `import { api } from "./client.js"
+const team = await api.teams.get({ params: { id: "1" } })
+if ("size" in team) {
+  const size: number = team.size
+  void size
+} else {
+  const pending: true = team.pending
+  void pending
+}
+const named: { custom: string } = await api.teams.get<{ custom: string }>({ params: { id: "1" } })
+void named
+// @ts-expect-error not every result has a size
+team.size
+// @ts-expect-error routes without declared responses stay unknown
+;(await api.getUsers()).length
+`,
+    )
+    expect(types).toContain("No type errors")
+    expect(await api.teams.get({ params: { id: "1" } })).toEqual({ id: "1", size: 3 })
   })
 })

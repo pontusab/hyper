@@ -19,6 +19,11 @@ export interface SessionStore {
   ): Record<string, unknown> | undefined | Promise<Record<string, unknown> | undefined>
   set(id: string, data: Record<string, unknown>, ttlMs: number): void | Promise<void>
   destroy(id: string): void | Promise<void>
+  /**
+   * Extend the expiry without writing the data. Returns whether the session still exists.
+   * Optional, but without it every request reads the data again and writes it back.
+   */
+  touch?(id: string, ttlMs: number): boolean | Promise<boolean>
 }
 
 /**
@@ -63,6 +68,13 @@ export function memorySessions(): SessionStore {
     },
     destroy(id) {
       m.delete(id)
+    },
+    touch(id, ttlMs) {
+      const now = Date.now()
+      const v = m.get(id)
+      if (!v || v.expires < now) return false
+      v.expires = now + ttlMs
+      return true
     },
   }
 }
@@ -131,11 +143,13 @@ export function session(config: SessionConfig): Middleware {
     out: HandlerReturn,
     idRef: { id: string },
     data: Record<string, unknown>,
+    changes: Record<string, unknown>,
     state: { dirty: boolean; destroyed: boolean; regenerated: boolean },
     existing: boolean,
   ): Response | Promise<Response> => {
     const res = out instanceof Response ? out : coerce(out)
-    if (state.destroyed && idRef.id) {
+    if (state.destroyed) {
+      if (!idRef.id) return res
       const d = store.destroy(idRef.id)
       if (isThenable(d)) {
         return d.then(() => {
@@ -147,39 +161,43 @@ export function session(config: SessionConfig): Middleware {
       return res
     }
     const needsNewId = state.regenerated || (!idRef.id && hasOwnKeys(data))
-    const persistAndSetCookie = (): Response | Promise<Response> => {
-      if (state.dirty || (rolling && idRef.id)) {
-        if (!idRef.id) idRef.id = newId()
-        const saved = store.set(idRef.id, data, ttl)
-        const signed = signCookieSync(idRef.id, secretBuf)
-        const headerVal = `${name}=${signed}${setCookieSuffix}`
-        if (isThenable(saved)) {
-          return saved.then(() => {
-            res.headers.append("set-cookie", headerVal)
-            return res
-          })
-        }
-        res.headers.append("set-cookie", headerVal)
-      }
+    const withCookie = (): Response => {
+      const signed = signCookieSync(idRef.id, secretBuf)
+      res.headers.append("set-cookie", `${name}=${signed}${setCookieSuffix}`)
       return res
+    }
+    const save = (toSave: Record<string, unknown>): Response | Promise<Response> => {
+      if (!state.dirty && !(rolling && idRef.id)) return res
+      if (!idRef.id) idRef.id = newId()
+      const saved = store.set(idRef.id, toSave, ttl)
+      return isThenable(saved) ? saved.then(withCookie) : withCookie()
     }
     if (needsNewId) {
       const oldId = idRef.id
       idRef.id = newId()
       if (oldId) {
         const d = store.destroy(oldId)
-        if (isThenable(d)) return d.then(persistAndSetCookie)
+        if (isThenable(d)) return d.then(() => save(data))
       }
     }
     if (existing && !state.regenerated && (state.dirty || rolling)) {
-      // Another request may have logged out while this one ran. Saving now would undo it.
-      const current = store.get(idRef.id)
-      if (isThenable<Record<string, unknown> | undefined>(current)) {
-        return Promise.resolve(current).then((c) => (c === undefined ? res : persistAndSetCookie()))
+      if (!state.dirty && store.touch !== undefined) {
+        const alive = store.touch(idRef.id, ttl)
+        if (isThenable<boolean>(alive)) return alive.then((ok) => (ok ? withCookie() : res))
+        return alive ? withCookie() : res
       }
-      if (current === undefined) return res
+      // Another request may have changed the session or logged out while this one ran, so start
+      // from what's stored now and apply only what this request set.
+      const saveOver = (
+        current: Record<string, unknown> | undefined,
+      ): Response | Promise<Response> =>
+        current === undefined ? res : save(state.dirty ? { ...current, ...changes } : current)
+      const current = store.get(idRef.id)
+      return isThenable<Record<string, unknown> | undefined>(current)
+        ? Promise.resolve(current).then(saveOver)
+        : saveOver(current)
     }
-    return persistAndSetCookie()
+    return save(data)
   }
 
   const mw: Middleware = ({ ctx, req, next }) => {
@@ -192,7 +210,8 @@ export function session(config: SessionConfig): Middleware {
       // Don't adopt an id the store doesn't know: whoever planted it would share the new login.
       if (loaded === undefined) idRef.id = ""
       const existing = loaded !== undefined
-      const data: Record<string, unknown> = loaded ?? {}
+      const data: Record<string, unknown> = { ...loaded }
+      const changes: Record<string, unknown> = {}
       const state = { dirty: false, destroyed: false, regenerated: false }
       const handle: SessionHandle = {
         get id() {
@@ -203,6 +222,7 @@ export function session(config: SessionConfig): Middleware {
         },
         set(k: string, v: unknown) {
           data[k] = v
+          changes[k] = v
           state.dirty = true
         },
         destroy() {
@@ -219,11 +239,23 @@ export function session(config: SessionConfig): Middleware {
       }
       ;(ctx as { session?: SessionHandle }).session = handle
 
-      const out = next()
-      if (isThenable<HandlerReturn>(out)) {
-        return Promise.resolve(out).then((v) => finishSession(v, idRef, data, state, existing))
+      const finish = (v: HandlerReturn): Response | Promise<Response> =>
+        finishSession(v, idRef, data, changes, state, existing)
+      // `destroy()` signs the user out even when something fails after it.
+      const fail = (error: unknown): Promise<never> => {
+        const destroyed = state.destroyed && idRef.id ? store.destroy(idRef.id) : undefined
+        return Promise.resolve(destroyed).then(() => {
+          throw error
+        })
       }
-      return finishSession(out, idRef, data, state, existing)
+      let out: ReturnType<typeof next>
+      try {
+        out = next()
+      } catch (error) {
+        return fail(error)
+      }
+      if (isThenable<HandlerReturn>(out)) return Promise.resolve(out).then(finish, fail)
+      return finish(out)
     }
 
     if (idRef.id) {

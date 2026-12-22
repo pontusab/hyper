@@ -37,7 +37,10 @@ import { proxy } from "@hyper/proxy"
 
 const forward = proxy({ target: "https://upstream.internal" })
 app.get("/reports/*", ({ req }) => forward(req))
+app.post("/reports", ({ req, body }) => forward(req, body))
 ```
+
+Pass `body` for requests that have one, because it's already been read when the handler runs. With `prefix`, the request is forwarded before that and arrives byte for byte.
 
 ## Options
 
@@ -47,7 +50,7 @@ app.get("/reports/*", ({ req }) => forward(req))
 | `prefix`                | `undefined` | Forwards every request under this path before routing. Without it, `proxy()` returns a function to call from a handler.                                               |
 | `stripPrefix`           | `false`     | Removes `prefix` from the forwarded pathname before sending upstream.                                                                                                 |
 | `rewritePath`           | Identity    | Custom `(pathname, req) => string` path rewriter.                                                                                                                     |
-| `timeoutMs`             | `30000`     | Upstream abort timeout in ms (`0` disables; returns `504` on timeout).                                                                                                |
+| `timeoutMs`             | `30000`     | How long to wait for the upstream to start responding, in ms. After that it's a `504`. `0` waits forever. Downloads and streams can take longer.                      |
 | `forwardedHeaders`      | `true`      | Sets `X-Forwarded-Host`, `X-Forwarded-Proto`, and appends `X-Forwarded-For`.                                                                                          |
 | `trustForwardedHeaders` | `false`     | Keeps `X-Forwarded-*` headers already on the request. Set it only behind another proxy you run; otherwise clients could tell the upstream they came from any address. |
 | `redirect`              | `"manual"`  | `fetch()` redirect mode (defaults to `"manual"` so clients follow 3xx directly).                                                                                      |

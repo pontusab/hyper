@@ -21,13 +21,13 @@
  */
 
 import type { Server } from "bun"
+import { largestBodyLimit } from "./adapters/bun.ts"
 import { app } from "./app.ts"
 import { GroupBuilder, fromPlainRouter } from "./group.ts"
 import { type Middleware, applyMiddleware } from "./middleware.ts"
 import { PREBAKED_TEXT_HEADERS } from "./response.ts"
 import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
-import { DEFAULT_BODY_LIMIT_BYTES } from "./security.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
 import type {
   AppConfig,
@@ -51,7 +51,7 @@ import type {
 } from "./types.ts"
 
 /** Version string for the banner line. Stays in sync with `@hyper/core`. */
-const HYPER_VERSION = "1.0.0"
+const HYPER_VERSION = "1.2.0"
 
 /** Constructor-time options. */
 export interface HyperOptions {
@@ -73,6 +73,10 @@ export interface HyperOptions {
   readonly development?: boolean
   /** Enable HTTP/2 in Bun.serve (typically paired with `tls`). */
   readonly http2?: boolean
+  /**
+   * Also listen for HTTP/3 on the same port (experimental in Bun 1.5). Needs `tls`.
+   */
+  readonly http3?: boolean
   /** TLS certificate/key options for HTTPS & HTTP/2. */
   readonly tls?: import("bun").TLSOptions
   /** Enable SO_REUSEPORT for multi-process scaling. */
@@ -91,6 +95,10 @@ export interface ListenOptions {
   readonly development?: boolean
   /** Enable HTTP/2 in Bun.serve (Bun 1.4.1+/1.5). Typically paired with `tls`. */
   readonly http2?: boolean
+  /**
+   * Also listen for HTTP/3 on the same port (experimental in Bun 1.5). Needs `tls`.
+   */
+  readonly http3?: boolean
   /** TLS certificate/key options for HTTPS & HTTP/2. */
   readonly tls?: import("bun").TLSOptions
   /** Enable SO_REUSEPORT for multi-process scaling (explicit in Bun 1.5+). */
@@ -101,6 +109,11 @@ export interface ListenOptions {
   readonly banner?: boolean
   /** Wire SIGTERM/SIGINT → drain. Default: true. */
   readonly drain?: boolean
+  /**
+   * How long a signal waits for open requests before closing them, in ms. Event streams never
+   * finish by themselves. Default: 9000, because Docker kills a container after 10 seconds.
+   */
+  readonly drainTimeoutMs?: number
 }
 
 // Type helpers
@@ -235,6 +248,12 @@ export interface RouteOpts<
   readonly headers?: H
   readonly meta?: RouteMeta
   readonly use?: readonly Middleware[]
+  /** What the route returns, keyed by HTTP status. For OpenAPI and the generated client. */
+  readonly responses?: Record<number, StandardSchemaV1>
+  /** Largest body this route accepts. Overrides `security.bodyLimitBytes`. */
+  readonly bodyLimitBytes?: number
+  /** Leave the body unread, so the handler can stream `req.body`. */
+  readonly rawBody?: boolean
   /** Declared thrown-error shapes keyed by HTTP status. */
   readonly throws?: Record<number, StandardSchemaV1>
   /** Named error-code catalog. */
@@ -304,27 +323,25 @@ export interface HyperPluginExtension<In, Out> {
 }
 
 // One process-level signal listener shared across all listening Hyper instances.
-const activeServers: Set<Hyper<any>> = new Set()
+/** Listening instances, with how long each waits for open requests on a signal, in ms. */
+const activeServers: Map<Hyper<any>, number> = new Map()
 let drainInstalled = false
+let shuttingDown = false
 
 function installDrainHandlersOnce(): void {
   if (drainInstalled) return
   drainInstalled = true
   const shutdown = (signal: string): void => {
-    const pending: Promise<void>[] = []
-    for (const inst of activeServers) {
-      const s = inst.server
-      if (!s) continue
-      pending.push(
-        Promise.resolve(s.stop(false))
-          .then(() => undefined)
-          .catch(() => undefined),
-      )
-    }
-    void Promise.all(pending).then(() => {
-      const code = signal === "SIGTERM" ? 128 + 15 : signal === "SIGINT" ? 128 + 2 : 0
-      process.exit(code)
-    })
+    const exit = (): never => process.exit(signal === "SIGTERM" ? 128 + 15 : 128 + 2)
+    if (shuttingDown) exit()
+    shuttingDown = true
+    // `close()` also disposes what `.decorate()` and plugins opened.
+    const pending = [...activeServers].map(([inst, drainLimitMs]) =>
+      inst.close(true, drainLimitMs).catch((e: unknown) => {
+        console.error("hyper: shutdown failed:", e)
+      }),
+    )
+    void Promise.all(pending).then(exit)
   }
   process.on("SIGTERM", () => shutdown("SIGTERM"))
   process.on("SIGINT", () => shutdown("SIGINT"))
@@ -417,11 +434,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
 
   /** Bun.serve maxRequestBodySize (bytes). */
   get maxRequestBodySize(): number {
-    return (
-      this.#options.maxRequestBodySize ??
-      this.#securityOverrides.bodyLimitBytes ??
-      DEFAULT_BODY_LIMIT_BYTES
-    )
+    return this.#options.maxRequestBodySize ?? largestBodyLimit(this.build())
   }
 
   /** Bun.serve SO_REUSEPORT option. */
@@ -432,6 +445,11 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   /** Bun.serve HTTP/2 option. */
   get http2(): boolean | undefined {
     return this.#options.http2
+  }
+
+  /** Bun.serve HTTP/3 option. */
+  get http3(): boolean | undefined {
+    return this.#options.http3
   }
 
   /** Bun.serve TLS options. */
@@ -671,12 +689,10 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     const hostname = opts.hostname ?? this.#options.hostname ?? (isProd ? "0.0.0.0" : "localhost")
     const idleTimeout = opts.idleTimeout ?? this.#options.idleTimeout ?? 10
     const maxRequestBodySize =
-      opts.maxRequestBodySize ??
-      this.#options.maxRequestBodySize ??
-      this.#securityOverrides.bodyLimitBytes ??
-      DEFAULT_BODY_LIMIT_BYTES
+      opts.maxRequestBodySize ?? this.#options.maxRequestBodySize ?? largestBodyLimit(built)
     const development = opts.development ?? this.#options.development
     const http2 = opts.http2 ?? this.#options.http2
+    const http3 = opts.http3 ?? this.#options.http3
     const tls = opts.tls ?? this.#options.tls
     const reusePort = opts.reusePort ?? this.#options.reusePort
     const bannerOn = opts.banner ?? !isProd
@@ -691,6 +707,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       maxRequestBodySize,
       ...(development !== undefined ? { development } : {}),
       ...(http2 !== undefined ? { http2 } : {}),
+      ...(http3 !== undefined ? { http3 } : {}),
       ...(tls !== undefined ? { tls } : {}),
       ...(reusePort !== undefined ? { reusePort } : {}),
     } as Parameters<typeof Bun.serve>[0])
@@ -700,15 +717,15 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     if (bannerOn) {
       const n = built.routeList.length
       const plural = n === 1 ? "route" : "routes"
-      const scheme = opts.tls ? "https" : "http"
-      const proto = opts.http2 ? " [h2]" : ""
+      const scheme = tls ? "https" : "http"
+      const proto = `${http2 ? " [h2]" : ""}${http3 ? " [h3]" : ""}`
       console.log(
         `${this.name} ${HYPER_VERSION} listening on ${scheme}://${this.#server.hostname}:${this.#server.port}${proto} (${n} ${plural})`,
       )
     }
 
     if (drainOn) {
-      activeServers.add(this)
+      activeServers.set(this, opts.drainTimeoutMs ?? 9_000)
       installDrainHandlersOnce()
     }
 
@@ -718,15 +735,28 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   /**
    * Stop the live server and dispose static context / plugin resources.
    * `drain` (default true) waits for in-flight requests; pass `false` to
-   * immediately force-close.
+   * immediately force-close. After `drainLimitMs`, requests still open are closed too.
    */
-  async close(drain = true): Promise<void> {
+  async close(drain = true, drainLimitMs?: number): Promise<void> {
     const s = this.#server
     delete this.stop
     if (s) {
       activeServers.delete(this)
       this.#server = undefined
-      await s.stop(!drain)
+      const stopped = s.stop(!drain)
+      if (drain && drainLimitMs !== undefined) {
+        let limit: ReturnType<typeof setTimeout> | undefined
+        const expired = new Promise<void>((resolve) => {
+          limit = setTimeout(() => resolve(s.stop(true)), drainLimitMs)
+        })
+        try {
+          await Promise.race([stopped, expired])
+        } finally {
+          clearTimeout(limit) // Or it would keep the process alive.
+        }
+      } else {
+        await stopped
+      }
     }
     await this.#built?.dispose?.()
   }
@@ -739,11 +769,15 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   toOpenAPI(cfg?: Parameters<HyperApp["toOpenAPI"]>[0]): ReturnType<HyperApp["toOpenAPI"]> {
     return this.build().toOpenAPI(cfg)
   }
-  toMCPManifest(): ReturnType<HyperApp["toMCPManifest"]> {
-    return this.build().toMCPManifest()
+  toMCPManifest(
+    cfg?: Parameters<HyperApp["toMCPManifest"]>[0],
+  ): ReturnType<HyperApp["toMCPManifest"]> {
+    return this.build().toMCPManifest(cfg)
   }
-  toClientManifest(): ReturnType<HyperApp["toClientManifest"]> {
-    return this.build().toClientManifest()
+  toClientManifest(
+    cfg?: Parameters<HyperApp["toClientManifest"]>[0],
+  ): ReturnType<HyperApp["toClientManifest"]> {
+    return this.build().toClientManifest(cfg)
   }
   test(overrides?: TestOverrides): HyperApp {
     return this.build().test(overrides)
@@ -791,6 +825,9 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       if (opts.body) builder = builder.body(opts.body)
       if (opts.headers) builder = builder.headers(opts.headers)
       if (opts.meta) builder = builder.meta(opts.meta)
+      if (opts.responses) builder = builder.responses(opts.responses)
+      if (opts.bodyLimitBytes !== undefined) builder = builder.bodyLimit(opts.bodyLimitBytes)
+      if (opts.rawBody) builder = builder.rawBody()
       if (opts.throws) builder = builder.throws(opts.throws)
       if (opts.errors) builder = builder.errors(opts.errors)
       if (opts.use) for (const mw of opts.use) builder = builder.use(mw)

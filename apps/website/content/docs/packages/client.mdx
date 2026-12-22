@@ -33,10 +33,10 @@ const user = await client.call({
 
 ## Exports
 
-| Export                             | Entrypoint                     | Purpose                                                                  |
-| ---------------------------------- | ------------------------------ | ------------------------------------------------------------------------ |
-| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller with `:param` interpolation (`applyPathParams`).        |
-| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, and custom `fetch`. |
-| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client` (`client.js` + `client.d.ts`).      |
-| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                 |
-| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings.                                       |
+| Export                             | Entrypoint                     | Purpose                                                                                |
+| ---------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
+| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller with `:param` interpolation (`applyPathParams`).                      |
+| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, and custom `fetch`.               |
+| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`. |
+| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                               |
+| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings.                                                     |

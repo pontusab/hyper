@@ -12,6 +12,7 @@
  */
 
 import {
+  type AppContext,
   type ClientIpOptions,
   type HandlerReturn,
   HyperError,
@@ -88,7 +89,8 @@ export interface RateLimitConfig extends ClientIpOptions {
   readonly limit: number
   /** ms or short string ("1m", "10s", "1h"). */
   readonly window: number | string
-  readonly key?: (req: Request) => string
+  /** Who to count. Runs after earlier middleware, so `ctx.user` is available here. */
+  readonly key?: (req: Request, ctx: AppContext) => string
 }
 
 function buildExhaustedResponse(limitStr: string, resetMs: number): Response {
@@ -123,8 +125,8 @@ export function rateLimit(config: RateLimitConfig): Middleware {
   const limit = config.limit
   const limitStr = limit.toString()
 
-  return ({ req, next }) => {
-    const key = keyFn(req)
+  return ({ ctx, req, next }) => {
+    const key = keyFn(req, ctx)
     const taken = store.take(key, limit, windowMs)
     if (isThenable<RateLimitResult>(taken)) {
       return taken.then(async (r) => {
@@ -181,7 +183,11 @@ export interface AuthRateLimitConfig extends ClientIpOptions {
   readonly limit?: number
   readonly window?: number | string
   readonly store?: RateLimitStore
-  readonly key?: (req: Request) => string
+  /**
+   * Who to count. Runs before all middleware, so `ctx` has plugin and `.derive()` values
+   * but not `ctx.user` from `authJwt()`.
+   */
+  readonly key?: (req: Request, ctx: AppContext) => string
 }
 
 const AUTH_STATE = new WeakMap<
@@ -216,9 +222,9 @@ export function authRateLimit(config: AuthRateLimitConfig = {}): HyperPlugin {
   return {
     name: "@hyper/rate-limit:auth",
     request: {
-      before({ req, route }) {
+      before({ ctx, req, route }) {
         if (!route?.meta?.authEndpoint) return
-        const key = `auth:${route.path}:${keyFn(req)}`
+        const key = `auth:${route.path}:${keyFn(req, ctx)}`
         const taken = store.take(key, limit, windowMs)
         if (isThenable<RateLimitResult>(taken)) {
           return taken.then((r) => applyAuthLimit(req, route.path, r))
@@ -258,6 +264,3 @@ function parseDuration(s: string): number {
       throw new Error(`rate-limit: invalid unit "${m[2]}"`)
   }
 }
-
-/** @deprecated Use {@link authRateLimit}. */
-export const authRateLimitPlugin: typeof authRateLimit = authRateLimit

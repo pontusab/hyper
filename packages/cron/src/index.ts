@@ -7,6 +7,8 @@
  *   - Shorthand aliases: `@yearly`, `@monthly`, `@weekly`, `@daily`, `@hourly`,
  *     and `@every <duration>` (`500ms`, `30s`, `5m`, `1h`)
  *   - Pre-compiled BigInt / 32-bit bitmask tables for microsecond next-run calculation
+ *   - Daylight saving: a job at a fixed time inside the skipped hour runs right after it,
+ *     and one inside the repeated hour runs once
  *   - Overlap prevention (`preventOverlap: true`), timezone support, manual `.trigger()`,
  *     `unref: true` by default so timers never block graceful process exit
  */
@@ -40,8 +42,8 @@ export interface CronJobConfig {
   readonly unref?: boolean
   /** Start automatically when mounted via `cron`. Default: true. */
   readonly autoStart?: boolean
-  /** Error callback when `run` throws or rejects. */
-  readonly onError?: (error: unknown, name: string) => void
+  /** Called when `run` throws or rejects. Without it, the error is printed. */
+  readonly onError?: (error: unknown, name: string) => void | Promise<void>
 }
 
 export interface CronJobStats {
@@ -197,6 +199,8 @@ function parseFieldBigMask(
       } else {
         start = parseAtom(rangePart.slice(0, dash), min, max, names, wrapSevenToZero)
         end = parseAtom(rangePart.slice(dash + 1), min, max, names, wrapSevenToZero)
+        // Sunday is both 0 and 7, so `MON-SUN` and `5-7` end at 7.
+        if (wrapSevenToZero && end === 0 && start > 0) end = 7
         if (end < start) {
           throw new Error(`@hyper/cron: descending range "${rangePart}" in "${field}".`)
         }
@@ -343,6 +347,7 @@ export function parseCron(expression: string): CronSchedule {
   const domWild = domField === "*"
   const dowWild = dowField === "*"
   const stepMs = hasSeconds ? 1_000 : 60_000
+  const fixedTime = !hourField.includes("*") && !minField.includes("*")
 
   const matchesDay = (dom: number, dow: number): boolean => {
     const domHit = (domMask & (1 << dom)) !== 0
@@ -366,14 +371,18 @@ export function parseCron(expression: string): CronSchedule {
         const d = new Date(ts)
         const w = getWallParts(d, timezone)
 
-        if ((monMask & (1 << w.month)) === 0) {
-          // Jump forward by 1 day until month matches
-          ts += (24 - w.hour) * 3_600_000 - w.minute * 60_000 - w.second * 1_000
+        if ((monMask & (1 << w.month)) === 0 || !matchesDay(w.day, w.dow)) {
+          // Go to the late evening first, then hour by hour: days can have 23 or 25 hours.
+          const hours = Math.max(1, 21 - w.hour)
+          ts += hours * 3_600_000 - w.minute * 60_000 - w.second * 1_000
           continue
         }
-        if (!matchesDay(w.day, w.dow)) {
-          ts += (24 - w.hour) * 3_600_000 - w.minute * 60_000 - w.second * 1_000
-          continue
+        if (fixedTime && w.minute === 0 && w.second === 0) {
+          const previousHour = (w.hour + 23) % 24
+          if ((hourMask & (1 << previousHour)) !== 0) {
+            const before = getWallParts(new Date(ts - 1_000), timezone)
+            if ((w.hour - before.hour + 24) % 24 === 2) return d
+          }
         }
         if ((hourMask & (1 << w.hour)) === 0) {
           ts += (60 - w.minute) * 60_000 - w.second * 1_000
@@ -386,6 +395,13 @@ export function parseCron(expression: string): CronSchedule {
         if (hasSeconds && (secMask & (1n << BigInt(w.second))) === 0n) {
           ts += 1_000
           continue
+        }
+        if (fixedTime) {
+          const hourAgo = getWallParts(new Date(ts - 3_600_000), timezone)
+          if (hourAgo.hour === w.hour && hourAgo.minute === w.minute) {
+            ts += stepMs
+            continue
+          }
         }
         return d
       }
@@ -403,7 +419,7 @@ export function createCron(config: CronJobConfig): CronJob {
 
   let timer: ReturnType<typeof setTimeout> | null = null
   let active = false
-  let running = false
+  let inFlight = 0
   let runs = 0
   let errors = 0
   let skipped = 0
@@ -417,31 +433,49 @@ export function createCron(config: CronJobConfig): CronJob {
     }
   }
 
+  const reachedMax = (): boolean => maxRuns !== undefined && runs >= maxRuns
+
+  /** Never throws: a broken error reporter mustn't stop the job. */
+  const report = async (error: unknown): Promise<void> => {
+    if (config.onError === undefined) {
+      console.error(`@hyper/cron: job "${config.name}" failed:`, error)
+      return
+    }
+    try {
+      await config.onError(error, config.name)
+    } catch (reportError) {
+      console.error(`@hyper/cron: onError of job "${config.name}" failed:`, reportError)
+      console.error(`@hyper/cron: job "${config.name}" failed:`, error)
+    }
+  }
+
   const execute = async (): Promise<void> => {
-    if (preventOverlap && running) {
+    if (preventOverlap && inFlight > 0) {
       skipped += 1
       return
     }
-    running = true
+    inFlight += 1
     runs += 1
     lastRunAt = new Date().toISOString()
     try {
       await config.run()
     } catch (err) {
       errors += 1
-      config.onError?.(err, config.name)
+      await report(err)
     } finally {
-      running = false
+      inFlight -= 1
     }
-    if (maxRuns !== undefined && runs >= maxRuns) {
-      stop()
-    }
+    if (reachedMax()) stop()
   }
 
-  const scheduleNext = (): void => {
+  const scheduleNext = (after = new Date()): void => {
     if (!active) return
     clearTimer()
-    const target = schedule.nextRun(new Date(), config.timezone)
+    const target = schedule.nextRun(after, config.timezone)
+    wait(target)
+  }
+
+  const wait = (target: Date): void => {
     nextRunAt = target
     const delay = Math.max(1, target.getTime() - Date.now())
     const waitMs = Math.min(delay, MAX_TIMEOUT_MS)
@@ -451,12 +485,14 @@ export function createCron(config: CronJobConfig): CronJob {
       if (!active) return
       if (Date.now() + 5 < target.getTime()) {
         // Long-horizon timer clamped at MAX_TIMEOUT_MS; keep waiting.
-        scheduleNext()
+        wait(target)
         return
       }
-      void execute().then(() => {
-        if (active) scheduleNext()
-      })
+      // A run still going may be the last one allowed.
+      if (reachedMax() && inFlight > 0) return
+      void execute()
+      // Timers can fire a little early, which must not schedule the same tick again.
+      scheduleNext(new Date(Math.max(Date.now(), target.getTime())))
     }, waitMs)
 
     if (unref && typeof timer.unref === "function") {
@@ -486,7 +522,7 @@ export function createCron(config: CronJobConfig): CronJob {
       return active
     },
     get isRunning(): boolean {
-      return running
+      return inFlight > 0
     },
     start,
     stop,
@@ -495,7 +531,7 @@ export function createCron(config: CronJobConfig): CronJob {
       return {
         name: config.name,
         schedule: config.schedule,
-        running,
+        running: inFlight > 0,
         active,
         runs,
         errors,
@@ -560,8 +596,6 @@ export function cron(jobs: CronJobConfig | readonly CronJobConfig[]): HyperPlugi
         }
       }
     },
+    dispose: registry.stopAll,
   }
 }
-
-/** @deprecated Use {@link cron}. */
-export const cronPlugin: typeof cron = cron
