@@ -34,7 +34,7 @@ const SUITES: readonly SuiteMeta[] = [
   {
     id: "plaintext",
     label: "Plain text",
-    heading: "Fastest in the lineup.",
+    heading: "Performance by default.",
     unit: "req/s",
     decimals: 0,
     direction: "higher",
@@ -43,7 +43,7 @@ const SUITES: readonly SuiteMeta[] = [
   {
     id: "json",
     label: "JSON",
-    heading: "Fastest in the lineup.",
+    heading: "Performance by default.",
     unit: "req/s",
     decimals: 0,
     direction: "higher",
@@ -368,7 +368,7 @@ export function Benchmark() {
     ranked[0].value > ranked[1].value
   const heading =
     activeSuite.direction === "higher" && hyperLeads
-      ? "Fastest in the lineup."
+      ? "Performance by default."
       : activeSuite.heading
   const play = phase !== "idle"
   const entrance = phase === "enter"
