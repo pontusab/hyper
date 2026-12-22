@@ -1,5 +1,5 @@
 /**
- * @hyper/openapi — OpenAPI 3.1 serializer + Swagger UI for Hyper apps.
+ * @hyper/openapi — OpenAPI 3.1 / 3.2 serializer + Scalar API Reference for Hyper apps.
  *
  *   import { openapiHandlers } from "@hyper/openapi"
  *   const oa = openapiHandlers(app, { title: "My API", converters: [...] })
@@ -19,6 +19,8 @@ export type { JsonSchema, SchemaConverter } from "./converter.ts"
 export { generate } from "./generate.ts"
 export type { GenerateConfig, OpenAPIDoc, OpenAPIVersion } from "./generate.ts"
 export { openapiHandlers, openapiPlugin } from "./plugin.ts"
-export type { OpenApiPluginConfig } from "./plugin.ts"
+export type { OpenApiPluginConfig, OpenApiUi } from "./plugin.ts"
+export { DEFAULT_SCALAR_CDN_URL, scalarHtml } from "./scalar.ts"
+export type { ScalarHtmlOptions, ScalarTheme } from "./scalar.ts"
 export { swaggerHtml } from "./swagger.ts"
 export type { SwaggerHtmlOptions } from "./swagger.ts"

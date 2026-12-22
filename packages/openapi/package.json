@@ -2,7 +2,7 @@
   "name": "@hyper/openapi",
   "version": "1.0.0",
   "type": "module",
-  "description": "OpenAPI 3.1 serializer + Swagger UI for Hyper. Pluggable SchemaConverter.",
+  "description": "OpenAPI 3.1 / 3.2 serializer + Scalar API Reference for Hyper. Pluggable SchemaConverter.",
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "@hyper/core"
-import { type SchemaConverter, generate, isStandardSchema, openapiHandlers } from "../index.ts"
+import {
+  type SchemaConverter,
+  DEFAULT_SCALAR_CDN_URL,
+  generate,
+  isStandardSchema,
+  openapiHandlers,
+  scalarHtml,
+  swaggerHtml,
+} from "../index.ts"
 
 /** Resolve every `$ref` JSON Pointer inside an OpenAPI document and assert it exists. */
 function assertAllRefsResolve(doc: Record<string, unknown>): number {
@@ -102,7 +110,7 @@ describe("@hyper/openapi", () => {
     ).toEqual({ value: { name: "ada" } })
   })
 
-  test("openapiHandlers returns json spec + html docs", async () => {
+  test("openapiHandlers returns json spec + Scalar API Reference html docs by default", async () => {
     const { spec, docs } = openapiHandlers(a, { title: "T" })
     const r1 = spec(new Request("http://local/openapi.json"))
     expect(r1.headers.get("content-type")).toContain("application/json")
@@ -111,7 +119,64 @@ describe("@hyper/openapi", () => {
     const r2 = docs(new Request("http://local/docs"))
     expect(r2.headers.get("content-type")).toContain("text/html")
     const html = await r2.text()
-    expect(html).toContain("swagger-ui")
+    expect(html).toContain(DEFAULT_SCALAR_CDN_URL)
+    expect(html).toContain("createApiReference")
+    expect(html).toContain('"/openapi.json"')
+    expect(html).toContain("<title>T</title>")
+    expect(html).not.toContain("swagger-ui")
+  })
+
+  test("openapiHandlers supports Scalar customization and opt-in Swagger UI", async () => {
+    const scalar = openapiHandlers(a, {
+      title: "Acme API",
+      specUrl: "/api/openapi.json",
+      theme: "kepler",
+      layout: "classic",
+      darkMode: true,
+      proxyUrl: "https://proxy.scalar.com",
+      nonce: "r4nd0m",
+      scalar: { hideModels: true },
+    })
+    const scalarDoc = await scalar.docs(new Request("http://local/docs")).text()
+    expect(scalarDoc).toContain('<meta property="csp-nonce" content="r4nd0m" />')
+    expect(scalarDoc).toContain('<script type="module" nonce="r4nd0m">')
+    expect(scalarDoc).toContain('"url":"/api/openapi.json"')
+    expect(scalarDoc).toContain('"theme":"kepler"')
+    expect(scalarDoc).toContain('"layout":"classic"')
+    expect(scalarDoc).toContain('"darkMode":true')
+    expect(scalarDoc).toContain('"proxyUrl":"https://proxy.scalar.com"')
+    expect(scalarDoc).toContain('"hideModels":true')
+
+    const swagger = openapiHandlers(a, {
+      title: "Legacy Docs",
+      specUrl: "/api/openapi.json",
+      ui: "swagger",
+    })
+    const swaggerDoc = await swagger.docs(new Request("http://local/docs")).text()
+    expect(swaggerDoc).toContain("swagger-ui")
+    expect(swaggerDoc).toContain("<title>Legacy Docs</title>")
+    expect(swaggerDoc).toContain('"/api/openapi.json"')
+    expect(swaggerHtml({ title: "Standalone" })).toContain("swagger-ui")
+  })
+
+  test("scalarHtml escapes HTML/script breakouts and preserves custom scalar sources", () => {
+    const unsafe = scalarHtml({
+      title: '<script>alert("xss")</script>',
+      specUrl: '/openapi.json"</script><script>evil()</script>',
+      cdnUrl: "https://cdn.example.com/scalar.js",
+      nonce: 'abc" onload="evil()',
+    })
+    expect(unsafe).toContain("&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;")
+    expect(unsafe).not.toContain("</script><script>evil()")
+    expect(unsafe).toContain("\\u003c/script\\u003e")
+    expect(unsafe).toContain('nonce="abc&quot; onload=&quot;evil()"')
+    expect(unsafe).toContain("https://cdn.example.com/scalar.js")
+
+    const multi = scalarHtml({
+      scalar: { sources: [{ title: "V1", url: "/v1/openapi.json" }] },
+    })
+    expect(multi).toContain('"sources":[{"title":"V1","url":"/v1/openapi.json"}]')
+    expect(multi).not.toContain('"url":"/openapi.json"')
   })
 
   test("supports OpenAPI 3.1.1 / 3.2.0, summary/description, params/headers, and Standard JSON Schema v1", () => {

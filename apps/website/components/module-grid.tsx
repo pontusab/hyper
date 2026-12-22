@@ -71,7 +71,7 @@ const featured = [
     name: "openapi",
     label: "OpenAPI",
     category: "API",
-    summary: "Generate an OpenAPI 3.1 spec and Swagger UI.",
+    summary: "Generate an OpenAPI 3.1 spec and Scalar API Reference.",
     path: "M4 3H18L24 9V25H4ZM17 3V10H24M11 13L8 16L11 19M17 13L20 16L17 19",
   },
   {

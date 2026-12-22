@@ -8,9 +8,16 @@
 
 import type { HyperApp, HyperPlugin } from "@hyper/core"
 import { type GenerateConfig, type OpenAPIDoc, generate } from "./generate.ts"
-import { type SwaggerHtmlOptions, swaggerHtml } from "./swagger.ts"
+import { type ScalarHtmlOptions, scalarHtml } from "./scalar.ts"
+import { swaggerHtml } from "./swagger.ts"
 
-export interface OpenApiPluginConfig extends GenerateConfig, SwaggerHtmlOptions {}
+/** Interactive API documentation UI rendered by `openapiHandlers().docs`. */
+export type OpenApiUi = "scalar" | "swagger"
+
+export interface OpenApiPluginConfig extends GenerateConfig, ScalarHtmlOptions {
+  /** Interactive API documentation UI to serve from `docs`. Default: `"scalar"`. */
+  readonly ui?: OpenApiUi
+}
 
 export function openapiPlugin(_config: OpenApiPluginConfig = {}): HyperPlugin {
   return {
@@ -46,10 +53,24 @@ export function openapiHandlers(
 } {
   const doc = generate(app, config)
   const docJson = JSON.stringify(doc)
-  const html = swaggerHtml({
-    ...(config.specUrl !== undefined && { specUrl: config.specUrl }),
-    ...(config.title !== undefined && { title: config.title }),
-  })
+  const ui: OpenApiUi = config.ui ?? "scalar"
+  const html =
+    ui === "swagger"
+      ? swaggerHtml({
+          ...(config.specUrl !== undefined && { specUrl: config.specUrl }),
+          ...(config.title !== undefined && { title: config.title }),
+        })
+      : scalarHtml({
+          ...(config.specUrl !== undefined && { specUrl: config.specUrl }),
+          ...(config.title !== undefined && { title: config.title }),
+          ...(config.theme !== undefined && { theme: config.theme }),
+          ...(config.layout !== undefined && { layout: config.layout }),
+          ...(config.darkMode !== undefined && { darkMode: config.darkMode }),
+          ...(config.proxyUrl !== undefined && { proxyUrl: config.proxyUrl }),
+          ...(config.cdnUrl !== undefined && { cdnUrl: config.cdnUrl }),
+          ...(config.nonce !== undefined && { nonce: config.nonce }),
+          ...(config.scalar !== undefined && { scalar: config.scalar }),
+        })
   return {
     doc,
     spec: () => new Response(docJson, SPEC_INIT),

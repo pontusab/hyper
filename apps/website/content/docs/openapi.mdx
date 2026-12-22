@@ -1,6 +1,6 @@
 ---
 title: OpenAPI
-description: Emit OpenAPI 3.1 / 3.2 JSON specs and serve Swagger UI directly from declared routes and Standard Schema validators.
+description: Emit OpenAPI 3.1 / 3.2 JSON specs and serve Scalar API Reference directly from declared routes and Standard Schema validators.
 ---
 
 `@hyper/openapi` converts your Hyper route table and Standard Schema inputs into an OpenAPI 3.1 (`3.1.0` / `3.1.1`) or OpenAPI `3.2.0` document without maintaining separate YAML files or decorators.
@@ -17,7 +17,7 @@ hyper add openapi
 
 ## Serve `/openapi.json` and `/docs`
 
-Use `openapiHandlers(app, config)` to mount the JSON specification and interactive Swagger UI:
+Use `openapiHandlers(app, config)` to mount the JSON specification and interactive [Scalar](https://github.com/scalar/scalar) API Reference (default; pass `ui: "swagger"` to use Swagger UI instead):
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"

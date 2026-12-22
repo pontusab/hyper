@@ -1,6 +1,6 @@
 # @hyper/openapi
 
-OpenAPI 3.1 / 3.2 serializer and Swagger UI for Hyper with automatic Standard JSON Schema v1 detection and pluggable `SchemaConverter` support.
+OpenAPI 3.1 / 3.2 serializer and Scalar API Reference (with optional Swagger UI) for Hyper with automatic Standard JSON Schema v1 detection and pluggable `SchemaConverter` support.
 
 ## Install
 
