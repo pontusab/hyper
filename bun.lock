@@ -104,7 +104,7 @@
     },
     "packages/api-key": {
       "name": "@hyper/api-key",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -126,7 +126,7 @@
     },
     "packages/basic-auth": {
       "name": "@hyper/basic-auth",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -148,7 +148,7 @@
     },
     "packages/circuit-breaker": {
       "name": "@hyper/circuit-breaker",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -159,7 +159,7 @@
     },
     "packages/cli": {
       "name": "@usehyper/cli",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "bin": {
         "hyper": "bin/hyper.js",
       },
@@ -174,7 +174,7 @@
     },
     "packages/client": {
       "name": "@hyper/client",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -226,7 +226,7 @@
     },
     "packages/create-hyper": {
       "name": "create-hyper",
-      "version": "1.0.1",
+      "version": "1.1.0",
       "bin": {
         "create-hyper": "bin/create-hyper.js",
       },
@@ -269,7 +269,7 @@
     },
     "packages/effect": {
       "name": "@hyper/effect",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/openapi": "workspace:*",
@@ -317,7 +317,7 @@
     },
     "packages/ip-filter": {
       "name": "@hyper/ip-filter",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -350,7 +350,7 @@
     },
     "packages/mcp": {
       "name": "@hyper/mcp",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -361,7 +361,7 @@
     },
     "packages/msgpack": {
       "name": "@hyper/msgpack",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -417,7 +417,7 @@
     },
     "packages/otel": {
       "name": "@hyper/otel",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -483,7 +483,7 @@
     },
     "packages/testing": {
       "name": "@hyper/testing",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/log": "workspace:*",

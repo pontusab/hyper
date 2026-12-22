@@ -5,4 +5,4 @@
  * `@usehyper/cli`'s `runInit` directly.
  */
 
-export const VERSION = "1.0.1"
+export const VERSION = "1.1.0"

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-22
+
+This release fixes several security problems, and some fixes change behavior. Look for **Breaking** below before updating. Components already in your project change only when you run `hyper update`.
+
 ### Added
 
 - `hyper build --smol` bakes Bun's smaller GC heap into the binary. It lowers RSS for services with a small live heap, but slows allocation-heavy apps.
