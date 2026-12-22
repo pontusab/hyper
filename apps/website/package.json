@@ -8,6 +8,7 @@
     "build": "next build",
     "start": "next start -p 3001",
     "typecheck": "tsc --noEmit",
+    "record:terminal": "bun run scripts/record-terminal.ts",
     "vercel-build": "cd ../.. && bun run ./tools/build-snapshots.ts && cd apps/website && next build"
   },
   "dependencies": {
@@ -29,6 +30,7 @@
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@vgpu/wgsl": "0.7.0",
+    "@xterm/headless": "6.0.0",
     "tailwindcss": "4.3.5",
     "typescript": "7.1.2"
   }

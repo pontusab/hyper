@@ -25,6 +25,7 @@ singleQuote = false
 trailingComma = "all"
 arrowParens = "always"
 endOfLine = "lf"
+ignorePatterns = ["apps/website/content/terminal-session.json"]
 
 [lint]
 ignorePatterns = [

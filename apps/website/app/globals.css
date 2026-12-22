@@ -307,6 +307,62 @@ body {
   color: transparent;
 }
 
+/* Homepage terminal: a fixed character grid, so every glyph sits in its own cell. */
+.terminal-screen {
+  height: calc(var(--rows) * 1lh + 1.5rem);
+  overflow: auto;
+  padding: 0.75rem 1rem;
+  color: #e4e8f0;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-variant-ligatures: none;
+  line-height: 18px;
+  scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
+  scrollbar-width: thin;
+}
+.terminal-screen:focus-visible {
+  outline: 1px solid rgba(255, 255, 255, 0.4);
+  outline-offset: -1px;
+}
+.terminal-buffer {
+  position: relative;
+  width: calc(var(--cols) * 1ch);
+}
+.terminal-line {
+  height: 1lh;
+  white-space: pre;
+}
+.terminal-cell {
+  display: inline-flex;
+  justify-content: center;
+  height: 1lh;
+  vertical-align: top;
+  /* The web font's Latin subset has no symbols, and its fallback draws some double width. */
+  font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
+}
+/* The character stays selectable; its background does the drawing. */
+.terminal-glyph {
+  overflow: hidden;
+  -webkit-text-fill-color: transparent;
+}
+.terminal-cursor {
+  position: absolute;
+  width: 1ch;
+  height: 1lh;
+  background: #e4e8f0;
+  animation: terminal-blink 1.1s step-end infinite;
+}
+@keyframes terminal-blink {
+  50% {
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .terminal-cursor {
+    animation: none;
+  }
+}
+
 /* Benchmark bars: Hyper is a charged beam; the rest stay matte metal. */
 .bench-track {
   background: rgba(255, 255, 255, 0.025);

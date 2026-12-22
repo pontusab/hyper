@@ -2,17 +2,17 @@
 
 import { useState } from "react"
 import { CodePanel } from "./code-panel"
-import { CREATE_CMD } from "./create-command"
+import { Terminal } from "./terminal"
 
 const EXAMPLES = {
   Routes: {
     filename: "src/app.ts",
     code: `import { Hyper, created, notFound, ok } from "@hyper/core"
-import { z } from "zod"
+import * as v from "valibot"
 
-const CreateUser = z.object({
-  name: z.string().min(1),
-  email: z.string().email(),
+const CreateUser = v.object({
+  name: v.pipe(v.string(), v.minLength(1)),
+  email: v.pipe(v.string(), v.email()),
 })
 
 const users = new Map([["1", { id: "1", name: "Ada", email: "ada@hyperjs.ai" }]])
@@ -29,18 +29,6 @@ export default new Hyper()
     users.set(user.id, user)
     return created(user)
   })`,
-  },
-  Run: {
-    filename: "terminal",
-    code: `${CREATE_CMD}
-cd app
-bun run dev
-
-curl http://localhost:3000/users/1
-curl -X POST http://localhost:3000/users \\
-  -H "content-type: application/json" \\
-  -d '{"name":"Grace","email":"grace@hyperjs.ai"}'`,
-    copyText: `${CREATE_CMD}\ncd app\nbun run dev`,
   },
   Test: {
     filename: "test/app.test.ts",
@@ -119,17 +107,19 @@ bunx hyper build --bundle --minify`,
   },
 } as const
 
-type TabName = keyof typeof EXAMPLES
+type TabName = "Setup" | keyof typeof EXAMPLES
+
+const TABS = ["Setup", ...Object.keys(EXAMPLES)] as TabName[]
 
 export function StarterExamples() {
-  const [tab, setTab] = useState<TabName>("Routes")
+  const [tab, setTab] = useState<TabName>("Setup")
 
   return (
     <section id="examples" className="home-section">
       <div className="home-heading">
         <h2>Your first API.</h2>
         <div className="home-tabs" role="tablist" aria-label="Starter project">
-          {(Object.keys(EXAMPLES) as TabName[]).map((name) => (
+          {TABS.map((name) => (
             <button
               key={name}
               type="button"
@@ -143,7 +133,7 @@ export function StarterExamples() {
         </div>
       </div>
       <div role="tabpanel" aria-label={tab}>
-        <CodePanel key={tab} {...EXAMPLES[tab]} />
+        {tab === "Setup" ? <Terminal /> : <CodePanel key={tab} {...EXAMPLES[tab]} />}
       </div>
     </section>
   )

@@ -1,0 +1,271 @@
+#!/usr/bin/env bun
+/**
+ * Records the homepage terminal session.
+ *
+ * Drives a real zsh in a PTY against the *published* CLI, from an empty home
+ * directory so nothing comes from a warm cache. Output goes through a headless
+ * terminal emulator and is stored as timed line changes, which the site replays
+ * without shipping an emulator.
+ *
+ *   bun run record:terminal
+ *
+ * Needs network access, and port 3000 must be free.
+ */
+
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { dirname, join, resolve } from "node:path"
+import { Terminal } from "@xterm/headless"
+import type { Chapter, Frame, Recording, Span } from "../lib/terminal-recording"
+
+const COLS = 120
+const ROWS = 28
+const OUT = resolve(import.meta.dir, "../content/terminal-session.json")
+/** Longest pause kept in the replay; real waits beyond this are shortened. */
+const MAX_IDLE_MS = 1400
+const FRAME_MS = 33
+
+/** Checks the port without sending a request, which would show up in the app's log. */
+async function isListening() {
+  try {
+    const socket = await Bun.connect({ hostname: "localhost", port: 3000, socket: { data() {} } })
+    socket.end()
+    return true
+  } catch {
+    return false
+  }
+}
+
+if (await isListening()) throw new Error("port 3000 is in use; stop that server before recording")
+
+// Kept short because `hyper build` prints the absolute output path.
+const home = await realpath(await mkdtemp("/tmp/hyper-"))
+await mkdir(join(home, ".tmp"))
+
+const term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 5000, allowProposedApi: true })
+const decoder = new TextDecoder()
+const frames: Frame[] = []
+const chapters: Chapter[] = []
+let previous: string[] = []
+let transcript = ""
+let dirty = false
+let cursorVisible = true
+for (const final of ["h", "l"]) {
+  term.parser.registerCsiHandler({ prefix: "?", final }, (params) => {
+    if (params.includes(25)) cursorVisible = final === "h"
+    return false
+  })
+}
+const startedAt = performance.now()
+
+function color(mode: "fg" | "bg", cell: NonNullable<ReturnType<typeof readCell>>) {
+  const isDefault = mode === "fg" ? cell.isFgDefault() : cell.isBgDefault()
+  if (isDefault) return undefined
+  const value = mode === "fg" ? cell.getFgColor() : cell.getBgColor()
+  const isRgb = mode === "fg" ? cell.isFgRGB() : cell.isBgRGB()
+  return isRgb ? `#${value.toString(16).padStart(6, "0")}` : value
+}
+
+function readCell(line: number, column: number) {
+  return term.buffer.active.getLine(line)?.getCell(column)
+}
+
+function readLine(index: number): Span[] {
+  const spans: Span[] = []
+  let lastStyle = ""
+  for (let x = 0; x < COLS; x++) {
+    const cell = readCell(index, x)
+    if (!cell || cell.getWidth() === 0) continue
+    const fg = color("fg", cell)
+    const bg = color("bg", cell)
+    const style = {
+      ...(fg !== undefined && { f: fg }),
+      ...(bg !== undefined && { b: bg }),
+      ...(cell.isBold() && { s: 1 as const }),
+      ...(cell.isDim() && { d: 1 as const }),
+      ...(cell.isUnderline() && { u: 1 as const }),
+      ...(cell.isInverse() && { i: 1 as const }),
+    }
+    const key = JSON.stringify(style)
+    const chars = cell.getChars() || " "
+    const last = spans.at(-1)
+    if (last && key === lastStyle) spans[spans.length - 1] = { ...last, t: last.t + chars }
+    else spans.push({ t: chars, ...style })
+    lastStyle = key
+  }
+  // Drop unstyled trailing whitespace.
+  const tail = spans.at(-1)
+  if (tail && Object.keys(tail).length === 1) {
+    const trimmed = tail.t.trimEnd()
+    if (trimmed) spans[spans.length - 1] = { t: trimmed }
+    else spans.pop()
+  }
+  return spans
+}
+
+function capture() {
+  if (!dirty) return
+  dirty = false
+  const buffer = term.buffer.active
+  const lines: [number, Span[]][] = []
+  const next: string[] = []
+  for (let i = 0; i < buffer.length; i++) {
+    const spans = readLine(i)
+    const key = JSON.stringify(spans)
+    next.push(key)
+    if ((previous[i] ?? "[]") !== key) lines.push([i, spans])
+  }
+  previous = next
+  frames.push({
+    at: Math.round(performance.now() - startedAt),
+    rows: buffer.length,
+    cursor: cursorVisible ? [buffer.baseY + buffer.cursorY, buffer.cursorX] : null,
+    lines,
+  })
+}
+
+const shell = Bun.spawn(["/bin/zsh", "-f", "-i"], {
+  cwd: home,
+  env: {
+    HOME: home,
+    TMPDIR: join(home, ".tmp"),
+    PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    SHELL: "/bin/zsh",
+    TERM: "xterm-256color",
+    COLORTERM: "truecolor",
+    LANG: "en_US.UTF-8",
+    PS1: "%F{39}%~%f %B$%b ",
+    PROMPT_EOL_MARK: "",
+  },
+  terminal: {
+    cols: COLS,
+    rows: ROWS,
+    data(_terminal, data) {
+      transcript += decoder.decode(data, { stream: true })
+      term.write(data, () => {
+        dirty = true
+      })
+    },
+  },
+})
+const pty = shell.terminal!
+const timer = setInterval(capture, FRAME_MS)
+
+async function waitFor(pattern: string | RegExp, from: number, timeoutMs = 90_000) {
+  const deadline = performance.now() + timeoutMs
+  while (performance.now() < deadline) {
+    const text = Bun.stripANSI(transcript.slice(from))
+    if (typeof pattern === "string" ? text.includes(pattern) : pattern.test(text)) return
+    await Bun.sleep(20)
+  }
+  throw new Error(`timed out waiting for ${pattern}\n${transcript.slice(from)}`)
+}
+
+const mark = () => transcript.length
+
+async function type(command: string) {
+  for (const char of command) {
+    pty.write(char)
+    await Bun.sleep(char === " " ? 70 : 34 + Math.random() * 42)
+  }
+  await Bun.sleep(260)
+  const from = mark()
+  pty.write("\r")
+  return from
+}
+
+const prompt = /~\S* \$ $/
+
+async function run(command: string) {
+  const from = await type(command)
+  await waitFor(prompt, from)
+}
+
+function chapter(name: string) {
+  capture()
+  chapters.push({ name, frame: frames.length })
+}
+
+async function answer(question: string, from: number, thinkMs: number) {
+  await waitFor(question, from)
+  await Bun.sleep(thinkMs)
+  const next = mark()
+  pty.write("\r")
+  return next
+}
+
+async function untilListening() {
+  const deadline = performance.now() + 20_000
+  while (!(await isListening())) {
+    if (performance.now() > deadline) throw new Error("server did not start")
+    await Bun.sleep(50)
+  }
+}
+
+try {
+  await waitFor(prompt, 0)
+
+  chapter("Create")
+  await Bun.sleep(500)
+  let from = await type("bun create hyper app")
+  from = await answer("Which template would you like", from, 1300)
+  from = await answer("Add extra components now?", from, 1300)
+  from = await answer("Include AI agent rules", from, 700)
+  from = await answer("Initialize a new git repository?", from, 600)
+  await waitFor("Ready to build", from)
+  await waitFor(prompt, from)
+  await Bun.sleep(1200)
+
+  chapter("Start")
+  await run("cd app")
+  await Bun.sleep(300)
+  await type("bun run dev")
+  await untilListening()
+  for (const path of ["/health", "/users"]) {
+    await Bun.sleep(800)
+    const res = await fetch(`http://localhost:3000${path}`)
+    if (!res.ok) throw new Error(`GET ${path} returned ${res.status}`)
+  }
+  await Bun.sleep(1200)
+  from = mark()
+  pty.write("\x03")
+  await waitFor(prompt, from)
+
+  chapter("Test")
+  await Bun.sleep(500)
+  await run("bunx hyper test")
+  await Bun.sleep(1000)
+
+  chapter("Build")
+  await run("bunx hyper build")
+  await Bun.sleep(900)
+  await run("./dist/app &")
+  await untilListening()
+  await Bun.sleep(400)
+  await run("curl localhost:3000/users/u1")
+  await Bun.sleep(200)
+  capture()
+} finally {
+  clearInterval(timer)
+  pty.write("\x03kill %1\r")
+  await Bun.sleep(300)
+  shell.kill("SIGKILL") // interactive zsh ignores SIGTERM
+  await shell.exited
+  await rm(home, { recursive: true, force: true })
+}
+
+// Shorten long waits, keeping everything else at recorded speed.
+let clock = 0
+let last = frames[0]?.at ?? 0
+const paced = frames.map((frame) => {
+  clock += Math.min(frame.at - last, MAX_IDLE_MS)
+  last = frame.at
+  return { ...frame, at: clock }
+})
+
+const recording: Recording = { cols: COLS, rows: ROWS, chapters, frames: paced }
+await Bun.write(OUT, `${JSON.stringify(recording)}\n`)
+await Bun.write(join(tmpdir(), "hyper-terminal.txt"), Bun.stripANSI(transcript))
+console.log(
+  `recorded ${paced.length} frames, ${(clock / 1000).toFixed(1)}s, ${(Bun.file(OUT).size / 1024).toFixed(0)} KB`,
+)
