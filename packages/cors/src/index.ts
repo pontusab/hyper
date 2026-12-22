@@ -11,7 +11,7 @@
  * O(1) lookup per request.
  *
  * Usage:
- *   app({ plugins: [corsPlugin({ origin: ["https://app.example.com"] })] })
+ *   app({ plugins: [cors({ origin: ["https://app.example.com"] })] })
  */
 
 import type { HyperPlugin } from "@hyper/core"
@@ -68,7 +68,7 @@ const PREFLIGHT_DENIED_INIT: ResponseInit = {
   headers: new Headers({ vary: "Origin, Access-Control-Request-Headers" }),
 }
 
-export function corsPlugin(config: CorsConfig): HyperPlugin {
+export function cors(config: CorsConfig): HyperPlugin {
   assertValid(config)
   const resolveOrigin = compileOriginResolver(config.origin)
   const allowMethods = (config.methods ?? DEFAULT_METHODS).join(", ")
@@ -126,3 +126,6 @@ export function corsPlugin(config: CorsConfig): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link cors}. */
+export const corsPlugin: typeof cors = cors

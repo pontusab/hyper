@@ -8,13 +8,13 @@ typed event with a stable shape. Secrets marked via
 
 ```ts
 import { Hyper, created } from "@hyper/core"
-import { hyperLog } from "@hyper/log"
+import { log } from "@hyper/log"
 import * as v from "valibot"
 
 const OrderSchema = v.object({ id: v.string(), total: v.number() })
 
 export default new Hyper()
-  .use(hyperLog({ service: "orders" }))
+  .use(log({ service: "orders" }))
   .post("/orders", { body: OrderSchema }, async ({ body, ctx }) => {
     const order = await ctx.db.orders.insert(body)
     ctx.log.event("order.placed", { orderId: order.id, total: order.total })

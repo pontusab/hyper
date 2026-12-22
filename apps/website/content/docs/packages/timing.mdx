@@ -16,28 +16,26 @@ hyper add timing
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { timingPlugin } from "@hyper/timing"
+import { timing } from "@hyper/timing"
 
-export default new Hyper()
-  .use(timingPlugin({ crossOrigin: true }))
-  .get("/users", async ({ ctx }) => {
-    ctx.timing?.start("auth", "Verify session")
-    // ...
-    ctx.timing?.end("auth")
+export default new Hyper().use(timing({ crossOrigin: true })).get("/users", async ({ ctx }) => {
+  ctx.timing?.start("auth", "Verify session")
+  // ...
+  ctx.timing?.end("auth")
 
-    const users = await ctx.timing?.measure("db", () => queryUsers(), "Postgres query")
-    return ok({ users })
-  })
+  const users = await ctx.timing?.measure("db", () => queryUsers(), "Postgres query")
+  return ok({ users })
+})
 ```
 
-For per-route timing, attach `timing()` as route middleware instead of the app-wide plugin.
+Register `timing()` first so it measures the middleware after it. It also works on a sub-app or a single route.
 
 ## Exports & options
 
-| Export               | Purpose                                                                    |
-| -------------------- | -------------------------------------------------------------------------- |
-| `timingPlugin(cfg?)` | App-wide `HyperPlugin` attaching `ctx.timing` and writing `Server-Timing`. |
-| `timing(cfg?)`       | Route-level `Middleware` variant.                                          |
+| Export               | Purpose                                                                                       |
+| -------------------- | --------------------------------------------------------------------------------------------- |
+| `timing(cfg?)`       | Middleware attaching `ctx.timing` and writing `Server-Timing`.                                |
+| `timingPlugin(cfg?)` | The same as a plugin. It covers every route in the app, including those registered before it. |
 
 | Option             | Default   | Description                                                               |
 | ------------------ | --------- | ------------------------------------------------------------------------- |

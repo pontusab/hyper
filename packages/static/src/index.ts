@@ -10,7 +10,7 @@
  *   - Index resolution & SPA fallback (`spa: true`)
  *
  * Usage:
- *   new Hyper().use(staticPlugin({ root: "./public", spa: true }))
+ *   new Hyper().use(staticFiles({ root: "./public", spa: true }))
  */
 
 import { stat } from "node:fs/promises"
@@ -382,7 +382,7 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
 /**
  * Hyper plugin that serves static files before dynamic routing via `preRoute`.
  */
-export function staticPlugin(config: StaticConfig): HyperPlugin {
+export function staticFiles(config: StaticConfig): HyperPlugin {
   const handler = serveStatic(config)
   return {
     name: "@hyper/static",
@@ -393,3 +393,6 @@ export function staticPlugin(config: StaticConfig): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link staticFiles}. */
+export const staticPlugin: typeof staticFiles = staticFiles

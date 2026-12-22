@@ -14,11 +14,11 @@ Wires the alias `@hyper/rate-limit` to `src/hyper/rate-limit/` (configurable in 
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { authRateLimitPlugin, rateLimit } from "@hyper/rate-limit"
+import { authRateLimit, rateLimit } from "@hyper/rate-limit"
 
 export default new Hyper()
   .use(rateLimit({ max: 100, windowMs: 60_000 }))
-  .use(authRateLimitPlugin())
+  .use(authRateLimit())
   .listen(3000)
 ```
 

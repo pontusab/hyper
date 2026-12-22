@@ -16,11 +16,11 @@ hyper add static
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { staticPlugin } from "@hyper/static"
+import { staticFiles } from "@hyper/static"
 
 export default new Hyper()
   .use(
-    staticPlugin({
+    staticFiles({
       root: "./public",
       prefix: "/assets",
       maxAge: 31536000,
@@ -35,7 +35,7 @@ For single-page applications, enable `spa: true` so client-side routes without f
 
 ```ts title="src/app.ts"
 export default new Hyper().use(
-  staticPlugin({
+  staticFiles({
     root: "./dist",
     spa: true,
   }),

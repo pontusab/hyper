@@ -12,11 +12,11 @@ bunx hyper add static
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { staticPlugin } from "@hyper/static"
+import { staticFiles } from "@hyper/static"
 
 export default new Hyper()
   .use(
-    staticPlugin({
+    staticFiles({
       root: "./public",
       prefix: "/assets",
       maxAge: 31536000,

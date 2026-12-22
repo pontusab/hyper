@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "@hyper/core"
-import { DevRecorder, devMcpPlugin } from "../index.ts"
+import { DevRecorder, devMcp } from "../index.ts"
 
 describe("@hyper/dev-mcp", () => {
   const hi = route
@@ -14,7 +14,7 @@ describe("@hyper/dev-mcp", () => {
   const recorder = new DevRecorder()
   const a = app({
     routes: [hi, secret],
-    plugins: [devMcpPlugin({ enabled: true, recorder })],
+    plugins: [devMcp({ enabled: true, recorder })],
   })
 
   async function call(
@@ -91,7 +91,7 @@ describe("@hyper/dev-mcp", () => {
   test("plugin is a no-op when disabled", async () => {
     const quiet = app({
       routes: [hi],
-      plugins: [devMcpPlugin({ enabled: false })],
+      plugins: [devMcp({ enabled: false })],
     })
     const res = await quiet.fetch(
       new Request("http://local/.hyper/mcp", { method: "POST", body: "{}" }),

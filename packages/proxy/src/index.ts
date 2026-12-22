@@ -96,9 +96,21 @@ function extractPathname(rawUrl: string): string {
 }
 
 /**
- * Create a standalone streaming proxy function usable in any Hyper route handler.
+ * Streaming reverse proxy.
+ *
+ * With `prefix`, returns a plugin that forwards every matching request before
+ * routing: `app.use(proxy({ prefix: "/api", target }))`. Without it, returns a
+ * function to call from a route handler: `({ req }) => forward(req)`.
  */
-export function proxy(config: ProxyConfig): (req: Request) => Promise<Response> {
+export function proxy(config: ProxyPluginConfig): HyperPlugin
+export function proxy(config: ProxyConfig): (req: Request) => Promise<Response>
+export function proxy(
+  config: ProxyConfig | ProxyPluginConfig,
+): HyperPlugin | ((req: Request) => Promise<Response>) {
+  return "prefix" in config ? prefixProxy(config) : createForwarder(config)
+}
+
+function createForwarder(config: ProxyConfig): (req: Request) => Promise<Response> {
   const baseTarget = validateTarget(config.target)
   const basePath = baseTarget.pathname === "/" ? "" : baseTarget.pathname.replace(/\/+$/, "")
   const timeoutMs = config.timeoutMs ?? 30_000
@@ -189,16 +201,13 @@ export function proxy(config: ProxyConfig): (req: Request) => Promise<Response> 
   }
 }
 
-/**
- * Hyper plugin that proxies requests matching `prefix` directly in `preRoute`.
- */
-export function proxyPlugin(config: ProxyPluginConfig): HyperPlugin {
+function prefixProxy(config: ProxyPluginConfig): HyperPlugin {
   const prefix = normalizePrefix(config.prefix)
   const prefixWithSlash = prefix === "/" ? "/" : `${prefix}/`
   const stripPrefix = config.stripPrefix ?? false
   const userRewrite = config.rewritePath
 
-  const forward = proxy({
+  const forward = createForwarder({
     ...config,
     rewritePath(pathname, req) {
       let nextPath = pathname
@@ -222,3 +231,6 @@ export function proxyPlugin(config: ProxyPluginConfig): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link proxy} with a `prefix`. */
+export const proxyPlugin: (config: ProxyPluginConfig) => HyperPlugin = prefixProxy

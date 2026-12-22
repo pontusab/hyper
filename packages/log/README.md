@@ -16,10 +16,10 @@ Wires the alias `@hyper/log` to `src/hyper/log/` (configurable in `hyper.config.
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { hyperLog } from "@hyper/log"
+import { log } from "@hyper/log"
 
 export default new Hyper()
-  .use(hyperLog({ service: "orders" }))
+  .use(log({ service: "orders" }))
   .get("/health", ({ ctx }) => {
     ctx.log.event("health.check", { ok: true })
     return { ok: true }

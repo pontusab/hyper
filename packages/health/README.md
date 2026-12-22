@@ -12,10 +12,10 @@ bunx hyper add health
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { healthPlugin } from "@hyper/health"
+import { health } from "@hyper/health"
 
 export default new Hyper().use(
-  healthPlugin({
+  health({
     cacheMs: 2_000,
     timeoutMs: 3_000,
     checks: {

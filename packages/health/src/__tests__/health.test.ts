@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, ok } from "@hyper/core"
-import { healthPlugin } from "../index.ts"
+import { health } from "../index.ts"
 
 describe("@hyper/health", () => {
   test("serves /livez, /readyz, and /healthz with parallel checks", async () => {
     let dbUp = true
     const app = new Hyper()
       .use(
-        healthPlugin({
+        health({
           timeoutMs: 100,
           checks: {
             db: () => (dbUp ? { ok: true } : { ok: false, message: "connection lost" }),
@@ -56,7 +56,7 @@ describe("@hyper/health", () => {
   test("enforces per-check timeout and supports result caching", async () => {
     let calls = 0
     const app = new Hyper().use(
-      healthPlugin({
+      health({
         timeoutMs: 25,
         cacheMs: 5_000,
         checks: {

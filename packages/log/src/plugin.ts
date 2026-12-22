@@ -1,5 +1,5 @@
 /**
- * hyperLog({ ... }) — the reference plugin.
+ * log({ ... }) — the reference plugin.
  *
  * Wires a per-request LogBuilder into `ctx.log` via the plugin protocol:
  *
@@ -52,7 +52,7 @@ export interface HyperLogPluginConfig extends LogConfig {
   includeHeaders?: boolean
 }
 
-export function hyperLog(config: HyperLogPluginConfig = {}): HyperPlugin {
+export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
   const drains = config.drains ?? [stdoutDrain()]
   const minLevel = config.level ?? "info"
   const clock = config.clock ?? Date.now
@@ -149,3 +149,6 @@ export function hyperLog(config: HyperLogPluginConfig = {}): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link log}. */
+export const hyperLog: typeof log = log

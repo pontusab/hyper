@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, ok } from "@hyper/core"
-import { llmsTxtPlugin } from "../index.ts"
+import { llmsTxt } from "../index.ts"
 
 describe("@hyper/llms-txt", () => {
   test("pre-renders /llms.txt and /llms-full.txt from app routes with ETag 304 support", async () => {
     const app = new Hyper()
       .use(
-        llmsTxtPlugin({
+        llmsTxt({
           title: "Hyper Demo API",
           description: "Fast Bun API for demo tasks.",
           baseUrl: "https://api.example.com",

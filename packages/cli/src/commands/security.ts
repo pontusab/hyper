@@ -185,13 +185,13 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
       level: "fail",
       message: `${authRoutes.length} route(s) marked authEndpoint but no auto-rate-limit plugin installed.`,
       why: "Auth endpoints unthrottled are trivially credential-stuffable.",
-      fix: "Add `authRateLimitPlugin()` from @hyper/rate-limit (limit: 10, window: '1m' is a good default).",
+      fix: "Add `authRateLimit()` from @hyper/rate-limit (limit: 10, window: '1m' is a good default).",
     })
   } else if (authRoutes.length > 0) {
     out.push({
       id: "sec-auth-rate",
       level: "pass",
-      message: `authRateLimitPlugin is guarding ${authRoutes.length} auth route(s)`,
+      message: `authRateLimit is guarding ${authRoutes.length} auth route(s)`,
     })
   }
 

@@ -69,7 +69,7 @@ describe("auth routes", () => {
     await assertResponse(res).hasStatus(401)
   })
 
-  test("auto-rate-limits auth endpoints via authRateLimitPlugin", async () => {
+  test("auto-rate-limits auth endpoints via authRateLimit", async () => {
     const { app } = createTestApp({ config: { authRateLimit: 2 } })
 
     const r1 = await call(app, "POST", "/api/v1/auth/login", {

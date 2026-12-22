@@ -1,26 +1,26 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "@hyper/core"
-import { cspPlugin } from "../index.ts"
+import { csp } from "../index.ts"
 
 describe("@hyper/csp", () => {
   test("emits strict default-src 'none' CSP for JSON APIs", async () => {
     const a = app({
       routes: [route.get("/").handle(() => ({ ok: true }))],
-      plugins: [cspPlugin()],
+      plugins: [csp()],
     })
     const res = await a.fetch(new Request("http://local/"))
-    const csp = res.headers.get("content-security-policy")!
-    expect(csp).toContain("default-src 'none'")
-    expect(csp).toContain("frame-ancestors 'none'")
-    expect(csp).toContain("form-action 'none'")
-    expect(csp).toContain("object-src 'none'")
-    expect(csp).toContain("upgrade-insecure-requests")
+    const header = res.headers.get("content-security-policy")!
+    expect(header).toContain("default-src 'none'")
+    expect(header).toContain("frame-ancestors 'none'")
+    expect(header).toContain("form-action 'none'")
+    expect(header).toContain("object-src 'none'")
+    expect(header).toContain("upgrade-insecure-requests")
   })
 
   test("reportOnly flag switches header name", async () => {
     const a = app({
       routes: [route.get("/").handle(() => ({ ok: true }))],
-      plugins: [cspPlugin({ reportOnly: true })],
+      plugins: [csp({ reportOnly: true })],
     })
     const res = await a.fetch(new Request("http://local/"))
     expect(res.headers.get("content-security-policy")).toBeNull()
@@ -30,7 +30,7 @@ describe("@hyper/csp", () => {
   test("nonce: adds 'nonce-…' to script-src per response", async () => {
     const a = app({
       routes: [route.get("/").handle(({ ctx }) => ({ nonce: ctx.cspNonce }))],
-      plugins: [cspPlugin({ nonce: true, directives: { "script-src": ["'self'"] } })],
+      plugins: [csp({ nonce: true, directives: { "script-src": ["'self'"] } })],
     })
     const r1 = await a.fetch(new Request("http://local/"))
     const r2 = await a.fetch(new Request("http://local/"))
@@ -45,7 +45,7 @@ describe("@hyper/csp", () => {
   test("reportUri adds report-uri + Report-To", async () => {
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
-      plugins: [cspPlugin({ reportUri: "https://reports.example.com/csp" })],
+      plugins: [csp({ reportUri: "https://reports.example.com/csp" })],
     })
     const res = await a.fetch(new Request("http://local/"))
     expect(res.headers.get("content-security-policy")).toContain(

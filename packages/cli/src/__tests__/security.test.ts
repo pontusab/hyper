@@ -29,7 +29,7 @@ describe("hyper security --check — auditApp", () => {
     expect(f.level).toBe("fail")
   })
 
-  test("flags authEndpoint routes with no authRateLimitPlugin", async () => {
+  test("flags authEndpoint routes with no authRateLimit", async () => {
     const a = app({
       routes: [
         route

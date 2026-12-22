@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, ok } from "@hyper/core"
-import { proxy, proxyPlugin } from "../index.ts"
+import { proxy } from "../index.ts"
 
 describe("@hyper/proxy", () => {
   test("forwards prefix-matched requests with path stripping, hop-by-hop removal, and X-Forwarded headers", async () => {
@@ -29,7 +29,7 @@ describe("@hyper/proxy", () => {
 
     const app = new Hyper()
       .use(
-        proxyPlugin({
+        proxy({
           prefix: "/api/billing",
           target: "https://billing.internal:8443",
           stripPrefix: true,

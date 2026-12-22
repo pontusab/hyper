@@ -79,13 +79,13 @@ Wrap any database client with `wrapQueries` from `@hyper/log` to record query co
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { hyperLog, wrapQueries } from "@hyper/log"
+import { log, wrapQueries } from "@hyper/log"
 import { SQL } from "bun"
 
 const sql = new SQL(process.env.DATABASE_URL!)
 
 export default new Hyper()
-  .use(hyperLog({ service: "api" }))
+  .use(log({ service: "api" }))
   .derive(({ ctx }) => ({
     db: wrapQueries(sql, { logger: ctx.log, name: "postgres" }),
   }))

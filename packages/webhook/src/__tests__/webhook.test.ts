@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
 import { Hyper, ok } from "@hyper/core"
-import { verifyWebhookSignature, webhook, webhookPlugin } from "../index.ts"
+import { verifyWebhookSignature, webhook } from "../index.ts"
 
 describe("@hyper/webhook", () => {
   test("verifies Stripe signatures with timestamp tolerance & secret rotation", async () => {
@@ -15,7 +15,7 @@ describe("@hyper/webhook", () => {
 
     const app = new Hyper()
       .use(
-        webhookPlugin({
+        webhook({
           path: "/stripe",
           provider: "stripe",
           secret: [newSecret, oldSecret],
@@ -57,7 +57,7 @@ describe("@hyper/webhook", () => {
     const sig = `sha256=${createHmac("sha256", secret).update(body).digest("hex")}`
 
     const app = new Hyper()
-      .use(webhookPlugin({ path: "/gh", provider: "github", secret }))
+      .use(webhook({ path: "/gh", provider: "github", secret }))
       .post("/gh", ({ ctx }) => ok({ id: ctx.webhook?.id, text: ctx.webhook?.text }))
 
     const res = await app.fetch(
@@ -83,7 +83,7 @@ describe("@hyper/webhook", () => {
 
     const slackApp = new Hyper()
       .use(
-        webhookPlugin({
+        webhook({
           path: "/slack",
           provider: "slack",
           secret: slackSecret,
@@ -114,7 +114,7 @@ describe("@hyper/webhook", () => {
 
     const stdApp = new Hyper()
       .use(
-        webhookPlugin({
+        webhook({
           path: "/svix",
           provider: "standard",
           secret: stdSecret,
@@ -141,10 +141,10 @@ describe("@hyper/webhook", () => {
 
   test("rejects tampered payloads before JSON parsing and validates secret at boot", async () => {
     expect(() => webhook({ secret: "" })).toThrow(/secret/)
-    expect(() => webhookPlugin({ path: "/hook", secret: "" })).toThrow(/secret/)
+    expect(() => webhook({ path: "/hook", secret: "" })).toThrow(/secret/)
 
     const app = new Hyper()
-      .use(webhookPlugin({ path: "/hook", provider: "hmac", secret: "s", header: "x-sig" }))
+      .use(webhook({ path: "/hook", provider: "hmac", secret: "s", header: "x-sig" }))
       .post("/hook", () => ok({ ok: true }))
 
     const res = await app.fetch(

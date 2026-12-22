@@ -16,14 +16,14 @@ hyper add log
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { hyperLog, stdoutDrain, wrapQueries } from "@hyper/log"
+import { log, stdoutDrain, wrapQueries } from "@hyper/log"
 import { SQL } from "bun"
 
 const sql = new SQL(process.env.DATABASE_URL!)
 
 export default new Hyper()
   .use(
-    hyperLog({
+    log({
       service: "billing-api",
       drain: stdoutDrain(),
     }),
@@ -42,7 +42,7 @@ export default new Hyper()
 
 | Export                                                     | Purpose                                                             |
 | ---------------------------------------------------------- | ------------------------------------------------------------------- |
-| `hyperLog(config)`                                         | Plugin attaching `ctx.log` and emitting one wide event per request. |
+| `log(config)`                                              | Plugin attaching `ctx.log` and emitting one wide event per request. |
 | `wrapQueries(client, opts)`                                | Wraps a DB client to record query count and duration on `ctx.log`.  |
 | `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests).        |
 | `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.        |

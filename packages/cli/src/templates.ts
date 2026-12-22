@@ -75,7 +75,7 @@ const MINIMAL_PKG = `{
 `
 
 const API_APP = `import { Hyper, ok, route } from "@hyper/core"
-import { hyperLog } from "@hyper/log"
+import { log } from "@hyper/log"
 
 const health = route.get("/health").handle(() => ok({ ok: true }))
 const listUsers = route.get("/users").handle(() => ok([{ id: "u1", name: "Ada" }]))
@@ -84,12 +84,12 @@ const getUser = route
   .handle(({ params }) => ok({ id: params.id, name: "Ada" }))
 
 export default new Hyper()
-  .use(hyperLog({ service: "my-hyper-app" }))
+  .use(log({ service: "my-hyper-app" }))
   .use([health, listUsers, getUser])
 `
 
 const AI_APP = `import { Hyper, ok, route } from "@hyper/core"
-import { hyperLog } from "@hyper/log"
+import { log } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
 
 const health = route.get("/health").handle(() => ok({ ok: true }))
@@ -113,7 +113,7 @@ const getNote = route
   .handle(({ params }) => ok({ id: params.id, title: "Welcome to Hyper" }))
 
 const api = new Hyper()
-  .use(hyperLog({ service: "my-hyper-app" }))
+  .use(log({ service: "my-hyper-app" }))
   .use([health, listNotes, getNote])
 
 const oa = openapiHandlers(api.build(), { title: "my-hyper-app", version: "0.1.0" })
@@ -125,9 +125,9 @@ export default new Hyper()
 `
 
 const PRODUCTION_APP = `import { Hyper, ok, route } from "@hyper/core"
-import { corsPlugin } from "@hyper/cors"
-import { healthPlugin } from "@hyper/health"
-import { hyperLog } from "@hyper/log"
+import { cors } from "@hyper/cors"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
 import { rateLimit } from "@hyper/rate-limit"
 
@@ -144,9 +144,9 @@ const getItem = route
   .handle(({ params }) => ok({ id: params.id, name: "Hyper" }))
 
 const api = new Hyper()
-  .use(hyperLog({ service: "my-hyper-app" }))
-  .use(corsPlugin({ origin: ["http://localhost:3000", "http://localhost:5173"] }))
-  .use(healthPlugin())
+  .use(log({ service: "my-hyper-app" }))
+  .use(cors({ origin: ["http://localhost:3000", "http://localhost:5173"] }))
+  .use(health())
   .use(rateLimit({ window: "1m", limit: 120 }))
   .use([health, listItems, getItem])
 

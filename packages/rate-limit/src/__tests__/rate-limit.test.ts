@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "@hyper/core"
-import { authRateLimitPlugin, rateLimit } from "../index.ts"
+import { authRateLimit, rateLimit } from "../index.ts"
 
 describe("@hyper/rate-limit", () => {
   test("429s after limit is reached, with Retry-After", async () => {
@@ -20,7 +20,7 @@ describe("@hyper/rate-limit", () => {
   })
 })
 
-describe("@hyper/rate-limit :: authRateLimitPlugin", () => {
+describe("@hyper/rate-limit :: authRateLimit", () => {
   test("auto-limits routes declaring meta.authEndpoint = true", async () => {
     const login = route
       .post("/auth/login")
@@ -29,7 +29,7 @@ describe("@hyper/rate-limit :: authRateLimitPlugin", () => {
     const unprotected = route.post("/public").handle(() => ({ ok: true }))
     const a = app({
       routes: [login, unprotected],
-      plugins: [authRateLimitPlugin({ limit: 2, window: "1m" })],
+      plugins: [authRateLimit({ limit: 2, window: "1m" })],
     })
     const hits = async (path: string) =>
       a.fetch(
@@ -61,7 +61,7 @@ describe("@hyper/rate-limit :: authRateLimitPlugin", () => {
       .handle(() => ({ ok: true }))
     const a = app({
       routes: [login, reset],
-      plugins: [authRateLimitPlugin({ limit: 1, window: "1m" })],
+      plugins: [authRateLimit({ limit: 1, window: "1m" })],
     })
     const call = async (p: string) =>
       a.fetch(

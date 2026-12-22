@@ -37,18 +37,18 @@ export const getUser = route
 
 ## Composing apps with `.use()`
 
-`.use()` accepts sub-`Hyper` instances, `HyperApp`, `Route` / `Route[]`, plugins (`hyperLog()`, `corsPlugin()`, `staticPlugin()`, `timingPlugin()`, `webhookPlugin()`, `healthPlugin()`, `cronPlugin()`, `llmsTxtPlugin()`), and route middleware (`rateLimit()`, `apiKey()`, `basicAuth()`, `etag()`, `circuitBreaker()`, `contextStorage()`).
+`.use()` accepts sub-`Hyper` instances, `HyperApp`, `Route` / `Route[]`, plugins (`log()`, `cors()`, `staticFiles()`, `webhook()`, `health()`, `cron()`, `llmsTxt()`), and route middleware (`timing()`, `rateLimit()`, `apiKey()`, `basicAuth()`, `etag()`, `circuitBreaker()`, `contextStorage()`).
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { corsPlugin } from "@hyper/cors"
-import { hyperLog } from "@hyper/log"
+import { cors } from "@hyper/cors"
+import { log } from "@hyper/log"
 import users from "./routes/users.ts"
 import posts from "./routes/posts.ts"
 
 export default new Hyper()
-  .use(hyperLog({ service: "api" }))
-  .use(corsPlugin({ origin: ["https://example.com"] }))
+  .use(log({ service: "api" }))
+  .use(cors({ origin: ["https://example.com"] }))
   .use(users)
   .use("/v1", posts)
 ```

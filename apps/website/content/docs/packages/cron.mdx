@@ -16,11 +16,11 @@ hyper add cron
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { cronPlugin } from "@hyper/cron"
+import { cron } from "@hyper/cron"
 
 export default new Hyper()
   .use(
-    cronPlugin([
+    cron([
       {
         name: "prune-sessions",
         schedule: "*/15 * * * *",
@@ -43,7 +43,7 @@ export default new Hyper()
 
 | Export               | Purpose                                                                                        |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
-| `cronPlugin(jobs)`   | Starts configured jobs at boot and exposes `ctx.cron` (`get`, `trigger`, `stopAll`, `status`). |
+| `cron(jobs)`         | Starts configured jobs at boot and exposes `ctx.cron` (`get`, `trigger`, `stopAll`, `status`). |
 | `createCron(config)` | Creates a standalone controllable `CronJob` (`start`, `stop`, `trigger`, `stats`).             |
 | `parseCron(expr)`    | Compiles a cron expression into a `CronSchedule` with `.nextRun(from, tz)`.                    |
 
@@ -57,5 +57,5 @@ export default new Hyper()
 | `runOnInit`      | `false`     | Runs once immediately when started.                                         |
 | `maxRuns`        | Unlimited   | Auto-stops the job after N executions.                                      |
 | `unref`          | `true`      | Calls `.unref()` on internal timers so tests and CLIs exit cleanly.         |
-| `autoStart`      | `true`      | Automatically starts the job when mounted via `cronPlugin`.                 |
+| `autoStart`      | `true`      | Automatically starts the job when mounted via `cron`.                       |
 | `onError`        | `undefined` | Callback `(error, name) => void` invoked when `run()` throws or rejects.    |

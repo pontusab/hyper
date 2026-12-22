@@ -12,14 +12,12 @@ bunx hyper add timing
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { timingPlugin } from "@hyper/timing"
+import { timing } from "@hyper/timing"
 
-export default new Hyper()
-  .use(timingPlugin({ crossOrigin: true }))
-  .get("/users", async ({ ctx }) => {
-    const users = await ctx.timing?.measure("db", () => queryUsers(), "Postgres query")
-    return ok({ users })
-  })
+export default new Hyper().use(timing({ crossOrigin: true })).get("/users", async ({ ctx }) => {
+  const users = await ctx.timing?.measure("db", () => queryUsers(), "Postgres query")
+  return ok({ users })
+})
 ```
 
 Inspect spans natively in Chrome, Safari, and Firefox DevTools under the Network → Timing tab.

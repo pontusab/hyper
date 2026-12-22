@@ -1,12 +1,12 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "@hyper/core"
-import { corsPlugin } from "../index.ts"
+import { cors } from "../index.ts"
 
 describe("@hyper/cors", () => {
   const r = route.get("/").handle(() => "ok")
   const a = app({
     routes: [r],
-    plugins: [corsPlugin({ origin: ["https://example.com"], credentials: true })],
+    plugins: [cors({ origin: ["https://example.com"], credentials: true })],
   })
 
   test("responds to preflight with allowed origin", async () => {
@@ -39,17 +39,17 @@ describe("@hyper/cors", () => {
   })
 
   test("throws on wildcard+credentials combo (even with allowAnyOrigin)", () => {
-    expect(() => corsPlugin({ origin: "*", credentials: true, allowAnyOrigin: true })).toThrow(
+    expect(() => cors({ origin: "*", credentials: true, allowAnyOrigin: true })).toThrow(
       /credentials/,
     )
   })
 
   test("throws on bare wildcard origin without allowAnyOrigin opt-in", () => {
-    expect(() => corsPlugin({ origin: "*" })).toThrow(/refused by default/)
+    expect(() => cors({ origin: "*" })).toThrow(/refused by default/)
   })
 
   test("allowAnyOrigin: true permits wildcard explicitly (opt-in footgun)", () => {
-    expect(() => corsPlugin({ origin: "*", allowAnyOrigin: true })).not.toThrow()
+    expect(() => cors({ origin: "*", allowAnyOrigin: true })).not.toThrow()
   })
 
   test("simple GET gets ACAO header when origin allowed", async () => {

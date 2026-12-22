@@ -10,7 +10,7 @@ import { ErrorEnvelopeSchema } from "../schemas/common.ts"
  * `/api/v1/auth` routes — registration, login, and current-user profile.
  *
  * `authEndpoint: true` opts `/register` and `/login` into `@hyper/rate-limit`'s
- * `authRateLimitPlugin` automatically without duplicating middleware per route.
+ * `authRateLimit` automatically without duplicating middleware per route.
  */
 export function createAuthRoutes(requireAuth: Middleware) {
   return new Hyper()

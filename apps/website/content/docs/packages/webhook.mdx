@@ -16,11 +16,11 @@ hyper add webhook
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { webhookPlugin } from "@hyper/webhook"
+import { webhook } from "@hyper/webhook"
 
 export default new Hyper()
   .use(
-    webhookPlugin({
+    webhook({
       path: "/webhooks/stripe",
       provider: "stripe",
       secret: [process.env.STRIPE_WEBHOOK_SECRET!, process.env.STRIPE_WEBHOOK_SECRET_PREV!],
@@ -32,6 +32,8 @@ export default new Hyper()
     return ok({ received: event?.type })
   })
 ```
+
+Without `path`, `webhook()` is middleware for a single route. JSON bodies are already parsed by then, so it checks a re-serialized copy, which can reject a valid signature.
 
 ## Built-in providers
 
@@ -45,12 +47,13 @@ export default new Hyper()
 
 ## Options
 
-| Option         | Default             | Description                                                                  |
-| -------------- | ------------------- | ---------------------------------------------------------------------------- |
-| `provider`     | `"hmac"`            | Provider preset (`"stripe"`, `"github"`, `"slack"`, `"standard"`, `"hmac"`). |
-| `secret`       | Required            | Single signing secret or array of secrets for zero-downtime key rotation.    |
-| `toleranceSec` | `300`               | Max allowed clock skew / replay window in seconds (`0` disables).            |
-| `header`       | `"x-signature-256"` | Signature header name (for `provider: "hmac"`).                              |
-| `prefix`       | `""`                | Optional prefix stripped before decoding (for `provider: "hmac"`).           |
-| `algorithm`    | `"sha256"`          | `"sha256"` or `"sha512"` (for `provider: "hmac"`).                           |
-| `encoding`     | `"hex"`             | `"hex"` or `"base64"` (for `provider: "hmac"`).                              |
+| Option         | Default             | Description                                                                                            |
+| -------------- | ------------------- | ------------------------------------------------------------------------------------------------------ |
+| `path`         | `undefined`         | Path, list of paths, or `(pathname, req) => boolean` to verify before the body is parsed. Recommended. |
+| `provider`     | `"hmac"`            | Provider preset (`"stripe"`, `"github"`, `"slack"`, `"standard"`, `"hmac"`).                           |
+| `secret`       | Required            | Single signing secret or array of secrets for zero-downtime key rotation.                              |
+| `toleranceSec` | `300`               | Max allowed clock skew / replay window in seconds (`0` disables).                                      |
+| `header`       | `"x-signature-256"` | Signature header name (for `provider: "hmac"`).                                                        |
+| `prefix`       | `""`                | Optional prefix stripped before decoding (for `provider: "hmac"`).                                     |
+| `algorithm`    | `"sha256"`          | `"sha256"` or `"sha512"` (for `provider: "hmac"`).                                                     |
+| `encoding`     | `"hex"`             | `"hex"` or `"base64"` (for `provider: "hmac"`).                                                        |

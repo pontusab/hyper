@@ -241,7 +241,7 @@ function servePrebaked(req: Request, doc: PrebakedDoc): Response {
  * Hyper plugin that compiles `/llms.txt` and `/llms-full.txt` once at boot
  * from `app.routeList` and serves them in `preRoute`.
  */
-export function llmsTxtPlugin(config: LlmsTxtConfig = {}): HyperPlugin {
+export function llmsTxt(config: LlmsTxtConfig = {}): HyperPlugin {
   const indexPath = config.path ?? "/llms.txt"
   const fullPath = config.fullPath === undefined ? "/llms-full.txt" : config.fullPath
   const cacheControl = config.cacheControl ?? "public, max-age=60"
@@ -271,3 +271,6 @@ export function llmsTxtPlugin(config: LlmsTxtConfig = {}): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link llmsTxt}. */
+export const llmsTxtPlugin: typeof llmsTxt = llmsTxt

@@ -16,11 +16,11 @@ hyper add csp
 
 ```ts title="src/app.ts"
 import { Hyper, html } from "@hyper/core"
-import { cspPlugin } from "@hyper/csp"
+import { csp } from "@hyper/csp"
 
 export default new Hyper()
   .use(
-    cspPlugin({
+    csp({
       nonce: true,
       directives: {
         "default-src": ["'self'"],

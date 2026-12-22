@@ -212,7 +212,7 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
  * Hyper plugin serving `/livez`, `/readyz`, and `/healthz` probes via `preRoute`
  * and exposing `ctx.health` for graceful draining.
  */
-export function healthPlugin(config: HealthConfig = {}): HyperPlugin {
+export function health(config: HealthConfig = {}): HyperPlugin {
   const healthPath = config.path === undefined ? "/healthz" : config.path
   const livenessPath = config.livenessPath === undefined ? "/livez" : config.livenessPath
   const readinessPath = config.readinessPath === undefined ? "/readyz" : config.readinessPath
@@ -253,3 +253,6 @@ export function healthPlugin(config: HealthConfig = {}): HyperPlugin {
     },
   }
 }
+
+/** @deprecated Use {@link health}. */
+export const healthPlugin: typeof health = health

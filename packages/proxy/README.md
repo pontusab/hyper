@@ -12,10 +12,10 @@ bunx hyper add proxy
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { proxyPlugin } from "@hyper/proxy"
+import { proxy } from "@hyper/proxy"
 
 export default new Hyper().use(
-  proxyPlugin({
+  proxy({
     prefix: "/api/billing",
     target: "https://billing.internal:8080",
     stripPrefix: true,

@@ -1,11 +1,11 @@
 import { Hyper, ok } from "@hyper/core"
-import { corsPlugin } from "@hyper/cors"
-import { healthPlugin } from "@hyper/health"
+import { cors } from "@hyper/cors"
+import { health } from "@hyper/health"
 import { idempotency } from "@hyper/idempotency"
-import { type LogDrain, hyperLog, memoryDrain, stdoutDrain } from "@hyper/log"
+import { type LogDrain, log, memoryDrain, stdoutDrain } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
 import { valibotConverter } from "@hyper/openapi-valibot"
-import { authRateLimitPlugin } from "@hyper/rate-limit"
+import { authRateLimit } from "@hyper/rate-limit"
 import { timingPlugin } from "@hyper/timing"
 import { type AppConfigValues, loadConfig } from "./config.ts"
 import "./context.ts"
@@ -43,22 +43,22 @@ export function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}) {
   })
     // Core observability, resilience, and transport plugins
     .use(
-      healthPlugin({
+      health({
         checks: {
           store: () => store.ping(),
         },
       }),
     )
     .use(
-      corsPlugin({
+      cors({
         origin: config.corsOrigins,
         credentials: true,
         exposeHeaders: ["x-request-id", "server-timing", "idempotent-replayed"],
       }),
     )
     .use(timingPlugin({ crossOrigin: true }))
-    .use(hyperLog({ service: "workspace-api", drains: [drain] }))
-    .use(authRateLimitPlugin({ limit: config.authRateLimit, window: "1m" }))
+    .use(log({ service: "workspace-api", drains: [drain] }))
+    .use(authRateLimit({ limit: config.authRateLimit, window: "1m" }))
     .use(requestIdPlugin())
     // Singleton services (auto-disposed via Symbol.asyncDispose on shutdown)
     .decorate(() => ({ store, config }))

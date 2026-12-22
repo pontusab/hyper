@@ -4,7 +4,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { gzipSync } from "node:zlib"
 import { Hyper, ok } from "@hyper/core"
-import { staticPlugin } from "../index.ts"
+import { staticFiles } from "../index.ts"
 
 describe("@hyper/static", () => {
   let root = ""
@@ -25,7 +25,7 @@ describe("@hyper/static", () => {
 
   test("serves index.html, files, ETag 304, and falls through to API routes", async () => {
     const app = new Hyper()
-      .use(staticPlugin({ root, maxAge: 3600, immutable: true }))
+      .use(staticFiles({ root, maxAge: 3600, immutable: true }))
       .get("/api/ping", () => ok({ pong: true }))
 
     const home = await app.fetch(new Request("http://local/"))
@@ -47,7 +47,7 @@ describe("@hyper/static", () => {
   })
 
   test("supports prefix mounting and precompressed sidecar negotiation", async () => {
-    const app = new Hyper().use(staticPlugin({ root, prefix: "/assets", precompressed: true }))
+    const app = new Hyper().use(staticFiles({ root, prefix: "/assets", precompressed: true }))
 
     const res = await app.fetch(
       new Request("http://local/assets/app.js", {
@@ -60,7 +60,7 @@ describe("@hyper/static", () => {
   })
 
   test("supports HTTP Range (206) and invalid Range (416)", async () => {
-    const app = new Hyper().use(staticPlugin({ root }))
+    const app = new Hyper().use(staticFiles({ root }))
 
     const partial = await app.fetch(
       new Request("http://local/sub/data.txt", { headers: { range: "bytes=2-5" } }),
@@ -77,7 +77,7 @@ describe("@hyper/static", () => {
   })
 
   test("blocks dotfiles and path traversal by default", async () => {
-    const app = new Hyper().use(staticPlugin({ root }))
+    const app = new Hyper().use(staticFiles({ root }))
 
     const dot = await app.fetch(new Request("http://local/.env"))
     expect(dot.status).toBe(403)
@@ -87,7 +87,7 @@ describe("@hyper/static", () => {
   })
 
   test("SPA fallback serves index.html for client routes but not missing assets", async () => {
-    const app = new Hyper().use(staticPlugin({ root, spa: true }))
+    const app = new Hyper().use(staticFiles({ root, spa: true }))
 
     const routeRes = await app.fetch(new Request("http://local/dashboard/settings"))
     expect(routeRes.status).toBe(200)
@@ -98,7 +98,7 @@ describe("@hyper/static", () => {
   })
 
   test("HEAD returns headers with empty body", async () => {
-    const app = new Hyper().use(staticPlugin({ root }))
+    const app = new Hyper().use(staticFiles({ root }))
     const head = await app.fetch(new Request("http://local/sub/data.txt", { method: "HEAD" }))
     expect(head.status).toBe(200)
     expect(head.headers.get("content-length")).toBe("16")

@@ -11,7 +11,7 @@ A production-structured, multi-file Hyper API demonstrating recommended patterns
 - **Production middleware & plugins**:
   - `@hyper/health` (`/livez`, `/readyz`, `/healthz` with store readiness checks)
   - `@hyper/cors` (explicit allow-list)
-  - `@hyper/rate-limit` (`authRateLimitPlugin` protecting login & registration routes)
+  - `@hyper/rate-limit` (`authRateLimit` protecting login & registration routes)
   - `@hyper/idempotency` (`Idempotency-Key` safe replay on `POST` mutations)
   - `@hyper/timing` (`Server-Timing` spans via `ctx.timing?.measure(...)`)
   - `@hyper/log` (wide-event structured logging)

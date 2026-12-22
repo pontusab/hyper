@@ -1,7 +1,7 @@
 /**
  * @hyper/dev-mcp — localhost-only MCP server embedded under /.hyper/mcp.
  *
- *   app({ plugins: [devMcpPlugin({ enabled: process.env.NODE_ENV !== "production" })] })
+ *   app({ plugins: [devMcp({ enabled: process.env.NODE_ENV !== "production" })] })
  *
  * Safety:
  *   - Hard-disabled unless enabled=true (or NODE_ENV !== "production").
@@ -48,7 +48,7 @@ function fastPathname(rawUrl: string): string {
   return end < 0 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, end)
 }
 
-export function devMcpPlugin(config: DevMcpConfig = {}): HyperPlugin {
+export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
   const enabled = config.enabled ?? process.env.NODE_ENV !== "production"
   // Zero production overhead: register no request hooks when disabled so
   // production apps stay on Bun.serve's native compiled route fast path.
@@ -308,3 +308,6 @@ function isLocal(req: Request, allowed: Set<string>): boolean {
   if (xff && allowed.has(xff)) return true
   return !host || host === "local"
 }
+
+/** @deprecated Use {@link devMcp}. */
+export const devMcpPlugin: typeof devMcp = devMcp

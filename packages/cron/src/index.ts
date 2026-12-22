@@ -38,7 +38,7 @@ export interface CronJobConfig {
   readonly maxRuns?: number
   /** Call `.unref()` on internal timer so it does not keep the event loop alive. Default: true. */
   readonly unref?: boolean
-  /** Start automatically when mounted via `cronPlugin`. Default: true. */
+  /** Start automatically when mounted via `cron`. Default: true. */
   readonly autoStart?: boolean
   /** Error callback when `run` throws or rejects. */
   readonly onError?: (error: unknown, name: string) => void
@@ -511,7 +511,7 @@ export function createCron(config: CronJobConfig): CronJob {
  * Hyper plugin that registers and starts one or more cron jobs at boot,
  * exposing `ctx.cron` for status inspection, manual triggering, and shutdown.
  */
-export function cronPlugin(jobs: CronJobConfig | readonly CronJobConfig[]): HyperPlugin {
+export function cron(jobs: CronJobConfig | readonly CronJobConfig[]): HyperPlugin {
   const configs = Array.isArray(jobs) ? jobs : [jobs]
   const jobMap = new Map<string, CronJob>()
   const jobList: CronJob[] = []
@@ -562,3 +562,6 @@ export function cronPlugin(jobs: CronJobConfig | readonly CronJobConfig[]): Hype
     },
   }
 }
+
+/** @deprecated Use {@link cron}. */
+export const cronPlugin: typeof cron = cron

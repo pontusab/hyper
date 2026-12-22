@@ -18,11 +18,9 @@ bun add -d @hyper/dev-mcp
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { devMcpPlugin } from "@hyper/dev-mcp"
+import { devMcp } from "@hyper/dev-mcp"
 
-export default new Hyper()
-  .use(devMcpPlugin())
-  .get("/users/:id", ({ params }) => ok({ id: params.id }))
+export default new Hyper().use(devMcp()).get("/users/:id", ({ params }) => ok({ id: params.id }))
 ```
 
 ## Built-in dev tools
@@ -34,6 +32,6 @@ export default new Hyper()
 | `invoke_route`    | Invokes a route handler in-process via `app.invoke()` without leaving the server. |
 
 <Callout title="Zero production footprint">
-  `devMcpPlugin()` automatically becomes a no-op when `NODE_ENV === "production"` unless `enabled:
-  true` is passed explicitly, and `hyper build` strips it during AOT trimming.
+  `devMcp()` automatically becomes a no-op when `NODE_ENV === "production"` unless `enabled: true`
+  is passed explicitly, and `hyper build` strips it during AOT trimming.
 </Callout>

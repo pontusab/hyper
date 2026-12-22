@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, ok } from "@hyper/core"
-import { createCron, cronPlugin, parseCron } from "../index.ts"
+import { createCron, cron, parseCron } from "../index.ts"
 
 describe("@hyper/cron", () => {
   test("parses 5-field, 6-field, presets, and @every expressions accurately", () => {
@@ -47,7 +47,7 @@ describe("@hyper/cron", () => {
     let ran = 0
     const app = new Hyper()
       .use(
-        cronPlugin({
+        cron({
           name: "sync",
           schedule: "@hourly",
           autoStart: false,

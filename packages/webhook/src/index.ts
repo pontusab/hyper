@@ -8,7 +8,7 @@
  *   - `"standard"` — Standard Webhooks / Svix (`webhook-id`, `webhook-timestamp`, `webhook-signature`)
  *   - `"hmac"`     — Generic configurable HMAC-SHA256 / HMAC-SHA512 verifier
  *
- * Use `webhookPlugin({ path: "/webhooks/stripe", provider: "stripe", secret })`
+ * Use `webhook({ path: "/webhooks/stripe", provider: "stripe", secret })`
  * to verify exact raw wire bytes in `preRoute` before body parsing (preventing
  * unauthenticated JSON parsing DoS and guaranteeing byte-exact HMAC checks).
  */
@@ -292,11 +292,26 @@ function compilePathMatcher(
 }
 
 /**
- * Recommended: app-level plugin that verifies raw webhook bytes in `preRoute`
- * BEFORE Hyper parses the request body, rejecting forged payloads immediately
- * with `401` and attaching `ctx.webhook` in `before`.
+ * Verify webhook signatures and set `ctx.webhook`. Forged payloads get a `401`.
+ *
+ * With `path`, returns a plugin that checks the exact bytes received, before the
+ * body is parsed. This is the recommended form. Without it, returns middleware
+ * for a single route. JSON bodies are already parsed by then, so it checks a
+ * re-serialized copy, which can reject a valid signature.
  */
-export function webhookPlugin(config: WebhookPluginConfig): HyperPlugin {
+export function webhook(config: WebhookPluginConfig): HyperPlugin
+export function webhook(config: WebhookConfig): Middleware
+export function webhook(config: WebhookConfig | WebhookPluginConfig): HyperPlugin | Middleware {
+  return "path" in config ? webhookAtPath(config) : webhookMiddleware(config)
+}
+
+function webhookAtPath(config: WebhookPluginConfig): HyperPlugin {
+  if (config.path === undefined) {
+    // Matching nothing would let every payload through unverified.
+    throw new TypeError(
+      "webhook: `path` is undefined. Set it, or leave it out for route middleware.",
+    )
+  }
   assertValidSecrets(config.secret)
   const provider = config.provider ?? "hmac"
   const matchPath = compilePathMatcher(config.path)
@@ -331,13 +346,7 @@ export function webhookPlugin(config: WebhookPluginConfig): HyperPlugin {
   }
 }
 
-/**
- * Route-level middleware that verifies webhook signatures on routes whose raw
- * body has not yet been consumed (or reuses a payload already verified by
- * `webhookPlugin`). For POST routes with automatic JSON body parsing, prefer
- * {@link webhookPlugin} so verification runs on exact wire bytes before parsing.
- */
-export function webhook(config: WebhookConfig): Middleware {
+function webhookMiddleware(config: WebhookConfig): Middleware {
   assertValidSecrets(config.secret)
   const provider = config.provider ?? "hmac"
 
@@ -380,3 +389,6 @@ export function webhook(config: WebhookConfig): Middleware {
     return next()
   }
 }
+
+/** @deprecated Use {@link webhook} with a `path`. */
+export const webhookPlugin: (config: WebhookPluginConfig) => HyperPlugin = webhookAtPath

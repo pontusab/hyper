@@ -16,6 +16,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- Components are named after what they do, without the `Plugin` suffix: `cors()`, `csp()`, `cron()`, `health()`, `llmsTxt()`, `log()`, `devMcp()`, `authRateLimit()`, `staticFiles()`, `proxy({ prefix })`, and `webhook({ path })`. The old names still work and are marked deprecated.
 - Docs and the `ai`, `todo`, and `workspace-api` examples use Valibot instead of Zod. Every Standard Schema validator still works, and the Zod and ArkType converters are unchanged.
 - `memoryCache()` is now an LRU bounded to 10,000 entries and 64 MiB by default. It was unbounded.
 - Async handlers with a request timeout allocate less and resolve one microtask earlier.
@@ -23,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Deprecated
 
+- `corsPlugin`, `cspPlugin`, `cronPlugin`, `healthPlugin`, `llmsTxtPlugin`, `hyperLog`, `devMcpPlugin`, `authRateLimitPlugin`, `staticPlugin`, `proxyPlugin`, and `webhookPlugin`. Use the new names above.
 - `trpcPlugin()` and `openapiPlugin()`. Neither ever did anything, although the docs said they mounted endpoints. Use `trpcHandler()` and `openapiHandlers()`.
 
 ### Security

@@ -8,7 +8,7 @@
  *   form-action 'none'; object-src 'none'; upgrade-insecure-requests
  *
  * Consumers that serve HTML can provide a tighter HTML-shaped policy
- * using `cspPlugin({ directives: {...} })`. Per-response nonces are
+ * using `csp({ directives: {...} })`. Per-response nonces are
  * minted when `noncePlaceholder` is set — the handler can read the
  * nonce from `ctx.cspNonce` and inject it into inline `<script>` tags.
  */
@@ -72,7 +72,7 @@ declare module "@hyper/core" {
   }
 }
 
-export function cspPlugin(config: CspConfig = {}): HyperPlugin {
+export function csp(config: CspConfig = {}): HyperPlugin {
   const directives: Record<string, readonly string[]> = {
     ...API_DEFAULT,
     ...(config.directives as Record<string, readonly string[]> | undefined),
@@ -165,3 +165,6 @@ function serialize(directives: Record<string, readonly string[]>): string {
 function randomNonce(): string {
   return randomBytes(16).toString("base64url")
 }
+
+/** @deprecated Use {@link csp}. */
+export const cspPlugin: typeof csp = csp

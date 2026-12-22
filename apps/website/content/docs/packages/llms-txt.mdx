@@ -16,11 +16,11 @@ hyper add llms-txt
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { llmsTxtPlugin } from "@hyper/llms-txt"
+import { llmsTxt } from "@hyper/llms-txt"
 
 export default new Hyper()
   .use(
-    llmsTxtPlugin({
+    llmsTxt({
       title: "Acme API",
       description: "Production billing and customer API.",
       baseUrl: "https://api.acme.dev",
@@ -35,7 +35,7 @@ export default new Hyper()
 
 | Export                             | Purpose                                                                             |
 | ---------------------------------- | ----------------------------------------------------------------------------------- |
-| `llmsTxtPlugin(config?)`           | Pre-renders `/llms.txt` and `/llms-full.txt` at boot and serves them in `preRoute`. |
+| `llmsTxt(config?)`                 | Pre-renders `/llms.txt` and `/llms-full.txt` at boot and serves them in `preRoute`. |
 | `generateLlmsTxt(routes, config?)` | Pure Markdown generator returning `{ index, full }` strings.                        |
 
 | Option         | Default                | Description                                                                 |

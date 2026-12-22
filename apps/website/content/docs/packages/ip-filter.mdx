@@ -29,7 +29,7 @@ export default new Hyper()
   .get("/internal", () => ok({ ok: true }))
 ```
 
-Use `ipFilter(config)` as route middleware to restrict a single sub-app or endpoint, or `compileIpMatcher(rules)` to reuse the compiled CIDR matcher anywhere.
+`ipFilterPlugin()` checks every request before routing, including routes registered before it and paths that don't exist. To restrict only a sub-app or a single route, use the `ipFilter()` middleware. Use `compileIpMatcher(rules)` to reuse the compiled CIDR matcher anywhere.
 
 ## Options
 

@@ -6,7 +6,7 @@
  */
 
 import { type HyperApp, app, created, ok, route } from "@hyper/core"
-import { hyperLog } from "@hyper/log"
+import { log } from "@hyper/log"
 import { CreateNote, SearchQuery } from "./schemas.ts"
 import { type NoteStore, memoryNotes } from "./tools.ts"
 
@@ -51,7 +51,7 @@ const searchNotes = route
 const a: HyperApp = app({
   routes: [health, listNotes, createNote, searchNotes],
   decorate: [() => ({ notes: memoryNotes() })],
-  plugins: [hyperLog({ service: "ai-example" })],
+  plugins: [log({ service: "ai-example" })],
 })
 
 export default a

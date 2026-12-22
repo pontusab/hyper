@@ -12,11 +12,11 @@ bunx hyper add webhook
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { webhookPlugin } from "@hyper/webhook"
+import { webhook } from "@hyper/webhook"
 
 export default new Hyper()
   .use(
-    webhookPlugin({
+    webhook({
       path: "/webhooks/stripe",
       provider: "stripe",
       secret: process.env.STRIPE_WEBHOOK_SECRET!,

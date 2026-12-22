@@ -64,11 +64,11 @@ cookie is issued automatically the first time a session exists.
 
 ## Rate-limit auth routes
 
-Add `@hyper/rate-limit`'s `authRateLimitPlugin` and mark any route
+Add `@hyper/rate-limit`'s `authRateLimit` and mark any route
 with `meta.authEndpoint: true`:
 
 ```ts
-import { authRateLimitPlugin } from "@hyper/rate-limit"
+import { authRateLimit } from "@hyper/rate-limit"
 
-new Hyper().use(authRateLimitPlugin({ limit: 5, window: "1m" }))
+new Hyper().use(authRateLimit({ limit: 5, window: "1m" }))
 ```

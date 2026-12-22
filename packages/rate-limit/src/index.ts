@@ -169,7 +169,7 @@ const AUTH_STATE = new WeakMap<
   { path: string; limit: number; remaining: number; resetMs: number }
 >()
 
-export function authRateLimitPlugin(config: AuthRateLimitConfig = {}): HyperPlugin {
+export function authRateLimit(config: AuthRateLimitConfig = {}): HyperPlugin {
   const limit = config.limit ?? 10
   const window = config.window ?? "1m"
   const windowMs = typeof window === "string" ? parseDuration(window) : window
@@ -238,3 +238,6 @@ function parseDuration(s: string): number {
       throw new Error(`rate-limit: invalid unit "${m[2]}"`)
   }
 }
+
+/** @deprecated Use {@link authRateLimit}. */
+export const authRateLimitPlugin: typeof authRateLimit = authRateLimit

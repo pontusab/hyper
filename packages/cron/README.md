@@ -12,11 +12,11 @@ bunx hyper add cron
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { cronPlugin } from "@hyper/cron"
+import { cron } from "@hyper/cron"
 
 export default new Hyper()
   .use(
-    cronPlugin([
+    cron([
       {
         name: "cleanup-sessions",
         schedule: "*/15 * * * *",

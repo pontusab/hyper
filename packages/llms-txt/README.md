@@ -12,11 +12,11 @@ bunx hyper add llms-txt
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { llmsTxtPlugin } from "@hyper/llms-txt"
+import { llmsTxt } from "@hyper/llms-txt"
 
 export default new Hyper()
   .use(
-    llmsTxtPlugin({
+    llmsTxt({
       title: "Acme API",
       description: "Production billing and customer API.",
       baseUrl: "https://api.acme.dev",

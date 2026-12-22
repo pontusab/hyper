@@ -79,11 +79,11 @@ export default new Hyper()
 
 ## Rate limiting (`@hyper/rate-limit`)
 
-Protect public endpoints and login routes with `rateLimit()` or `authRateLimitPlugin()`:
+Protect public endpoints and login routes with `rateLimit()` or `authRateLimit()`:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { authRateLimitPlugin, rateLimit, sqliteRateLimit } from "@hyper/rate-limit"
+import { authRateLimit, rateLimit, sqliteRateLimit } from "@hyper/rate-limit"
 
 export default new Hyper()
   .use(
@@ -93,6 +93,6 @@ export default new Hyper()
       store: sqliteRateLimit({ path: "./.hyper/ratelimit.sqlite" }),
     }),
   )
-  .use(authRateLimitPlugin({ window: "1m", limit: 5 }))
+  .use(authRateLimit({ window: "1m", limit: 5 }))
   .get("/health", () => ok({ ok: true }))
 ```

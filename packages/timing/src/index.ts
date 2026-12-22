@@ -7,7 +7,7 @@
  *
  * Usage:
  *   new Hyper()
- *     .use(timingPlugin())
+ *     .use(timing())
  *     .get("/users", async ({ ctx }) => {
  *       const rows = await ctx.timing?.measure("db", () => fetchUsers(), "SQL")
  *       return ok(rows)

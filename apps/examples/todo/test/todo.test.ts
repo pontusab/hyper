@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test } from "bun:test"
 import { Hyper, conflict, created, notFound, ok } from "@hyper/core"
-import { hyperLog, memoryDrain } from "@hyper/log"
+import { log, memoryDrain } from "@hyper/log"
 import { CreateTodo, TodoParams } from "../src/schemas.ts"
 import { memoryStore } from "../src/store.ts"
 
@@ -8,7 +8,7 @@ function buildApp() {
   const drain = memoryDrain()
   const app = new Hyper()
     .decorate(() => ({ store: memoryStore() }))
-    .use(hyperLog({ drains: [drain], service: "todo-example" }))
+    .use(log({ drains: [drain], service: "todo-example" }))
     .get("/health", () => ok({ ok: true }))
     .get("/todos", async ({ ctx }) => ok(await ctx.store.list()))
     .post("/todos", { body: CreateTodo }, async ({ ctx, body }) =>
