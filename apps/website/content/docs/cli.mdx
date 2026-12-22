@@ -45,11 +45,12 @@ Run commands via `bunx hyper <command>` or add `@hyper/cli` to your project scri
 hyper build src/app.ts --bundle --minify --strict --explain
 ```
 
-| Flag        | Effect                                                           |
-| ----------- | ---------------------------------------------------------------- |
-| `--bundle`  | Bundle all dependencies into a single artifact.                  |
-| `--minify`  | Minify output JS.                                                |
-| `--dts`     | Emit `.d.ts` declarations alongside JS output.                   |
-| `--strict`  | Fail the build on undeclared errors or invalid route contracts.  |
-| `--explain` | Print the AOT compilation plan and emitted route graph summary.  |
-| `--no-trim` | Disable Bun 1.5 dead-code trimming of unused middleware/plugins. |
+| Flag        | Effect                                                             |
+| ----------- | ------------------------------------------------------------------ |
+| `--bundle`  | Bundle all dependencies into a single artifact.                    |
+| `--minify`  | Minify output JS.                                                  |
+| `--dts`     | Emit `.d.ts` declarations alongside JS output.                     |
+| `--strict`  | Fail the build on undeclared errors or invalid route contracts.    |
+| `--explain` | Print the AOT compilation plan and emitted route graph summary.    |
+| `--no-trim` | Disable Bun 1.5 dead-code trimming of unused middleware/plugins.   |
+| `--smol`    | Use a smaller GC heap: less RSS, slower for allocation-heavy apps. |

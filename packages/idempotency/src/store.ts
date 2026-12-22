@@ -20,9 +20,33 @@ export interface IdempotencyStore {
   unlock(key: string): void | Promise<void>
 }
 
+/**
+ * Amortized expiry: visits two entries per call through a live `Map` iterator,
+ * so abandoned keys are reclaimed without timers or full-map scans.
+ */
+function createSweeper<V>(
+  map: Map<string, V>,
+  isExpired: (value: V, now: number) => boolean,
+): (now: number) => void {
+  let cursor: MapIterator<[string, V]> | null = null
+  return (now) => {
+    for (let i = 0; i < 2; i++) {
+      if (cursor === null) cursor = map.entries()
+      const step = cursor.next()
+      if (step.done) {
+        cursor = null
+        return
+      }
+      if (isExpired(step.value[1], now)) map.delete(step.value[0])
+    }
+  }
+}
+
 export function memoryStore(): IdempotencyStore {
   const data = new Map<string, { value: CachedResponse; expires: number }>()
   const locks = new Map<string, number>()
+  const sweepData = createSweeper(data, (v, now) => v.expires < now)
+  const sweepLocks = createSweeper(locks, (expires, now) => expires < now)
   return {
     get(key) {
       const v = data.get(key)
@@ -34,12 +58,15 @@ export function memoryStore(): IdempotencyStore {
       return v.value
     },
     set(key, value, ttlMs) {
-      data.set(key, { value, expires: Date.now() + ttlMs })
+      const now = Date.now()
+      sweepData(now)
+      data.set(key, { value, expires: now + ttlMs })
     },
     lock(key, ttlMs) {
       const now = Date.now()
       const existing = locks.get(key)
       if (existing && existing >= now) return false
+      sweepLocks(now)
       locks.set(key, now + ttlMs)
       return true
     },

@@ -153,6 +153,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       ["--minify", "Minify the JS bundle (implies --bundle)"],
       ["--dts", "Emit .d.ts declarations (implies --bundle)"],
       ["--no-trim", "Keep the full Bun runtime in the compiled binary"],
+      ["--smol", "Bake in a smaller GC heap: less RSS, slower for allocation-heavy apps"],
       ["--no-compile-runtime", "Emit compact AOT artifact without embedding Bun runtime"],
       ["--strict", "Disallow runtime code generation from strings"],
       ["--explain[=<mode>]", "Print Bun AOT diagnostics (text, json, allocations, guards, trim)"],

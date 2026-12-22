@@ -39,13 +39,37 @@ class Bucket {
   }
 }
 
+/**
+ * Amortized expiry: visits two entries per call through a live `Map` iterator,
+ * so abandoned keys are reclaimed without timers or full-map scans.
+ */
+function createSweeper<V>(
+  map: Map<string, V>,
+  isExpired: (value: V, now: number) => boolean,
+): (now: number) => void {
+  let cursor: MapIterator<[string, V]> | null = null
+  return (now) => {
+    for (let i = 0; i < 2; i++) {
+      if (cursor === null) cursor = map.entries()
+      const step = cursor.next()
+      if (step.done) {
+        cursor = null
+        return
+      }
+      if (isExpired(step.value[1], now)) map.delete(step.value[0])
+    }
+  }
+}
+
 export function memoryLimiter(): RateLimitStore {
   const buckets = new Map<string, Bucket>()
+  const sweep = createSweeper(buckets, (b, now) => b.reset <= now)
   return {
     take(key, limit, windowMs) {
       const now = Date.now()
       let b = buckets.get(key)
       if (b === undefined || b.reset <= now) {
+        sweep(now)
         b = new Bucket(0, now + windowMs)
         buckets.set(key, b)
       }

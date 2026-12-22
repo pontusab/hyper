@@ -54,6 +54,7 @@ const BOOLEAN_FLAGS = new Set([
   "aot",
   "trim",
   "no-trim",
+  "smol",
   "no-compile-runtime",
   "strict",
   "aot-record-order",

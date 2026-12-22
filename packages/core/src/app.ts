@@ -49,7 +49,7 @@ import { coerce } from "./response.ts"
 import { EMPTY_PARAMS, Router } from "./router.ts"
 import { DEFAULT_SECURITY } from "./security.ts"
 import { type StandardSchemaV1, isThenable } from "./standard-schema.ts"
-import { withTimeout } from "./timeout.ts"
+import { settle } from "./timeout.ts"
 import type {
   AppConfig,
   AppContext,
@@ -210,8 +210,9 @@ export function app(config: AppConfig = {}): HyperApp {
           ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
           : cr.handler(new RequestContext(req, params, booted.staticCtx as unknown as AppContext))
         if (isThenable<HandlerReturn>(out)) {
-          const p = cr.timeoutMs > 0 ? withTimeout(out, cr.timeoutMs) : Promise.resolve(out)
-          return p.then(
+          return settle(
+            out,
+            cr.timeoutMs,
             (val) =>
               finalizeFast(
                 coerce(val, useHeaders),

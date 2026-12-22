@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { parseArgs } from "../args.ts"
 import { TEMPLATES } from "../templates.ts"
 
@@ -68,4 +71,36 @@ describe("cli templates", () => {
     expect(TEMPLATES.api!.components).toContain("core")
     expect(TEMPLATES.api!.components).toContain("log")
   })
+})
+
+describe("hyper build --smol", () => {
+  const build = async (dir: string, ...flags: string[]) => {
+    const p = Bun.spawn(
+      ["bun", join(import.meta.dir, "../bin.ts"), "build", "app.ts", "--force", ...flags],
+      { cwd: dir, stdout: "pipe", stderr: "pipe" },
+    )
+    const [out, err, code] = await Promise.all([p.stdout.text(), p.stderr.text(), p.exited])
+    return { code, output: out + err }
+  }
+
+  test("bakes --smol into the binary and rejects non-standalone output", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-smol-"))
+    try {
+      await writeFile(
+        join(dir, "app.ts"),
+        "console.log(JSON.stringify(process.execArgv))\nexport default {}\n",
+      )
+      expect((await build(dir, "--smol")).code).toBe(0)
+      const run = Bun.spawnSync([join(dir, "dist/app")])
+      expect(run.stdout.toString()).toContain("--smol")
+
+      for (const flag of ["--bundle", "--no-compile-runtime"]) {
+        const r = await build(dir, "--smol", flag)
+        expect(r.code).toBe(2)
+        expect(r.output).toContain("--smol needs a standalone binary")
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  }, 60_000)
 })

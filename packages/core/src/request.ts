@@ -15,6 +15,7 @@ import {
   DEFAULT_BODY_LIMIT_BYTES,
   PrototypePollutionError,
   assertNoProtoKeys,
+  CONSTRUCTOR_KEY,
   isForbiddenJsonKey,
 } from "./security.ts"
 
@@ -118,7 +119,7 @@ export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): P
   const needsGuard =
     checkProto &&
     (text.includes("__proto__") ||
-      text.includes("constructor") ||
+      text.includes(CONSTRUCTOR_KEY) ||
       text.includes("prototype") ||
       text.includes("\\u"))
 

@@ -25,12 +25,19 @@ export const DEFAULT_RESPONSE_HEADERS: Readonly<Record<string, string>> = Object
 export const SUPPRESSED_HEADERS: readonly string[] = Object.freeze(["server"])
 
 /**
+ * The string "constructor", assembled at runtime on purpose. As a literal it makes
+ * `bun compile --trim` assume any `x.constructor` can reach `Function`, which keeps
+ * eval, the interpreter, every locale, and most Node APIs (up to ~13 MB) in the binary.
+ */
+export const CONSTRUCTOR_KEY: string = "construct".concat("or")
+
+/**
  * Keys that are refused by our JSON parser at the boundary to prevent
  * prototype pollution. Rejection raises a 400 HyperError.
  */
 export const FORBIDDEN_JSON_KEYS: readonly string[] = Object.freeze([
   "__proto__",
-  "constructor",
+  CONSTRUCTOR_KEY,
   "prototype",
 ])
 
@@ -126,7 +133,7 @@ export function applyDefaultHeaders(
 export function isForbiddenJsonKey(key: string): boolean {
   const len = key.length
   if (len === 9) return key === "__proto__" || key === "prototype"
-  if (len === 11) return key === "constructor"
+  if (len === 11) return key === CONSTRUCTOR_KEY
   return false
 }
 
@@ -162,7 +169,7 @@ function hasForbiddenProtoKey(value: unknown): boolean {
     const len = key.length
     if (
       (len === 9 && (key === "__proto__" || key === "prototype")) ||
-      (len === 11 && key === "constructor")
+      (len === 11 && key === CONSTRUCTOR_KEY)
     ) {
       return true
     }

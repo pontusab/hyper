@@ -21,8 +21,31 @@ export interface SessionStore {
   destroy(id: string): void | Promise<void>
 }
 
+/**
+ * Amortized expiry: visits two entries per call through a live `Map` iterator,
+ * so abandoned keys are reclaimed without timers or full-map scans.
+ */
+function createSweeper<V>(
+  map: Map<string, V>,
+  isExpired: (value: V, now: number) => boolean,
+): (now: number) => void {
+  let cursor: MapIterator<[string, V]> | null = null
+  return (now) => {
+    for (let i = 0; i < 2; i++) {
+      if (cursor === null) cursor = map.entries()
+      const step = cursor.next()
+      if (step.done) {
+        cursor = null
+        return
+      }
+      if (isExpired(step.value[1], now)) map.delete(step.value[0])
+    }
+  }
+}
+
 export function memorySessions(): SessionStore {
   const m = new Map<string, { data: Record<string, unknown>; expires: number }>()
+  const sweep = createSweeper(m, (v, now) => v.expires < now)
   return {
     get(id) {
       const v = m.get(id)
@@ -34,7 +57,9 @@ export function memorySessions(): SessionStore {
       return v.data
     },
     set(id, data, ttlMs) {
-      m.set(id, { data, expires: Date.now() + ttlMs })
+      const now = Date.now()
+      sweep(now)
+      m.set(id, { data, expires: now + ttlMs })
     },
     destroy(id) {
       m.delete(id)

@@ -37,9 +37,9 @@ export default new Hyper()
 
 ## Options
 
-| Option                 | Default           | Description                                                                            |
-| ---------------------- | ----------------- | -------------------------------------------------------------------------------------- |
-| `maxAge`               | Required          | Fresh window in seconds (`Cache-Control: public, max-age=...`).                        |
-| `staleWhileRevalidate` | `0`               | Stale grace window in seconds while refreshing in the background.                      |
-| `store`                | `memoryCache()`   | Custom `CacheStore` or `sqliteCache({ path, maxEntries })` from `@hyper/cache/sqlite`. |
-| `methods`              | `["GET", "HEAD"]` | HTTP methods eligible for caching.                                                     |
+| Option                 | Default           | Description                                                                                                                                                                     |
+| ---------------------- | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `maxAge`               | Required          | Fresh window in seconds (`Cache-Control: public, max-age=...`).                                                                                                                 |
+| `staleWhileRevalidate` | `0`               | Stale grace window in seconds while refreshing in the background.                                                                                                               |
+| `store`                | `memoryCache()`   | LRU: 10,000 entries, 64 MiB; override via `memoryCache({ maxEntries, maxBytes })`. Or a custom `CacheStore`, or `sqliteCache({ path, maxEntries })` from `@hyper/cache/sqlite`. |
+| `methods`              | `["GET", "HEAD"]` | HTTP methods eligible for caching.                                                                                                                                              |

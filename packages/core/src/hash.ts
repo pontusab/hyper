@@ -2,11 +2,10 @@
  * Hashing helpers — always `Bun.hash.xxHash3` for cache keys, ETags,
  * idempotency keys. Never `crypto.createHash('md5')` or similar.
  *
- * Constant-time compare uses `node:crypto.timingSafeEqual` (Bun's
- * zero-cost native binding; no userland substitute).
+ * Constant-time compare uses the native `crypto.timingSafeEqual` global.
+ * Importing it from `node:crypto` runs the same code but stops `--trim`
+ * from dropping Node's crypto and stream modules.
  */
-
-import { timingSafeEqual as nodeTimingSafeEqual } from "node:crypto"
 
 /**
  * Hash a string or binary view with Bun's native xxHash3.
@@ -28,5 +27,5 @@ export function etag(body: string | ArrayBufferView | ArrayBufferLike): string {
  */
 export function timingSafeEqualStr(a: string, b: string): boolean {
   if (a.length !== b.length) return false
-  return nodeTimingSafeEqual(Buffer.from(a), Buffer.from(b))
+  return crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b))
 }

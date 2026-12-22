@@ -33,7 +33,7 @@ import {
   type StandardSchemaV1Result,
   isThenable,
 } from "./standard-schema.ts"
-import { withTimeout } from "./timeout.ts"
+import { settle, withTimeout } from "./timeout.ts"
 import type {
   AppContext,
   BunRouteHandler,
@@ -82,8 +82,9 @@ function finishMinimalNonString(
     if (out instanceof Response) return out
   }
   if (isThenable<HandlerReturn>(out)) {
-    const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
-    return p.then(
+    return settle(
+      out,
+      timeoutMs,
       (v) => coerce(v, false),
       (e) => handleErrorSync(e, false, false, false),
     )
@@ -109,8 +110,9 @@ function finishDirectSecureNonString(
     }
   }
   if (isThenable<HandlerReturn>(out)) {
-    const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
-    return p.then(
+    return settle(
+      out,
+      timeoutMs,
       (v) => finalizeFast(coerce(v, true), false, true, hstsEnv, null, mayMutateHeaders),
       (e) => handleErrorSync(e, false, true, hstsEnv),
     )
@@ -187,8 +189,9 @@ function finishSecureOutput(
     return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
   }
   if (isThenable<HandlerReturn>(out)) {
-    const p = timeoutMs > 0 ? withTimeout(out, timeoutMs) : Promise.resolve(out)
-    return p.then(
+    return settle(
+      out,
+      timeoutMs,
       (v) =>
         finalizeFast(
           coerce(v, useHeaders),

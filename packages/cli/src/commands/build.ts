@@ -40,6 +40,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
   const aot = !bundle
   const noCompileRuntime = boolFlag(args.flags, "no-compile-runtime")
   const trim = aot && !boolFlag(args.flags, "no-trim") && !noCompileRuntime
+  const smol = boolFlag(args.flags, "smol")
   const strict = boolFlag(args.flags, "strict")
   const minify = boolFlag(args.flags, "minify")
   const dts = boolFlag(args.flags, "dts")
@@ -47,6 +48,13 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
   const aotOrder = stringFlag(args.flags, "aot-order")
   const aotRecordOrder = boolFlag(args.flags, "aot-record-order")
   const explicitOutfile = stringFlag(args.flags, "outfile")
+
+  if (smol && (bundle || noCompileRuntime)) {
+    ui.error("--smol needs a standalone binary", {
+      hint: "Drop --bundle / --no-compile-runtime, or start the output with `bun --smol`.",
+    })
+    return 2
+  }
 
   if (trim && noCompileRuntime) {
     ui.error("--trim cannot be combined with --no-compile-runtime")
@@ -57,6 +65,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     aot,
     trim,
     noCompileRuntime,
+    smol,
     strict,
     minify,
     dts,
@@ -105,6 +114,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     const compileArgs = ["compile", "--production", `--outfile=${outfile}`]
     if (trim) compileArgs.push("--trim")
     if (noCompileRuntime) compileArgs.push("--no-compile-runtime")
+    if (smol) compileArgs.push("--compile-exec-argv=--smol")
     if (strict) compileArgs.push("--disallow-code-generation-from-strings=strict")
     if (aotOrder) compileArgs.push(`--aot-order=${aotOrder}`)
     if (aotRecordOrder) compileArgs.push("--aot-record-order")

@@ -28,16 +28,65 @@ export interface CacheStore {
   set(key: string, value: CacheEntry): void | Promise<void>
 }
 
-export function memoryCache(): CacheStore {
+export interface MemoryCacheOptions {
+  /** Max entries; least recently used evicted first. Default: 10_000. */
+  readonly maxEntries?: number
+  /** Approximate byte budget (keys + headers + bodies). Default: 64 MiB. */
+  readonly maxBytes?: number
+}
+
+/** Rough per-entry bookkeeping cost (map slot, entry object, headers object). */
+const ENTRY_OVERHEAD_BYTES = 256
+
+/**
+ * In-memory LRU cache. Keys include the full URL, so an unbounded map would let
+ * any client exhaust memory by varying the query string.
+ */
+export function memoryCache(opts: MemoryCacheOptions = {}): CacheStore {
+  const maxEntries = opts.maxEntries ?? 10_000
+  const maxBytes = opts.maxBytes ?? 64 * 1024 * 1024
   const map = new Map<string, CacheEntry>()
+  let bytes = 0
+  // Kept across evictions: everything behind it was evicted or moved to the tail,
+  // so it always points at the oldest entry without rescanning deleted slots.
+  let oldest: MapIterator<[string, CacheEntry]> | null = null
+
+  const remove = (k: string, v: CacheEntry): void => {
+    map.delete(k)
+    bytes -= entryBytes(k, v)
+  }
+
   return {
     get(k) {
-      return map.get(k)
+      const v = map.get(k)
+      if (v === undefined) return undefined
+      // Re-insert so `Map` iteration order doubles as recency order.
+      map.delete(k)
+      map.set(k, v)
+      return v
     },
     set(k, v) {
+      const prev = map.get(k)
+      if (prev !== undefined) remove(k, prev)
+      const size = entryBytes(k, v)
+      // An entry over the whole budget would evict everything and still not fit.
+      if (size > maxBytes) return
       map.set(k, v)
+      bytes += size
+      while (map.size > maxEntries || bytes > maxBytes) {
+        if (oldest === null) oldest = map.entries()
+        const step = oldest.next()
+        if (step.done) oldest = null
+        else remove(step.value[0], step.value[1])
+      }
     },
   }
+}
+
+function entryBytes(key: string, v: CacheEntry): number {
+  let n = ENTRY_OVERHEAD_BYTES + key.length + v.etag.length + v.body.byteLength
+  for (const k in v.headers) n += k.length + v.headers[k]!.length
+  return n
 }
 
 export interface CacheConfig {
