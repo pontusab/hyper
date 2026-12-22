@@ -1,7 +1,7 @@
 ---
 title: agent-rules
 seoTitle: AGENTS.md Rules for Coding Agents
-description: Drop AGENTS.md and .grok/rules/hyper.md into your repository so coding agents write idiomatic Hyper code.
+description: Drop an AGENTS.md into your repository so coding agents write idiomatic Hyper code.
 ---
 
 `agent-rules` is a registry module that installs project-level instructions for AI coding agents, whichever tool you use. It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and secure-by-default headers.
@@ -12,12 +12,7 @@ description: Drop AGENTS.md and .grok/rules/hyper.md into your repository so cod
 bunx hyper add agent-rules
 ```
 
-This writes two files to your project root:
-
-| File                   | Contents                                                     |
-| ---------------------- | ------------------------------------------------------------ |
-| `AGENTS.md`            | Project-wide conventions for any coding agent                |
-| `.grok/rules/hyper.md` | Hyper route patterns and examples, for tools that read rules |
+This writes one file, `AGENTS.md`, to your project root.
 
 ## What it teaches agents
 
@@ -30,7 +25,7 @@ This writes two files to your project root:
 
 ## Keep rules up to date
 
-Commit both `AGENTS.md` and `.grok/rules/hyper.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
+Commit `AGENTS.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
 
 ```bash title="Terminal"
 bunx hyper diff agent-rules

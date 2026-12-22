@@ -28,7 +28,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       ["--add <a,b,...>", "Extra registry components to install immediately"],
       ["--alias <alias>", "Import alias written to tsconfig.json (default: @hyper)"],
       ["--base-dir <dir>", "Vendored source directory (default: src/hyper)"],
-      ["--agent-rules", "Install AGENTS.md + .grok/rules/hyper.md"],
+      ["--agent-rules", "Install AGENTS.md"],
       ["--git / --no-git", "Initialize a git repository"],
       ["--no-components", "Skip installing registry components"],
       ["--no-install", "Skip running bun install"],

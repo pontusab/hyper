@@ -220,14 +220,13 @@ schema, so editors validate the JSON automatically.
 ### Per-file `target`
 
 Each `files[]` entry can declare exactly where it lands in the user's
-project. Useful for agent rules (`.grok/rules/*.md`), root-level
-configs (`AGENTS.md`), or anything that doesn't belong under `baseDir`.
+project. Useful for root-level files (`AGENTS.md`) or anything that doesn't belong under `baseDir`.
 
 | placeholder   | expands to                 | example use                           |
 | ------------- | -------------------------- | ------------------------------------- |
 | `@base/<rel>` | `<baseDir>/<rel>`          | non-default location for source files |
 | `@root/<rel>` | `<rel>`                    | `AGENTS.md`, `.gitignore`             |
-| `@grok/<rel>` | `.grok/<rel>`              | `.grok/rules/hyper.md`                |
+| `@grok/<rel>` | `.grok/<rel>`              | `.grok/rules/api.md`                  |
 | `~/<rel>`     | `<rel>` (alias of `@root`) | shorthand                             |
 
 If `target` is omitted, paths starting with `<componentName>/` go under
@@ -283,11 +282,8 @@ that mirrors `RegistryComponent` plus per-file overrides:
   "version": "1.0.0",
   "title": "Agent rules",
   "description": "…",
-  "files": [
-    { "path": "AGENTS.md", "target": "@root/AGENTS.md" },
-    { "path": ".grok/rules/hyper.md", "target": "@root/.grok/rules/hyper.md" }
-  ],
-  "docs": "Files installed: AGENTS.md, .grok/rules/hyper.md"
+  "files": [{ "path": "AGENTS.md", "target": "@root/AGENTS.md" }],
+  "docs": "Files installed: AGENTS.md"
 }
 ```
 

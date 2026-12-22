@@ -7,13 +7,13 @@ description: Scaffold a Hyper project, run the dev server, or set up your coding
 <AgentOnly>
 ## Connect your coding agent
 
-Give your agent Hyper's official project rules (`AGENTS.md` + `.grok/rules/hyper.md`) and registry MCP access so it writes idiomatic Hyper code from the first commit.
+Give your agent Hyper's official project rules (`AGENTS.md`) and registry MCP access so it writes idiomatic Hyper code from the first commit.
 
 <AgentToolSetup />
 
 ## Agent checklist & best practices
 
-1. **Always install `agent-rules` first** — `hyper add agent-rules` drops `AGENTS.md` (read by Grok Build, Claude Code, Codex, and other coding agents) and `.grok/rules/hyper.md` into the repo root.
+1. **Always install `agent-rules` first** — `hyper add agent-rules` drops `AGENTS.md` into the repo root, where coding agents read it.
 2. **Use `hyper add <component>`** — Browse components via `https://hyperjs.ai/llms.txt` or MCP tool `listComponents` on `https://hyperjs.ai/mcp`.
 3. **Never call `.listen()` in `src/app.ts`** — Export `export default new Hyper()` so Bun auto-serves and `bun test` imports the app without binding ports.
 4. **Always use response helpers & schemas** — `ok()`, `created()`, `notFound()`, and `createError()` plus Standard Schema inputs keep OpenAPI, MCP, `llms.txt`, and typed clients in sync.
@@ -79,7 +79,7 @@ bun --watch src/app.ts
 
 ## Add coding agent rules
 
-Working with Grok Build, Claude Code, or Codex? Install Hyper's rules into your repo so agents follow every convention automatically:
+Working with a coding agent? Install Hyper's rules into your repo so agents follow every convention automatically:
 
 ```bash title="Terminal"
 hyper add agent-rules

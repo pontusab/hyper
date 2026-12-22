@@ -15,12 +15,72 @@ This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framew
 ## Coding conventions
 
 1. Import Hyper modules from `@hyper/<component>` (never `@usehyper/<component>`).
-2. Always return responses through `@hyper/core` helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `html`, `text`, `sse`, `stream`, `file`).
+2. Always return responses through `@hyper/core` helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `tooManyRequests`, `redirect`, `html`, `text`, `sse`, `stream`, `file`).
 3. Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`valibot`, `zod`, `arktype`) so routes project automatically to OpenAPI, MCP, `llms.txt`, and typed clients. Prefer `valibot` in new projects, and pass `converters: [valibotConverter]` from `@hyper/openapi-valibot` to `openapiHandlers`.
 4. Attach shared services via `.decorate()` and augment `AppContext` via `declare module "@hyper/core" { interface AppContext { ... } }`.
 5. Keep secure-by-default headers, body limits, prototype-pollution guards, and timeouts enabled unless explicitly asked to adjust them.
 6. Use `.ts` extensions on relative imports (`from "./routes/users.ts"`).
 7. Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>()` for modular route files.
+
+## Examples
+
+App entrypoint. `.use()` accepts plugins, route middleware, routes, and other `Hyper` instances, with an optional path prefix:
+
+```ts
+import { Hyper, ok } from "@hyper/core"
+import { cors } from "@hyper/cors"
+import * as v from "valibot"
+import { db } from "./db.ts"
+import { getUser } from "./routes/users.ts"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    readonly db: typeof db
+  }
+}
+
+const NewUser = v.object({ name: v.string(), email: v.pipe(v.string(), v.email()) })
+
+export default new Hyper()
+  .decorate(() => ({ db }))
+  .use(cors({ origin: ["https://example.com"] }))
+  .get("/health", "ok")
+  .post("/users", { body: NewUser }, ({ body }) => ok({ id: crypto.randomUUID(), ...body }))
+  .use(getUser)
+```
+
+Reusable route module:
+
+```ts
+import { notFound, ok, route } from "@hyper/core"
+import * as v from "valibot"
+
+export const getUser = route
+  .get("/users/:id")
+  .params(v.object({ id: v.string() }))
+  .handle(async ({ params, ctx }) => {
+    const user = await ctx.db.users.get(params.id)
+    return user ? ok(user) : notFound({ code: "user_not_found" })
+  })
+```
+
+Typed error:
+
+```ts
+throw createError({ status: 409, code: "duplicate_email", message: "Email already in use" })
+```
+
+Test, without opening a socket:
+
+```ts
+import { expect, test } from "bun:test"
+import app from "../src/app.ts"
+
+test("GET /health", async () => {
+  const res = await app.fetch(new Request("http://localhost/health"))
+  expect(res.status).toBe(200)
+})
+```
 
 ## Security
 

@@ -178,7 +178,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     !explicitTemplate
   ) {
     const ans = await ui.confirm({
-      message: "Include AI agent rules (AGENTS.md + .grok/rules/hyper.md)?",
+      message: "Include AI agent rules (AGENTS.md)?",
       initialValue: true,
     })
     if (isCancel(ans)) {

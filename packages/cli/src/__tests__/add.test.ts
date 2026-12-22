@@ -93,7 +93,7 @@ describe("hyper add", () => {
     })
   })
 
-  test("agent-rules drops .grok/rules + AGENTS.md at project root, NOT under baseDir", async () => {
+  test("agent-rules drops only AGENTS.md, at project root, NOT under baseDir", async () => {
     const dir = await setupProject()
     await withCwd(dir, async () => {
       const code = await runAdd({
@@ -102,10 +102,11 @@ describe("hyper add", () => {
         flags: {},
       })
       expect(code).toBe(0)
-      const rules = await readFile(join(dir, ".grok/rules/hyper.md"), "utf8")
-      expect(rules).toContain("Hyper rules")
       const agents = await readFile(join(dir, "AGENTS.md"), "utf8")
       expect(agents).toContain("AGENTS.md")
+      const lock = JSON.parse(await readFile(join(dir, "hyper.lock.json"), "utf8"))
+      const paths = lock.components["agent-rules"].files.map((f: { path: string }) => f.path)
+      expect(paths).toEqual(["AGENTS.md"])
     })
   })
 })

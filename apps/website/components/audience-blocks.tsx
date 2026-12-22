@@ -60,13 +60,16 @@ function CopyButton({
 
 const AGENT_TOOL_TABS = [
   {
-    id: "grok-build",
-    label: "Grok Build",
+    id: "any",
+    label: "Any agent",
     command: "bunx hyper add agent-rules",
-    note: "Installs AGENTS.md and .grok/rules/hyper.md, and connects the hosted registry MCP server:",
+    note: "Installs AGENTS.md. Point your agent at the docs index and registry MCP server too:",
     snippetTitle: "Terminal",
     snippet: `bunx hyper add agent-rules
-grok mcp add --transport http hyper https://hyperjs.ai/mcp`,
+
+# https://hyperjs.ai/llms.txt        structured docs index
+# https://hyperjs.ai/llms-full.txt   complete docs bundle
+# https://hyperjs.ai/mcp             registry MCP server (HTTP)`,
   },
   {
     id: "claude",
@@ -78,19 +81,18 @@ grok mcp add --transport http hyper https://hyperjs.ai/mcp`,
 claude mcp add --transport http hyper https://hyperjs.ai/mcp`,
   },
   {
-    id: "codex",
-    label: "Codex / Any Agent",
-    command: "bunx hyper add agent-rules",
-    note: "Point any coding agent at Hyper's machine-readable docs index and complete reference:",
-    snippetTitle: "Agent URLs",
-    snippet: `https://hyperjs.ai/llms.txt        # structured docs index
-https://hyperjs.ai/llms-full.txt   # complete docs bundle
-https://hyperjs.ai/mcp             # JSON-RPC 2.0 registry MCP`,
+    id: "grok-build",
+    label: "Grok Build",
+    command: "grok mcp add --transport http hyper https://hyperjs.ai/mcp",
+    note: "Installs AGENTS.md and connects the hosted registry MCP server:",
+    snippetTitle: "Terminal",
+    snippet: `bunx hyper add agent-rules
+grok mcp add --transport http hyper https://hyperjs.ai/mcp`,
   },
 ] as const
 
 export function AgentToolSetup() {
-  const [activeId, setActiveId] = useState<(typeof AGENT_TOOL_TABS)[number]["id"]>("grok-build")
+  const [activeId, setActiveId] = useState<(typeof AGENT_TOOL_TABS)[number]["id"]>("any")
   const active = AGENT_TOOL_TABS.find((t) => t.id === activeId) ?? AGENT_TOOL_TABS[0]
 
   return (
@@ -141,7 +143,7 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
     return [
       "Scaffold a new Hyper API project and set up agent best practices:",
       "1. Run `bun create hyper my-api` and enter the project directory.",
-      "2. Run `hyper add agent-rules` so AGENTS.md and .grok/rules/hyper.md are present.",
+      "2. Run `hyper add agent-rules` so AGENTS.md is present.",
       `3. Read ${mdUrl} and AGENTS.md before editing routes.`,
       "4. Keep `export default new Hyper()` in src/app.ts, validate inputs with Standard Schema, return via @hyper/core helpers (`ok`, `created`, `notFound`), and verify with `bun check && bun test`.",
     ].join("\n")
@@ -157,7 +159,7 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
   if (pkgName === "agent-rules") {
     return [
       "Install Hyper's official coding agent rules in this repository:",
-      "1. Run `hyper add agent-rules` to install AGENTS.md and .grok/rules/hyper.md.",
+      "1. Run `hyper add agent-rules` to install AGENTS.md.",
       `2. Read ${mdUrl} and AGENTS.md, then follow those conventions for all routes, plugins, validation, and tests.`,
       "3. Verify the project passes `bun check && bun test`.",
     ].join("\n")
@@ -208,7 +210,7 @@ export function PackageSetupCard({
       {audience === "agent" ? (
         <div className="p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <span className="text-xs text-zinc-400">For Grok Build, Claude Code, or Codex.</span>
+            <span className="text-xs text-zinc-400">For any coding agent.</span>
             <CopyButton text={agentPrompt} label="Copy prompt" copiedLabel="Copied prompt" />
           </div>
           <pre className="overflow-x-auto border border-white/6 bg-black px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap text-zinc-200">

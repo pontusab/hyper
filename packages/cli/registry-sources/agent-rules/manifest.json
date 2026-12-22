@@ -1,15 +1,12 @@
 {
   "name": "agent-rules",
-  "version": "1.2.1",
+  "version": "1.3.0",
   "title": "Agent rules",
-  "description": "AGENTS.md and rules teaching AI coding agents how to compose Hyper routes, plugins, and middleware correctly.",
+  "description": "An AGENTS.md teaching AI coding agents how to compose Hyper routes, plugins, and middleware correctly.",
   "registryDeps": [],
   "peerDeps": {},
   "optionalPeerDeps": {},
   "subpaths": {},
-  "files": [
-    { "path": "AGENTS.md", "target": "@root/AGENTS.md" },
-    { "path": ".grok/rules/hyper.md", "target": "@root/.grok/rules/hyper.md" }
-  ],
-  "docs": "Files installed:\n  - AGENTS.md (project root)\n  - .grok/rules/hyper.md\n\nKeep these committed so AI assistants pick up Hyper's conventions automatically. Re-run `hyper add agent-rules` after upgrading Hyper to refresh."
+  "files": [{ "path": "AGENTS.md", "target": "@root/AGENTS.md" }],
+  "docs": "Files installed:\n  - AGENTS.md (project root)\n\nKeep it committed so AI coding agents pick up Hyper's conventions automatically. Re-run `hyper add agent-rules` after upgrading Hyper to refresh."
 }

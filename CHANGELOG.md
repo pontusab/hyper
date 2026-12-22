@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- `agent-rules` installs only `AGENTS.md`, which now has the examples from `.grok/rules/hyper.md`.
+
 ## [1.2.0] - 2026-12-22
 
 Fixes from a round of issues and wider tests. Some change behavior: look for **Breaking**.

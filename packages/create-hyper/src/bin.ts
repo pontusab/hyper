@@ -92,7 +92,7 @@ Templates:
 Options:
   -t, --template <name>   Template to use (minimal, api, ai, production)
   --add <a,b,...>         Extra registry components to install
-  --agent-rules           Include AI agent rules (AGENTS.md + .grok/rules/hyper.md)
+  --agent-rules           Include AI agent rules (AGENTS.md)
   --git / --no-git        Initialize a git repository
   --alias <alias>         Import alias (default: @hyper)
   --base-dir <dir>        Component source directory (default: src/hyper)
