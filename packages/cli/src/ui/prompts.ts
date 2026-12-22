@@ -550,15 +550,13 @@ export function createUI(mode: CliMode): UI {
     return runRawPrompt<T>(
       process.stderr,
       () => {
-        const lines = [
-          `${err.cyan(err.sym.stepActive)}  ${err.bold(opts.message)} ${err.dim("(↑↓ to move, enter to select)")}`,
-        ]
+        const lines = [`${err.cyan(err.sym.stepActive)}  ${err.bold(opts.message)}`]
         for (let i = 0; i < items.length; i++) {
           const item = items[i]!
           const active = i === cursor
           const radio = active ? err.green(err.sym.radioOn) : err.dim(err.sym.radioOff)
           const label = active ? err.bold(item.label) : err.dim(item.label)
-          const hint = item.hint ? ` ${err.dim(`— ${item.hint}`)}` : ""
+          const hint = active && item.hint ? `  ${err.dim(item.hint)}` : ""
           lines.push(`${err.cyan(err.sym.bar)}  ${radio} ${label}${hint}`)
         }
         lines.push(`${err.cyan(err.sym.barEnd)}`)
@@ -620,16 +618,11 @@ export function createUI(mode: CliMode): UI {
         const list = filtered()
         if (cursor >= list.length) cursor = Math.max(0, list.length - 1)
 
-        const controls = searchable
-          ? "(type to filter, space to toggle, enter to confirm)"
-          : "(↑↓ move, space toggle, a all, enter confirm)"
-        const lines = [
-          `${err.cyan(err.sym.stepActive)}  ${err.bold(opts.message)} ${err.dim(controls)}`,
-        ]
+        const lines = [`${err.cyan(err.sym.stepActive)}  ${err.bold(opts.message)}`]
         if (searchable) {
           const filterDisplay = query
-            ? `${err.cyan(query)}${err.inverse(" ")} ${err.dim(`(${list.length}/${opts.options.length})`)}`
-            : `${err.dim("Filter…")} ${err.dim(`(${selected.size} selected)`)}`
+            ? `${err.cyan(query)}${err.inverse(" ")}`
+            : err.dim("Type to filter…")
           lines.push(`${err.cyan(err.sym.bar)}  ${filterDisplay}`)
         }
 
@@ -664,7 +657,8 @@ export function createUI(mode: CliMode): UI {
               : isChecked
                 ? item.label.padEnd(maxLabelW)
                 : err.dim(item.label.padEnd(maxLabelW))
-            const hint = item.hint ? ` ${err.dim(truncatePlain(item.hint, maxHintW))}` : ""
+            const hint =
+              isCursor && item.hint ? `  ${err.dim(truncatePlain(item.hint, maxHintW))}` : ""
             lines.push(`${err.cyan(err.sym.bar)} ${pointer}${box} ${label}${hint}`)
           }
 
@@ -678,13 +672,14 @@ export function createUI(mode: CliMode): UI {
         if (validationErr) {
           lines.push(`${err.yellow(err.sym.barEnd)}  ${err.yellow(validationErr)}`)
         } else {
-          const footer =
+          const enter =
             selected.size > 0
-              ? err.dim(
-                  `Selected (${selected.size}): ${[...selected].slice(0, 6).join(", ")}${selected.size > 6 ? ", …" : ""}`,
-                )
-              : err.dim("None selected")
-          lines.push(`${err.cyan(err.sym.barEnd)}  ${footer}`)
+              ? `enter to add ${selected.size}`
+              : opts.required
+                ? "enter to confirm"
+                : "enter to skip"
+          const footer = `space to select ${err.sym.dot} ${enter}`
+          lines.push(`${err.cyan(err.sym.barEnd)}  ${err.dim(footer)}`)
         }
         return lines
       },

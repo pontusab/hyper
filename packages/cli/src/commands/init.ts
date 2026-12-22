@@ -92,7 +92,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   })
 
   if (mode.format === "human" && !mode.quiet) {
-    ui.intro("hyper init", `v${cliVersion}`)
+    ui.intro("hyper init")
   }
 
   // Decide whether to run interactive prompts.
@@ -103,7 +103,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   let targetDir = explicitDir ?? "."
   if (!explicitDir && !explicitTemplate && canPrompt) {
     const answer = await ui.text({
-      message: "Where should we create your Hyper app?",
+      message: "Where should it live?",
       placeholder: "./my-hyper-app",
       initialValue: "./my-hyper-app",
       validate: (v) => (v.trim().length === 0 ? "Please enter a directory path." : undefined),
@@ -119,7 +119,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   let templateName = explicitTemplate ?? "minimal"
   if (!explicitTemplate && canPrompt) {
     const choice = await ui.select({
-      message: "Which template would you like to start with?",
+      message: "Pick a template",
       initialValue: "api",
       options: Object.values(TEMPLATES).map((t) => ({
         value: t.name,
@@ -148,15 +148,14 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         .catch(() => [])
       const titles = new Map(known.map((c) => [c.name, c.title]))
       const selected = await ui.multiselect({
-        message: "Add extra components now? (optional — press Enter to skip)",
+        message: "Add components",
         searchable: true,
         required: false,
-        pageSize: 10,
+        pageSize: 7,
         options: picks.map((p) => ({
           value: p.name,
           label: titles.get(p.name) ?? p.name,
-          hint: `${p.name} · ${p.hint}`,
-          group: p.group,
+          hint: p.hint,
         })),
       })
       if (isCancel(selected)) {
@@ -178,7 +177,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     !explicitTemplate
   ) {
     const ans = await ui.confirm({
-      message: "Include AI agent rules (AGENTS.md)?",
+      message: "Add AGENTS.md for AI agents?",
       initialValue: true,
     })
     if (isCancel(ans)) {
@@ -193,7 +192,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   const explicitNoGit = boolFlag(args.flags, "no-git")
   if (canPrompt && !initGit && !explicitNoGit && !explicitTemplate) {
     const ans = await ui.confirm({
-      message: "Initialize a new git repository?",
+      message: "Initialize git?",
       initialValue: true,
     })
     if (isCancel(ans)) {
@@ -232,9 +231,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   await patchTsConfig(config.alias, config.baseDir, cwd)
 
   if (mode.format === "human" && !mode.quiet) {
-    ui.step(
-      `Scaffolded ${ui.err.bold(template.name)} template in ${ui.err.cyan(formatDisplayDir(cwd))} ${ui.err.dim(`(${writtenFiles.length} files)`)}`,
-    )
+    ui.step(`Created ${ui.err.cyan(formatDisplayDir(cwd))} ${ui.err.dim(`(${template.name})`)}`)
   }
 
   // Auto-install template + selected components
@@ -245,8 +242,8 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     if (includeAgentRules && !requested.includes("agent-rules")) {
       requested.push("agent-rules")
     }
-    const sp = ui.spinner(`Installing ${requested.length} component(s) from ${config.registryUrl}…`)
-    sp.start(`Installing ${requested.join(", ")}…`)
+    const sp = ui.spinner()
+    sp.start("Adding components…")
     try {
       const client = createRegistryClient({ url: config.registryUrl })
       const lock = await readLock(cwd)
@@ -267,9 +264,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
       await writeLock(outcome.lock, cwd)
       componentsInstalled = outcome.components.map((c) => c.name)
       installPeerDeps = outcome.peerDeps as Record<string, string>
-      sp.stop(
-        `Installed ${componentsInstalled.length} component(s): ${ui.err.dim(componentsInstalled.join(", "))}`,
-      )
+      sp.stop(`Added ${componentsInstalled.join(", ")}`)
     } catch (err) {
       sp.fail(`Failed to install components: ${(err as Error).message}`)
       if (isJson(args.flags)) {
@@ -287,19 +282,17 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   let gitInitialized = false
   if (initGit && !(await pathExists(resolve(cwd, ".git")))) {
     gitInitialized = await runGitInit(cwd)
-    if (gitInitialized && mode.format === "human" && !mode.quiet) {
-      ui.step("Initialized git repository")
-    }
+    if (!gitInitialized) ui.warn("`git init` did not succeed — run it manually")
   }
 
   // Run bun install
   let installRan = false
   if (!skipInstall) {
-    const sp = ui.spinner("Installing dependencies with bun install…")
-    sp.start("Installing dependencies with bun install…")
+    const sp = ui.spinner()
+    sp.start("Installing dependencies…")
     installRan = await runBunInstall(cwd, mode.interactive && mode.colorStderr)
     if (installRan) {
-      sp.stop("Dependencies installed")
+      sp.stop("Installed dependencies")
     } else {
       sp.warn("`bun install` did not succeed — run it manually inside the project")
     }
@@ -341,27 +334,15 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   if (!installRan) {
     nextLines.push(`${ui.err.cyan("bun install")}`)
   }
-  nextLines.push(
-    `${ui.err.cyan("bun run dev")}          ${ui.err.dim("# start dev server with hot reload + typecheck")}`,
-  )
-  nextLines.push(
-    `${ui.err.cyan("bunx hyper add")}       ${ui.err.dim("# interactive picker for 37 components")}`,
-  )
-  if (!includeAgentRules) {
-    nextLines.push(
-      `${ui.err.cyan("bunx hyper add agent-rules")}  ${ui.err.dim("# AI agent rules")}`,
-    )
-  }
+  nextLines.push(`${ui.err.cyan("bun run dev")}     ${ui.err.dim("# start with hot reload")}`)
+  nextLines.push(`${ui.err.cyan("bunx hyper add")}  ${ui.err.dim("# browse components")}`)
   if (template.name === "ai" || template.name === "production") {
     nextLines.push("")
-    nextLines.push(`${ui.err.dim("API docs:")}   ${ui.err.underline("http://localhost:3000/docs")}`)
+    nextLines.push(`${ui.err.dim("API docs")}  ${ui.err.underline("http://localhost:3000/docs")}`)
   }
-  nextLines.push(
-    `${ui.err.dim("Docs & MCP:")} ${ui.err.underline("https://hyperjs.ai/docs")}  ${ui.err.dim(ui.err.sym.dot)}  ${ui.err.dim(`${config.registryUrl}/mcp`)}`,
-  )
 
   ui.note(nextLines, "Next steps")
-  ui.outro(`Ready to build ${ui.err.bold(appName)}.`)
+  ui.outro("Ready.")
   return 0
 }
 

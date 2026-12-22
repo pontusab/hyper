@@ -95,7 +95,8 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
 
     let code: number
     try {
-      code = await runSpawn("bun", compileArgs)
+      // The compiler's report is only useful when asked for, or when it fails.
+      code = await runSpawn("bun", compileArgs, explain === undefined && !aotRecordOrder)
     } finally {
       await rm(bootEntry, { force: true })
     }
@@ -170,21 +171,31 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     console.log(JSON.stringify(summary))
   } else {
     const s = ui.out
-    const relOut = relative(process.cwd(), absOut) || absOut
+    const target = artifacts.length === 1 ? artifacts[0]! : absOut
+    const facts = [
+      formatBytes(totalBytes),
+      `${summary.routeCount} ${summary.routeCount === 1 ? "route" : "routes"}`,
+      formatDuration(elapsedMs),
+    ]
     console.log(
-      `${s.green(s.sym.ok)} ${s.bold("build ok")} ${s.dim(`(${summary.mode})`)} ${s.gray(s.sym.arrow)} ${s.cyan(relOut)}  ${s.dim(formatDuration(elapsedMs))}`,
-    )
-    console.log(
-      `  ${summary.artifacts.length} artifact(s) ${s.dim(`(${formatBytes(totalBytes)})`)}  ${s.dim(s.sym.dot)}  ${summary.routeCount} route(s)`,
+      `${s.green(s.sym.ok)} Built ${s.cyan(relative(process.cwd(), target) || target)}  ${s.dim(facts.join(` ${s.sym.dot} `))}`,
     )
   }
   return 0
 }
 
-function runSpawn(cmd: string, args: readonly string[]): Promise<number> {
+function runSpawn(cmd: string, args: readonly string[], quiet: boolean): Promise<number> {
   return new Promise<number>((res) => {
-    const child = spawn(cmd, [...args], { stdio: "inherit" })
-    child.on("exit", (code) => res(code ?? 1))
+    const child = spawn(cmd, [...args], {
+      stdio: quiet ? ["inherit", "pipe", "pipe"] : "inherit",
+    })
+    const output: Buffer[] = []
+    child.stdout?.on("data", (chunk: Buffer) => output.push(chunk))
+    child.stderr?.on("data", (chunk: Buffer) => output.push(chunk))
+    child.on("close", (code) => {
+      if (code !== 0) process.stderr.write(Buffer.concat(output))
+      res(code ?? 1)
+    })
     child.on("error", () => res(1))
   })
 }

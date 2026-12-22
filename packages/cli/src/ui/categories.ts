@@ -78,8 +78,8 @@ export const INIT_ADDON_PICKS: ReadonlyArray<{
   readonly hint: string
   readonly group: ComponentCategory
 }> = [
-  { name: "openapi", hint: "OpenAPI 3.1/3.2 + Scalar API docs at /docs", group: "Protocols & API" },
-  { name: "mcp", hint: "Expose routes as Model Context Protocol tools", group: "Protocols & API" },
+  { name: "openapi", hint: "OpenAPI spec and docs at /docs", group: "Protocols & API" },
+  { name: "mcp", hint: "Expose routes as MCP tools", group: "Protocols & API" },
   { name: "cors", hint: "Strict CORS headers middleware", group: "Auth & Security" },
   { name: "auth-jwt", hint: "JWT verification + .auth() route sugar", group: "Auth & Security" },
   { name: "rate-limit", hint: "Token-bucket rate limiting", group: "Resilience & Traffic" },

@@ -209,7 +209,7 @@ export const TEMPLATES: Record<string, Template> = {
   minimal: {
     name: "minimal",
     label: "Minimal",
-    description: "Core runtime only — /health + /hello/:name",
+    description: "Just the core",
     files: {
       "src/app.ts": MINIMAL_APP,
       "tsconfig.json": MINIMAL_TSCONFIG,
@@ -223,7 +223,7 @@ export const TEMPLATES: Record<string, Template> = {
   api: {
     name: "api",
     label: "API",
-    description: "Core + structured JSON logging (wide events)",
+    description: "Structured logging",
     files: {
       "src/app.ts": API_APP,
       "tsconfig.json": MINIMAL_TSCONFIG,
@@ -236,8 +236,8 @@ export const TEMPLATES: Record<string, Template> = {
   },
   ai: {
     name: "ai",
-    label: "AI-Native (MCP + OpenAPI)",
-    description: "OpenAPI 3.1 + Scalar /docs + MCP tool annotations",
+    label: "AI-native",
+    description: "OpenAPI docs and MCP tools",
     files: {
       "src/app.ts": AI_APP,
       "tsconfig.json": MINIMAL_TSCONFIG,
@@ -250,8 +250,8 @@ export const TEMPLATES: Record<string, Template> = {
   },
   production: {
     name: "production",
-    label: "Production API",
-    description: "Logging, strict CORS, rate limiting, /healthz probes, Scalar /docs",
+    label: "Production",
+    description: "Logging, CORS, rate limits, health checks, docs",
     files: {
       "src/app.ts": PRODUCTION_APP,
       "tsconfig.json": MINIMAL_TSCONFIG,
