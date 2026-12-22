@@ -77,7 +77,7 @@ const MINIMAL_PKG = `{
 const API_APP = `import { Hyper, ok, route } from "@hyper/core"
 import { log } from "@hyper/log"
 
-const health = route.get("/health").handle(() => ok({ ok: true }))
+const status = route.get("/health").handle(() => ok({ ok: true }))
 const listUsers = route.get("/users").handle(() => ok([{ id: "u1", name: "Ada" }]))
 const getUser = route
   .get("/users/:id")
@@ -85,14 +85,14 @@ const getUser = route
 
 export default new Hyper()
   .use(log({ service: "my-hyper-app" }))
-  .use([health, listUsers, getUser])
+  .use([status, listUsers, getUser])
 `
 
 const AI_APP = `import { Hyper, ok, route } from "@hyper/core"
 import { log } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
 
-const health = route.get("/health").handle(() => ok({ ok: true }))
+const status = route.get("/health").handle(() => ok({ ok: true }))
 
 const listNotes = route
   .get("/notes")
@@ -112,13 +112,13 @@ const getNote = route
   })
   .handle(({ params }) => ok({ id: params.id, title: "Welcome to Hyper" }))
 
-const api = new Hyper()
-  .use(log({ service: "my-hyper-app" }))
-  .use([health, listNotes, getNote])
+const api = new Hyper().use([status, listNotes, getNote])
 
 const oa = openapiHandlers(api.build(), { title: "my-hyper-app", version: "0.1.0" })
 
+// Plugins go on the app you export: hooks on a mounted sub-app don't run.
 export default new Hyper()
+  .use(log({ service: "my-hyper-app" }))
   .use(api)
   .get("/openapi.json", ({ req }) => oa.spec(req))
   .get("/docs", ({ req }) => oa.docs(req))
@@ -131,7 +131,7 @@ import { log } from "@hyper/log"
 import { openapiHandlers } from "@hyper/openapi"
 import { rateLimit } from "@hyper/rate-limit"
 
-const health = route.get("/health").handle(() => ok({ ok: true }))
+const status = route.get("/health").handle(() => ok({ ok: true }))
 
 const listItems = route
   .get("/items")
@@ -144,15 +144,16 @@ const getItem = route
   .handle(({ params }) => ok({ id: params.id, name: "Hyper" }))
 
 const api = new Hyper()
-  .use(log({ service: "my-hyper-app" }))
-  .use(cors({ origin: ["http://localhost:3000", "http://localhost:5173"] }))
-  .use(health())
   .use(rateLimit({ window: "1m", limit: 120 }))
-  .use([health, listItems, getItem])
+  .use([status, listItems, getItem])
 
 const oa = openapiHandlers(api.build(), { title: "my-hyper-app", version: "0.1.0" })
 
+// Plugins go on the app you export: hooks on a mounted sub-app don't run.
 export default new Hyper()
+  .use(log({ service: "my-hyper-app" }))
+  .use(cors({ origin: ["http://localhost:3000", "http://localhost:5173"] }))
+  .use(health())
   .use(api)
   .get("/openapi.json", ({ req }) => oa.spec(req))
   .get("/docs", ({ req }) => oa.docs(req))

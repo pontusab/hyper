@@ -11,7 +11,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `hyper build --smol` bakes Bun's smaller GC heap into the binary. It lowers RSS for services with a small live heap, but slows allocation-heavy apps.
 - `memoryCache({ maxEntries, maxBytes })` options.
 - `valibotConverter` now emits length and range limits, formats, patterns, defaults, titles, descriptions, and examples, and supports strict objects, records, tuples, variants, and intersections.
-
 - Components have display names, such as "JWT auth" for `auth-jwt`, shown in `hyper add`, `hyper list`, `hyper init`, and the docs. Search matches them too. Import paths and `hyper add auth-jwt` are unchanged. The name is set with `hyper.title` in the component's `package.json`.
 
 ### Changed
@@ -38,6 +37,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Environment errors no longer contain the rejected value. With Valibot or ArkType, an invalid `DATABASE_URL` could appear in logs and in the HTTP 500 body.
 - `hyper openapi` now uses the project's installed `openapi-valibot`, `openapi-zod`, or `openapi-arktype` converter. Schemas without Standard JSON Schema support were written as a plain `{ "type": "object" }`.
 - `trpcHandler()` and `trpcToHyper()` work with tRPC v11 routers. Every call returned HTTP 500. tRPC error codes now map to their HTTP status.
+- The `production` template's CORS, `/healthz` probes, and logging now work, as does logging in the `ai` template. The plugins were registered on a mounted sub-app, where their hooks don't run. Existing projects need to move those `.use()` calls to the exported app.
 - `wrapDrizzle()` keeps the client's other methods. `db.select()` and the rest were `undefined` on the wrapped client.
 - Corrected docs and README examples that used options, methods, or imports that don't exist.
 - `memoryLimiter()`, `memorySessions()`, and the idempotency `memoryStore()` now reclaim expired keys that are never read again. They previously grew for the life of the process.
