@@ -153,9 +153,10 @@ export async function dispatchFullAsync(
   bodyLimitBytes: number,
   rejectProtoKeys: boolean,
 ): Promise<Response> {
+  // Hooks, middleware, and the handler share this object, so it must belong to this request.
   const ctx = (hasDerives
     ? await applyDeriveSync(booted.blueprint, booted.staticCtx, booted.env, req)
-    : booted.staticCtx) as unknown as AppContext
+    : { ...booted.staticCtx }) as unknown as AppContext
 
   try {
     if (hooks.hasBefore) {
@@ -169,7 +170,7 @@ export async function dispatchFullAsync(
     if (!cr.hasAnyInput) {
       const out = cr.zeroArg
         ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
-        : cr.handler(new RequestContext(req, params, ctx))
+        : cr.handler(ownedContext(req, params, ctx))
       const resolved = isThenable<HandlerReturn>(out)
         ? cr.timeoutMs > 0
           ? await withTimeout(out, cr.timeoutMs)
@@ -219,6 +220,17 @@ export async function dispatchFullAsync(
   }
 }
 
+/** A `RequestContext` whose `ctx` was already created for this request. */
+function ownedContext(
+  req: Request,
+  params: Record<string, string>,
+  ctx: AppContext,
+): RequestContext {
+  const ictx = new RequestContext(req, params, ctx)
+  ictx._ctx = ctx
+  return ictx
+}
+
 async function runPipelineBody(
   cr: CompiledRoute,
   params: Record<string, string>,
@@ -233,7 +245,7 @@ async function runPipelineBody(
       ? ((await parseStandardSync(cr.paramsSchema, params)) as Record<string, string>)
       : params
 
-  const ictx = new RequestContext(req, parsedParams, ctx)
+  const ictx = ownedContext(req, parsedParams, ctx)
 
   if (cr.querySchema !== null) {
     ictx._query = await parseStandardSync(cr.querySchema, parseQueryFromRawUrl(req.url))

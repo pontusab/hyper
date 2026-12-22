@@ -4,6 +4,10 @@
  * `query` is cached directly on the instance (no `LazyRequestExtras` allocation
  * for common query-reading handlers); rarely-accessed lazy fields (`url`,
  * `headers`, `responseHeaders`, `cookies`) live in a single nullable `_extra` slot.
+ *
+ * `ctx` is copied from the app-wide static context on first read. Middleware writes
+ * per-request data to it (`ctx.user`, `ctx.session`), so sharing one object would
+ * expose one caller's identity to another. Handlers that never read it pay nothing.
  */
 
 import type { AppContext, InternalHandlerCtx } from "./types.ts"
@@ -23,15 +27,25 @@ export class RequestContext implements InternalHandlerCtx {
   readonly req: Request
   params: Record<string, string>
   body: unknown
-  readonly ctx: AppContext
+  readonly _staticCtx: AppContext
+  _ctx: AppContext | null = null
   _query: unknown = QUERY_UNSET
   _extra: LazyRequestExtras | null = null
 
-  constructor(req: Request, params: Record<string, string>, ctx: AppContext, body?: unknown) {
+  constructor(req: Request, params: Record<string, string>, staticCtx: AppContext, body?: unknown) {
     this.req = req
     this.params = params
     this.body = body
-    this.ctx = ctx
+    this._staticCtx = staticCtx
+  }
+
+  get ctx(): AppContext {
+    let c = this._ctx
+    if (c === null) {
+      c = { ...this._staticCtx }
+      this._ctx = c
+    }
+    return c
   }
 
   _ensureExtra(): LazyRequestExtras {
