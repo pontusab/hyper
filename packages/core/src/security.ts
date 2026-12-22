@@ -58,14 +58,6 @@ export const MINIMAL_SECURITY: SecurityDefaults = {
   hstsEnv: false,
 }
 
-/** Headers/body keys used to smuggle verbs via override. */
-export const METHOD_OVERRIDE_HEADERS: readonly string[] = Object.freeze([
-  "x-http-method-override",
-  "x-method-override",
-  "x-http-method",
-])
-export const METHOD_OVERRIDE_QUERY_KEYS: readonly string[] = Object.freeze(["_method"])
-
 /** Unrolled check against the 3 method-override headers on a single Headers ref. */
 export function findMethodOverrideHeader(headers: Headers): string | null {
   if (headers.has("x-http-method-override")) return "x-http-method-override"

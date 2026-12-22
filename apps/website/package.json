@@ -2,7 +2,7 @@
   "name": "@hyper/website",
   "version": "0.0.0",
   "private": true,
-  "description": "hyperjs.ai marketing site — Next.js App Router, Tailwind v4, Shiki for code highlighting.",
+  "description": "hyperjs.ai marketing site & docs — Next.js App Router, Tailwind v4.",
   "scripts": {
     "dev": "next dev -p 3001",
     "build": "next build",
@@ -11,12 +11,7 @@
     "vercel-build": "cd ../.. && bun run ./tools/build-snapshots.ts && cd apps/website && next build"
   },
   "dependencies": {
-    "@number-flow/react": "0.6.2",
     "@vercel/analytics": "2.0.1",
-    "clsx": "2.1.1",
-    "d3-array": "3.2.5",
-    "d3-scale": "4.0.3",
-    "d3-shape": "3.2.1",
     "lucide-react": "1.94.0",
     "motion": "15.0.3",
     "next": "16.5.3",
@@ -25,15 +20,11 @@
     "react-dom": "19.3.1",
     "rehype-slug": "6.0.0",
     "remark-gfm": "4.0.1",
-    "tailwind-merge": "3.7.3",
     "vgpu": "0.7.0"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "4.3.5",
     "@types/bun": "1.5.0",
-    "@types/d3-array": "3.2.2",
-    "@types/d3-scale": "4.0.9",
-    "@types/d3-shape": "3.2.0",
     "@types/node": "26.6.12",
     "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",

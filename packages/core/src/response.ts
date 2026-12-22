@@ -42,7 +42,7 @@ const HTML_HEADERS_REC: Readonly<Record<string, string>> = Object.freeze({
 })
 
 /** Pre-constructed native Rust Headers — cloned natively in ~189ns on Bun 1.5. */
-export const PREBAKED_SECURITY_HEADERS: Headers = new Headers(DEFAULT_RESPONSE_HEADERS)
+const PREBAKED_SECURITY_HEADERS: Headers = new Headers(DEFAULT_RESPONSE_HEADERS)
 export const PREBAKED_JSON_HEADERS: Headers = new Headers(JSON_HEADERS_REC)
 export const PREBAKED_TEXT_HEADERS: Headers = new Headers(TEXT_HEADERS_REC)
 

@@ -62,32 +62,6 @@
   --card-foreground: #ffffff;
   --popover: #0c0c0c;
   --popover-foreground: #ffffff;
-
-  /* Bklit UI monochrome chart tokens */
-  --chart-background: transparent;
-  --chart-foreground: #ffffff;
-  --chart-foreground-muted: #8a8a93;
-  --chart-label: #71717a;
-  --chart-line-primary: #ffffff;
-  --chart-line-secondary: #71717a;
-  --chart-crosshair: rgba(255, 255, 255, 0.25);
-  --chart-grid: rgba(255, 255, 255, 0.06);
-  --chart-indicator-color: #ffffff;
-  --chart-indicator-secondary-color: #a1a1aa;
-  --chart-marker-background: #0a0a0a;
-  --chart-marker-border: rgba(255, 255, 255, 0.16);
-  --chart-marker-foreground: #ffffff;
-  --chart-marker-badge-background: #18181b;
-  --chart-marker-badge-foreground: #ffffff;
-  --chart-segment-background: rgba(255, 255, 255, 0.04);
-  --chart-segment-line: rgba(255, 255, 255, 0.14);
-  --chart-brush-border: rgba(255, 255, 255, 0.2);
-  --chart-tooltip-background: rgba(10, 10, 10, 0.94);
-  --chart-1: #ffffff;
-  --chart-2: #a1a1aa;
-  --chart-3: #71717a;
-  --chart-4: #52525b;
-  --chart-5: #3f3f46;
 }
 
 html {
