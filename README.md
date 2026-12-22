@@ -54,9 +54,9 @@ export default new Hyper()
 
 ## Performance
 
-Hyper compiles routes directly onto native `Bun.serve` static route tables with zero-allocation hot paths, HTTP/3 support, and single-binary AOT builds (`bun compile --aot`).
+Hyper compiles routes directly onto native `Bun.serve` static route tables with zero-allocation hot paths, HTTP/3 support, and single-binary AOT builds (`hyper build`).
 
-Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-suite.ts)):
+Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)):
 
 | Framework    | Runtime |         Plaintext |              JSON |         JSON POST |        Real-world |   Memory |
 | ------------ | ------- | ----------------: | ----------------: | ----------------: | ----------------: | -------: |
@@ -74,7 +74,7 @@ Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/w
 - **Built for Bun speed** — Native `Bun.serve` route dispatch, zero-alloc hot paths, precompressed static assets (`.zst`/`.br`/`.gz`), built-in Redis/SQLite stores, and single-binary AOT builds.
 - **Type-safe APIs with Standard Schema** — Validate params, query, headers, JSON bodies, and responses with **Valibot**, **Zod**, **ArkType**, or any Standard Schema v1 library.
 - **OpenAPI, typed RPC, and MCP from one route table** — Generate OpenAPI 3.1/3.2 specs, end-to-end typed RPC clients, OpenTelemetry traces, and MCP servers directly from your routes.
-- **Own the code** — Install any of the 38 components as editable TypeScript source in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and update cleanly with `hyper update`.
+- **Own the code** — Install any of the 37 components as editable TypeScript source in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and update cleanly with `hyper update`.
 - **Secure by default** — Production HSTS & security headers, JSON nesting depth caps, strict body limits, prototype-pollution guards, and automated checks via `hyper security --check`.
 
 ## Packages
@@ -91,7 +91,7 @@ Install any component directly into your repo with `hyper add <name>`:
 - [`@hyper/effect`](https://hyperjs.ai/docs/packages/effect) — Idiomatic Effect v4 integration (`function*` handlers, `effectProvide`, typed DI & errors)
 - [`@hyper/testing`](https://hyperjs.ai/docs/packages/testing) — In-process test runner, contract assertions, and route fuzzing
 
-[Browse all 38 packages →](https://hyperjs.ai/docs/packages)
+[Browse all packages →](https://hyperjs.ai/docs/packages)
 
 ## Documentation & Examples
 
