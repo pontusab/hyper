@@ -7,7 +7,8 @@ double-submit protection. Works for any classical web app.
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { csrfGuard, session, sqliteSessions } from "@hyper/session"
+import { csrfGuard, session } from "@hyper/session"
+import { sqliteSessions } from "@hyper/session/sqlite"
 
 const sessions = sqliteSessions({ path: "sessions.db" })
 

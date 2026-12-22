@@ -76,8 +76,8 @@ import { assertResponse, call } from "@hyper/testing"
 import api from "../app.ts"
 
 test("POST /users returns an id", async () => {
-  const res = await call(api, "POST", "/users", { body: { name: "Ada" } })
-  assertResponse(res).isOk().jsonMatches({ name: "Ada" })
+  const res = await call(api, "POST", "/users", { json: { name: "Ada" } })
+  await assertResponse(res).hasJson({ name: "Ada" })
 })
 ```
 

@@ -4,7 +4,7 @@
   "components": {
     "core": {
       "version": "1.1.0",
-      "installedAt": "2026-12-22T02:25:13.837Z",
+      "installedAt": "2026-12-22T02:26:27.420Z",
       "alias": "@hyper",
       "files": [
         {
@@ -119,7 +119,7 @@
     },
     "log": {
       "version": "1.1.0",
-      "installedAt": "2026-12-22T02:25:13.838Z",
+      "installedAt": "2026-12-22T02:26:27.422Z",
       "alias": "@hyper",
       "files": [
         {
@@ -140,7 +140,7 @@
         },
         {
           "path": "src/hyper/log/drizzle.ts",
-          "sha256": "7037e8e162121b0b771219cfb101268402eb5051b8ca5e7939a101fbf42d7a05"
+          "sha256": "c107f263d282b9baf296f8dc0bacc5c88962a66d560625d5b8bc0c2e05e6ea7c"
         },
         {
           "path": "src/hyper/log/index.ts",

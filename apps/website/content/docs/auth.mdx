@@ -42,7 +42,8 @@ Use `session()` with `sqliteSessions({ path })` (backed by `bun:sqlite`) or `mem
 
 ```ts title="src/app.ts"
 import { Hyper, noContent, ok } from "@hyper/core"
-import { csrfGuard, session, sqliteSessions } from "@hyper/session"
+import { csrfGuard, session } from "@hyper/session"
+import { sqliteSessions } from "@hyper/session/sqlite"
 
 export default new Hyper()
   .use(
@@ -83,7 +84,8 @@ Protect public endpoints and login routes with `rateLimit()` or `authRateLimit()
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { authRateLimit, rateLimit, sqliteRateLimit } from "@hyper/rate-limit"
+import { authRateLimit, rateLimit } from "@hyper/rate-limit"
+import { sqliteRateLimit } from "@hyper/rate-limit/sqlite"
 
 export default new Hyper()
   .use(

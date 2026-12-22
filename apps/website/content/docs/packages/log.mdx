@@ -4,7 +4,7 @@ seoTitle: Structured Request Logging for Bun
 description: Wide-event structured request logger with automatic secret redaction, pluggable drains, and database query timing.
 ---
 
-`@hyper/log` emits one structured JSON wide event per request onto `ctx.log`, automatically carries `x-request-id`, redacts secrets, and wraps DB clients via `wrapQueries`.
+`@hyper/log` emits one structured JSON wide event per request onto `ctx.log`, automatically carries `x-request-id`, redacts secrets, and logs query timing for DB clients.
 
 ## Install
 
@@ -16,8 +16,15 @@ hyper add log
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { log, stdoutDrain, wrapQueries } from "@hyper/log"
+import { type LogBuilder, log, stdoutDrain } from "@hyper/log"
+import { wrapBunSql } from "@hyper/log/bun-sql"
 import { SQL } from "bun"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    log: LogBuilder
+  }
+}
 
 const sql = new SQL(process.env.DATABASE_URL!)
 
@@ -25,11 +32,11 @@ export default new Hyper()
   .use(
     log({
       service: "billing-api",
-      drain: stdoutDrain(),
+      drains: [stdoutDrain()],
     }),
   )
   .derive(({ ctx }) => ({
-    db: wrapQueries(sql, { logger: ctx.log, name: "postgres" }),
+    db: wrapBunSql(sql, () => ctx.log),
   }))
   .get("/invoices", async ({ ctx }) => {
     ctx.log.set({ tenant: "acme" })
@@ -40,9 +47,11 @@ export default new Hyper()
 
 ## Exports
 
-| Export                                                     | Purpose                                                             |
-| ---------------------------------------------------------- | ------------------------------------------------------------------- |
-| `log(config)`                                              | Plugin attaching `ctx.log` and emitting one wide event per request. |
-| `wrapQueries(client, opts)`                                | Wraps a DB client to record query count and duration on `ctx.log`.  |
-| `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests).        |
-| `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.        |
+| Export                                                     | Purpose                                                                        |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `log(config)`                                              | Plugin attaching `ctx.log` and emitting one wide event per request.            |
+| `wrapBunSql(sql, () => ctx.log)`                           | Logs a `db.query` event per `Bun.sql` query. Import from `@hyper/log/bun-sql`. |
+| `prismaLogExtension(() => ctx.log)`                        | The same for Prisma, through `$extends()`. Import from `@hyper/log/prisma`.    |
+| `wrapQueries(obj, () => ctx.log)`                          | The same for each method call on an object, such as a repository.              |
+| `stdoutDrain` / `fileDrain` / `axiomDrain` / `memoryDrain` | Built-in log drains (`memoryDrain` is ideal for unit tests).                   |
+| `redact` / `DEFAULT_REDACT`                                | Secret redaction helpers aligned with `secret()` env fields.                   |

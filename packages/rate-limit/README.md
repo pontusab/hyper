@@ -17,7 +17,7 @@ import { Hyper } from "@hyper/core"
 import { authRateLimit, rateLimit } from "@hyper/rate-limit"
 
 export default new Hyper()
-  .use(rateLimit({ max: 100, windowMs: 60_000 }))
+  .use(rateLimit({ limit: 100, window: "1m" }))
   .use(authRateLimit())
   .listen(3000)
 ```

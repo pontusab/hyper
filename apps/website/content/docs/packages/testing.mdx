@@ -18,7 +18,14 @@ bun add -d @hyper/testing
 
 ```ts title="test/users.test.ts"
 import { describe, expect, test } from "bun:test"
-import { assertResponse, call, memoryDb, snapshotManifest, useTestClock } from "@hyper/testing"
+import {
+  assertResponse,
+  call,
+  memoryDb,
+  snapshotManifest,
+  testClock,
+  useTestClock,
+} from "@hyper/testing"
 import api from "../src/app"
 
 describe("users", () => {
@@ -38,7 +45,7 @@ describe("users", () => {
   })
 
   test("advances test clock deterministically", () => {
-    const clock = useTestClock(0)
+    const clock = useTestClock(testClock(0))
     clock.advance(5_000)
     expect(clock.now()).toBe(5_000)
   })

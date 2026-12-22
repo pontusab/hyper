@@ -1,19 +1,12 @@
 # Recipe: bun:sql
 
-Bun's native SQL driver is the fastest Node-compatible client to
-Postgres/MySQL. Combine it with `@hyper/log/wrap-queries` for zero-dep
-structured DB observability.
+Bun's native SQL driver talks to Postgres, MySQL, and SQLite without extra
+dependencies.
 
 ```ts
 import { SQL } from "bun"
-import { log } from "@hyper/log"
-import { wrapQueries } from "@hyper/log/wrap-queries"
 
-const sqlRaw = new SQL(process.env.DATABASE_URL!)
-export const sql = wrapQueries(sqlRaw, {
-  logger: log.child({ component: "db" }),
-  name: "bun:sql",
-})
+export const sql = new SQL(process.env.DATABASE_URL!)
 ```
 
 Decorate the app:
@@ -28,6 +21,31 @@ export default new Hyper()
     const rows = await ctx.sql`SELECT id, email FROM users WHERE id = ${params.id}`
     return rows.length === 0 ? notFound({ code: "not_found" }) : ok(rows[0])
   })
+  .listen(3000)
+```
+
+## Query timing
+
+`wrapBunSql` logs a `db.query` event with the duration of each query and the
+request ID it belongs to. Pass the logger as a function, because `ctx.log` is set
+after `.derive()` runs:
+
+```ts
+import { Hyper, ok } from "@hyper/core"
+import { type LogBuilder, log } from "@hyper/log"
+import { wrapBunSql } from "@hyper/log/bun-sql"
+import { sql } from "./sql.ts"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    log: LogBuilder
+  }
+}
+
+export default new Hyper()
+  .use(log({ service: "api" }))
+  .derive(({ ctx }) => ({ db: wrapBunSql(sql, () => ctx.log) }))
+  .get("/users", async ({ ctx }) => ok(await ctx.db`SELECT id, email FROM users`))
   .listen(3000)
 ```
 

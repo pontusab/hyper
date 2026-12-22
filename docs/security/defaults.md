@@ -71,7 +71,7 @@ export default new Hyper({
   security: {
     rejectMethodOverride: false, // default: true
     requestTimeoutMs: 5_000, // default: 30_000
-    hstsEnv: ["production", "staging"], // default: "production"
+    hstsEnv: "staging", // default: "production"
   },
 }).listen(3000)
 ```

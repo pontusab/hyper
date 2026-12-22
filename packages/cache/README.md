@@ -17,7 +17,7 @@ import { Hyper, ok } from "@hyper/core"
 import { cache } from "@hyper/cache"
 
 export default new Hyper()
-  .use(cache({ maxAgeMs: 60_000 }))
+  .use(cache({ maxAge: 60 }))
   .get("/feed", async () => ok(await loadFeed()))
   .listen(3000)
 ```

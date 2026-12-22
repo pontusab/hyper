@@ -38,6 +38,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Environment errors no longer contain the rejected value. With Valibot or ArkType, an invalid `DATABASE_URL` could appear in logs and in the HTTP 500 body.
 - `hyper openapi` now uses the project's installed `openapi-valibot`, `openapi-zod`, or `openapi-arktype` converter. Schemas without Standard JSON Schema support were written as a plain `{ "type": "object" }`.
 - `trpcHandler()` and `trpcToHyper()` work with tRPC v11 routers. Every call returned HTTP 500. tRPC error codes now map to their HTTP status.
+- `wrapDrizzle()` keeps the client's other methods. `db.select()` and the rest were `undefined` on the wrapped client.
+- Corrected docs and README examples that used options, methods, or imports that don't exist.
 - `memoryLimiter()`, `memorySessions()`, and the idempotency `memoryStore()` now reclaim expired keys that are never read again. They previously grew for the life of the process.
 
 ## [1.0.1] - 2026-12-22

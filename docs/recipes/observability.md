@@ -2,54 +2,52 @@
 
 ## Structured logging (built in)
 
-`@hyper/log` is the observability backbone. Every log call becomes a
-typed event with a stable shape. Secrets marked via
-`env.secrets = [...]` never leak, even in error responses.
+`log()` writes one JSON event per request, with the method, path, status,
+duration, and request ID. Add your own fields with `ctx.log.set()`:
 
 ```ts
 import { Hyper, created } from "@hyper/core"
-import { log } from "@hyper/log"
+import { type LogBuilder, log } from "@hyper/log"
 import * as v from "valibot"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    log: LogBuilder
+  }
+}
 
 const OrderSchema = v.object({ id: v.string(), total: v.number() })
 
 export default new Hyper()
   .use(log({ service: "orders" }))
-  .post("/orders", { body: OrderSchema }, async ({ body, ctx }) => {
-    const order = await ctx.db.orders.insert(body)
-    ctx.log.event("order.placed", { orderId: order.id, total: order.total })
-    return created(order)
+  .post("/orders", { body: OrderSchema }, ({ body, ctx }) => {
+    ctx.log.set({ orderId: body.id, total: body.total })
+    return created(body)
   })
   .listen(3000)
 ```
 
-## OpenTelemetry traces + metrics
+## OpenTelemetry traces and latency
 
 ```ts
+import { trace } from "@opentelemetry/api"
 import { NodeSDK } from "@opentelemetry/sdk-node"
-import { Hyper } from "@hyper/core"
-import { otelMiddleware, sloRecorder } from "@hyper/otel"
+import { Hyper, ok } from "@hyper/core"
+import { SloRecorder, otel } from "@hyper/otel"
 
-const sdk = new NodeSDK({ serviceName: "my-api" })
-await sdk.start()
+new NodeSDK({ serviceName: "my-api" }).start()
+
+const recorder = new SloRecorder()
 
 export default new Hyper()
-  .use(otelMiddleware({ sloBudgets: sloRecorder({ p99: 500 }) }))
+  .use(otel({ tracer: trace.getTracer("my-api"), recorder }))
+  .get("/internal/latency", () => ok(recorder.snapshot()))
   .listen(3000)
 ```
 
-Every request produces:
-
-- A `server.request` span with attributes for method, route template,
-  status, and standard HTTP semconv fields.
-- A histogram `hyper.server.duration` against your SLO budget.
-- Breach events (`slo.breach`) when requests overrun budget.
-
-## Correlating logs and traces
-
-`ctx.log.event` automatically attaches the current trace + span id when
-an OTel context is active. Query your tracing backend and log aggregator
-by the same ID.
+Every request produces a span named after its method and route, with the
+`http.request.method`, `http.route`, and `http.response.status_code` attributes.
+`recorder.snapshot()` returns p50, p95, and p99 in milliseconds for each route.
 
 ## Performance gates in CI
 

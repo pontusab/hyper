@@ -19,7 +19,7 @@ import { assertResponse, call } from "@hyper/testing"
 const app = new Hyper().get("/", () => ok({ hello: "world" }))
 
 const res = await call(app, "GET", "/")
-assertResponse(res).isOk()
+await assertResponse(res).hasStatus(200).hasJson({ hello: "world" })
 ```
 
 `call` accepts both `Hyper` instances and built `HyperApp` values, so the same helper works for unit and integration tests.

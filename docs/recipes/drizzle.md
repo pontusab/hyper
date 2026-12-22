@@ -1,30 +1,24 @@
 # Recipe: Drizzle ORM
 
-Hyper stays out of your data layer. Use Drizzle directly and wire it to
-`@hyper/log` so every query shows up in structured events with timing.
+Hyper stays out of your data layer. Use Drizzle directly and put the client on
+`ctx`.
 
 ## Setup
 
 ```ts
 import { Database } from "bun:sqlite"
 import { drizzle } from "drizzle-orm/bun-sqlite"
-import { log } from "@hyper/log"
-import { wrapQueries } from "@hyper/log/wrap-queries"
+import * as schema from "./schema.ts"
 
-const raw = drizzle(new Database(process.env.DB_URL ?? "app.db"))
-export const db = wrapQueries(raw, {
-  logger: log.child({ component: "db" }),
-  name: "drizzle",
-})
+export const db = drizzle(new Database(process.env.DB_URL ?? "app.db"), { schema, logger: true })
 ```
 
-`wrapQueries` instruments every async method with structured begin/end
-events. Slow queries cross the default `slowMs: 200` threshold and emit
-a `db.query.slow` event with the full SQL and bound parameters.
+`logger: true` is Drizzle's own query log. It prints the SQL and parameters of
+every query, so leave it off in production if they can contain personal data.
 
 ## Context decoration
 
-Expose the wrapped client on every request:
+Expose the client on every request:
 
 ```ts
 import { Hyper, notFound, ok } from "@hyper/core"

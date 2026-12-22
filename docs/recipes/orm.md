@@ -1,56 +1,34 @@
 # ORM recipes
 
-Hyper does not ship dedicated ORM packages. Each ORM already has a first-class
-install path; Hyper just decorates `ctx` with an instrumented handle.
+Hyper does not ship dedicated ORM packages. Create the client the way its own docs
+say to, and put it on `ctx` with `.decorate()`. `@hyper/log` has helpers that log
+query timing per request.
 
-## Drizzle
+- [Drizzle](./drizzle.md)
+- [Prisma](./prisma.md)
+- [Bun.sql](./bun-sql.md)
+
+## Your own repository
+
+`wrapQueries` logs a `db.query` event for each method you call on an object:
 
 ```ts
-import Database from "bun:sqlite"
-import { drizzle } from "drizzle-orm/bun-sqlite"
-import { Hyper } from "@hyper/core"
-import { wrapDrizzle } from "@hyper/log/drizzle"
+import { Hyper, ok } from "@hyper/core"
+import { type LogBuilder, log, wrapQueries } from "@hyper/log"
 
 declare module "@hyper/core" {
   interface AppContext {
-    db: ReturnType<typeof drizzle>
+    log: LogBuilder
   }
 }
 
-const sqlite = new Database("app.db")
-const base = drizzle(sqlite)
+const repo = {
+  listUsers: async () => [{ id: "u1" }],
+}
 
-export default new Hyper().decorate(() => ({ db: wrapDrizzle(base) })).listen(3000)
-```
-
-Detailed guide: see [drizzle.md](./drizzle.md).
-
-## Prisma
-
-```ts
-import { PrismaClient } from "@prisma/client"
-import { prismaLogExtension } from "@hyper/log/prisma"
-
-const prisma = new PrismaClient().$extends(prismaLogExtension())
-```
-
-Detailed guide: see [prisma.md](./prisma.md).
-
-## Bun.sql
-
-```ts
-import { sql as raw } from "bun"
-import { wrapBunSql } from "@hyper/log/bun-sql"
-
-export const sql = wrapBunSql(raw)
-```
-
-Detailed guide: see [bun-sql.md](./bun-sql.md).
-
-## Generic repository
-
-```ts
-import { wrapQueries } from "@hyper/log"
-
-const repo = wrapQueries({ findUser, createUser /* … */ }, { name: "repo" })
+export default new Hyper()
+  .use(log({ service: "api" }))
+  .derive(({ ctx }) => ({ repo: wrapQueries(repo, () => ctx.log) }))
+  .get("/users", async ({ ctx }) => ok(await ctx.repo.listUsers()))
+  .listen(3000)
 ```

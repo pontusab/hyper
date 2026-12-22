@@ -29,7 +29,7 @@ Install `@hyper/testing` as a dev dependency (or add via `hyper add testing`):
 
 ```ts title="test/orders.test.ts"
 import { describe, expect, test } from "bun:test"
-import { assertResponse, call, useTestClock } from "@hyper/testing"
+import { assertResponse, call, testClock, useTestClock } from "@hyper/testing"
 import api from "../src/app"
 
 describe("orders", () => {
@@ -43,24 +43,24 @@ describe("orders", () => {
   })
 
   test("expires tokens deterministically", () => {
-    const clock = useTestClock(Date.parse("2026-01-01T00:00:00Z"))
+    const clock = useTestClock(testClock(Date.parse("2026-01-01T00:00:00Z")))
     clock.advance(60_000)
     expect(clock.now()).toBe(Date.parse("2026-01-01T00:01:00Z"))
   })
 })
 ```
 
-| Helper                                              | Purpose                                                                         |
-| --------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `call(app, method, path, init?)`                    | Sends a typed request (`json`, `query`, `auth`, `cookie`) to `app.fetch()`.     |
-| `fakeRequest(method, path, init?)`                  | Builds a `Request` with JSON/form serialization, cookies, and auth headers.     |
-| `assertResponse(res)`                               | Fluent matchers: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`.  |
-| `asUser(id \| user)`                                | Produces a `{ user }` context stub for `app.invoke()` / `mockCtx` tests.        |
-| `useTestClock(start?)` / `advanceTime(ms)`          | Deterministic clock for TTL, rate-limit, and session tests.                     |
-| `memoryDb()` / `memoryKv()` / `memoryRateLimiter()` | In-memory test doubles with zero external I/O.                                  |
-| `captureEvents(app)`                                | Captures structured log and lifecycle events emitted during a test.             |
-| `mockPlugin(name, hooks)`                           | Replaces a production plugin in `app.test(...)`.                                |
-| `snapshotManifest(app)`                             | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift. |
+| Helper                                                | Purpose                                                                         |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `call(app, method, path, init?)`                      | Sends a typed request (`json`, `query`, `auth`, `cookie`) to `app.fetch()`.     |
+| `fakeRequest(method, path, init?)`                    | Builds a `Request` with JSON/form serialization, cookies, and auth headers.     |
+| `assertResponse(res)`                                 | Fluent matchers: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`.  |
+| `asUser(id \| user)`                                  | Produces a `{ user }` context stub for `app.invoke()` / `mockCtx` tests.        |
+| `useTestClock(testClock(start?))` / `advanceTime(ms)` | Deterministic clock for TTL, rate-limit, and session tests.                     |
+| `memoryDb()` / `memoryKv()` / `memoryRateLimiter()`   | In-memory test doubles with zero external I/O.                                  |
+| `captureEvents(app)`                                  | Captures structured log and lifecycle events emitted during a test.             |
+| `mockPlugin(name, hooks)`                             | Replaces a production plugin in `app.test(...)`.                                |
+| `snapshotManifest(app)`                               | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift. |
 
 ## Scoped clones with `app.test()`
 

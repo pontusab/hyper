@@ -96,19 +96,21 @@ import { Hyper, file, sse, stream } from "@hyper/core"
 
 export const media = new Hyper()
   .get("/events", () =>
-    sse(async function* () {
-      for (let i = 0; i < 3; i++) {
-        yield { event: "tick", data: { step: i } }
-      }
-    }),
+    sse(
+      (async function* () {
+        for (let i = 0; i < 3; i++) {
+          yield { event: "tick", data: JSON.stringify({ step: i }) }
+        }
+      })(),
+    ),
   )
   .get("/export", () =>
     stream(
-      async function* () {
+      (async function* () {
         yield "id,name\n"
         yield "1,alice\n"
-      },
-      { contentType: "text/csv; charset=utf-8" },
+      })(),
+      { headers: { "content-type": "text/csv; charset=utf-8" } },
     ),
   )
   .get("/logo.png", () => file("./public/logo.png"))

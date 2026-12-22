@@ -2,14 +2,8 @@
 
 ```ts
 import { PrismaClient } from "@prisma/client"
-import { log } from "@hyper/log"
-import { wrapQueries } from "@hyper/log/wrap-queries"
 
-const prismaRaw = new PrismaClient()
-export const prisma = wrapQueries(prismaRaw, {
-  logger: log.child({ component: "db" }),
-  name: "prisma",
-})
+export const prisma = new PrismaClient()
 ```
 
 Wire it into `.decorate()`:
@@ -21,8 +15,29 @@ import { prisma } from "./prisma.ts"
 export default new Hyper().decorate(() => ({ prisma })).listen(3000)
 ```
 
-Prisma's own `log: ["query"]` option works alongside `wrapQueries` — you
-get both the per-call structured event _and_ Prisma's native query log.
+## Query timing
+
+`prismaLogExtension` logs a `db.query` event with the model, operation, and
+duration of each query. Pass the logger as a function, because `ctx.log` is set
+after `.derive()` runs:
+
+```ts
+import { Hyper } from "@hyper/core"
+import { type LogBuilder, log } from "@hyper/log"
+import { prismaLogExtension } from "@hyper/log/prisma"
+import { prisma } from "./prisma.ts"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    log: LogBuilder
+  }
+}
+
+export default new Hyper()
+  .use(log({ service: "api" }))
+  .derive(({ ctx }) => ({ prisma: prisma.$extends(prismaLogExtension(() => ctx.log)) }))
+  .listen(3000)
+```
 
 ## Graceful shutdown
 

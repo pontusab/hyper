@@ -1,7 +1,7 @@
 ---
 title: Databases
 seoTitle: Use Drizzle, Prisma, or bun:sql
-description: Wire bun:sql, Drizzle, or Prisma into ctx via .decorate(), trace queries with wrapQueries, and close pools cleanly.
+description: Wire bun:sql, Drizzle, or Prisma into ctx via .decorate(), log query timing with @hyper/log, and close pools cleanly.
 ---
 
 Database clients belong in `.decorate()` so pools are initialized once at boot, strongly typed on `ctx`, and drained cleanly on shutdown via `Symbol.asyncDispose`.
@@ -73,21 +73,28 @@ export function createPrisma() {
 }
 ```
 
-## Query timing in wide-event logs (`wrapQueries`)
+## Query timing in logs
 
-Wrap any database client with `wrapQueries` from `@hyper/log` to record query counts, slow queries, and total DB duration inside each request's wide-event log:
+`wrapBunSql` logs a `db.query` event with the duration of each query and the request ID it belongs to. Pass the logger as a function, because `ctx.log` is set after `.derive()` runs:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { log, wrapQueries } from "@hyper/log"
+import { type LogBuilder, log } from "@hyper/log"
+import { wrapBunSql } from "@hyper/log/bun-sql"
 import { SQL } from "bun"
+
+declare module "@hyper/core" {
+  interface AppContext {
+    log: LogBuilder
+  }
+}
 
 const sql = new SQL(process.env.DATABASE_URL!)
 
 export default new Hyper()
   .use(log({ service: "api" }))
   .derive(({ ctx }) => ({
-    db: wrapQueries(sql, { logger: ctx.log, name: "postgres" }),
+    db: wrapBunSql(sql, () => ctx.log),
   }))
   .get("/users", async ({ ctx }) => {
     const rows = await ctx.db`SELECT id, email FROM users LIMIT 50`

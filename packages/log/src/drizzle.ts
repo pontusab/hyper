@@ -41,12 +41,13 @@ export function wrapDrizzle<Db extends ExecutableDb>(db: Db, getLog: GetLog): Db
       throw e
     }
   }
-  const patched = { ...db }
+  // Inherit from the client. Spreading it would drop class methods such as `select()`.
+  const patched = Object.create(db) as Db
   if (typeof db.execute === "function") {
     ;(patched as any).execute = (q: unknown, ...rest: any[]) => hook("execute", q, rest)
   }
   if (typeof db.run === "function") {
     ;(patched as any).run = (q: unknown, ...rest: any[]) => hook("run", q, rest)
   }
-  return patched as Db
+  return patched
 }

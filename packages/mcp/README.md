@@ -18,7 +18,7 @@ import { mcpServer } from "@hyper/mcp"
 
 const app = new Hyper().get("/ping", () => ok({ pong: true }))
 
-const server = mcpServer(app)
+const server = mcpServer(app.build())
 Bun.serve({ port: 5174, fetch: server.handle })
 ```
 

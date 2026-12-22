@@ -13,7 +13,7 @@ const app = new Hyper()
   .get("/me", ({ ctx }) => ok({ id: ctx.user.id }))
 
 const res = await call(app, "GET", "/me")
-assertResponse(res).isOk().jsonMatches({ id: "u1" })
+await assertResponse(res).hasStatus(200).hasJson({ id: "u1" })
 ```
 
 `call` accepts both `Hyper` instances (returned from `new Hyper()`) and
@@ -22,46 +22,48 @@ integration tests.
 
 ## What you get
 
-| Helper                                                      | Use for                                                        |
-| ----------------------------------------------------------- | -------------------------------------------------------------- |
-| `call(app, method, path, init)`                             | Shortcut for `app.fetch(new Request(...))`                     |
-| `fakeRequest(method, path, init)`                           | Build a `Request` with JSON body + headers                     |
-| `assertResponse(res)`                                       | Fluent matchers: `isOk`, `isError`, `jsonMatches`, `hasHeader` |
-| `asUser({ id, roles })`                                     | Produce a ctx stub satisfying `AppContext["user"]`             |
-| `memoryKv()` / `memoryDb()` / `memoryRateLimiter()`         | In-memory store stand-ins                                      |
-| `testClock()` / `useTestClock()` / `advanceTime(ms)`        | Deterministic time                                             |
-| `captureEvents(app)`                                        | Collect every `ctx.log.event()` for assertions                 |
-| `mockPlugin({...})`                                         | One-shot plugin for tests                                      |
-| `mockCtx({...})`                                            | Typed `AppContext` stub                                        |
-| `snapshotManifest(app)`                                     | Capture OpenAPI / MCP / client for snapshot tests              |
-| `signJwtHS256(payload, secret)` / `bearerAsUser(...)`       | Sign tokens for auth tests                                     |
-| `expectTypeOf<X>()` / `expectRoute<R>()` / `expectApp<A>()` | Compile-time assertions                                        |
-| `fuzzRoute(app, "POST /users")`                             | Run the built-in attack corpus                                 |
+| Helper                                                      | Use for                                                         |
+| ----------------------------------------------------------- | --------------------------------------------------------------- |
+| `call(app, method, path, init)`                             | Shortcut for `app.fetch(new Request(...))`                      |
+| `fakeRequest(method, path, init)`                           | Build a `Request` with JSON body + headers                      |
+| `assertResponse(res)`                                       | Fluent matchers: `hasStatus`, `hasJson`, `hasHeader`, `isError` |
+| `asUser({ id, roles })`                                     | Produce a ctx stub satisfying `AppContext["user"]`              |
+| `memoryKv()` / `memoryDb()` / `memoryRateLimiter()`         | In-memory store stand-ins                                       |
+| `testClock()` / `useTestClock()` / `advanceTime(ms)`        | Deterministic time                                              |
+| `captureEvents(app)`                                        | Record the method, path, and status of every response           |
+| `mockPlugin({...})`                                         | One-shot plugin for tests                                       |
+| `mockCtx({...})`                                            | Typed `AppContext` stub                                         |
+| `snapshotManifest(app)`                                     | Capture OpenAPI / MCP / client for snapshot tests               |
+| `signJwtHS256(payload, secret)` / `bearerAsUser(...)`       | Sign tokens for auth tests                                      |
+| `expectTypeOf<X>()` / `expectRoute<R>()` / `expectApp<A>()` | Compile-time assertions                                         |
+| `fuzzRoute(app, "POST /users")`                             | Run the built-in attack corpus                                  |
 
 ## Deterministic time
 
 ```ts
-import { advanceTime, useTestClock } from "@hyper/testing"
+import { advanceTime, memoryKv, testClock, useTestClock } from "@hyper/testing"
 
-useTestClock()
-// `Date.now()` and `setTimeout` now step forward only when you say so.
-advanceTime(5_000)
+const clock = useTestClock(testClock())
+const kv = memoryKv(clock)
+advanceTime(5_000) // `clock.now()` moves; `Date.now()` and `setTimeout` don't
 ```
 
-## Structured events
+## Request events
 
 ```ts
-import { captureEvents } from "@hyper/testing"
+import { call, captureEvents } from "@hyper/testing"
 
-const events = captureEvents(app)
-await call(app, "POST", "/orders", { body: { id: "o1" } })
-expect(events.find((e) => e.name === "order.placed")).toBeDefined()
+const { app: captured, capture } = captureEvents(app.build())
+await call(captured, "POST", "/orders", { json: { id: "o1" } })
+expect(capture.has({ path: "/orders", status: 201 })).toBe(true)
 ```
+
+To check log fields, pass `memoryDrain()` from `@hyper/log` to `log({ drains })` and read `drain.events`.
 
 ## Type-level tests
 
 ```ts
-import { expectTypeOf } from "@hyper/testing"
+import { expectTypeOf } from "@hyper/testing/types"
 
 expectTypeOf<Input<typeof users.list>>().toEqualTypeOf<void>()
 ```
