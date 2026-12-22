@@ -21,9 +21,9 @@ const display = Geist({
   display: "swap",
 })
 
-const TITLE = "Hyper — The fastest TypeScript API framework for Bun"
+const TITLE = "Hyper — The fastest way to build APIs for humans and agents"
 const DESCRIPTION =
-  "Built on Bun’s native HTTP server. Distributed as TypeScript source. Compiled into a single binary using AOT."
+  "A Bun-native TypeScript framework with source code you own. Define routes once. Generate typed clients, OpenAPI specs, and MCP tools."
 
 export const metadata: Metadata = {
   metadataBase: new URL("https://hyperjs.ai"),

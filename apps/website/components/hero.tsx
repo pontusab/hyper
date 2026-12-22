@@ -51,13 +51,13 @@ export function Hero() {
           <HyperWordmark hidden={gpuReady} />
         </div>
 
-        <h1 className="mt-32 font-display text-[clamp(1.5rem,8vw,3.75rem)] leading-none font-medium tracking-[-0.045em] text-white sm:mt-48">
-          Ship insanely fast APIs.
+        <h1 className="mt-32 max-w-3xl text-balance font-display text-[clamp(1.5rem,5.2vw,3.5rem)] leading-[1.06] font-medium tracking-[-0.045em] text-white sm:mt-48">
+          The fastest way to build APIs for humans and agents.
         </h1>
 
-        <p className="mt-4 max-w-lg text-balance text-sm leading-relaxed text-zinc-400 sm:text-base">
-          Built on Bun’s native HTTP server. Distributed as TypeScript source. Compiled into a
-          single binary using AOT.
+        <p className="mt-5 max-w-xl text-balance text-sm leading-relaxed text-zinc-400 sm:text-base">
+          A Bun-native TypeScript framework with source code you own. Define routes once. Generate
+          typed clients, OpenAPI specs, and MCP tools.
         </p>
 
         <CreateCommand className="mt-8 max-w-xs" />
