@@ -46,6 +46,18 @@ export interface StandardSchemaV1PathSegment {
   readonly key: PropertyKey
 }
 
+/** Path segments may be plain keys (Zod) or `{ key }` objects (Valibot). */
+export function issuePath(issue: StandardSchemaV1Issue): string[] {
+  const path = issue.path
+  if (path === undefined) return []
+  const out: string[] = []
+  for (let i = 0; i < path.length; i++) {
+    const seg = path[i]!
+    out.push(String(typeof seg === "object" ? seg.key : seg))
+  }
+  return out
+}
+
 /** Fast thenable check — avoids Promise allocation on sync validators. */
 export function isThenable<T = unknown>(v: unknown): v is PromiseLike<T> {
   return (
@@ -108,14 +120,7 @@ export class SchemaValidationError extends Error {
     const parts: string[] = []
     for (let i = 0; i < issues.length; i++) {
       const issue = issues[i]!
-      const p = issue.path
-      let pathStr = "(root)"
-      if (p !== undefined && p.length > 0) {
-        const segs: string[] = []
-        for (let j = 0; j < p.length; j++) segs.push(String(p[j]))
-        pathStr = segs.join(".")
-      }
-      parts.push(`${pathStr}: ${String(issue.message)}`)
+      parts.push(`${issuePath(issue).join(".") || "(root)"}: ${String(issue.message)}`)
     }
     super(parts.join("; "))
     this.name = "SchemaValidationError"

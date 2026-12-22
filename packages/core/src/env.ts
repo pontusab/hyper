@@ -16,6 +16,7 @@ import { HyperError } from "./error.ts"
 import {
   type StandardSchemaV1,
   type StandardSchemaV1SuccessResult,
+  issuePath,
   validateStandard,
 } from "./standard-schema.ts"
 
@@ -60,6 +61,19 @@ class EnvIssue {
 }
 
 /**
+ * Some validators quote the rejected value (`Invalid URL: Received "postgres://…"`).
+ * This error reaches logs and the HTTP 500 body, so the value must not be in it,
+ * whether or not the variable is listed in `secrets`.
+ */
+function redactValue(message: string, value: string | undefined): string {
+  let out = message.replace(/(received )"[\s\S]*$/i, "$1[redacted]")
+  if (value === undefined || value === "") return out
+  out = out.replaceAll(JSON.stringify(value), "[redacted]").replaceAll(`"${value}"`, "[redacted]")
+  // Replacing very short values unquoted would garble the rest of the message.
+  return value.length >= 4 ? out.replaceAll(value, "[redacted]") : out
+}
+
+/**
  * Parse a collection of layer-schemas against `source` once at boot.
  * Returns the merged typed env. Throws `EnvParseError` with a per-field
  * breakdown on failure.
@@ -78,14 +92,9 @@ export async function parseEnv(
       const list = result.issues
       for (let j = 0; j < list.length; j++) {
         const issue = list[j]!
-        const p = issue.path
-        let issuePath = "(root)"
-        if (p !== undefined && p.length > 0) {
-          const segs: string[] = []
-          for (let k = 0; k < p.length; k++) segs.push(String(p[k]))
-          issuePath = segs.join(".")
-        }
-        allIssues.push(new EnvIssue(i, issuePath, String(issue.message)))
+        const path = issuePath(issue)
+        const message = redactValue(String(issue.message), source[path[0] ?? ""])
+        allIssues.push(new EnvIssue(i, path.join(".") || "(root)", message))
       }
     } else {
       const parsed = (result as StandardSchemaV1SuccessResult<unknown>).value as Record<

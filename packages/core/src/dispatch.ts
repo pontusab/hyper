@@ -15,6 +15,7 @@ import {
 } from "./security.ts"
 import {
   SchemaValidationError,
+  issuePath,
   type StandardSchemaV1,
   isThenable,
   parseStandardSync,
@@ -352,7 +353,7 @@ function schemaToHyperError(e: SchemaValidationError): HyperError {
     fix: "Check the `details` field for per-field issues and correct the payload.",
     details: {
       issues: e.issues.map((i) => ({
-        path: i.path ? i.path.map((seg) => String(seg)) : [],
+        path: issuePath(i),
         message: i.message,
       })),
     },
