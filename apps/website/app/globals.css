@@ -309,14 +309,17 @@ body {
 
 /* Homepage terminal: a fixed character grid, so every glyph sits in its own cell. */
 .terminal-screen {
-  height: calc(var(--rows) * 1lh + 1.5rem);
+  /* JetBrains Mono is 0.6em wide, so these sizes give whole-pixel cells and lines that join up. */
+  --cell: 7px;
+  --row: 18px;
+  height: calc(var(--rows) * var(--row) + 1.5rem);
   overflow: auto;
   padding: 0.75rem 1rem;
   color: #e4e8f0;
   font-family: var(--font-mono);
-  font-size: 12.5px;
+  font-size: calc(var(--cell) / 0.6);
   font-variant-ligatures: none;
-  line-height: 18px;
+  line-height: var(--row);
   scrollbar-color: rgba(255, 255, 255, 0.12) transparent;
   scrollbar-width: thin;
 }
@@ -324,18 +327,29 @@ body {
   outline: 1px solid rgba(255, 255, 255, 0.4);
   outline-offset: -1px;
 }
+@media (width >= 48rem) {
+  .terminal-screen {
+    --cell: 8px;
+    --row: 20px;
+  }
+}
 .terminal-buffer {
   position: relative;
-  width: calc(var(--cols) * 1ch);
+  width: calc(var(--cols) * var(--cell));
 }
 .terminal-line {
-  height: 1lh;
+  height: var(--row);
   white-space: pre;
+}
+.terminal-span {
+  display: inline-block;
+  height: var(--row);
+  vertical-align: top;
 }
 .terminal-cell {
   display: inline-flex;
   justify-content: center;
-  height: 1lh;
+  height: var(--row);
   vertical-align: top;
   /* The web font's Latin subset has no symbols, and its fallback draws some double width. */
   font-family: ui-monospace, Menlo, Consolas, "DejaVu Sans Mono", monospace;
@@ -347,8 +361,8 @@ body {
 }
 .terminal-cursor {
   position: absolute;
-  width: 1ch;
-  height: 1lh;
+  width: var(--cell);
+  height: var(--row);
   background: #e4e8f0;
   animation: terminal-blink 1.1s step-end infinite;
 }

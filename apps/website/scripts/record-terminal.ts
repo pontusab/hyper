@@ -8,18 +8,19 @@
  * without shipping an emulator.
  *
  *   bun run record:terminal
+ *   bun run record:terminal --local   # this checkout's CLI, to preview a release
  *
  * Needs network access, and port 3000 must be free.
  */
 
-import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
+import { chmod, mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, resolve } from "node:path"
 import { Terminal } from "@xterm/headless"
 import type { Chapter, Frame, Recording, Span } from "../lib/terminal-recording"
 
-const COLS = 120
-const ROWS = 28
+const COLS = 84
+const ROWS = 26
 const OUT = resolve(import.meta.dir, "../content/terminal-session.json")
 /** Longest pause kept in the replay; real waits beyond this are shortened. */
 const MAX_IDLE_MS = 1400
@@ -41,6 +42,18 @@ if (await isListening()) throw new Error("port 3000 is in use; stop that server 
 // Kept short because `hyper build` prints the absolute output path.
 const home = await realpath(await mkdtemp("/tmp/hyper-"))
 await mkdir(join(home, ".tmp"))
+
+// Puts a `bunx` first on the PATH that runs the CLI from this checkout.
+const localBin = process.argv.includes("--local") ? join(home, ".bin") : undefined
+if (localBin) {
+  const cli = resolve(import.meta.dir, "../../../packages/cli/bin/hyper.js")
+  await mkdir(localBin)
+  await Bun.write(
+    join(localBin, "bunx"),
+    `#!/bin/sh\ncase "$1" in\n  hyper|@usehyper/cli) shift; exec "${process.execPath}" "${cli}" "$@" ;;\nesac\nexec "${process.execPath}" x "$@"\n`,
+  )
+  await chmod(join(localBin, "bunx"), 0o755)
+}
 
 const term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 5000, allowProposedApi: true })
 const decoder = new TextDecoder()
@@ -129,7 +142,7 @@ const shell = Bun.spawn(["/bin/zsh", "-f", "-i"], {
   env: {
     HOME: home,
     TMPDIR: join(home, ".tmp"),
-    PATH: `${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
+    PATH: `${localBin ? `${localBin}:` : ""}${dirname(process.execPath)}:/usr/bin:/bin:/usr/sbin:/sbin`,
     SHELL: "/bin/zsh",
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
@@ -208,11 +221,16 @@ try {
   chapter("Create")
   await Bun.sleep(500)
   let from = await type("bun create hyper app")
-  from = await answer("Which template would you like", from, 1300)
-  from = await answer("Add extra components now?", from, 1300)
-  from = await answer("Include AI agent rules", from, 700)
-  from = await answer("Initialize a new git repository?", from, 600)
-  await waitFor("Ready to build", from)
+  await waitFor("Pick a template", from)
+  await Bun.sleep(900)
+  pty.write("\x1b[A") // up from the default, API, to Minimal, which doesn't log requests
+  await Bun.sleep(700)
+  from = mark()
+  pty.write("\r")
+  from = await answer("Add components", from, 1300)
+  from = await answer("AGENTS.md", from, 700)
+  from = await answer("Initialize git?", from, 600)
+  await waitFor("Ready.", from)
   await waitFor(prompt, from)
   await Bun.sleep(1200)
 
@@ -221,12 +239,7 @@ try {
   await Bun.sleep(300)
   await type("bun run dev")
   await untilListening()
-  for (const path of ["/health", "/users"]) {
-    await Bun.sleep(800)
-    const res = await fetch(`http://localhost:3000${path}`)
-    if (!res.ok) throw new Error(`GET ${path} returned ${res.status}`)
-  }
-  await Bun.sleep(1200)
+  await Bun.sleep(1400)
   from = mark()
   pty.write("\x03")
   await waitFor(prompt, from)
@@ -242,7 +255,7 @@ try {
   await run("./dist/app &")
   await untilListening()
   await Bun.sleep(400)
-  await run("curl localhost:3000/users/u1")
+  await run("curl localhost:3000/hello/ada")
   await Bun.sleep(200)
   capture()
 } finally {

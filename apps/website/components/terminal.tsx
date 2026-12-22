@@ -1,9 +1,9 @@
 "use client"
 
-import { Pause, Play, RotateCcw } from "lucide-react"
 import {
   type CSSProperties,
   memo,
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -11,19 +11,13 @@ import {
   useState,
 } from "react"
 import type { Recording, Span } from "@/lib/terminal-recording"
-import { CopyButton } from "./copy-button"
-import { CREATE_CMD } from "./create-command"
-
-const COMMANDS = `${CREATE_CMD}
-cd app
-bun run dev
-bunx hyper test
-bunx hyper build`
 
 /** Matches the recording, so the window keeps its size while the session loads. */
-const COLS = 120
-const ROWS = 28
+const COLS = 84
+const ROWS = 26
 const CHAPTERS = ["Create", "Start", "Test", "Build"]
+/** How long the finished session stays up before it starts over. */
+const HOLD_MS = 4000
 
 const ANSI = [
   "#0a0a0a",
@@ -62,10 +56,12 @@ const INK = "linear-gradient(currentColor, currentColor)"
 const half = (side: string) => `linear-gradient(${side}, transparent 50%, currentColor 50%)`
 const line = (position: string, size: string) => `${INK} ${position} / ${size} no-repeat`
 const vertical = line("50% 0", "1px 100%")
-const top = line("50% 0", "1px 50%")
-const bottom = line("50% 100%", "1px 50%")
-const left = line("0 50%", "50% 1px")
-const right = line("100% 50%", "50% 1px")
+// Half a pixel past the middle, so corners close.
+const HALF = "calc(50% + 0.5px)"
+const top = line("50% 0", `1px ${HALF}`)
+const bottom = line("50% 100%", `1px ${HALF}`)
+const left = line("0 50%", `${HALF} 1px`)
+const right = line("100% 50%", `${HALF} 1px`)
 
 const GLYPHS: Readonly<Record<string, string>> = {
   "█": INK,
@@ -90,7 +86,10 @@ function Text({ text }: { readonly text: string }) {
       <span
         key={i}
         className={background ? "terminal-cell terminal-glyph" : "terminal-cell"}
-        style={{ width: `${[...run].length}ch`, ...(background && { background }) }}
+        style={{
+          width: `calc(${[...run].length} * var(--cell))`,
+          ...(background && { background }),
+        }}
       >
         {run}
       </span>
@@ -98,10 +97,12 @@ function Text({ text }: { readonly text: string }) {
   })
 }
 
-function spanStyle({ f, b, s, d, u, i }: Span): CSSProperties {
+function spanStyle({ t, f, b, s, d, u, i }: Span): CSSProperties {
   const fg = f === undefined ? undefined : toCss(f)
   const bg = b === undefined ? undefined : toCss(b)
   return {
+    // An exact width stops rounding in one span from shifting the next.
+    width: `calc(${[...t].length} * var(--cell))`,
     color: i ? (bg ?? "var(--color-bg-deep)") : fg,
     background: i ? (fg ?? "#e4e8f0") : bg,
     fontWeight: s && 700,
@@ -114,7 +115,7 @@ const Line = memo(function Line({ spans }: { readonly spans: readonly Span[] | u
   return (
     <div className="terminal-line">
       {spans?.map((span, i) => (
-        <span key={i} style={spanStyle(span)}>
+        <span key={i} className="terminal-span" style={spanStyle(span)}>
           <Text text={span.t} />
         </span>
       ))}
@@ -140,6 +141,22 @@ export function Terminal() {
   const root = useRef<HTMLDivElement>(null)
   const screen = useRef<HTMLDivElement>(null)
   const pinned = useRef(true)
+  const scrollTop = useRef(0)
+  const clock = useRef(0)
+  const bars = useRef<(HTMLSpanElement | null)[]>([])
+
+  /** Moves the replay clock and draws the progress bars, outside React so they stay smooth. */
+  const seek = useCallback((session: Recording, ms: number) => {
+    clock.current = ms
+    const end = session.frames.at(-1)!.at
+    const starts = session.chapters.map((c, i) => (i === 0 ? 0 : session.frames[c.frame]!.at))
+    bars.current.forEach((bar, i) => {
+      const from = starts[i] ?? end
+      const to = starts[i + 1] ?? end
+      const done = Math.min(1, Math.max(0, (ms - from) / Math.max(1, to - from)))
+      if (bar) bar.style.transform = `scaleX(${done})`
+    })
+  }, [])
 
   useEffect(() => {
     let cancelled = false
@@ -149,6 +166,7 @@ export function Terminal() {
       setRecording(session)
       if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
         setIndex(session.frames.length - 1)
+        seek(session, session.frames.at(-1)!.at)
         setPlaying(false)
       }
     })
@@ -161,18 +179,27 @@ export function Terminal() {
       cancelled = true
       observer.disconnect()
     }
-  }, [])
+  }, [seek])
 
   const lastIndex = recording ? recording.frames.length - 1 : 0
-  const finished = recording !== undefined && index === lastIndex
-  const running = playing && visible && recording !== undefined && !finished
+  const running = playing && visible && recording !== undefined
 
   useEffect(() => {
     if (!running) return
-    const delay = recording.frames[index + 1]!.at - recording.frames[index]!.at
-    const timer = setTimeout(() => setIndex(index + 1), delay)
-    return () => clearTimeout(timer)
-  }, [running, recording, index])
+    const { frames } = recording
+    const end = frames.at(-1)!.at
+    let last = performance.now()
+    let request = requestAnimationFrame(function tick(now) {
+      // Capped, so returning to a background tab doesn't skip ahead.
+      const next = clock.current + Math.min(100, Math.max(0, now - last))
+      last = now
+      // Starts over, unless the reader has scrolled back to look at something.
+      seek(recording, next > end + HOLD_MS && pinned.current ? 0 : next)
+      setIndex(Math.max(0, frames.filter((frame) => frame.at <= clock.current).length - 1))
+      request = requestAnimationFrame(tick)
+    })
+    return () => cancelAnimationFrame(request)
+  }, [running, recording, seek])
 
   const lines = useMemo(() => (recording ? linesAt(recording, index) : []), [recording, index])
 
@@ -184,34 +211,30 @@ export function Terminal() {
 
   const chapterStart = (chapter: number) => recording?.chapters[chapter]?.frame ?? lastIndex
 
-  const playFrom = (frame: number) => {
+  const show = (frame: number) => {
     pinned.current = true
     setIndex(frame)
+    if (recording) seek(recording, recording.frames[frame]!.at)
+  }
+
+  const playFrom = (frame: number) => {
+    show(frame)
     setPlaying(true)
   }
 
   const openChapter = (chapter: number) => {
     if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
-      pinned.current = true
       setPlaying(false)
-      setIndex(chapter === CHAPTERS.length - 1 ? lastIndex : chapterStart(chapter + 1))
+      show(chapter === CHAPTERS.length - 1 ? lastIndex : chapterStart(chapter + 1))
     } else playFrom(chapterStart(chapter))
   }
 
-  const progress = (chapter: number) => {
-    if (!recording) return 0
-    const at = (frame: number) => recording.frames[frame]!.at
-    const start = at(chapterStart(chapter))
-    const end = at(chapterStart(chapter + 1))
-    return Math.min(1, Math.max(0, (at(index) - start) / (end - start)))
-  }
+  const activeChapter = Math.max(
+    0,
+    (recording?.chapters.filter((chapter) => chapter.frame <= index).length ?? 0) - 1,
+  )
 
   const cursor = recording?.frames[index]?.cursor
-  const [Icon, action] = finished
-    ? ([RotateCcw, "Replay"] as const)
-    : playing
-      ? ([Pause, "Pause"] as const)
-      : ([Play, "Play"] as const)
 
   return (
     <div ref={root} className="overflow-hidden border border-white/10 bg-bg-deep">
@@ -221,24 +244,7 @@ export function Terminal() {
             <span key={background} className="size-3" style={{ background, borderRadius: "50%" }} />
           ))}
         </div>
-        <span className="font-mono text-[11px] text-zinc-400">
-          zsh
-          <span className="max-sm:hidden">
-            {" "}
-            — {COLS}×{ROWS}
-          </span>
-        </span>
-        <div className="flex items-center justify-end gap-4">
-          <button
-            type="button"
-            aria-label={`${action} terminal session`}
-            onClick={() => (finished ? playFrom(0) : setPlaying(!playing))}
-            className="cursor-pointer text-zinc-500 transition-colors hover:text-white"
-          >
-            <Icon className="size-3" />
-          </button>
-          <CopyButton text={COMMANDS} label="Copy commands" />
-        </div>
+        <span className="font-mono text-[11px] text-zinc-400">zsh</span>
       </div>
 
       <div
@@ -247,7 +253,10 @@ export function Terminal() {
         aria-label="Recorded terminal session: creating, starting, testing, and building a Hyper app"
         tabIndex={0}
         onScroll={({ currentTarget: el }) => {
-          pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 4
+          // Only scrolling up stops following; layout changes also fire this event.
+          if (el.scrollHeight - el.scrollTop - el.clientHeight < 4) pinned.current = true
+          else if (el.scrollTop < scrollTop.current) pinned.current = false
+          scrollTop.current = el.scrollTop
         }}
         className="terminal-screen"
         style={{ "--cols": COLS, "--rows": ROWS } as CSSProperties}
@@ -261,32 +270,35 @@ export function Terminal() {
               key={index}
               aria-hidden
               className="terminal-cursor"
-              style={{ top: `${cursor[0]}lh`, left: `${cursor[1]}ch` }}
+              style={{
+                top: `calc(${cursor[0]} * var(--row))`,
+                left: `calc(${cursor[1]} * var(--cell))`,
+              }}
             />
           )}
         </div>
       </div>
 
       <div className="grid grid-cols-4 border-t border-white/6">
-        {CHAPTERS.map((name, i) => {
-          const current = progress(i) > 0 && (progress(i) < 1 || i === CHAPTERS.length - 1)
-          return (
-            <button
-              key={name}
-              type="button"
-              aria-current={current ? "step" : undefined}
-              onClick={() => openChapter(i)}
-              className="relative cursor-pointer py-2.5 font-mono text-[11px] text-zinc-500 transition-colors hover:text-white aria-[current]:text-white"
-            >
-              <span
-                aria-hidden
-                className="absolute inset-x-0 -top-px h-px origin-left bg-white/70"
-                style={{ transform: `scaleX(${progress(i)})` }}
-              />
-              {name}
-            </button>
-          )
-        })}
+        {CHAPTERS.map((name, i) => (
+          <button
+            key={name}
+            type="button"
+            aria-current={i === activeChapter ? "step" : undefined}
+            onClick={() => openChapter(i)}
+            className="relative cursor-pointer py-2.5 font-mono text-[11px] text-zinc-500 transition-colors hover:text-white aria-[current]:text-white"
+          >
+            <span
+              ref={(bar) => {
+                bars.current[i] = bar
+              }}
+              aria-hidden
+              className="absolute inset-x-0 -top-px h-px origin-left bg-white/70 will-change-transform"
+              style={{ transform: "scaleX(0)" }}
+            />
+            {name}
+          </button>
+        ))}
       </div>
     </div>
   )
