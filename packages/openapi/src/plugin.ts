@@ -1,9 +1,6 @@
 /**
- * openapiPlugin — exposes /openapi.json and /docs.
- *
- * Plugins don't add routes directly; the consumer mounts our two handlers
- * explicitly (`openapiHandlers(...)`) and the plugin wires default-on
- * cache headers for the spec URL.
+ * openapiHandlers — builds the spec and docs handlers you mount on your app,
+ * usually at /openapi.json and /docs.
  */
 
 import type { HyperApp, HyperPlugin } from "@hyper/core"
@@ -19,12 +16,11 @@ export interface OpenApiPluginConfig extends GenerateConfig, ScalarHtmlOptions {
   readonly ui?: OpenApiUi
 }
 
+/** @deprecated Does nothing. Mount the handlers from `openapiHandlers(app)` instead. */
 export function openapiPlugin(_config: OpenApiPluginConfig = {}): HyperPlugin {
   return {
     name: "@hyper/openapi",
-    build() {
-      // Reserved for future dynamic-route registration.
-    },
+    build() {},
   }
 }
 

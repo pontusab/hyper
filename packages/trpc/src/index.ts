@@ -1,10 +1,8 @@
 /**
  * @hyper/trpc — two-way bridge.
  *
- *  - `trpcHandler(router)` — mount a tRPC router into a Hyper route handler.
+ *  - `trpcHandler(router)` — call a tRPC router's procedures from a Hyper route.
  *  - `trpcToHyper(router)` — convert a tRPC router to an array of Hyper routes.
- *  - `trpcPlugin(router)`  — register the bridge as a Hyper plugin (reserved for
- *    future dynamic-route registration).
  *
  * The bridge is structurally typed so @hyper/trpc loads without @trpc/server
  * installed. Users pass their real router and we narrow at the call site.

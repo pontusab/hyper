@@ -21,6 +21,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Async handlers with a request timeout allocate less and resolve one microtask earlier.
 - Compiled binaries are about 5 MB smaller and idle about 2 MB lower: core no longer blocks `bun compile --trim` from removing `eval`, the interpreter, and `node:crypto`.
 
+### Deprecated
+
+- `trpcPlugin()` and `openapiPlugin()`. Neither ever did anything, although the docs said they mounted endpoints. Use `trpcHandler()` and `openapiHandlers()`.
+
 ### Security
 
 - **Requests no longer share `ctx`.** Without `.derive()`, every request used the same context object, so concurrent requests could read each other's `ctx.user`, `ctx.session`, and other values set by middleware or plugins, and later requests could read values left by earlier ones. This affects 0.1.0 through 1.0.1. Update with `hyper update core`.
@@ -31,6 +35,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Validation errors report field names for validators that use `{ key }` path segments, such as Valibot. The path was `"[object Object]"`.
 - Environment errors no longer contain the rejected value. With Valibot or ArkType, an invalid `DATABASE_URL` could appear in logs and in the HTTP 500 body.
 - `hyper openapi` now uses the project's installed `openapi-valibot`, `openapi-zod`, or `openapi-arktype` converter. Schemas without Standard JSON Schema support were written as a plain `{ "type": "object" }`.
+- `trpcHandler()` and `trpcToHyper()` work with tRPC v11 routers. Every call returned HTTP 500. tRPC error codes now map to their HTTP status.
 - `memoryLimiter()`, `memorySessions()`, and the idempotency `memoryStore()` now reclaim expired keys that are never read again. They previously grew for the life of the process.
 
 ## [1.0.1] - 2026-12-22

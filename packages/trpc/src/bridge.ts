@@ -1,30 +1,25 @@
 /**
- * Mount a tRPC router at a path prefix inside a Hyper app.
- *
- * Strategy: we use tRPC's `callTRPCProcedure` API if available; otherwise
- * fall back to a minimal POST-JSON protocol we know how to drive:
+ * Serve a tRPC router's procedures over plain JSON inside a Hyper app:
  *
  *   POST /trpc/<procPath>          body: { input?: ... }
- *   response: { result: { data: T } }  or  { error: { code, message, data } }
+ *   response: { result: { data: T } }  or  { error: { code, message } }
  *
- * The tRPC server package itself provides `fetchRequestHandler` — users who
- * want full batch/stream semantics should use that directly and simply add
- * an explicit Hyper route that forwards the request.
+ * This is not the tRPC client protocol. To keep existing tRPC clients working,
+ * forward the request to `fetchRequestHandler` from @trpc/server instead.
  */
 
 import type { HyperPlugin, Middleware } from "@hyper/core"
+import { callProcedure, proceduresOf, statusOf } from "./call.ts"
 import type { TrpcBridgeOptions, TrpcRouterLike } from "./types.ts"
 
+/** @deprecated Does nothing. Mount `trpcHandler(router)` on a route instead. */
 export function trpcPlugin<Ctx = unknown>(
   _router: TrpcRouterLike,
   _opts: TrpcBridgeOptions<Ctx> = {},
 ): HyperPlugin {
   return {
     name: "@hyper/trpc",
-    build(app) {
-      // Reserved for future dynamic route registration; bridge mounts via `trpcHandler(path)`.
-      void app
-    },
+    build() {},
   }
 }
 
@@ -42,10 +37,7 @@ export function trpcHandler<Ctx>(
   router: TrpcRouterLike,
   opts: TrpcBridgeOptions<Ctx> = {},
 ): (c: { req: Request; params: { proc?: string }; ctx: Ctx; body: unknown }) => Promise<Response> {
-  const trpcAny = router as {
-    _def?: { procedures?: Record<string, { _def?: { type?: string } }> }
-  }
-  const procedures = trpcAny._def?.procedures ?? {}
+  const procedures = proceduresOf(router)
   return async (c) => {
     const procName = c.params.proc
     if (!procName) {
@@ -57,15 +49,15 @@ export function trpcHandler<Ctx>(
     }
     const rawInput = (c.body as { input?: unknown } | undefined)?.input
     try {
-      const callable = proc as unknown as (args: {
-        ctx: unknown
-        input: unknown
-        rawInput: unknown
-        type: string
-      }) => Promise<unknown>
       const ctx = opts.createContext ? await opts.createContext({ req: c.req, ctx: c.ctx }) : c.ctx
       const type = proc._def?.type ?? (c.req.method === "GET" ? "query" : "mutation")
-      const data = await callable({ ctx, input: rawInput, rawInput, type })
+      const data = await callProcedure(proc, {
+        path: procName,
+        type,
+        input: rawInput,
+        ctx,
+        signal: c.req.signal,
+      })
       return json({ result: { data } }, 200)
     } catch (e) {
       opts.onError?.({ path: procName, error: e })
@@ -77,7 +69,7 @@ export function trpcHandler<Ctx>(
             message: err.message ?? "tRPC procedure failed",
           },
         },
-        500,
+        statusOf(e) ?? 500,
       )
     }
   }

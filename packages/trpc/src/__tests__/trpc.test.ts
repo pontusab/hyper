@@ -18,6 +18,55 @@ function fakeRouter() {
   return { _def: { procedures: { hello, bump } } }
 }
 
+/** Calls procedures the way @trpc/server v11 does: no `getRawInput`, no call. */
+function v11Router() {
+  const hello = Object.assign(
+    async (opts: { getRawInput?: () => Promise<unknown>; path?: string; signal?: unknown }) => {
+      if (!opts.getRawInput) throw new Error("This is a client-only function.")
+      const input = (await opts.getRawInput()) as { name?: unknown } | undefined
+      if (typeof input?.name !== "string") {
+        throw Object.assign(new Error("name must be a string"), { code: "BAD_REQUEST" })
+      }
+      return `${opts.path}: hi ${input.name}`
+    },
+    { _def: { type: "query" } },
+  )
+  return { _def: { procedures: { hello } } }
+}
+
+describe("tRPC v11 calling convention", () => {
+  const routes = [
+    ...trpcToHyper(v11Router(), { prefix: "/rpc" }),
+    route
+      .post("/trpc/:proc")
+      .handle((c) =>
+        trpcHandler(v11Router())({ req: c.req, params: c.params, ctx: c.ctx, body: c.body }),
+      ),
+  ]
+  const post = (path: string, input: unknown) =>
+    app({ routes }).fetch(
+      new Request(`http://local${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ input }),
+      }),
+    )
+
+  test.each(["/rpc/hello", "/trpc/hello"])("%s runs the procedure", async (path) => {
+    const res = await post(path, { name: "Ada" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ result: { data: "hello: hi Ada" } })
+  })
+
+  test.each(["/rpc/hello", "/trpc/hello"])("%s maps tRPC error codes", async (path) => {
+    const res = await post(path, { name: 1 })
+    expect(res.status).toBe(400)
+    expect(await res.json()).toEqual({
+      error: { code: "BAD_REQUEST", message: "name must be a string" },
+    })
+  })
+})
+
 describe("trpcToHyper", () => {
   test("emits one route per procedure", () => {
     const router = fakeRouter()

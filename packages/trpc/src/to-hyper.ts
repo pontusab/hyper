@@ -8,6 +8,7 @@
  */
 
 import { type CallableRoute, route } from "@hyper/core"
+import { callProcedure, proceduresOf, statusOf } from "./call.ts"
 import type { TrpcRouterLike, TrpcToHyperOptions } from "./types.ts"
 
 export function trpcToHyper(
@@ -15,12 +16,7 @@ export function trpcToHyper(
   opts: TrpcToHyperOptions = {},
 ): readonly CallableRoute[] {
   const prefix = (opts.prefix ?? "/trpc").replace(/\/+$/, "")
-  const procedures =
-    (
-      router as {
-        _def?: { procedures?: Record<string, { _def?: { type?: string } }> }
-      }
-    )._def?.procedures ?? {}
+  const procedures = proceduresOf(router)
 
   const routes: CallableRoute[] = []
   for (const [procName, proc] of Object.entries(procedures)) {
@@ -34,15 +30,22 @@ export function trpcToHyper(
       .post(`${prefix}/${procName}`)
       .meta(meta)
       .handle(async (c) => {
-        const callable = proc as unknown as (args: {
-          ctx: unknown
-          input: unknown
-          rawInput: unknown
-          type: string
-        }) => Promise<unknown>
-        const input = (c.body as { input?: unknown })?.input
-        const data = await callable({ ctx: c.ctx, input, rawInput: input, type })
-        return { result: { data } }
+        const input = (c.body as { input?: unknown } | undefined)?.input
+        try {
+          const data = await callProcedure(proc, {
+            path: procName,
+            type,
+            input,
+            ctx: c.ctx,
+            signal: c.req.signal,
+          })
+          return { result: { data } }
+        } catch (e) {
+          const status = statusOf(e)
+          if (status === undefined) throw e
+          const { code, message } = e as { code: string; message: string }
+          return Response.json({ error: { code, message } }, { status })
+        }
       }) as CallableRoute
     routes.push(r)
   }

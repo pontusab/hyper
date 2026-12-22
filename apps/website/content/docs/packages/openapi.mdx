@@ -49,7 +49,6 @@ export default api
 | Export                                 | Purpose                                                                                                                |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `openapiHandlers(app, config)`         | Returns `{ spec, docs, doc }` route handlers for JSON spec + Scalar API Reference (or Swagger UI via `ui: "swagger"`). |
-| `openapiPlugin(config)`                | Plugin mounting spec and API documentation endpoints automatically.                                                    |
 | `generate(app, config)`                | Pure function returning the `OpenAPIDoc` object (`3.1.0`, `3.1.1`, or `3.2.0`).                                        |
 | `scalarHtml(opts)`                     | Renders standalone Scalar API Reference HTML pointing at `specUrl` (default UI).                                       |
 | `swaggerHtml(opts)`                    | Renders standalone Swagger UI 5 HTML pointing at `specUrl` (opt-in fallback).                                          |

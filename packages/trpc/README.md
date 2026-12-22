@@ -1,6 +1,6 @@
 # @hyper/trpc
 
-tRPC bridge — mount tRPC into Hyper, or convert a tRPC router into Hyper routes.
+tRPC bridge: call a tRPC router from Hyper, or convert its procedures into Hyper routes.
 
 ## Install
 
@@ -12,26 +12,29 @@ Wires the alias `@hyper/trpc` to `src/hyper/trpc/` (configurable in `hyper.confi
 
 ## Usage
 
-Mount a tRPC router inside a Hyper app:
+Call a tRPC router's procedures over plain JSON:
 
 ```ts
 import { Hyper } from "@hyper/core"
-import { trpcPlugin } from "@hyper/trpc"
+import { trpcHandler } from "@hyper/trpc"
 import { appRouter } from "./trpc/router.ts"
 
-export default new Hyper().use(trpcPlugin({ router: appRouter, prefix: "/trpc" })).listen(3000)
+export default new Hyper().post("/trpc/:proc", trpcHandler(appRouter)).listen(3000)
 ```
 
-Or convert a Hyper app into a tRPC router:
+`POST /trpc/users.list` takes `{ "input": … }` and returns `{ "result": { "data": … } }`.
+
+Or turn each procedure into its own Hyper route:
 
 ```ts
-import { toTrpcRouter } from "@hyper/trpc"
-import { initTRPC } from "@trpc/server"
-import app from "./app.ts"
+import { Hyper } from "@hyper/core"
+import { trpcToHyper } from "@hyper/trpc"
+import { appRouter } from "./trpc/router.ts"
 
-const t = initTRPC.create()
-export const trpcRouter = toTrpcRouter(app, { t })
+export default new Hyper().use(trpcToHyper(appRouter, { prefix: "/rpc" })).listen(3000)
 ```
+
+These endpoints don't speak the tRPC client protocol. To keep existing tRPC clients working, see the [tRPC recipe](https://github.com/pontusab/hyper/blob/main/docs/recipes/trpc-bridge.md).
 
 ## Docs
 

@@ -14,19 +14,21 @@ hyper add trpc
 
 ## Usage
 
-Mount an existing tRPC router inside a Hyper app, or convert its procedures directly into Hyper `Route` definitions:
+Call a tRPC router's procedures over plain JSON, or convert them into Hyper `Route` definitions:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
 import { trpcHandler, trpcToHyper } from "@hyper/trpc"
 import { appRouter } from "./trpc/router"
 
-// Option 1: Mount as a Hyper POST handler at /trpc/:proc
+// Option 1: One POST route for every procedure
 const bridged = new Hyper().post("/trpc/:proc", trpcHandler(appRouter))
 
 // Option 2: Project tRPC procedures into native Hyper routes
 export default new Hyper().use(trpcToHyper(appRouter, { prefix: "/rpc" }))
 ```
+
+Both take `{ "input": … }` and return `{ "result": { "data": … } }`. They don't speak the tRPC client protocol; to keep existing tRPC clients working, forward requests to tRPC's own adapter as shown in the [tRPC recipe](https://github.com/pontusab/hyper/blob/main/docs/recipes/trpc-bridge.md).
 
 ## Exports
 
@@ -35,4 +37,3 @@ export default new Hyper().use(trpcToHyper(appRouter, { prefix: "/rpc" }))
 | `trpcHandler(router, opts?)` | Adapts a tRPC router into a Hyper route handler.                                   |
 | `trpcToHyper(router, opts?)` | Converts a tRPC router's procedures into an array of native Hyper `Route` objects. |
 | `sharedCtxMiddleware`        | Shares Hyper `ctx` fields (auth, db, logger) across tRPC procedures.               |
-| `trpcPlugin(router, opts?)`  | Registers the tRPC bridge as a `HyperPlugin`.                                      |
