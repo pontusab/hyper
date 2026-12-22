@@ -52,47 +52,159 @@ function isCompressibleType(ct: string, types: readonly string[]): boolean {
   return false
 }
 
+const hasBunZstd =
+  typeof Bun !== "undefined" &&
+  typeof (Bun as unknown as { zstdCompressSync?: unknown }).zstdCompressSync === "function"
+
+function appendVaryAcceptEncoding(res: Response): Response {
+  try {
+    res.headers.append("vary", "Accept-Encoding")
+    return res
+  } catch {
+    const hh = new Headers(res.headers)
+    hh.append("vary", "Accept-Encoding")
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers: hh,
+    })
+  }
+}
+
+const ASYNC_ITER: typeof Symbol.asyncIterator = Symbol.asyncIterator
+const OBJECT_PROTO: object = Object.prototype
+let utf8Encoder: TextEncoder | null = null
+function encodeUtf8(s: string): Uint8Array<ArrayBuffer> {
+  if (utf8Encoder === null) utf8Encoder = new TextEncoder()
+  return utf8Encoder.encode(s) as Uint8Array<ArrayBuffer>
+}
+
+function isPlainJsonValue(v: unknown): boolean {
+  if (v === null || typeof v !== "object") return false
+  if (Array.isArray(v)) return true
+  if (Object.getPrototypeOf(v) !== OBJECT_PROTO) return false
+  const o = v as { stream?: unknown; [ASYNC_ITER]?: unknown }
+  return o.stream === undefined && o[ASYNC_ITER] === undefined
+}
+
 export function compress(config: CompressConfig = {}): Middleware {
   const threshold = config.threshold ?? 1024
   const preferZstd = config.zstd ?? true
   const preferBrotli = config.brotli ?? true
   const types = config.types ? [...DEFAULT_TYPES, ...config.types] : DEFAULT_TYPES
+  const canCompressText = isCompressibleType("text/plain", types)
+  const canCompressJson = isCompressibleType("application/json", types)
+  const zstdLevel = config.level?.zstd ?? 3
   const zstdOpts = {
-    params: { [zlibConstants.ZSTD_c_compressionLevel]: config.level?.zstd ?? 3 },
+    params: { [zlibConstants.ZSTD_c_compressionLevel]: zstdLevel },
   }
+  const bunZstdOpts = { level: zstdLevel }
   const brOpts = {
     params: { [zlibConstants.BROTLI_PARAM_QUALITY]: config.level?.brotli ?? 5 },
   }
   const gzipOpts = { level: config.level?.gzip ?? 6 }
 
-  const finishCompress = async (res: Response, enc: "zstd" | "br" | "gzip"): Promise<Response> => {
+  const encodeBytes = (body: Uint8Array, enc: "zstd" | "br" | "gzip"): Uint8Array<ArrayBuffer> => {
+    if (enc === "zstd") {
+      return (
+        hasBunZstd
+          ? (
+              Bun as unknown as {
+                zstdCompressSync: (data: Uint8Array, opts: { level: number }) => Uint8Array
+              }
+            ).zstdCompressSync(body, bunZstdOpts)
+          : zstdCompressSync(body, zstdOpts)
+      ) as Uint8Array<ArrayBuffer>
+    }
+    return (
+      enc === "br" ? brotliCompressSync(body, brOpts) : gzipSync(body, gzipOpts)
+    ) as Uint8Array<ArrayBuffer>
+  }
+
+  const compressRawString = (
+    payload: string,
+    contentType: string,
+    enc: "zstd" | "br" | "gzip",
+  ): Response => {
+    // Fast ASCII upper-bound check: if worst-case UTF-8 size < threshold, skip encoding entirely.
+    if (payload.length * 3 < threshold) {
+      return new Response(payload, {
+        headers: { "content-type": contentType, vary: "Accept-Encoding" },
+      })
+    }
+    const body = encodeUtf8(payload)
+    if (body.byteLength < threshold) {
+      return new Response(body, {
+        headers: { "content-type": contentType, vary: "Accept-Encoding" },
+      })
+    }
+    const encoded = encodeBytes(body, enc)
+    return new Response(encoded, {
+      headers: {
+        "content-type": contentType,
+        "content-encoding": enc,
+        "content-length": encoded.byteLength.toString(),
+        vary: "Accept-Encoding",
+      },
+    })
+  }
+
+  const finishValue = (
+    value: HandlerReturn,
+    enc: "zstd" | "br" | "gzip",
+  ): Response | Promise<Response> => {
+    if (typeof value === "string") {
+      return canCompressText
+        ? compressRawString(value, "text/plain; charset=utf-8", enc)
+        : coerce(value)
+    }
+    if (isPlainJsonValue(value)) {
+      return canCompressJson
+        ? compressRawString(JSON.stringify(value), "application/json; charset=utf-8", enc)
+        : coerce(value)
+    }
+    return finishCompress(value instanceof Response ? value : coerce(value), enc)
+  }
+
+  const finishCompress = (
+    res: Response,
+    enc: "zstd" | "br" | "gzip",
+  ): Response | Promise<Response> => {
     if (res.headers.has("content-encoding")) return res
     const rawCt = res.headers.get("content-type")
     if (!rawCt || !isCompressibleType(rawCt.toLowerCase(), types)) return res
 
-    const body = new Uint8Array(await res.arrayBuffer())
-    // Always signal negotiation even if we don't compress.
-    if (body.byteLength < threshold) {
-      const hh = new Headers(res.headers)
-      hh.append("vary", "Accept-Encoding")
-      return new Response(body, { status: res.status, statusText: res.statusText, headers: hh })
+    // Sync zero-copy bypass when Content-Length is known and below threshold.
+    const clHeader = res.headers.get("content-length")
+    if (clHeader !== null) {
+      const cl = +clHeader
+      if (cl >= 0 && cl < threshold) {
+        return appendVaryAcceptEncoding(res)
+      }
     }
 
-    const encoded =
-      enc === "zstd"
-        ? zstdCompressSync(body, zstdOpts)
-        : enc === "br"
-          ? brotliCompressSync(body, brOpts)
-          : gzipSync(body, gzipOpts)
+    return res.bytes().then((body) => {
+      // Always signal negotiation even if we don't compress.
+      if (body.byteLength < threshold) {
+        const hh = new Headers(res.headers)
+        hh.append("vary", "Accept-Encoding")
+        return new Response(body, {
+          status: res.status,
+          statusText: res.statusText,
+          headers: hh,
+        })
+      }
 
-    const headers = new Headers(res.headers)
-    headers.set("content-encoding", enc)
-    headers.set("content-length", encoded.byteLength.toString())
-    headers.append("vary", "Accept-Encoding")
-    return new Response(encoded, {
-      status: res.status,
-      statusText: res.statusText,
-      headers,
+      const encoded = encodeBytes(body, enc)
+      const headers = new Headers(res.headers)
+      headers.set("content-encoding", enc)
+      headers.set("content-length", encoded.byteLength.toString())
+      headers.append("vary", "Accept-Encoding")
+      return new Response(encoded as BodyInit, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      })
     })
   }
 
@@ -112,8 +224,8 @@ export function compress(config: CompressConfig = {}): Middleware {
 
     const out = next()
     if (isThenable<HandlerReturn>(out)) {
-      return out.then((v) => finishCompress(v instanceof Response ? v : coerce(v), enc))
+      return out.then((v) => finishValue(v, enc))
     }
-    return finishCompress(out instanceof Response ? out : coerce(out), enc)
+    return finishValue(out, enc)
   }
 }

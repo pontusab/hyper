@@ -80,23 +80,12 @@ const DEFAULT_HEADER_ENTRIES: ReadonlyArray<readonly [string, string]> = Object.
   Object.entries(DEFAULT_RESPONSE_HEADERS),
 )
 
-/**
- * Apply default headers to a Response. Always returns a new Response
- * with a fresh Headers bag when mutation is required.
- *
- * HSTS is added only when `https && emitHsts !== false`.
- */
-export function applyDefaultHeaders(
-  res: Response,
-  opts: {
-    https: boolean
-    overrides?: Readonly<Record<string, string>>
-    /** Emit HSTS. Typically set by the app only in production + HTTPS. */
-    emitHsts?: boolean
-  },
-): Response {
-  const { https, emitHsts, overrides } = opts
-  const headers = new Headers(res.headers)
+function writeDefaultHeaders(
+  headers: Headers,
+  https: boolean,
+  emitHsts: boolean | undefined,
+  overrides: Readonly<Record<string, string>> | undefined,
+): void {
   for (let i = 0; i < DEFAULT_HEADER_ENTRIES.length; i++) {
     const entry = DEFAULT_HEADER_ENTRIES[i]!
     if (!headers.has(entry[0])) headers.set(entry[0], entry[1])
@@ -111,7 +100,34 @@ export function applyDefaultHeaders(
       if (v !== undefined) headers.set(k.toLowerCase(), v)
     }
   }
-  return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+}
+
+/**
+ * Apply default headers to a Response. Mutates `res.headers` in place when
+ * mutable (avoiding a second `Response` + `Headers` allocation and keeping
+ * Bun's internal string body fast path intact), and falls back to cloning
+ * for immutable Responses (e.g. `fetch()` proxy responses).
+ *
+ * HSTS is added only when `https && emitHsts !== false`.
+ */
+export function applyDefaultHeaders(
+  res: Response,
+  opts: {
+    https: boolean
+    overrides?: Readonly<Record<string, string>>
+    /** Emit HSTS. Typically set by the app only in production + HTTPS. */
+    emitHsts?: boolean
+  },
+): Response {
+  const { https, emitHsts, overrides } = opts
+  try {
+    writeDefaultHeaders(res.headers, https, emitHsts, overrides)
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    writeDefaultHeaders(headers, https, emitHsts, overrides)
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
 }
 
 /** Fast check for forbidden prototype-pollution keys (length-guarded, no array.includes). */

@@ -9,6 +9,7 @@
  * circuit the response.
  */
 
+import { isThenable } from "./standard-schema.ts"
 import type { AppContext, HandlerReturn } from "./types.ts"
 
 export interface MiddlewareArgs<C = AppContext, I = unknown> {
@@ -30,14 +31,17 @@ export type Middleware<C = AppContext, I = unknown> = (
 ) => Promise<HandlerReturn> | HandlerReturn
 
 // Lifecycle factories --------------------------------------------------------
+// Sync-first: avoid Promise allocation + microtask hops when hooks & handlers
+// complete synchronously, while preserving full async support via `isThenable`.
 
 export function onStart<C = AppContext>(
   fn: (
     args: Pick<MiddlewareArgs<C, unknown>, "ctx" | "input" | "req" | "path" | "params">,
   ) => void | Promise<void>,
 ): Middleware<C, unknown> {
-  return async ({ ctx, input, next, req, path, params }) => {
-    await fn({ ctx, input, req, path, params })
+  return ({ ctx, input, next, req, path, params }) => {
+    const r = fn({ ctx, input, req, path, params })
+    if (isThenable(r)) return r.then(() => next())
     return next()
   }
 }
@@ -45,21 +49,44 @@ export function onStart<C = AppContext>(
 export function onSuccess<C = AppContext>(
   fn: (args: { ctx: C; output: HandlerReturn; req: Request }) => void | Promise<void>,
 ): Middleware<C, unknown> {
-  return async ({ ctx, next, req }) => {
-    const output = await next()
-    await fn({ ctx, output, req })
-    return output
+  return ({ ctx, next, req }) => {
+    const output = next()
+    if (isThenable<HandlerReturn>(output)) {
+      return output.then((o) => {
+        const r = fn({ ctx, output: o, req })
+        return isThenable(r) ? r.then(() => o) : o
+      })
+    }
+    const r = fn({ ctx, output, req })
+    return isThenable(r) ? r.then(() => output) : output
   }
 }
 
 export function onError<C = AppContext>(
   fn: (args: { ctx: C; error: unknown; req: Request }) => void | Promise<void>,
 ): Middleware<C, unknown> {
-  return async ({ ctx, next, req }) => {
+  return ({ ctx, next, req }) => {
     try {
-      return await next()
+      const out = next()
+      if (isThenable<HandlerReturn>(out)) {
+        return out.then(undefined, (error: unknown) => {
+          const r = fn({ ctx, error, req })
+          if (isThenable(r)) {
+            return r.then(() => {
+              throw error
+            })
+          }
+          throw error
+        })
+      }
+      return out
     } catch (error) {
-      await fn({ ctx, error, req })
+      const r = fn({ ctx, error, req })
+      if (isThenable(r)) {
+        return r.then(() => {
+          throw error
+        })
+      }
       throw error
     }
   }
@@ -73,13 +100,35 @@ export function onFinish<C = AppContext>(
     req: Request
   }) => void | Promise<void>,
 ): Middleware<C, unknown> {
-  return async ({ ctx, next, req }) => {
+  return ({ ctx, next, req }) => {
     try {
-      const output = await next()
-      await fn({ ctx, output, req })
-      return output
+      const out = next()
+      if (isThenable<HandlerReturn>(out)) {
+        return out.then(
+          (output) => {
+            const r = fn({ ctx, output, req })
+            return isThenable(r) ? r.then(() => output) : output
+          },
+          (error: unknown) => {
+            const r = fn({ ctx, error, req })
+            if (isThenable(r)) {
+              return r.then(() => {
+                throw error
+              })
+            }
+            throw error
+          },
+        )
+      }
+      const r = fn({ ctx, output: out, req })
+      return isThenable(r) ? r.then(() => out) : out
     } catch (error) {
-      await fn({ ctx, error, req })
+      const r = fn({ ctx, error, req })
+      if (isThenable(r)) {
+        return r.then(() => {
+          throw error
+        })
+      }
       throw error
     }
   }

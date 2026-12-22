@@ -117,8 +117,15 @@ export function noContent(init?: ResponseInit): TypedResponse<204, null> {
   if (!init) {
     return trackPrebaked(new Response(null, INIT_NO_CONTENT_204)) as TypedResponse<204, null>
   }
-  const headers = mergeHeaders(init.headers, DEFAULT_RESPONSE_HEADERS)
-  return new Response(null, { ...init, status: 204, headers }) as TypedResponse<204, null>
+  const headers = mergeHeadersFromPrebaked(
+    PREBAKED_SECURITY_HEADERS,
+    DEFAULT_RESPONSE_HEADERS,
+    init.headers,
+  )
+  return trackPrebaked(new Response(null, { ...init, status: 204, headers })) as TypedResponse<
+    204,
+    null
+  >
 }
 
 // 3xx helpers
@@ -190,17 +197,21 @@ export function text(body: string, init?: ResponseInit): Response {
   if (!init) {
     return trackPrebaked(new Response(body, INIT_TEXT_200))
   }
-  const headers = mergeHeaders(init.headers, TEXT_HEADERS_REC)
-  return new Response(body, { ...init, status: init.status ?? 200, headers })
+  const headers = mergeHeadersFromPrebaked(PREBAKED_TEXT_HEADERS, TEXT_HEADERS_REC, init.headers)
+  return trackPrebaked(new Response(body, { ...init, status: init.status ?? 200, headers }))
 }
 
 export function html(body: string, init?: ResponseInit): Response {
+  if (initHtml200 === null) initHtml200 = { headers: new Headers(HTML_HEADERS_REC) }
   if (!init) {
-    if (initHtml200 === null) initHtml200 = { headers: new Headers(HTML_HEADERS_REC) }
     return trackPrebaked(new Response(body, initHtml200))
   }
-  const headers = mergeHeaders(init.headers, HTML_HEADERS_REC)
-  return new Response(body, { ...init, status: init.status ?? 200, headers })
+  const headers = mergeHeadersFromPrebaked(
+    initHtml200.headers as Headers,
+    HTML_HEADERS_REC,
+    init.headers,
+  )
+  return trackPrebaked(new Response(body, { ...init, status: init.status ?? 200, headers }))
 }
 
 /** Server-Sent Events response. Pass an AsyncIterable of {data, event?, id?}. */
@@ -263,9 +274,43 @@ export function jsonResponse(status: number, body: unknown, init?: ResponseInit)
         : Response.json(body, resInit),
     )
   }
-  const payload = body === null || body === undefined ? null : JSON.stringify(body)
-  const headers = mergeHeaders(init.headers, JSON_HEADERS_REC)
-  return new Response(payload, { ...init, status, headers })
+  const headers = mergeHeadersFromPrebaked(PREBAKED_JSON_HEADERS, JSON_HEADERS_REC, init.headers)
+  const mergedInit: ResponseInit = { ...init, status, headers }
+  return trackPrebaked(
+    body === null || body === undefined
+      ? new Response(null, mergedInit)
+      : Response.json(body, mergedInit),
+  )
+}
+
+function mergeHeadersFromPrebaked(
+  prebaked: Headers,
+  defaults: Readonly<Record<string, string>>,
+  input: HeadersInit | undefined,
+): Headers {
+  if (input === undefined) return new Headers(prebaked)
+  if (Array.isArray(input)) {
+    const h = mergeHeaders(input, defaults)
+    h.delete("server")
+    return h
+  }
+  const h = new Headers(prebaked)
+  if (input instanceof Headers) {
+    input.forEach((v, k) => {
+      if (k !== "server" && k !== "set-cookie") h.set(k, v)
+    })
+    const sc = input.getSetCookie?.()
+    if (sc !== undefined) {
+      for (let i = 0; i < sc.length; i++) h.append("set-cookie", sc[i]!)
+    }
+    return h
+  }
+  for (const k in input) {
+    if (k.length === 6 && (k === "server" || k.toLowerCase() === "server")) continue
+    const v = (input as Record<string, string>)[k]
+    if (v !== undefined) h.set(k, v)
+  }
+  return h
 }
 
 function mergeHeaders(

@@ -104,4 +104,53 @@ describe("@hyper/compress", () => {
     expect(res.headers.get("content-encoding")).toBeNull()
     expect(res.headers.get("vary")).toContain("Accept-Encoding")
   })
+
+  test("compresses direct JSON object and plain string returns synchronously", async () => {
+    const bigObj = { data: "x".repeat(4096) }
+    const a = app({
+      routes: [
+        route
+          .get("/json")
+          .use(compress())
+          .handle(() => bigObj),
+        route
+          .get("/small")
+          .use(compress())
+          .handle(() => "hi"),
+        route
+          .get("/cl-small")
+          .use(compress())
+          .handle(
+            () =>
+              new Response("short", {
+                headers: { "content-type": "text/plain", "content-length": "5" },
+              }),
+          ),
+      ],
+    })
+
+    const rJson = await a.fetch(
+      new Request("http://local/json", { headers: { "accept-encoding": "zstd" } }),
+    )
+    expect(rJson.headers.get("content-encoding")).toBe("zstd")
+    expect(rJson.headers.get("vary")).toContain("Accept-Encoding")
+    const decoded = new TextDecoder().decode(
+      zstdDecompressSync(new Uint8Array(await rJson.arrayBuffer())),
+    )
+    expect(JSON.parse(decoded)).toEqual(bigObj)
+
+    const rSmall = await a.fetch(
+      new Request("http://local/small", { headers: { "accept-encoding": "gzip" } }),
+    )
+    expect(rSmall.headers.get("content-encoding")).toBeNull()
+    expect(rSmall.headers.get("vary")).toContain("Accept-Encoding")
+    expect(await rSmall.text()).toBe("hi")
+
+    const rClSmall = await a.fetch(
+      new Request("http://local/cl-small", { headers: { "accept-encoding": "gzip" } }),
+    )
+    expect(rClSmall.headers.get("content-encoding")).toBeNull()
+    expect(rClSmall.headers.get("vary")).toContain("Accept-Encoding")
+    expect(await rClSmall.text()).toBe("short")
+  })
 })

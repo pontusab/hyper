@@ -7,7 +7,20 @@
 
 import { afterAll, describe, expect, test } from "bun:test"
 import type { Server } from "bun"
-import { app, ok, route } from "../index.ts"
+import {
+  type StandardSchemaV1,
+  app,
+  created,
+  html,
+  noContent,
+  ok,
+  onError,
+  onFinish,
+  onStart,
+  onSuccess,
+  route,
+  text,
+} from "../index.ts"
 
 interface Spawned {
   readonly url: string
@@ -285,5 +298,230 @@ describe("Bun.serve end-to-end", () => {
     expect(js.status).toBe(200)
     expect(js.headers.get("content-type")).toContain("application/json")
     expect(await js.json()).toEqual({ message: "Hello, World!" })
+  })
+
+  test("custom headers on ok/created/text/html/noContent preserve headers, strip server, and keep defaults", async () => {
+    const multiCookie = new Headers()
+    multiCookie.append("set-cookie", "a=1")
+    multiCookie.append("set-cookie", "b=2")
+    multiCookie.set("server", "should-strip")
+    multiCookie.set("x-custom", "yes")
+
+    const api = app({
+      routes: [
+        route
+          .get("/ok")
+          .handle(() => ok({ ok: true }, { headers: { "x-req-id": "r1", Server: "nginx" } })),
+        route.get("/created").handle(() => created({ id: 1 }, { headers: multiCookie })),
+        route.get("/text").handle(() => text("hi", { headers: [["x-arr", "1"]] })),
+        route.get("/html").handle(() => html("<b>hi</b>", { headers: { "x-h": "1" } })),
+        route.get("/nc").handle(() => noContent({ headers: { "x-nc": "1" } })),
+        route
+          .get("/raw")
+          .handle(() => new Response("raw", { status: 201, headers: { "x-raw": "1" } })),
+        route.get("/immut").handle(() => Response.redirect("https://example.com/dest", 302)),
+      ],
+    })
+    const s = spawnServer(api)
+    spawned.push(s)
+
+    const rOk = await fetch(`${s.url}/ok`)
+    expect(rOk.status).toBe(200)
+    expect(rOk.headers.get("x-req-id")).toBe("r1")
+    expect(rOk.headers.get("server")).toBeNull()
+    expect(rOk.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(await rOk.json()).toEqual({ ok: true })
+
+    const rCreated = await fetch(`${s.url}/created`)
+    expect(rCreated.status).toBe(201)
+    expect(rCreated.headers.get("x-custom")).toBe("yes")
+    expect(rCreated.headers.get("server")).toBeNull()
+    expect(rCreated.headers.get("x-frame-options")).toBe("DENY")
+    expect(rCreated.headers.getSetCookie()).toEqual(["a=1", "b=2"])
+
+    const rText = await fetch(`${s.url}/text`)
+    expect(rText.headers.get("x-arr")).toBe("1")
+    expect(rText.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(await rText.text()).toBe("hi")
+
+    const rHtml = await fetch(`${s.url}/html`)
+    expect(rHtml.headers.get("x-h")).toBe("1")
+    expect(rHtml.headers.get("content-type")).toContain("text/html")
+
+    const rNc = await fetch(`${s.url}/nc`)
+    expect(rNc.status).toBe(204)
+    expect(rNc.headers.get("x-nc")).toBe("1")
+    expect(rNc.headers.get("x-content-type-options")).toBe("nosniff")
+
+    const rRaw = await fetch(`${s.url}/raw`)
+    expect(rRaw.status).toBe(201)
+    expect(rRaw.headers.get("x-raw")).toBe("1")
+    expect(rRaw.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(await rRaw.text()).toBe("raw")
+
+    const rImmut = await fetch(`${s.url}/immut`, { redirect: "manual" })
+    expect(rImmut.status).toBe(302)
+    expect(rImmut.headers.get("location")).toBe("https://example.com/dest")
+    expect(rImmut.headers.get("x-content-type-options")).toBe("nosniff")
+  })
+
+  test("sync & async Standard Schema validation on native Bun GET and POST routes", async () => {
+    const syncObj = (key: string): StandardSchemaV1<unknown, Record<string, string>> => ({
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(v) {
+          if (
+            v &&
+            typeof v === "object" &&
+            typeof (v as Record<string, unknown>)[key] === "string"
+          ) {
+            return { value: v as Record<string, string> }
+          }
+          return { issues: [{ path: [key], message: `missing ${key}` }] }
+        },
+      },
+    })
+    const asyncObj = (key: string): StandardSchemaV1<unknown, Record<string, string>> => ({
+      "~standard": {
+        version: 1,
+        vendor: "test-async",
+        async validate(v) {
+          await Promise.resolve()
+          if (
+            v &&
+            typeof v === "object" &&
+            typeof (v as Record<string, unknown>)[key] === "string"
+          ) {
+            return { value: v as Record<string, string> }
+          }
+          return { issues: [{ path: [key], message: `missing ${key}` }] }
+        },
+      },
+    })
+
+    const api = app({
+      routes: [
+        route
+          .get("/items/:id")
+          .params(syncObj("id"))
+          .query(syncObj("q"))
+          .headers(syncObj("x-token"))
+          .handle(({ params, query, headers }) => ({
+            id: params.id,
+            q: query.q,
+            token: headers["x-token"],
+          })),
+        route
+          .post("/items/:id")
+          .params(syncObj("id"))
+          .query(syncObj("mode"))
+          .body(syncObj("name"))
+          .handle(({ params, query, body }) => ({
+            id: params.id,
+            mode: query.mode,
+            name: body.name,
+          })),
+        route
+          .get("/async-items/:id")
+          .params(asyncObj("id"))
+          .handle(({ params }) => ({ id: params.id })),
+      ],
+    })
+    const s = spawnServer(api)
+    spawned.push(s)
+
+    const okGet = await fetch(`${s.url}/items/42?q=hi`, { headers: { "x-token": "secret" } })
+    expect(okGet.status).toBe(200)
+    expect(await okGet.json()).toEqual({ id: "42", q: "hi", token: "secret" })
+
+    const badGet = await fetch(`${s.url}/items/42`)
+    expect(badGet.status).toBe(400)
+
+    const okPost = await fetch(`${s.url}/items/7?mode=fast`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "ada" }),
+    })
+    expect(okPost.status).toBe(200)
+    expect(await okPost.json()).toEqual({ id: "7", mode: "fast", name: "ada" })
+
+    const badPostQuery = await fetch(`${s.url}/items/7`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ name: "ada" }),
+    })
+    expect(badPostQuery.status).toBe(400)
+
+    const badPostBody = await fetch(`${s.url}/items/7?mode=fast`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ wrong: 1 }),
+    })
+    expect(badPostBody.status).toBe(400)
+
+    const okAsync = await fetch(`${s.url}/async-items/99`)
+    expect(okAsync.status).toBe(200)
+    expect(await okAsync.json()).toEqual({ id: "99" })
+  })
+
+  test("sync lifecycle middleware (onStart/onSuccess/onError/onFinish) runs without dropping errors", async () => {
+    const events: string[] = []
+    const api = app({
+      routes: [
+        route
+          .get("/sync-mw")
+          .use(
+            onStart(() => {
+              events.push("start")
+            }),
+          )
+          .use(
+            onSuccess(() => {
+              events.push("success")
+            }),
+          )
+          .use(
+            onFinish(() => {
+              events.push("finish")
+            }),
+          )
+          .handle(() => ({ ok: true })),
+        route
+          .get("/sync-mw-err")
+          .use(
+            onError(() => {
+              events.push("err")
+            }),
+          )
+          .use(
+            onFinish(({ error }) => {
+              if (error) events.push("finish-err")
+            }),
+          )
+          .handle(() => {
+            throw new Error("boom")
+          }),
+      ],
+    })
+    const s = spawnServer(api)
+    spawned.push(s)
+
+    const r1 = await fetch(`${s.url}/sync-mw`)
+    expect(r1.status).toBe(200)
+    expect(events).toEqual(["start", "finish", "success"])
+
+    events.length = 0
+    const r2 = await fetch(`${s.url}/sync-mw-err`)
+    expect(r2.status).toBe(500)
+    expect(events).toEqual(["finish-err", "err"])
+  })
+
+  test("duplicate route throws eagerly at app() time even with lazy fallback Router", () => {
+    expect(() =>
+      app({
+        routes: [route.get("/dup").handle(() => "a"), route.get("/dup").handle(() => "b")],
+      }),
+    ).toThrow(/Duplicate route: GET \/dup/)
   })
 })

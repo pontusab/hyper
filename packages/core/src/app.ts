@@ -408,12 +408,21 @@ export function app(config: AppConfig = {}): HyperApp {
     }
   }
 
-  const router = new Router<CompiledRoute>()
-  const compiledRoutes: CompiledRoute[] = []
+  const compiledRoutes: CompiledRoute[] = new Array(allRoutes.length)
   for (let i = 0; i < allRoutes.length; i++) {
-    const cr = new CompiledRoute(allRoutes[i]!, security)
-    compiledRoutes.push(cr)
-    router.add(cr)
+    compiledRoutes[i] = new CompiledRoute(allRoutes[i]!, security)
+  }
+
+  // Build JS fallback router lazily on first fetch() so Bun-native servers pay
+  // zero trie/map memory and zero route-splitting cost at startup.
+  let routerCache: Router<CompiledRoute> | null = null
+  const getRouter = (): Router<CompiledRoute> => {
+    if (routerCache === null) {
+      const r = new Router<CompiledRoute>()
+      for (let i = 0; i < compiledRoutes.length; i++) r.add(compiledRoutes[i]!)
+      routerCache = r
+    }
+    return routerCache
   }
 
   // Eager sync boot when no env, decorators, or boot plugins are present.
@@ -609,6 +618,7 @@ export function app(config: AppConfig = {}): HyperApp {
   ): Response | Promise<Response> => {
     const pathname = extractPathname(rawUrl, qIdx)
     const method = req.method
+    const router = getRouter()
 
     // O(1) static map fast path (zero MatchResult allocation).
     const staticHit = router.findStatic(method, pathname)
@@ -1042,12 +1052,130 @@ function compileMinimalHandler(
   }
 }
 
+const ASYNC_VALIDATION: unique symbol = Symbol("async")
+
+function validateSyncOrAsync(
+  std: StandardSchemaV1Props<unknown, unknown>,
+  input: unknown,
+): unknown {
+  const r = std.validate(input)
+  if (isThenable<StandardSchemaV1Result<unknown>>(r)) return ASYNC_VALIDATION
+  if (r.issues && r.issues.length > 0) throw new SchemaValidationError(r.issues)
+  return (r as { value: unknown }).value
+}
+
+function finishCompiledOutput(
+  out: HandlerReturn | Promise<HandlerReturn>,
+  https: boolean,
+  useHeaders: boolean,
+  hstsEnv: string | false,
+  routeOverrides: Record<string, string> | null,
+  mayMutateHeaders: boolean,
+  timeoutMs: number,
+): Response | Promise<Response> {
+  if (!useHeaders) {
+    if (typeof out === "string") return new Response(out)
+    if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+      return Response.json(out)
+    }
+    return finishMinimalNonString(out, timeoutMs)
+  }
+  return finishSecureOutput(out, https, true, hstsEnv, routeOverrides, mayMutateHeaders, timeoutMs)
+}
+
+/** Flat top-level closure for sync-validated non-body Bun native routes (params/query/headers). */
+function compileValidatedNoBodyHandler(
+  cr: CompiledRoute,
+  handlerFn: RouteHandler,
+  staticCtx: AppContext,
+  timeoutMs: number,
+  paramsStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  queryStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  headersStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  isParameterized: boolean,
+  useHeaders: boolean,
+  rejectMethodOverride: boolean,
+  hstsEnv: string | false,
+  routeOverrides: Record<string, string> | null,
+  mayMutateHeaders: boolean,
+  warmBooted: BootedState,
+  dispatchWithEnv: (
+    cr: CompiledRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    booted: BootedState,
+  ) => Response | Promise<Response>,
+): BunRouteHandler {
+  const checkUrl = rejectMethodOverride || hstsEnv !== false
+  return (req: Request): Response | Promise<Response> => {
+    let https = false
+    const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
+    if (checkUrl) {
+      https = hstsEnv !== false && isHttpsUrl(rawUrl)
+      if (rejectMethodOverride) {
+        const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+        if (bad !== null) {
+          return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+        }
+      }
+    }
+    const rawParams = isParameterized
+      ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+      : EMPTY_PARAMS
+    try {
+      let validatedParams = rawParams
+      if (paramsStandard !== null) {
+        const v = validateSyncOrAsync(paramsStandard, rawParams)
+        if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+        validatedParams = v as Record<string, string>
+      }
+      let validatedQuery: unknown = QUERY_UNSET
+      if (queryStandard !== null) {
+        const v = validateSyncOrAsync(queryStandard, parseQueryFromRawUrl(rawUrl))
+        if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+        validatedQuery = v
+      }
+      let validatedHeaders: unknown
+      if (headersStandard !== null) {
+        const headerInput: Record<string, string> = {}
+        req.headers.forEach((val, k) => {
+          headerInput[k] = val
+        })
+        const v = validateSyncOrAsync(headersStandard, headerInput)
+        if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+        validatedHeaders = v
+      }
+      const ictx = new RequestContext(req, validatedParams, staticCtx)
+      if (queryStandard !== null) ictx._query = validatedQuery
+      if (headersStandard !== null) {
+        const extra = ictx._ensureExtra()
+        extra.headers = validatedHeaders
+        extra.hasHeaders = true
+      }
+      return finishCompiledOutput(
+        handlerFn(ictx),
+        https,
+        useHeaders,
+        hstsEnv,
+        routeOverrides,
+        mayMutateHeaders,
+        timeoutMs,
+      )
+    } catch (e) {
+      return handleErrorSync(e, https, useHeaders, hstsEnv)
+    }
+  }
+}
+
 /** Flat top-level closure for JSON POST/PUT/PATCH Bun native routes (minimal & secure). */
 function compileJsonPostHandler(
   cr: CompiledRoute,
   handlerFn: RouteHandler,
   staticCtx: AppContext,
   timeoutMs: number,
+  paramsStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  queryStandard: StandardSchemaV1Props<unknown, unknown> | null,
   bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
   bodyLimitBytes: number,
   rejectProtoKeys: boolean,
@@ -1070,7 +1198,14 @@ function compileJsonPostHandler(
   const onInvalidJsonHttp = (err: unknown): Response =>
     handleErrorSync(invalidJsonError(err), false, useHeaders, hstsEnv)
 
-  if (!checkUrl && !useHeaders && bodyStandard === null && !isParameterized) {
+  if (
+    !checkUrl &&
+    !useHeaders &&
+    paramsStandard === null &&
+    queryStandard === null &&
+    bodyStandard === null &&
+    !isParameterized
+  ) {
     return (req: Request): Response | Promise<Response> => {
       const h = req.headers
       const ct = h.get("content-type")
@@ -1103,8 +1238,8 @@ function compileJsonPostHandler(
   return (req: Request): Response | Promise<Response> => {
     let https = false
     const h = req.headers
+    const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
     if (checkUrl) {
-      const rawUrl = req.url
       https = hstsEnv !== false && isHttpsUrl(rawUrl)
       if (rejectMethodOverride) {
         const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
@@ -1113,17 +1248,37 @@ function compileJsonPostHandler(
         }
       }
     }
-    const params = isParameterized
+    const rawParams = isParameterized
       ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
       : EMPTY_PARAMS
     const ct = h.get("content-type")
     const clHeader = ct !== null && ct.indexOf("json") !== -1 ? h.get("content-length") : null
-    if (clHeader === null) return dispatchWithEnv(cr, params, req, https, warmBooted)
+    if (clHeader === null) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
     const cl = +clHeader
+    if (!(cl > 0)) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+
+    let validatedParams = rawParams
+    let validatedQuery: unknown = QUERY_UNSET
+    if (paramsStandard !== null || queryStandard !== null) {
+      try {
+        if (paramsStandard !== null) {
+          const v = validateSyncOrAsync(paramsStandard, rawParams)
+          if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+          validatedParams = v as Record<string, string>
+        }
+        if (queryStandard !== null) {
+          const v = validateSyncOrAsync(queryStandard, parseQueryFromRawUrl(rawUrl))
+          if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
+          validatedQuery = v
+        }
+      } catch (e) {
+        return handleErrorSync(e, https, useHeaders, hstsEnv)
+      }
+    }
+
     if (cl > bodyLimitBytes) {
       return handleErrorSync(bodyTooLargeError(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
     }
-    if (!(cl > 0)) return dispatchWithEnv(cr, params, req, https, warmBooted)
 
     return req.json().then(
       (parsed: unknown): Response | Promise<Response> => {
@@ -1133,32 +1288,21 @@ function compileJsonPostHandler(
           if (bodyStandard !== null) {
             const result = bodyStandard.validate(parsed)
             if (isThenable<StandardSchemaV1Result<unknown>>(result)) {
-              return finishPostAsyncValidation(
-                result,
-                cr,
-                new RequestContext(req, params, staticCtx),
-                https,
-                useHeaders,
-                hstsEnv,
-              )
+              const ictx = new RequestContext(req, validatedParams, staticCtx)
+              if (queryStandard !== null) ictx._query = validatedQuery
+              return finishPostAsyncValidation(result, cr, ictx, https, useHeaders, hstsEnv)
             }
             if (result.issues && result.issues.length > 0) {
               throw new SchemaValidationError(result.issues)
             }
             bodyVal = (result as { value: unknown }).value
           }
-          const out = handlerFn(new RequestContext(req, params, staticCtx, bodyVal))
-          if (!useHeaders) {
-            if (typeof out === "string") return new Response(out)
-            if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-              return Response.json(out)
-            }
-            return finishMinimalNonString(out, timeoutMs)
-          }
-          return finishSecureOutput(
-            out,
+          const ictx = new RequestContext(req, validatedParams, staticCtx, bodyVal)
+          if (queryStandard !== null) ictx._query = validatedQuery
+          return finishCompiledOutput(
+            handlerFn(ictx),
             https,
-            true,
+            useHeaders,
             hstsEnv,
             routeOverrides,
             mayMutateHeaders,
@@ -1324,7 +1468,13 @@ function buildBunRoutes(
     const cr = compiledRoutes[i]!
     const idx = groupIndex.get(cr.path)
     if (idx !== undefined) {
-      groups[idx]!.routes.push(cr)
+      const bucket = groups[idx]!.routes
+      for (let j = 0; j < bucket.length; j++) {
+        if (bucket[j]!.method === cr.method) {
+          throw new Error(`Duplicate route: ${cr.method} ${cr.path}`)
+        }
+      }
+      bucket.push(cr)
     } else {
       groupIndex.set(cr.path, groups.length)
       groups.push(new PathGroup(cr.path, cr))
@@ -1427,15 +1577,41 @@ function buildBunRoutes(
       }
     }
 
-    // Fast path 2: single-Promise JSON POST/PUT/PATCH via native req.json().then().
+    // Fast path 2: sync-validated non-body routes (GET/HEAD/OPTIONS with params/query/headers schemas).
+    if (
+      warmBooted !== null &&
+      !hasLifecycleHooks &&
+      !hasDerives &&
+      !envRequired &&
+      !cr.hasBodyMethod
+    ) {
+      return compileValidatedNoBodyHandler(
+        cr,
+        cr.handler,
+        warmBooted.staticCtx as unknown as AppContext,
+        cr.timeoutMs,
+        cr.paramsSchema !== null ? cr.paramsSchema["~standard"] : null,
+        cr.querySchema !== null ? cr.querySchema["~standard"] : null,
+        cr.headersSchema !== null ? cr.headersSchema["~standard"] : null,
+        isParameterized,
+        useHeaders,
+        rejectMethodOverride,
+        hstsEnv,
+        cr.routeOverrides,
+        cr.hasMiddleware,
+        warmBooted,
+        dispatchWithEnv,
+      )
+    }
+
+    // Fast path 3: single-Promise JSON POST/PUT/PATCH via native req.json().then()
+    // (supports sync params, query, and body schemas).
     if (
       warmBooted !== null &&
       !hasLifecycleHooks &&
       !hasDerives &&
       !envRequired &&
       cr.hasBodyMethod &&
-      cr.paramsSchema === null &&
-      cr.querySchema === null &&
       cr.headersSchema === null
     ) {
       return compileJsonPostHandler(
@@ -1443,6 +1619,8 @@ function buildBunRoutes(
         cr.handler,
         warmBooted.staticCtx as unknown as AppContext,
         cr.timeoutMs,
+        cr.paramsSchema !== null ? cr.paramsSchema["~standard"] : null,
+        cr.querySchema !== null ? cr.querySchema["~standard"] : null,
         cr.bodySchema !== null ? cr.bodySchema["~standard"] : null,
         bodyLimitBytes,
         rejectProtoKeys,
