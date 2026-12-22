@@ -5,15 +5,18 @@
  *
  * When the client sends `Accept: application/msgpack` AND the handler
  * returns a serializable object, we encode with msgpack. When the client
- * posts `Content-Type: application/msgpack`, we decode the body first.
+ * posts `Content-Type: application/msgpack`, the handler gets the decoded body.
+ *
+ * A route's `body` schema runs before middleware, so it sees the raw bytes. Validate
+ * MessagePack input in the handler instead.
  *
  * HTTP semantics are preserved; only the wire format changes.
  */
 
-import type { Middleware } from "@hyper/core"
-import { decode, encode } from "./codec.ts"
+import { HyperError, type Middleware } from "@hyper/core"
+import { MsgpackDecodeError, decode, encode } from "./codec.ts"
 
-export { decode, encode } from "./codec.ts"
+export { MsgpackDecodeError, decode, encode } from "./codec.ts"
 
 export const CONTENT_TYPE = "application/msgpack"
 
@@ -48,7 +51,7 @@ function encodeOutput(out: unknown): Response | Promise<Response> {
 }
 
 export function msgpack(): Middleware {
-  return ({ req, next }) => {
+  return ({ req, input, next }) => {
     const ct = req.headers.get("content-type")
     const hasMsgpackBody = req.body !== null && ct !== null && ct.startsWith(CONTENT_TYPE)
     const accept = req.headers.get("accept")
@@ -67,21 +70,18 @@ export function msgpack(): Middleware {
       return encodeOutput(out)
     }
 
-    return (async () => {
-      // Rewrite msgpack bodies to JSON so downstream validators and handlers see one shape.
-      const bytes = new Uint8Array(await req.arrayBuffer())
-      const decoded = decode(bytes)
-      const newHeaders = new Headers(req.headers)
-      newHeaders.set("content-type", "application/json")
-      const inbound = new Request(req.url, {
-        method: req.method,
-        headers: newHeaders,
-        body: JSON.stringify(decoded),
-      })
-      void inbound
-      const out = await next()
-      if (!wantsMsgpack) return out
-      return encodeOutput(out)
-    })()
+    // Core has already read the body, as raw bytes because it doesn't know this type.
+    const target = input as { body?: unknown }
+    if (target.body instanceof ArrayBuffer) {
+      try {
+        target.body = decode(new Uint8Array(target.body))
+      } catch (e) {
+        if (!(e instanceof MsgpackDecodeError)) throw e
+        throw new HyperError({ status: 400, code: "invalid_msgpack", message: e.message })
+      }
+    }
+    const out = next()
+    if (!wantsMsgpack) return out
+    return isThenable<unknown>(out) ? Promise.resolve(out).then(encodeOutput) : encodeOutput(out)
   }
 }

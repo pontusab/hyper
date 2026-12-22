@@ -11,8 +11,8 @@
  * plus the same middleware.
  */
 
-import { RouteBuilder, compileChain, isThenable } from "@hyper/core"
-import type { HyperPlugin, Middleware, Route } from "@hyper/core"
+import { RouteBuilder, applyMiddleware, isThenable } from "@hyper/core"
+import type { HyperPlugin, Middleware } from "@hyper/core"
 import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
 
 export { JwtError, compileJwtVerifier, verifyJwt, verifyJwtSync } from "./jwt.ts"
@@ -34,7 +34,7 @@ export interface AuthUser {
 }
 
 export interface AuthJwtConfig extends VerifyOptions {
-  /** Optional: map verified payload → ctx.user. */
+  /** Optional: map verified payload → ctx.user. Returning `null` or `undefined` rejects the request. */
   readonly loadUser?: (payload: JwtPayload) => unknown | Promise<unknown>
   /** Optional: where to look for the token. Default: Authorization: Bearer … */
   readonly extract?: (req: Request) => string | null
@@ -95,7 +95,7 @@ export function authJwt(config: AuthJwtConfig): Middleware {
   const verifier = compileJwtVerifier(config)
   const loadUser = config.loadUser
 
-  return ({ ctx, req, next }) => {
+  const mw: Middleware = ({ ctx, req, next }) => {
     const token = extract(req)
     if (!token) return unauthorized("missing_token")
     let payload: JwtPayload
@@ -111,16 +111,20 @@ export function authJwt(config: AuthJwtConfig): Middleware {
       const userOrP = loadUser(payload)
       if (isThenable<unknown>(userOrP)) {
         return userOrP.then((u) => {
+          if (u === null || u === undefined) return unauthorized("unknown_user")
           mutCtx.user = u
           return next()
         })
       }
+      if (userOrP === null || userOrP === undefined) return unauthorized("unknown_user")
       mutCtx.user = userOrP
     } else {
       mutCtx.user = { sub: payload.sub, scope: payload.scope }
     }
     return next()
   }
+  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/auth-jwt"
+  return mw
 }
 
 function defaultExtract(req: Request): string | null {
@@ -149,8 +153,7 @@ const APPLIED: unique symbol = Symbol("@hyper/auth-jwt/applied")
 
 /**
  * Requires a valid token on every route in the app, whatever the registration
- * order. Opt a route out with `meta: { auth: false }`. Static text routes such as
- * `.get("/health", "ok")` run no code and stay public.
+ * order, including static text routes. Opt a route out with `meta: { auth: false }`.
  */
 export function authJwtPlugin(config: AuthJwtConfig): HyperPlugin {
   const mw = authJwt(config)
@@ -159,20 +162,9 @@ export function authJwtPlugin(config: AuthJwtConfig): HyperPlugin {
     name: "@hyper/auth-jwt",
     transformRoute(route) {
       const meta = route.meta as Record<PropertyKey, unknown>
-      if (meta.auth === false || route.kind === "static" || meta[APPLIED] === mw) return route
-      return protect(route, mw)
+      if (meta.auth === false || meta[APPLIED] === mw) return route
+      return applyMiddleware(route, [mw], route.path)
     },
-  }
-}
-
-function protect(route: Route, mw: Middleware): Route {
-  const run = compileChain([mw])
-  const { handler, path } = route
-  return {
-    ...route,
-    handler: (c) =>
-      run({ ctx: c.ctx, input: c, req: c.req, path, params: c.params }, () => handler(c)),
-    middlewareTags: ["authJwt", ...(route.middlewareTags ?? [])],
   }
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "@hyper/circuit-breaker",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Zero-allocation 3-state circuit breaker middleware & wrapper for Hyper.",
   "hyper": {

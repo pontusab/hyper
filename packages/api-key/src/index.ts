@@ -120,6 +120,15 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     )
   }
 
+  const staticKeys = Array.isArray(config.keys) ? config.keys : Object.keys(config.keys ?? {})
+  if (staticKeys.some((k) => typeof k !== "string" || k.trim() === "")) {
+    throw new Error(
+      "@hyper/api-key: `keys` contains an empty key. " +
+        "Why: this usually means an environment variable isn't set. " +
+        "Fix: set the variable, or leave the entry out.",
+    )
+  }
+
   const headerNames = (config.headers ?? ["x-api-key"]).map((h) => h.toLowerCase())
   const allowBearer = config.bearer ?? true
   const queryParam = config.queryParam
@@ -204,7 +213,7 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     cache.set(hex, { info, expiresAt: Date.now() + cacheTtlMs })
   }
 
-  return ({ ctx, req, next }) => {
+  const mw: Middleware = ({ ctx, req, next }) => {
     const key = extract(req)
     if (key === null) return unauthorized("missing_api_key")
     if (prefix !== undefined && !key.startsWith(prefix)) {
@@ -249,4 +258,6 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     if (digestHex !== null) writeCache(digestHex, info)
     return finish(info, ctx, next)
   }
+  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/api-key"
+  return mw
 }

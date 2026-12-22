@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { Hyper, app, route } from "@hyper/core"
 import { idempotency } from "../index.ts"
 
 describe("@hyper/idempotency", () => {
@@ -51,5 +51,64 @@ describe("@hyper/idempotency", () => {
     )
     expect(((await r1.json()) as { id: number }).id).toBe(1)
     expect(((await r2.json()) as { id: number }).id).toBe(2)
+  })
+})
+
+describe("@hyper/idempotency keeps keys apart", () => {
+  const setup = () => {
+    let calls = 0
+    const a = new Hyper()
+      .use(idempotency())
+      .post("/orders/:id", async ({ params, req }) => {
+        calls++
+        await Bun.sleep(2)
+        const owner = req.headers.get("authorization")
+        return Response.json({ id: params.id, owner }, { headers: { "set-cookie": "sid=secret" } })
+      })
+      .build()
+    const post = (path: string, opts: { auth?: string; body?: unknown } = {}) =>
+      a.fetch(
+        new Request(`http://local${path}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "idempotency-key": "k1",
+            ...(opts.auth && { authorization: opts.auth }),
+          },
+          body: JSON.stringify(opts.body ?? {}),
+        }),
+      )
+    return { post, calls: () => calls }
+  }
+
+  test("by caller", async () => {
+    const { post } = setup()
+    await post("/orders/1", { auth: "alice" })
+    const bob = await post("/orders/1", { auth: "bob" })
+    expect(bob.headers.get("idempotent-replayed")).toBeNull()
+    expect(await bob.json()).toEqual({ id: "1", owner: "bob" })
+  })
+
+  test("by URL, not route pattern", async () => {
+    const { post } = setup()
+    await post("/orders/1")
+    expect(((await (await post("/orders/2")).json()) as { id: string }).id).toBe("2")
+  })
+
+  test("and refuses a key reused with another body", async () => {
+    const { post, calls } = setup()
+    await post("/orders/1", { body: { amount: 1 } })
+    expect((await post("/orders/1", { body: { amount: 2 } })).status).toBe(422)
+    const replay = await post("/orders/1", { body: { amount: 1 } })
+    expect(replay.headers.get("idempotent-replayed")).toBe("true")
+    expect(replay.headers.get("set-cookie")).toBeNull()
+    expect(calls()).toBe(1)
+  })
+
+  test("and runs the handler once for simultaneous retries", async () => {
+    const { post, calls } = setup()
+    const all = await Promise.all([post("/orders/1"), post("/orders/1"), post("/orders/1")])
+    expect(calls()).toBe(1)
+    expect(all.map((r) => r.status).sort()).toEqual([200, 409, 409])
   })
 })

@@ -3,6 +3,7 @@
  * optimized for Bun 1.5 JIT and `bun compile` AOT.
  */
 
+import { trackServer } from "./client-ip.ts"
 import { QUERY_UNSET, RequestContext } from "./context.ts"
 import {
   type BootedState,
@@ -593,6 +594,14 @@ function compileSecureHandler(
   }
 }
 
+/** Let `clientIp()` see the server. Handlers that never look at the request skip this. */
+function tracked(handler: (req: Request) => Response | Promise<Response>): BunRouteHandler {
+  return (req, server) => {
+    trackServer(server)
+    return handler(req)
+  }
+}
+
 export function buildBunRoutes(
   compiledRoutes: readonly CompiledRoute[],
   fetch: (req: Request) => Response | Promise<Response>,
@@ -803,7 +812,9 @@ export function buildBunRoutes(
     const list = group.routes
     if (!isBunNativePath(path)) continue
 
-    let allStatic = !hooks.hasPreRoute && list.length > 0
+    // Bun answers a mounted `Response` itself, which would skip every plugin hook.
+    const nativeStatic = !hooks.hasPreRoute && !hasLifecycleHooks
+    let allStatic = nativeStatic && list.length > 0
     if (allStatic) {
       for (let i = 0; i < list.length; i++) {
         if (!list[i]!.isStatic) {
@@ -831,7 +842,7 @@ export function buildBunRoutes(
     if (hooks.hasPreRoute) {
       const slots = new MethodSlots<CompiledRoute>()
       for (let i = 0; i < list.length; i++) slots.set(list[i]!.method, list[i]!)
-      map[path] = async (req: Request): Promise<Response> => {
+      map[path] = tracked(async (req: Request): Promise<Response> => {
         const rawUrl = req.url
         const https = isHttpsUrl(rawUrl)
         if (rejectMethodOverride) {
@@ -840,12 +851,17 @@ export function buildBunRoutes(
             return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
           }
         }
-        const booted = getBooted() ?? (await ensureBootedAsync())
-        for (let i = 0; i < hooks.preRoute.length; i++) {
-          const r = await hooks.preRoute[i]!({ req })
-          if (r instanceof Response) {
-            return finalizeSlow(r, https, useHeaders, hstsEnv, null)
+        let booted: BootedState
+        try {
+          booted = getBooted() ?? (await ensureBootedAsync())
+          for (let i = 0; i < hooks.preRoute.length; i++) {
+            const r = await hooks.preRoute[i]!({ req })
+            if (r instanceof Response) {
+              return finalizeSlow(r, https, useHeaders, hstsEnv, null)
+            }
           }
+        } catch (e) {
+          return handleErrorSync(e, https, useHeaders, hstsEnv)
         }
         const cr = slots.lookup(req.method)
         if (cr === null) {
@@ -861,7 +877,7 @@ export function buildBunRoutes(
           ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
           : EMPTY_PARAMS
         return dispatchWithEnv(cr, params, req, https, booted)
-      }
+      })
       continue
     }
 
@@ -877,9 +893,11 @@ export function buildBunRoutes(
     for (let i = 0; i < list.length; i++) {
       const cr = list[i]!
       const entry: Response | BunRouteHandler =
-        cr.isStatic && cr.staticResponse !== null
+        nativeStatic && cr.isStatic && cr.staticResponse !== null
           ? cr.staticResponse
-          : compileVerbHandler(cr, isParameterized)
+          : cr.zeroArg && !hasLifecycleHooks && !hasDerives
+            ? compileVerbHandler(cr, isParameterized)
+            : tracked(compileVerbHandler(cr, isParameterized))
       methodMap[cr.method] = entry
       if (cr.method === "GET" && !hasExplicitHead) {
         methodMap.HEAD = entry

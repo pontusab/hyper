@@ -18,6 +18,7 @@
  */
 
 import { resolve } from "node:path"
+import type { SchemaConverter } from "@hyper/openapi"
 import { readConfig } from "./config/index.ts"
 
 /**
@@ -97,4 +98,21 @@ export async function loadComponentModule<T>(name: string): Promise<T | null> {
     }
   }
   return null
+}
+
+const CONVERTERS = [
+  ["openapi-valibot", "valibotConverter"],
+  ["openapi-zod", "zodConverter"],
+  ["openapi-arktype", "arktypeConverter"],
+] as const
+
+/** Use whichever `openapi-*` converters the project has installed. */
+export async function loadInstalledConverters(): Promise<SchemaConverter[]> {
+  const found: SchemaConverter[] = []
+  for (const [component, exportName] of CONVERTERS) {
+    const m = await loadComponentModule<Record<string, SchemaConverter | undefined>>(component)
+    const converter = m?.[exportName]
+    if (converter !== undefined) found.push(converter)
+  }
+  return found
 }

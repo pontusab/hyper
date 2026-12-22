@@ -53,3 +53,10 @@ describe("@hyper/basic-auth", () => {
     expect(() => basicAuth({})).toThrow(/username/)
   })
 })
+
+test("refuses to boot with an empty password", () => {
+  expect(() => basicAuth({ username: "admin", password: "" })).toThrow(/password is empty/)
+  expect(() => basicAuth({ users: { admin: undefined as unknown as string } })).toThrow(
+    /password is empty/,
+  )
+})

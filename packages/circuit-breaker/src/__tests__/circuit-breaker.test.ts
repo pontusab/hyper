@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, HyperError, ok } from "@hyper/core"
 import { type CircuitState, circuitBreaker, createCircuitBreaker } from "../index.ts"
 
 describe("@hyper/circuit-breaker", () => {
@@ -69,4 +69,14 @@ describe("@hyper/circuit-breaker", () => {
     expect(fb.status).toBe(200)
     expect(await fb.text()).toBe("cached-fallback")
   })
+})
+
+test("client errors don't trip the breaker", async () => {
+  const breaker = createCircuitBreaker({ failureThreshold: 2 })
+  const notFound = () => {
+    throw new HyperError({ status: 404, message: "nope" })
+  }
+  for (let i = 0; i < 5; i++) expect(() => breaker.execute(notFound)).toThrow()
+  await expect(breaker.execute(async () => notFound())).rejects.toThrow()
+  expect(breaker.state).toBe("closed")
 })

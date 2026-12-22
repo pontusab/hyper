@@ -5,7 +5,9 @@
  * @see https://scalar.com/products/api-references/integrations/html-js
  */
 
-export const DEFAULT_SCALAR_CDN_URL = "https://cdn.jsdelivr.net/npm/@scalar/api-reference/esm.js"
+// Pinned, so a new or compromised release can't change a deployed docs page.
+export const DEFAULT_SCALAR_CDN_URL =
+  "https://cdn.jsdelivr.net/npm/@scalar/api-reference@1.89.0/esm.js"
 
 export type ScalarTheme =
   | "alternate"
@@ -85,7 +87,7 @@ export function scalarHtml(opts: ScalarHtmlOptions = {}): string {
 </html>`
 }
 
-function safeJsonForScript(value: unknown): string {
+export function safeJsonForScript(value: unknown): string {
   return JSON.stringify(value)
     .replace(/</g, "\\u003c")
     .replace(/>/g, "\\u003e")

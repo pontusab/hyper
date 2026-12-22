@@ -11,7 +11,7 @@
  * rolling deploys.
  */
 
-import type { HyperPlugin } from "@hyper/core"
+import { type HyperPlugin, requestPathname } from "@hyper/core"
 
 export type HealthCheckFn = () =>
   | void
@@ -50,7 +50,10 @@ export interface HealthConfig {
   readonly timeoutMs?: number
   /** Cache check results for N ms to prevent probe storms. Default: `0` (no cache). */
   readonly cacheMs?: number
-  /** Include error messages in failed check responses. Default: `true`. */
+  /**
+   * Include error messages in the response. Default: `false`, because probes are usually
+   * public and messages can name internal hosts. Failures are logged either way.
+   */
   readonly exposeErrors?: boolean
 }
 
@@ -84,19 +87,7 @@ const JSON_HEADERS_FAIL: ResponseInit = {
   },
 }
 
-function extractPathname(rawUrl: string): string {
-  const schemeEnd = rawUrl.indexOf("://")
-  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
-  if (pathStart === -1) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
-}
-
-async function runSingleCheck(
-  fn: HealthCheckFn,
-  timeoutMs: number,
-  exposeErrors: boolean,
-): Promise<HealthCheckResult> {
+async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<HealthCheckResult> {
   const startNs = Bun.nanoseconds()
   let timer: ReturnType<typeof setTimeout> | null = null
   try {
@@ -130,11 +121,11 @@ async function runSingleCheck(
     return { status: "pass", durationMs }
   } catch (err) {
     const durationMs = Number(((Bun.nanoseconds() - startNs) / 1_000_000).toFixed(2))
-    const message = exposeErrors ? (err instanceof Error ? err.message : String(err)) : undefined
+    const message = err instanceof Error ? err.message : String(err)
     return {
       status: "fail",
       durationMs,
-      ...(message !== undefined && { message }),
+      message,
     }
   } finally {
     if (timer !== null) clearTimeout(timer)
@@ -145,9 +136,10 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
   const startedAt = Date.now()
   const timeoutMs = config.timeoutMs ?? 3_000
   const cacheMs = config.cacheMs ?? 0
-  const exposeErrors = config.exposeErrors ?? true
+  const exposeErrors = config.exposeErrors ?? false
   const checkMap = new Map<string, HealthCheckFn>(Object.entries(config.checks ?? {}))
 
+  const failing = new Set<string>()
   let draining = false
   let cachedReport: HealthReport | null = null
   let cachedAt = 0
@@ -160,17 +152,24 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
 
     const entries = [...checkMap.entries()]
     const results = await Promise.all(
-      entries.map(
-        async ([name, fn]) => [name, await runSingleCheck(fn, timeoutMs, exposeErrors)] as const,
-      ),
+      entries.map(async ([name, fn]) => [name, await runSingleCheck(fn, timeoutMs)] as const),
     )
 
     const checks: Record<string, HealthCheckResult> = {}
     let allOk = true
     for (let i = 0; i < results.length; i++) {
       const [name, res] = results[i]!
-      checks[name] = res
-      if (res.status !== "pass") allOk = false
+      if (res.status === "pass") {
+        failing.delete(name)
+        checks[name] = res
+        continue
+      }
+      allOk = false
+      // Log once per outage: probes run every few seconds.
+      if (!failing.has(name)) console.error(`hyper: health check "${name}" failed:`, res.message)
+      failing.add(name)
+      const { message: _hidden, ...safe } = res
+      checks[name] = exposeErrors ? res : safe
     }
 
     const status: HealthReport["status"] = draining ? "draining" : allOk ? "ok" : "degraded"
@@ -227,7 +226,7 @@ export function health(config: HealthConfig = {}): HyperPlugin {
     request: {
       preRoute({ req }) {
         if (req.method !== "GET" && req.method !== "HEAD") return undefined
-        const pathname = extractPathname(req.url)
+        const pathname = requestPathname(req)
 
         if (livenessPath !== false && pathname === livenessPath) {
           const body =

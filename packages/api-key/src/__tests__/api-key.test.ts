@@ -89,3 +89,9 @@ describe("@hyper/api-key", () => {
     expect(() => apiKey({})).toThrow(/keys/)
   })
 })
+
+test("refuses to boot with an empty key", () => {
+  expect(() => apiKey({ keys: [""] })).toThrow(/empty key/)
+  expect(() => apiKey({ keys: [undefined as unknown as string] })).toThrow(/empty key/)
+  expect(() => apiKey({ keys: { "": { id: "admin" } } })).toThrow(/empty key/)
+})

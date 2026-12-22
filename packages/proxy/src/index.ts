@@ -7,7 +7,7 @@
  * errors, and locks upstream origins against SSRF.
  */
 
-import type { HyperPlugin } from "@hyper/core"
+import { type HyperPlugin, clientIp, requestPathname } from "@hyper/core"
 
 export interface ProxyConfig {
   /** Upstream origin or base URL (e.g. `"https://api.internal:8080"`). */
@@ -16,8 +16,14 @@ export interface ProxyConfig {
   readonly rewritePath?: (pathname: string, req: Request) => string
   /** Upstream request timeout in ms. `0` disables. Default: `30_000`. */
   readonly timeoutMs?: number
-  /** Forward `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For`. Default: `true`. */
+  /** Send `X-Forwarded-Host`, `X-Forwarded-Proto`, `X-Forwarded-For`. Default: `true`. */
   readonly forwardedHeaders?: boolean
+  /**
+   * Keep forwarding headers already on the request, appending the caller's address to
+   * `X-Forwarded-For`. Only set this behind another proxy you run: otherwise clients could
+   * tell the upstream they came from any address. Default: `false`.
+   */
+  readonly trustForwardedHeaders?: boolean
   /** Redirect handling. Default: `"manual"` (so browsers follow 3xx directly). */
   readonly redirect?: RequestRedirect
   /** Extra headers set on every upstream request. */
@@ -87,13 +93,15 @@ function normalizePrefix(prefix: string): string {
   return p
 }
 
-function extractPathname(rawUrl: string): string {
-  const schemeEnd = rawUrl.indexOf("://")
-  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
-  if (pathStart === -1) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
-}
+/** Set by proxies. Upstreams rely on them, so a client's own values aren't passed on. */
+const FORWARDED_HEADERS = [
+  "forwarded",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-proto",
+  "x-forwarded-port",
+  "x-real-ip",
+]
 
 /**
  * Streaming reverse proxy.
@@ -115,6 +123,7 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
   const basePath = baseTarget.pathname === "/" ? "" : baseTarget.pathname.replace(/\/+$/, "")
   const timeoutMs = config.timeoutMs ?? 30_000
   const forwardedHeaders = config.forwardedHeaders ?? true
+  const trustIncoming = config.trustForwardedHeaders ?? false
   const redirect = config.redirect ?? "manual"
   const rewritePath = config.rewritePath
   const extraHeaders = config.headers ? Object.entries(config.headers) : []
@@ -144,14 +153,15 @@ function createForwarder(config: ProxyConfig): (req: Request) => Promise<Respons
     outHeaders.set("host", upstreamUrl.host)
 
     if (forwardedHeaders) {
+      if (!trustIncoming) for (const name of FORWARDED_HEADERS) outHeaders.delete(name)
       if (!outHeaders.has("x-forwarded-host")) outHeaders.set("x-forwarded-host", incomingUrl.host)
       if (!outHeaders.has("x-forwarded-proto")) {
         outHeaders.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""))
       }
-      const realIp = req.headers.get("x-real-ip")
-      if (realIp) {
+      const ip = clientIp(req)
+      if (ip !== null) {
         const prev = outHeaders.get("x-forwarded-for")
-        outHeaders.set("x-forwarded-for", prev ? `${prev}, ${realIp}` : realIp)
+        outHeaders.set("x-forwarded-for", prev ? `${prev}, ${ip}` : ip)
       }
     }
 
@@ -222,7 +232,7 @@ function prefixProxy(config: ProxyPluginConfig): HyperPlugin {
     name: "@hyper/proxy",
     request: {
       preRoute({ req }) {
-        const pathname = extractPathname(req.url)
+        const pathname = requestPathname(req)
         if (prefix === "/" || pathname === prefix || pathname.startsWith(prefixWithSlash)) {
           return forward(req)
         }

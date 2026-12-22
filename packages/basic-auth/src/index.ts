@@ -71,6 +71,15 @@ export function basicAuth(config: BasicAuthConfig): Middleware {
     )
   }
 
+  const passwords = [...(hasSingle ? [config.password] : []), ...Object.values(config.users ?? {})]
+  if (passwords.some((p) => typeof p !== "string" || p === "")) {
+    throw new Error(
+      "@hyper/basic-auth: a password is empty. " +
+        "Why: this usually means an environment variable isn't set. " +
+        "Fix: set the variable, or remove the user.",
+    )
+  }
+
   // Pre-hash static passwords into fixed-length 32-byte SHA-256 digests.
   const staticDigests = new Map<string, Buffer>()
   if (hasSingle) {
@@ -93,7 +102,7 @@ export function basicAuth(config: BasicAuthConfig): Middleware {
   const unauthorized = (): Response => new Response('{"error":"unauthorized"}', unauthInit)
   const verify = config.verify
 
-  return ({ ctx, req, next }) => {
+  const mw: Middleware = ({ ctx, req, next }) => {
     const creds = parseBasicHeader(req.headers.get("authorization"))
     if (creds === null) return unauthorized()
 
@@ -124,4 +133,6 @@ export function basicAuth(config: BasicAuthConfig): Middleware {
     ;(ctx as { basicUser?: string }).basicUser = creds.username
     return next()
   }
+  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/basic-auth"
+  return mw
 }

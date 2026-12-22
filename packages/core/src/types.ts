@@ -202,6 +202,11 @@ export interface AppConfig {
 export interface HyperPlugin {
   readonly name: string
   /**
+   * Set when `request.onError` logs unhandled errors itself. Core prints them to
+   * stderr otherwise, because clients only receive a generic 500.
+   */
+  readonly reportsErrors?: boolean
+  /**
    * Build-time route transform — runs once at `app()` construction time
    * before routes are compiled into Bun.serve handlers. Zero per-request
    * overhead when omitted.
@@ -255,6 +260,8 @@ export interface InvokeInput {
   readonly headers?: Record<string, string>
   /** Optional pre-set AppContext (bypasses decorate/derive). Useful for tests. */
   readonly ctx?: AppContext
+  /** Caller address reported by `clientIp()` inside the invoked route. */
+  readonly clientIp?: string
 }
 
 export interface InvokeResult {
@@ -266,7 +273,7 @@ export interface InvokeResult {
 /** The built app surface. */
 export interface HyperApp {
   /** fetch-compatible entry point for any Bun/edge/workers adapter. Returns synchronously on sync fast-path routes. */
-  readonly fetch: (req: Request) => Response | Promise<Response>
+  readonly fetch: (req: Request, server?: unknown) => Response | Promise<Response>
   /** Bun.serve({ routes }) shape — static + dynamic routes mounted natively. */
   readonly routes: BunRoutes
   /** Raw route list for introspection. */
@@ -278,9 +285,13 @@ export interface HyperApp {
     cfg?: import("./projection.ts").OpenAPIManifestConfig,
   ) => import("./projection.ts").OpenAPIManifest
   /** MCP manifest. @hyper/mcp adds the transport. */
-  readonly toMCPManifest: () => import("./projection.ts").MCPManifest
+  readonly toMCPManifest: (
+    cfg?: import("./projection.ts").ManifestConfig,
+  ) => import("./projection.ts").MCPManifest
   /** Client manifest. @hyper/client consumes this. */
-  readonly toClientManifest: () => import("./projection.ts").ClientManifest
+  readonly toClientManifest: (
+    cfg?: import("./projection.ts").ManifestConfig,
+  ) => import("./projection.ts").ClientManifest
   /** Original AppConfig — used by `app.test()` to produce scoped clones. */
   readonly __config: AppConfig
   /**
@@ -309,7 +320,7 @@ export interface TestOverrides {
 }
 
 /** One mounted-route handler in `Bun.serve({ routes })`. */
-export type BunRouteHandler = (req: Request) => Response | Promise<Response>
+export type BunRouteHandler = (req: Request, server?: unknown) => Response | Promise<Response>
 
 /** One mounted-route value in `Bun.serve({ routes })`. */
 export type BunRouteValue = Response | Record<string, Response | BunRouteHandler> | BunRouteHandler

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { Hyper, app, route } from "@hyper/core"
 import { csrfGuard, memorySessions, session, validateSessionSecret } from "../index.ts"
 
 const SECRET = "s".repeat(32)
@@ -128,5 +128,45 @@ describe("@hyper/session CSRF double-submit", () => {
       .split(";")[0]!
     const r2 = await a.fetch(new Request("http://local/safe", { headers: { cookie: sid } }))
     expect(r2.status).toBe(200)
+  })
+})
+
+describe("@hyper/session lifecycle", () => {
+  test("a logout isn't undone by a slower request that already loaded the session", async () => {
+    const store = memorySessions()
+    let release = (): void => {}
+    const gate = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    const a = new Hyper()
+      .use(session({ secret: SECRET, secure: false, store }))
+      .post("/login", ({ ctx }) => {
+        ctx.session?.set("uid", "u1")
+        return { ok: true }
+      })
+      .post("/logout", ({ ctx }) => {
+        ctx.session?.destroy()
+        return { ok: true }
+      })
+      .post("/slow", async ({ ctx }) => {
+        await gate
+        ctx.session?.set("seen", true)
+        return { ok: true }
+      })
+      .get("/me", ({ ctx }) => ({ uid: ctx.session?.get("uid") ?? null }))
+      .build()
+    const call = (method: string, path: string, cookie = ""): Promise<Response> =>
+      Promise.resolve(a.fetch(new Request(`http://local${path}`, { method, headers: { cookie } })))
+
+    const login = await call("POST", "/login")
+    const cookie = login.headers.get("set-cookie")!.split(";")[0]!
+    expect(await (await call("GET", "/me", cookie)).json()).toEqual({ uid: "u1" })
+
+    const slow = call("POST", "/slow", cookie)
+    await Bun.sleep(1)
+    await call("POST", "/logout", cookie)
+    release()
+    await slow
+    expect(await (await call("GET", "/me", cookie)).json()).toEqual({ uid: null })
   })
 })

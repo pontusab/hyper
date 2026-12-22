@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
-import { app, created, ok, route } from "@hyper/core"
-import { auditMcp, mcpServer } from "../index.ts"
+import { type Middleware, Hyper, app, clientIp, created, ok, route } from "@hyper/core"
+import { auditMcp, formatAuditHuman, mcpServer } from "../index.ts"
 
 function buildApp() {
   return app({
@@ -292,5 +292,101 @@ describe("@hyper/mcp", () => {
     for (let i = 0; i < results.length; i++) {
       expect(results[i]!.status).toBe(i % 4 === 3 ? 202 : 200)
     }
+  })
+})
+
+describe("@hyper/mcp security", () => {
+  const requireToken: Middleware = ({ req, next }) =>
+    req.headers.get("authorization") === "Bearer good" || req.headers.get("cookie") === "sid=good"
+      ? next()
+      : Response.json({ error: "unauthorized" }, { status: 401 })
+  ;(requireToken as { __hyperTag?: string }).__hyperTag = "@hyper/auth-jwt"
+
+  const mcp = { description: "d" }
+  const built = new Hyper()
+    .post("/open", { meta: { name: "open", mcp } }, () => ok({ ok: true }))
+    .get("/boom", { meta: { name: "boom", mcp } }, () => {
+      throw new Error("password=hunter2")
+    })
+    .get("/ip", { meta: { name: "ip", mcp } }, ({ req }) => ok({ ip: clientIp(req) }))
+    .use(
+      "/orders",
+      new Hyper()
+        .use(requireToken)
+        .get("/:id", { meta: { name: "order", mcp } }, ({ params }) => ok({ id: params.id }))
+        .delete("/:id", { meta: { name: "remove", mcp } }, () => ok({ ok: true })),
+    )
+    .build()
+  const srv = mcpServer(built)
+
+  const rpc = async (
+    method: string,
+    params?: unknown,
+    headers: Record<string, string> = {},
+  ): Promise<{ status: number; text: string }> => {
+    const res = await srv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      }),
+    )
+    return { status: res.status, text: await res.text() }
+  }
+  const order = { name: "order", arguments: { params: { id: "1" } } }
+
+  test("a tool call carries the caller's credentials", async () => {
+    expect((await rpc("tools/call", order)).text).toContain("401")
+    for (const headers of [{ authorization: "Bearer good" }, { cookie: "sid=good" }]) {
+      expect((await rpc("tools/call", order, headers as Record<string, string>)).text).toContain(
+        '"structuredContent":{"id":"1"}',
+      )
+    }
+  })
+
+  test("refuses foreign web origins and non-JSON requests", async () => {
+    expect((await rpc("tools/list", {}, { origin: "https://evil.example" })).status).toBe(403)
+    expect((await rpc("tools/list", {}, { origin: "http://localhost:6274" })).status).toBe(200)
+    expect((await rpc("tools/list", {}, { "content-type": "text/plain" })).status).toBe(415)
+  })
+
+  test("lists path params and doesn't leak handler errors", async () => {
+    const tools = srv.manifest.tools
+    expect(tools.find((t) => t.name === "order")?.inputSchema).toEqual({
+      type: "object",
+      properties: {
+        params: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+      },
+      required: ["params"],
+    })
+    expect((await rpc("tools/call", { name: "order" })).text).toContain("missing path param :id")
+    expect((await rpc("tools/call", { name: "boom" })).text).not.toContain("hunter2")
+  })
+
+  test("a handler sees the MCP caller's IP", async () => {
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: srv.handle })
+    try {
+      const res = await fetch(server.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "ip" },
+        }),
+      })
+      expect(await res.text()).toContain('"structuredContent":{"ip":"127.0.0.1"}')
+    } finally {
+      server.stop(true)
+    }
+  })
+
+  test("the audit recognises auth middleware and flags open mutations", () => {
+    const report = auditMcp(built)
+    const byName = Object.fromEntries(report.tools.map((t) => [t.name, t.requiresAuth]))
+    expect(byName).toEqual({ open: false, boom: false, ip: false, order: true, remove: true })
+    expect(report.unauthenticatedMutations).toEqual(["open"])
+    expect(formatAuditHuman(report)).toContain("without auth: open")
   })
 })

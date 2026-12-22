@@ -7,7 +7,7 @@
 
 import type { PathParams } from "./hyper.ts"
 import type { Middleware } from "./middleware.ts"
-import { compileRouteChain } from "./middleware.ts"
+import { applyMiddleware, compileRouteChain } from "./middleware.ts"
 import { PREBAKED_JSON_HEADERS } from "./response.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
 import type { HandlerReturn, HttpMethod, Route, RouteHandler, RouteMeta } from "./types.ts"
@@ -167,20 +167,25 @@ export class RouteBuilder<
 
   /**
    * Short-circuit to a constant Response. Mounted natively on `Bun.serve({ routes })`
-   * so Bun's Rust HTTP layer serves it directly with zero JS execution.
+   * so Bun's Rust HTTP layer serves it directly with zero JS execution. With middleware
+   * attached it runs as a normal handler instead, so that auth still applies.
    */
   staticResponse(res: Response): Route<M> {
     const method = this.#method
     const path = this.#path
     const state = this.#state
-    return {
-      method,
+    return applyMiddleware(
+      {
+        method,
+        path,
+        meta: state.meta,
+        handler: () => res.clone(),
+        kind: "static",
+        staticResponse: res,
+      },
+      state.middleware,
       path,
-      meta: state.meta,
-      handler: () => res.clone(),
-      kind: "static",
-      staticResponse: res,
-    }
+    )
   }
 
   /**

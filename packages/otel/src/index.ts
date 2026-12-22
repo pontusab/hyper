@@ -40,7 +40,8 @@ export function otel(config: OtelConfig = {}): Middleware {
             attributes: {
               "http.request.method": req.method,
               "http.route": path,
-              "url.full": req.url,
+              // Query strings can carry tokens.
+              "url.full": req.url.split("?", 1)[0]!,
             },
           })
         : undefined

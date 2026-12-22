@@ -9,6 +9,23 @@
  * via `app({ encoders: { "application/msgpack": custom } })`.
  */
 
+import { FORBIDDEN_JSON_KEYS } from "@hyper/core"
+
+const MAX_DEPTH = 100
+
+/** The input isn't valid MessagePack, or is built to exhaust memory or the stack. */
+export class MsgpackDecodeError extends Error {
+  constructor(message: string) {
+    super(`msgpack: ${message}`)
+    this.name = "MsgpackDecodeError"
+  }
+}
+
+interface Cursor {
+  i: number
+  depth: number
+}
+
 const TEXT_ENCODER = new TextEncoder()
 const TEXT_DECODER = new TextDecoder()
 
@@ -51,8 +68,17 @@ export function encode(value: unknown): Uint8Array {
 
 export function decode(bytes: Uint8Array): unknown {
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength)
-  const cursor = { i: 0 }
-  return read(bytes, dv, cursor)
+  const cursor: Cursor = { i: 0, depth: 0 }
+  let value: unknown
+  try {
+    value = read(bytes, dv, cursor)
+  } catch (e) {
+    // DataView throws RangeError when a number runs past the end.
+    if (e instanceof RangeError) throw new MsgpackDecodeError("input is truncated")
+    throw e
+  }
+  if (cursor.i > bytes.length) throw new MsgpackDecodeError("input is truncated")
+  return value
 }
 
 function write(w: MsgPackWriter, v: unknown): void {
@@ -247,7 +273,8 @@ function writeMap(w: MsgPackWriter, o: Record<string, unknown>): void {
   }
 }
 
-function read(bytes: Uint8Array, dv: DataView, c: { i: number }): unknown {
+function read(bytes: Uint8Array, dv: DataView, c: Cursor): unknown {
+  if (c.i >= bytes.length) throw new MsgpackDecodeError("input is truncated")
   const b = bytes[c.i++]!
   if (b <= 0x7f) return b
   if (b >= 0xe0) return b - 0x100
@@ -329,34 +356,40 @@ function read(bytes: Uint8Array, dv: DataView, c: { i: number }): unknown {
     c.i += 4
     return readMap(bytes, dv, c, n)
   }
-  throw new Error(`msgpack: unexpected byte 0x${b.toString(16)}`)
+  throw new MsgpackDecodeError(`unexpected byte 0x${b.toString(16)}`)
 }
 
-function readStr(bytes: Uint8Array, c: { i: number }, n: number): string {
+function readStr(bytes: Uint8Array, c: Cursor, n: number): string {
   const start = c.i
   c.i = start + n
   return TEXT_DECODER.decode(bytes.subarray(start, start + n))
 }
-function readBin(bytes: Uint8Array, c: { i: number }, n: number): Uint8Array {
+function readBin(bytes: Uint8Array, c: Cursor, n: number): Uint8Array {
   const v = bytes.slice(c.i, c.i + n)
   c.i += n
   return v
 }
-function readArr(bytes: Uint8Array, dv: DataView, c: { i: number }, n: number): unknown[] {
+/** Every item takes at least one byte, so check the declared count before allocating for it. */
+function enter(bytes: Uint8Array, c: Cursor, items: number): void {
+  if (items > bytes.length - c.i) throw new MsgpackDecodeError("input is truncated")
+  if (++c.depth > MAX_DEPTH) throw new MsgpackDecodeError(`nested deeper than ${MAX_DEPTH} levels`)
+}
+
+function readArr(bytes: Uint8Array, dv: DataView, c: Cursor, n: number): unknown[] {
+  enter(bytes, c, n)
   const out = new Array<unknown>(n)
   for (let i = 0; i < n; i++) out[i] = read(bytes, dv, c)
+  c.depth--
   return out
 }
-function readMap(
-  bytes: Uint8Array,
-  dv: DataView,
-  c: { i: number },
-  n: number,
-): Record<string, unknown> {
+function readMap(bytes: Uint8Array, dv: DataView, c: Cursor, n: number): Record<string, unknown> {
+  enter(bytes, c, n * 2)
   const out: Record<string, unknown> = {}
   for (let i = 0; i < n; i++) {
-    const k = read(bytes, dv, c) as string
+    const k = String(read(bytes, dv, c))
+    if (FORBIDDEN_JSON_KEYS.includes(k)) throw new MsgpackDecodeError(`forbidden key "${k}"`)
     out[k] = read(bytes, dv, c)
   }
+  c.depth--
   return out
 }

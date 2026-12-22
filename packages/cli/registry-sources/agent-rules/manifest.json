@@ -1,6 +1,6 @@
 {
   "name": "agent-rules",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "title": "Agent rules",
   "description": "Grok Build / Claude Code / Codex rules teaching AI assistants how to compose Hyper routes, plugins, and middleware correctly.",
   "registryDeps": [],

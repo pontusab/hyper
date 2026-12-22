@@ -39,3 +39,19 @@ describe("@hyper/msgpack codec", () => {
     expect(decode(encode(value))).toEqual(value)
   })
 })
+
+describe("@hyper/msgpack rejects hostile input", () => {
+  test("lengths beyond the input, deep nesting, truncation, and prototype keys", () => {
+    const hostile = [
+      [0xdd, 0xff, 0xff, 0xff, 0xff], // array of 4 billion
+      [0xdf, 0xff, 0xff, 0xff, 0xff], // map of 4 billion
+      [0xc6, 0xff, 0xff, 0xff, 0xff], // 4 GB binary
+      Array.from({ length: 50_000 }, () => 0x91), // nested arrays
+      [0xcd], // truncated uint16
+      [0x81, 0xa9, ...Buffer.from("__proto__"), 0x80],
+    ]
+    for (const bytes of hostile) {
+      expect(() => decode(new Uint8Array(bytes))).toThrow(/msgpack/)
+    }
+  })
+})

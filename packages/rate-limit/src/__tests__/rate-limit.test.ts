@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { app, route, setClientIp } from "@hyper/core"
 import { authRateLimit, rateLimit } from "../index.ts"
 
 describe("@hyper/rate-limit", () => {
@@ -73,5 +73,54 @@ describe("@hyper/rate-limit :: authRateLimit", () => {
     expect((await call("/auth/login")).status).toBe(200)
     expect((await call("/auth/reset")).status).toBe(200)
     expect((await call("/auth/login")).status).toBe(429)
+  })
+})
+
+describe("@hyper/rate-limit keys", () => {
+  const statuses = async (
+    config: Parameters<typeof rateLimit>[0],
+    requests: readonly { ip: string; xff?: string }[],
+  ): Promise<number[]> => {
+    const a = app({
+      routes: [
+        route
+          .get("/")
+          .use(rateLimit(config))
+          .handle(() => "ok"),
+      ],
+    })
+    const out: number[] = []
+    for (const { ip, xff } of requests) {
+      const req = new Request("http://local/", xff ? { headers: { "x-forwarded-for": xff } } : {})
+      setClientIp(req, ip)
+      out.push((await a.fetch(req)).status)
+    }
+    return out
+  }
+  const config = { window: "1m", limit: 1 } as const
+
+  test("a new X-Forwarded-For doesn't buy a new budget", async () => {
+    const ip = "203.0.113.1"
+    expect(
+      await statuses(config, [
+        { ip, xff: "1.1.1.1" },
+        { ip, xff: "2.2.2.2" },
+      ]),
+    ).toEqual([200, 429])
+  })
+
+  test("behind a proxy, only the entry it appended counts", async () => {
+    const ip = "10.0.0.1"
+    const requests = [
+      { ip, xff: "spoof-1, 203.0.113.1" },
+      { ip, xff: "spoof-2, 203.0.113.1" },
+      { ip, xff: "203.0.113.2" },
+    ]
+    expect(await statuses({ ...config, trustedProxies: 1 }, requests)).toEqual([200, 429, 200])
+  })
+
+  test("IPv6 callers share a budget per /64", async () => {
+    const requests = ["2001:db8::1", "2001:db8::ffff", "2001:db8:0:1::1"].map((ip) => ({ ip }))
+    expect(await statuses(config, requests)).toEqual([200, 429, 200])
   })
 })

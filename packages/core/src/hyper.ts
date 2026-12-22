@@ -23,7 +23,7 @@
 import type { Server } from "bun"
 import { app } from "./app.ts"
 import { GroupBuilder, fromPlainRouter } from "./group.ts"
-import { type Middleware, compileRouteChain } from "./middleware.ts"
+import { type Middleware, applyMiddleware } from "./middleware.ts"
 import { PREBAKED_TEXT_HEADERS } from "./response.ts"
 import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
@@ -393,8 +393,10 @@ export class Hyper<Ctx extends AppContext = AppContext> {
    * is natively auto-served by Bun (`bun src/app.ts`, `bun --hot src/app.ts`)
    * without calling `.listen()`.
    */
-  readonly fetch: (req: Request) => Response | Promise<Response> = (req) =>
-    (this.#built ?? this.build()).fetch(req)
+  readonly fetch: (req: Request, server?: unknown) => Response | Promise<Response> = (
+    req,
+    server,
+  ) => (this.#built ?? this.build()).fetch(req, server)
 
   /** Listening port for Bun default-export serving & `.listen()`. */
   get port(): number {
@@ -761,13 +763,13 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   ): this {
     this.#invalidate()
 
-    // Static string shortcut compiles to a prebaked Response on Bun's native path.
+    // Static string shortcut: a prebaked Response on Bun's native path, unless middleware applies.
     if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
       const fullPath = joinPaths(this.#prefix, path)
       const r = this.#verbBuilder(method, fullPath).staticResponse(
         new Response(optsOrHandler, { status: 200, headers: PREBAKED_TEXT_HEADERS }),
       ) as Route
-      this.#routes.push(r)
+      this.#routes.push(applyMiddleware(r, this.#middleware.slice(), fullPath))
       return this
     }
 
@@ -794,11 +796,11 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
     }
 
-    // Apply instance middleware outside route middleware: instance -> route -> handler.
-    for (const mw of this.#middleware) builder = builder.use(mw)
-
-    const r = builder.handle(handler)
-    this.#routes.push(r)
+    // Instance middleware runs outside route middleware, so app-wide auth comes before
+    // anything a route adds, such as a response cache.
+    this.#routes.push(
+      applyMiddleware(builder.handle(handler) as Route, this.#middleware.slice(), fullPath),
+    )
     return this
   }
 
@@ -843,14 +845,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
 
   #prefixAndWrap(r: Route, extra: string): Route {
     const combined = joinPaths(joinPaths(this.#prefix, extra), r.path)
-    if (combined === r.path && this.#middleware.length === 0) return r
-    if (this.#middleware.length === 0) return { ...r, path: combined }
-    const wrapped = compileRouteChain(this.#middleware.slice(), r.handler, combined)
-    const middlewareTags = [
-      ...this.#middleware.map((m) => m.name || "middleware"),
-      ...(r.middlewareTags ?? []),
-    ]
-    return { ...r, path: combined, handler: wrapped, middlewareTags }
+    return applyMiddleware(r, this.#middleware.slice(), combined)
   }
 }
 

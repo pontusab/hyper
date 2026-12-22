@@ -1,7 +1,7 @@
 /**
  * group(prefix) — full composition API.
  *
- * - `.use(middleware)` — prepended to each route's chain
+ * - `.use(middleware)` — wraps every route in the group, in registration order
  * - `.meta(obj)` — merged into each route's meta
  * - `.add(...routes)` — register routes (paths rewritten with prefix)
  * - `.merge(otherGroup)` — absorb another group's routes+middleware
@@ -14,14 +14,14 @@
  * into `api.users.create()` at the client.
  */
 
-import { type Middleware, compileRouteChain } from "./middleware.ts"
+import { type Middleware, applyMiddleware } from "./middleware.ts"
 import type { Route, RouteGroup, RouteMeta } from "./types.ts"
 
 export type LazyGroup = () => Promise<{ default: GroupBuilder } | GroupBuilder>
 
 export class GroupBuilder {
   readonly #prefix: string
-  readonly #routes: Route[] = []
+  readonly #entries: { route: Route; middleware: Middleware[] }[] = []
   readonly #middleware: Middleware[] = []
   readonly #meta: RouteMeta = {}
   readonly #lazyLoaders: LazyGroup[] = []
@@ -32,30 +32,30 @@ export class GroupBuilder {
 
   add(...routes: Route[]): GroupBuilder {
     for (const r of routes) {
-      this.#routes.push(this.#decorate(r))
+      // `.callable` skips middleware, so a grouped route doesn't expose it.
+      const { callable: _dropped, ...route } = r as Route & { callable?: unknown }
+      this.#entries.push({
+        route: {
+          ...route,
+          path: joinPath(this.#prefix, r.path),
+          meta: { ...this.#meta, ...r.meta },
+        },
+        middleware: [...this.#middleware],
+      })
     }
     return this
   }
 
+  /** Applies to every route in the group, whether added before or after. Runs in `.use()` order. */
   use(mw: Middleware): GroupBuilder {
     this.#middleware.push(mw)
-    // Re-decorate: existing routes need the new middleware prepended.
-    for (let i = 0; i < this.#routes.length; i++) {
-      const r = this.#routes[i]!
-      this.#routes[i] = {
-        ...r,
-        handler: wrapWithMiddleware(r.path, r.handler, [mw]),
-      }
-    }
+    for (const e of this.#entries) e.middleware.push(mw)
     return this
   }
 
   meta(meta: RouteMeta): GroupBuilder {
     Object.assign(this.#meta, meta)
-    for (let i = 0; i < this.#routes.length; i++) {
-      const r = this.#routes[i]!
-      this.#routes[i] = { ...r, meta: { ...meta, ...r.meta } }
-    }
+    for (const e of this.#entries) e.route = { ...e.route, meta: { ...meta, ...e.route.meta } }
     return this
   }
 
@@ -64,14 +64,12 @@ export class GroupBuilder {
   }
 
   merge(other: GroupBuilder): GroupBuilder {
-    const built = other.build()
     // Merged routes already carry their full path; don't re-prefix.
-    for (const r of built.routes) {
-      const handler =
-        this.#middleware.length > 0
-          ? wrapWithMiddleware(r.path, r.handler, this.#middleware)
-          : r.handler
-      this.#routes.push({ ...r, meta: { ...this.#meta, ...r.meta }, handler })
+    for (const r of other.build().routes) {
+      this.#entries.push({
+        route: { ...r, meta: { ...this.#meta, ...r.meta } },
+        middleware: [...this.#middleware],
+      })
     }
     return this
   }
@@ -97,12 +95,15 @@ export class GroupBuilder {
 
   /** Internal alias used by `app()` so Bun `--trim` does not mistake `.build()` for `Bun.build`. */
   _buildGroup(): RouteGroup {
-    return { prefix: this.#prefix, routes: [...this.#routes] }
+    return {
+      prefix: this.#prefix,
+      routes: this.#entries.map((e) => applyMiddleware(e.route, e.middleware, e.route.path)),
+    }
   }
 
   /**
    * Invoke a route as a function (integration tests, projections).
-   * Walks the group's routes and dispatches to .callable() when present.
+   * Runs the group's middleware.
    */
   async call<T = unknown>(
     method: string,
@@ -115,14 +116,10 @@ export class GroupBuilder {
       req?: Request
     } = {},
   ): Promise<T> {
-    const routes = [...this.#routes]
+    const { routes } = this.build()
     const full = joinPath("", path)
     const match = routes.find((r) => r.method === method.toUpperCase() && r.path === full)
     if (!match) throw new Error(`group.call: no route ${method} ${full}`)
-    // Prefer attached .callable() if present.
-    const callable = (match as { callable?: (i: unknown) => Promise<unknown> }).callable
-    if (callable) return callable(input) as Promise<T>
-    // Fallback: run via internal handler.
     const req = input.req ?? new Request(`http://local${full}`, { method })
     const result = await match.handler({
       req,
@@ -137,38 +134,6 @@ export class GroupBuilder {
     })
     return result as T
   }
-
-  #decorate(r: Route): Route {
-    const path = joinPath(this.#prefix, r.path)
-    const meta: import("./types.ts").RouteMeta = { ...this.#meta, ...r.meta }
-    const handler =
-      this.#middleware.length > 0
-        ? wrapWithMiddleware(path, r.handler, this.#middleware)
-        : r.handler
-    return {
-      method: r.method,
-      path,
-      ...(r.params !== undefined && { params: r.params }),
-      ...(r.query !== undefined && { query: r.query }),
-      ...(r.body !== undefined && { body: r.body }),
-      ...(r.headers !== undefined && { headers: r.headers }),
-      meta,
-      handler,
-      ...(r.throws !== undefined && { throws: r.throws }),
-      ...(r.errors !== undefined && { errors: r.errors }),
-      ...(r.middlewareTags !== undefined && { middlewareTags: r.middlewareTags }),
-      kind: r.kind,
-      ...(r.staticResponse !== undefined && { staticResponse: r.staticResponse }),
-    }
-  }
-}
-
-function wrapWithMiddleware(
-  path: string,
-  handler: Route["handler"],
-  mws: readonly Middleware[],
-): Route["handler"] {
-  return compileRouteChain(mws, handler, path)
 }
 
 export function group(prefix = ""): GroupBuilder {

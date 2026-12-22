@@ -25,12 +25,12 @@ const res = await c.call({ method: "GET", path: "/users/:id", params: { id: "abc
 Type-safe client via codegen:
 
 ```bash
-bun x hyper client ./src/generated/client.ts
+bun x hyper client ./src/generated
 ```
 
 ```ts
-import { client } from "./generated/client.ts"
-const me = await client.users.show({ id: "abc" })
+import { api } from "./generated/client.js"
+const me = await api.users.get<User>({ params: { id: "abc" } })
 ```
 
 ## Docs

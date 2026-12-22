@@ -116,8 +116,26 @@ export interface ResolvedTarget {
  *
  *   - paths starting with `<componentName>/` go under `<baseDir>/`
  *   - anything else is a project-root drop (e.g. `AGENTS.md`)
+ *
+ * Throws when the result is outside the project: registries can be third-party, and
+ * their manifests decide these paths.
  */
 export function resolveTarget(
+  file: RegistryFile,
+  componentName: string,
+  baseDir: string,
+): ResolvedTarget {
+  const resolved = resolveUnchecked(file, componentName, baseDir)
+  const path = posix.normalize(toPosix(resolved.relPath))
+  if (path === ".." || path.startsWith("../") || posix.isAbsolute(path) || /^[a-z]:/i.test(path)) {
+    throw new Error(
+      `Registry component "${componentName}" tried to write outside the project: ${resolved.relPath}`,
+    )
+  }
+  return resolved
+}
+
+function resolveUnchecked(
   file: RegistryFile,
   componentName: string,
   baseDir: string,

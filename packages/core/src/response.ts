@@ -214,6 +214,11 @@ export function html(body: string, init?: ResponseInit): Response {
   return trackPrebaked(new Response(body, { ...init, status: init.status ?? 200, headers }))
 }
 
+/** A line break in `id` or `event` would let its contents start new fields or events. */
+function sseField(value: string): string {
+  return value.replace(/[\r\n\0]/g, "")
+}
+
 /** Server-Sent Events response. Pass an AsyncIterable of {data, event?, id?}. */
 export function sse(
   source: AsyncIterable<{ data: string; event?: string; id?: string }>,
@@ -224,9 +229,9 @@ export function sse(
       try {
         for await (const ev of source) {
           let chunk = ""
-          if (ev.id) chunk += `id: ${ev.id}\n`
-          if (ev.event) chunk += `event: ${ev.event}\n`
-          for (const line of ev.data.split("\n")) chunk += `data: ${line}\n`
+          if (ev.id) chunk += `id: ${sseField(ev.id)}\n`
+          if (ev.event) chunk += `event: ${sseField(ev.event)}\n`
+          for (const line of ev.data.split(/\r\n|\r|\n/)) chunk += `data: ${line}\n`
           chunk += "\n"
           controller.enqueue(getEncoder().encode(chunk))
         }

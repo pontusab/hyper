@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, ok, setClientIp } from "@hyper/core"
 import { proxy } from "../index.ts"
 
 describe("@hyper/proxy", () => {
@@ -39,17 +39,19 @@ describe("@hyper/proxy", () => {
       )
       .get("/local", () => ok({ local: true }))
 
-    const res = await app.fetch(
-      new Request("http://edge.example.com/api/billing/invoices?limit=10", {
-        method: "POST",
-        body: '{"amount":42}',
-        headers: {
-          "content-type": "application/json",
-          connection: "keep-alive",
-          "x-real-ip": "203.0.113.5",
-        },
-      }),
-    )
+    const incoming = new Request("http://edge.example.com/api/billing/invoices?limit=10", {
+      method: "POST",
+      body: '{"amount":42}',
+      headers: {
+        "content-type": "application/json",
+        connection: "keep-alive",
+        "x-forwarded-for": "10.0.0.1",
+        "x-forwarded-host": "admin.internal",
+        "x-real-ip": "10.0.0.1",
+      },
+    })
+    setClientIp(incoming, "203.0.113.5")
+    const res = await app.fetch(incoming)
 
     expect(res.status).toBe(201)
     expect(await res.json()).toEqual({ upstream: true })
@@ -60,6 +62,7 @@ describe("@hyper/proxy", () => {
     expect(seenHeaders!.get("x-forwarded-host")).toBe("edge.example.com")
     expect(seenHeaders!.get("x-forwarded-proto")).toBe("http")
     expect(seenHeaders!.get("x-forwarded-for")).toBe("203.0.113.5")
+    expect(seenHeaders!.get("x-real-ip")).not.toBe("10.0.0.1")
     expect(seenHeaders!.get("connection")).toBeNull()
     expect(res.headers.get("x-drop-me")).toBeNull()
     expect(res.headers.get("x-upstream")).toBe("yes")

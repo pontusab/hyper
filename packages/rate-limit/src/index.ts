@@ -1,9 +1,9 @@
 /**
  * @hyper/rate-limit — token-bucket rate limiting.
  *
- * Pluggable store (default: synchronous in-memory). Default key extractor uses
- * the X-Forwarded-For / client IP; consumers can override (session id,
- * api key, etc.).
+ * Pluggable store (default: synchronous in-memory). Callers are told apart by socket
+ * address. Behind a proxy, set `trustedProxies` or `trustedHeader`; to limit by user or
+ * API key instead, pass `key`.
  *
  *   use(rateLimit({ window: "1m", limit: 60 }))
  *
@@ -12,10 +12,12 @@
  */
 
 import {
+  type ClientIpOptions,
   type HandlerReturn,
   HyperError,
   type HyperPlugin,
   type Middleware,
+  clientIp,
   coerce,
   isThenable,
 } from "@hyper/core"
@@ -81,7 +83,7 @@ export function memoryLimiter(): RateLimitStore {
   }
 }
 
-export interface RateLimitConfig {
+export interface RateLimitConfig extends ClientIpOptions {
   readonly store?: RateLimitStore
   readonly limit: number
   /** ms or short string ("1m", "10s", "1h"). */
@@ -117,7 +119,7 @@ function attachRateLimitHeaders(out: unknown, limitStr: string, r: RateLimitResu
 export function rateLimit(config: RateLimitConfig): Middleware {
   const store = config.store ?? memoryLimiter()
   const windowMs = typeof config.window === "string" ? parseDuration(config.window) : config.window
-  const keyFn = config.key ?? defaultKey
+  const keyFn = config.key ?? ipKey(config)
   const limit = config.limit
   const limitStr = limit.toString()
 
@@ -140,13 +142,31 @@ export function rateLimit(config: RateLimitConfig): Middleware {
   }
 }
 
-function defaultKey(req: Request): string {
-  const xff = req.headers.get("x-forwarded-for")
-  if (xff !== null) {
-    const comma = xff.indexOf(",")
-    return (comma === -1 ? xff : xff.slice(0, comma)).trim()
+let warned = false
+
+function ipKey(opts: ClientIpOptions): (req: Request) => string {
+  return (req) => {
+    const ip = clientIp(req, opts)
+    if (ip !== null) return ipBucket(ip)
+    if (!warned) {
+      warned = true
+      console.warn(
+        "@hyper/rate-limit: can't see the caller's IP, so every caller shares one limit. " +
+          "Pass the server along (`fetch: (req, server) => app.fetch(req, server)`) or set `key`.",
+      )
+    }
+    return "unknown"
   }
-  return req.headers.get("x-real-ip") ?? "anonymous"
+}
+
+/** One IPv6 customer usually controls a whole /64, so count it as a single caller. */
+function ipBucket(ip: string): string {
+  if (!ip.includes(":")) return ip
+  const [head = "", tail] = ip.split("::")
+  const left = head === "" ? [] : head.split(":")
+  const right = tail ? tail.split(":") : []
+  const zeros = new Array<string>(Math.max(0, 8 - left.length - right.length)).fill("0")
+  return `${[...left, ...zeros, ...right].slice(0, 4).join(":")}::/64`
 }
 
 /**
@@ -154,10 +174,10 @@ function defaultKey(req: Request): string {
  *
  * Any route carrying `meta.authEndpoint === true` gets a default rate
  * limit applied without the author having to chain `.use(rateLimit(...))`
- * on every login/reset/verify handler. Route-level limits still win:
- * if the route declares its own rateLimit middleware, this plugin no-ops.
+ * on every login/reset/verify handler. A route's own `rateLimit()` applies as well,
+ * so the stricter of the two wins.
  */
-export interface AuthRateLimitConfig {
+export interface AuthRateLimitConfig extends ClientIpOptions {
   readonly limit?: number
   readonly window?: number | string
   readonly store?: RateLimitStore
@@ -174,7 +194,7 @@ export function authRateLimit(config: AuthRateLimitConfig = {}): HyperPlugin {
   const window = config.window ?? "1m"
   const windowMs = typeof window === "string" ? parseDuration(window) : window
   const store = config.store ?? memoryLimiter()
-  const keyFn = config.key ?? defaultKey
+  const keyFn = config.key ?? ipKey(config)
 
   const limitStr = limit.toString()
 

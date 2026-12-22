@@ -31,18 +31,21 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
       expires_at INTEGER NOT NULL
     );
   `)
+  const columns = db.query("PRAGMA table_info(hyper_idempotency)").all() as { name: string }[]
+  if (!columns.some((c) => c.name === "fingerprint")) {
+    db.run("ALTER TABLE hyper_idempotency ADD COLUMN fingerprint TEXT")
+  }
   const now = () => Date.now()
   const stmtGet = db.prepare(
-    "SELECT status, headers, body, created_at AS createdAt, expires_at AS expiresAt FROM hyper_idempotency WHERE k = ?",
+    "SELECT status, headers, body, fingerprint, created_at AS createdAt, expires_at AS expiresAt FROM hyper_idempotency WHERE k = ?",
   )
   const stmtSet = db.prepare(
-    "INSERT OR REPLACE INTO hyper_idempotency (k, status, headers, body, created_at, expires_at) VALUES (?,?,?,?,?,?)",
+    "INSERT OR REPLACE INTO hyper_idempotency (k, status, headers, body, created_at, expires_at, fingerprint) VALUES (?,?,?,?,?,?,?)",
   )
-  const stmtLockGet = db.prepare(
-    "SELECT expires_at AS expiresAt FROM hyper_idempotency_locks WHERE k = ?",
-  )
-  const stmtLockSet = db.prepare(
-    "INSERT OR REPLACE INTO hyper_idempotency_locks (k, expires_at) VALUES (?, ?)",
+  // One statement, so two processes sharing the file can't both take the lock.
+  const stmtLock = db.prepare(
+    `INSERT INTO hyper_idempotency_locks (k, expires_at) VALUES (?, ?)
+     ON CONFLICT(k) DO UPDATE SET expires_at = excluded.expires_at WHERE expires_at < ?`,
   )
   const stmtLockDel = db.prepare("DELETE FROM hyper_idempotency_locks WHERE k = ?")
   const stmtSweep = db.prepare("DELETE FROM hyper_idempotency WHERE expires_at < ?")
@@ -57,7 +60,14 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
   return {
     get(key) {
       const row = stmtGet.get(key) as
-        | { status: number; headers: string; body: string; createdAt: number; expiresAt: number }
+        | {
+            status: number
+            headers: string
+            body: string
+            fingerprint: string | null
+            createdAt: number
+            expiresAt: number
+          }
         | undefined
       if (!row) return undefined
       if (row.expiresAt < Date.now()) return undefined
@@ -66,6 +76,7 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
         headers: JSON.parse(row.headers) as Record<string, string>,
         body: row.body,
         createdAt: row.createdAt,
+        ...(row.fingerprint !== null && { fingerprint: row.fingerprint }),
       } satisfies CachedResponse
     },
     set(key, value, ttlMs) {
@@ -76,14 +87,12 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
         value.body,
         value.createdAt,
         Date.now() + ttlMs,
+        value.fingerprint ?? null,
       )
     },
     lock(key, ttlMs) {
       const t = Date.now()
-      const row = stmtLockGet.get(key) as { expiresAt: number } | undefined
-      if (row && row.expiresAt >= t) return false
-      stmtLockSet.run(key, t + ttlMs)
-      return true
+      return stmtLock.run(key, t + ttlMs, t).changes > 0
     },
     unlock(key) {
       stmtLockDel.run(key)

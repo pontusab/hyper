@@ -113,12 +113,13 @@ export function cors(config: CorsConfig): HyperPlugin {
         return new Response(null, { status: 204, headers })
       },
       after({ req, res }) {
+        const rh = res.headers
+        // Also without CORS headers, or a shared cache would reuse that copy for allowed origins.
+        if (config.origin !== "*") rh.append("vary", "Origin")
         const origin = req.headers.get("origin")
         if (!origin) return
         const allowed = resolveOrigin(origin)
         if (!allowed) return
-        const rh = res.headers
-        rh.append("vary", "Origin")
         rh.set("access-control-allow-origin", allowed)
         if (credentials) rh.set("access-control-allow-credentials", "true")
         if (exposeHeaders) rh.set("access-control-expose-headers", exposeHeaders)

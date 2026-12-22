@@ -1,6 +1,6 @@
 {
   "name": "@hyper/effect",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "type": "module",
   "description": "Opt-in Effect plugin for Hyper — native Effect handlers, Layers, typed errors, Schema validation, streaming, and fiber interruption with zero overhead when unused.",
   "hyper": {

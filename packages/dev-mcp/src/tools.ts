@@ -6,7 +6,7 @@
  */
 
 import type { HyperApp, Route } from "@hyper/core"
-import type { DevRecorder } from "./recorder.ts"
+import type { DevRecorder, RecordedRequest } from "./recorder.ts"
 
 export interface DevTool {
   readonly name: string
@@ -68,7 +68,7 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         type: "object",
         properties: { limit: { type: "integer", minimum: 1, maximum: 200 } },
       },
-      call: (args) => rec.requests((args?.limit as number) ?? 50),
+      call: (args) => rec.requests((args?.limit as number) ?? 50).map(maskRequest),
     },
     {
       name: "recent_errors",
@@ -138,6 +138,30 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
       },
     },
   ]
+}
+
+const SECRET_NAME =
+  /^(authorization|proxy-authorization|cookie|set-cookie|.*(password|passwd|secret|token|api[-_]?key|credential).*)$/i
+
+/** `replay_request` still uses the real values; an agent only needs to see the shape. */
+function maskRequest(r: RecordedRequest): RecordedRequest {
+  const parsed = r.body === undefined ? undefined : safeParseJson(r.body)
+  return {
+    ...r,
+    headers: mask(r.headers) as Record<string, string>,
+    query: mask(r.query) as Record<string, string>,
+    ...(r.body !== undefined && {
+      body: typeof parsed === "object" ? JSON.stringify(mask(parsed)) : r.body,
+    }),
+  }
+}
+
+function mask(value: unknown): unknown {
+  if (value === null || typeof value !== "object") return value
+  if (Array.isArray(value)) return value.map(mask)
+  return Object.fromEntries(
+    Object.entries(value).map(([k, v]) => [k, SECRET_NAME.test(k) ? "[redacted]" : mask(v)]),
+  )
 }
 
 function publicRoutes(app: HyperApp): readonly Route[] {

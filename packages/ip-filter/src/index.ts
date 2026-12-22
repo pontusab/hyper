@@ -7,20 +7,18 @@
  * hot path.
  */
 
-import type { HyperPlugin, Middleware } from "@hyper/core"
+import { type ClientIpOptions, type HyperPlugin, type Middleware, clientIp } from "@hyper/core"
 
-export interface IpFilterConfig {
+/**
+ * Checks the socket address by default. Behind a proxy, set `trustedProxies` or
+ * `trustedHeader`; no proxy header is read otherwise, because any client can send one.
+ */
+export interface IpFilterConfig extends ClientIpOptions {
   /** Allowlist of IPs or CIDRs (e.g. `"10.0.0.0/8"`, `"::1"`). If set, unmatched IPs are denied. */
   readonly allow?: readonly string[]
   /** Denylist of IPs or CIDRs. Always evaluated before `allow`. */
   readonly deny?: readonly string[]
-  /**
-   * Number of trusted reverse proxies appending to `X-Forwarded-For`.
-   * Default: `0` (ignores `X-Forwarded-For` to prevent header spoofing;
-   * checks `cf-connecting-ip` / `x-real-ip` or custom `getIp`).
-   */
-  readonly trustedProxies?: number
-  /** Custom client IP extractor (e.g. from `server.requestIP(req)`). */
+  /** Custom client IP extractor. Replaces the lookup above. */
   readonly getIp?: (req: Request) => string | null
   /** Custom response returned for blocked IPs. Default: `403 Forbidden` JSON. */
   readonly onDenied?: (req: Request, ip: string | null) => Response
@@ -230,28 +228,6 @@ export function compileIpMatcher(rules: readonly string[]): CompiledIpMatcher {
   }
 }
 
-function createIpExtractor(config: IpFilterConfig): (req: Request) => string | null {
-  if (config.getIp) return config.getIp
-  const trustedProxies = config.trustedProxies ?? 0
-
-  return (req: Request): string | null => {
-    if (trustedProxies > 0) {
-      const xff = req.headers.get("x-forwarded-for")
-      if (xff !== null) {
-        const parts = xff.split(",")
-        const idx = Math.max(0, parts.length - trustedProxies)
-        const chosen = parts[idx]?.trim()
-        if (chosen) return chosen
-      }
-    }
-    const cf = req.headers.get("cf-connecting-ip")
-    if (cf) return cf.trim()
-    const real = req.headers.get("x-real-ip")
-    if (real) return real.trim()
-    return null
-  }
-}
-
 const FORBIDDEN_INIT: ResponseInit = {
   status: 403,
   headers: new Headers({ "content-type": "application/json" }),
@@ -260,7 +236,7 @@ const FORBIDDEN_INIT: ResponseInit = {
 function createChecker(config: IpFilterConfig): (req: Request) => Response | undefined {
   const allowMatcher = config.allow ? compileIpMatcher(config.allow) : null
   const denyMatcher = config.deny ? compileIpMatcher(config.deny) : null
-  const extractIp = createIpExtractor(config)
+  const extractIp = config.getIp ?? ((req: Request) => clientIp(req, config))
   const onDenied =
     config.onDenied ??
     (() => new Response('{"error":"forbidden","code":"ip_denied"}', FORBIDDEN_INIT))

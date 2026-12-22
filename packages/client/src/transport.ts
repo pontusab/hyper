@@ -9,7 +9,9 @@ import type { Transport, TransportRequest, TransportResponse } from "./types.ts"
 
 export interface FetchTransportConfig {
   readonly baseUrl: string
-  readonly headers?: Record<string, string>
+  /** Sent with every request. Pass a function for values that change, such as a token. */
+  readonly headers?:
+    Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>)
   readonly fetch?: typeof fetch
   readonly encode?: (body: unknown) => BodyInit | undefined
   readonly decode?: (res: Response) => Promise<unknown>
@@ -36,13 +38,13 @@ export function fetchTransport(cfg: FetchTransportConfig): Transport {
   const decode = cfg.decode ?? defaultDecode
   const fetchImpl = cfg.fetch ?? globalThis.fetch.bind(globalThis)
   const cleanBase = cfg.baseUrl.replace(/\/+$/, "")
-  const baseHeaders: Record<string, string> = {
-    "content-type": "application/json",
-    ...cfg.headers,
-  }
   return {
     async request(input: TransportRequest): Promise<TransportResponse> {
-      const headers = input.headers ? { ...baseHeaders, ...input.headers } : baseHeaders
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        ...(typeof cfg.headers === "function" ? await cfg.headers() : cfg.headers),
+        ...input.headers,
+      }
       const body = encode(input.body)
       const url = joinUrl(cleanBase, input.url)
       const init: RequestInit = { method: input.method, headers }

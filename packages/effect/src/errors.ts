@@ -237,12 +237,12 @@ function resultToResponse(
   if (result instanceof Response) return result
   if (result instanceof HyperError) return errorResponse(result)
   if (typeof result === "number") {
+    const own = (err as { message?: unknown } | null | undefined)?.message
+    // A server error's message can hold internals such as SQL. Use a mapper to expose one.
     const message =
-      err instanceof Error && err.message
-        ? err.message
-        : typeof (err as { message?: unknown } | null)?.message === "string"
-          ? (err as { message: string }).message
-          : (fallbackTag ?? "Request failed.")
+      result < 500 && typeof own === "string" && own !== ""
+        ? own
+        : (fallbackTag ?? "Request failed.")
     const code = fallbackTag ? toSnakeCase(fallbackTag) : undefined
     return errorResponse(
       new HyperError({
@@ -361,6 +361,7 @@ export function causeToResponse(
       )
     }
 
+    logUnhandled(err)
     return errorResponse(asHyperError(err))
   }
 
@@ -387,6 +388,7 @@ export function causeToResponse(
     if (defect instanceof HyperError) {
       return errorResponse(defect)
     }
+    logUnhandled(defect)
     return errorResponse(
       new HyperError({
         status: 500,
@@ -399,14 +401,13 @@ export function causeToResponse(
     )
   }
 
-  return errorResponse(
-    new HyperError({
-      status: 500,
-      code: "internal_error",
-      message: "Internal Server Error",
-      why: Cause.pretty(cause),
-    }),
-  )
+  logUnhandled(Cause.pretty(cause))
+  return errorResponse(asHyperError(undefined))
+}
+
+/** Core never sees these as thrown errors, and the client only gets a generic 500. */
+function logUnhandled(error: unknown): void {
+  console.error("hyper: unhandled error", error)
 }
 
 function toSnakeCase(s: string): string {

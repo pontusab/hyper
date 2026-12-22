@@ -120,12 +120,12 @@ describe("authJwtPlugin", () => {
     expect(await res.json()).toEqual({ sub: "user-1" })
   })
 
-  test("meta.auth: false and static text routes stay public", async () => {
+  test("covers static text routes, and meta.auth: false opts out", async () => {
     const a = new Hyper()
       .use(plugin)
-      .get("/health", "ok")
+      .get("/version", "1.2.3")
       .post("/login", { meta: { auth: false } }, () => ({ ok: true }))
-    expect(await status(a, "/health")).toBe(200)
+    expect(await status(a, "/version")).toBe(401)
     const login = await a.fetch(new Request("http://local/login", { method: "POST" }))
     expect(login.status).toBe(200)
   })
@@ -146,5 +146,40 @@ describe("authJwtPlugin", () => {
 
   test("rejects short secrets", () => {
     expect(() => authJwtPlugin({ secret: "short" })).toThrow(/minimum is 32/)
+  })
+})
+
+describe("@hyper/auth-jwt rejects", () => {
+  const a = new Hyper()
+    .use(
+      authJwt({
+        secret: SECRET,
+        loadUser: async (p) => (p.sub === "deleted" ? null : { id: p.sub }),
+      }),
+    )
+    .get("/me", ({ ctx }) => ({ user: ctx.user }))
+    .build()
+  const get = async (token: string): Promise<{ status: number; body: string }> => {
+    const res = await a.fetch(
+      new Request("http://local/me", { headers: { authorization: `Bearer ${token}` } }),
+    )
+    return { status: res.status, body: await res.text() }
+  }
+
+  test("tokens that aren't JSON, with a 401 rather than a 500", async () => {
+    for (const token of ["a.b.c", "bnVsbA.bnVsbA.x", "W10.W10.x", ".."]) {
+      expect((await get(token)).status).toBe(401)
+    }
+  })
+
+  test("a string exp, which would otherwise never expire", async () => {
+    expect((await get(await signJwt({ sub: "u", exp: "1" }))).status).toBe(401)
+  })
+
+  test("a valid token whose user no longer exists", async () => {
+    expect((await get(await signJwt({ sub: "u" }))).status).toBe(200)
+    const gone = await get(await signJwt({ sub: "deleted" }))
+    expect(gone.status).toBe(401)
+    expect(gone.body).toContain("unknown_user")
   })
 })

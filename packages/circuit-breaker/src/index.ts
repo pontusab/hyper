@@ -191,6 +191,12 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
     }
   }
 
+  /** A 4xx is the caller's mistake; counting it would let bad requests trip the breaker. */
+  const onThrown = (error: unknown, isProbe: boolean): void => {
+    if (error instanceof HyperError && error.status < 500) onSuccess(isProbe)
+    else onFailure(isProbe)
+  }
+
   const execute = <T>(fn: () => T | Promise<T>): T | Promise<T> => {
     totalRequests += 1
     const attempt = canAttempt()
@@ -211,7 +217,7 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
             return val
           },
           (err) => {
-            onFailure(attempt.isProbe)
+            onThrown(err, attempt.isProbe)
             throw err
           },
         )
@@ -219,7 +225,7 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
       onSuccess(attempt.isProbe)
       return result
     } catch (err) {
-      onFailure(attempt.isProbe)
+      onThrown(err, attempt.isProbe)
       throw err
     }
   }
@@ -247,14 +253,14 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
           return out.then(
             (v) => handleOutput(v, attempt.isProbe),
             (err) => {
-              onFailure(attempt.isProbe)
+              onThrown(err, attempt.isProbe)
               throw err
             },
           )
         }
         return handleOutput(out, attempt.isProbe)
       } catch (err) {
-        onFailure(attempt.isProbe)
+        onThrown(err, attempt.isProbe)
         throw err
       }
     }

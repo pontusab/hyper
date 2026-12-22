@@ -8,7 +8,7 @@
  *   await api.users.create({ title: "x" })
  */
 
-import type { Transport } from "./types.ts"
+import type { HyperRpcError, Transport } from "./types.ts"
 
 // Stand-alone clone of the core PlainRouter shape to avoid a type dep.
 type RouterLike = {
@@ -29,7 +29,7 @@ export interface ClientContract {
   call<T = unknown>(input: {
     method: string
     path: string
-    params?: Record<string, string>
+    params?: Record<string, string | number>
     query?: Record<string, unknown>
     body?: unknown
     headers?: Record<string, string>
@@ -59,12 +59,19 @@ export function createClient(transport: Transport): ClientContract {
   }
 }
 
-export function applyPathParams(path: string, params: Record<string, string> | undefined): string {
-  if (!params) return path
+export function applyPathParams(
+  path: string,
+  params: Readonly<Record<string, string | number>> = {},
+): string {
   return path.replace(/:([A-Za-z0-9_]+)/g, (_, k: string) => {
     const v = params[k]
     if (v === undefined) throw new Error(`missing path param :${k}`)
-    return encodeURIComponent(v)
+    // URL parsing collapses dot segments, so these would reach a different route.
+    const value = String(v)
+    if (value === "" || value === "." || value === "..") {
+      throw new Error(`path param :${k} can't be empty, "." or ".."`)
+    }
+    return encodeURIComponent(value)
   })
 }
 
@@ -79,19 +86,25 @@ function encodeQuery(q: Record<string, unknown>): string {
   return out
 }
 
-function extractError(
-  data: unknown,
-  status: number,
-): { status: number; code: string; message: string } {
-  if (data && typeof data === "object" && "error" in data) {
-    const e = (data as { error: Record<string, unknown> }).error
-    return {
-      status,
-      code: typeof e.code === "string" ? e.code : "unknown",
-      message: typeof e.message === "string" ? e.message : `HTTP ${status}`,
-    }
+/** Reads both `{ error: { code, message } }` and a top-level `{ code, message }`. */
+function extractError(data: unknown, status: number): HyperRpcError {
+  const body = (data !== null && typeof data === "object" ? data : {}) as Record<string, unknown>
+  const nested = body.error
+  const e = (nested !== null && typeof nested === "object" ? nested : body) as Record<
+    string,
+    unknown
+  >
+  const text = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
+  const why = text(e.why)
+  const fix = text(e.fix)
+  return {
+    status,
+    code: text(e.code) ?? text(nested) ?? "unknown",
+    message: text(e.message) ?? `HTTP ${status}`,
+    ...(why !== undefined && { why }),
+    ...(fix !== undefined && { fix }),
+    ...(e.details !== undefined && { details: e.details }),
   }
-  return { status, code: "unknown", message: `HTTP ${status}` }
 }
 
 /**
@@ -105,7 +118,7 @@ export function routerToClient<R extends RouterLike>(router: R, transport: Trans
     if (!node || typeof node !== "object") return node
     if (isRoute(node)) {
       const r = node as CallableRouteLike
-      return async (input?: {
+      const leaf = async (input?: {
         params?: Record<string, string>
         query?: Record<string, unknown>
         body?: unknown
@@ -121,6 +134,8 @@ export function routerToClient<R extends RouterLike>(router: R, transport: Trans
           ...(input?.headers && { headers: input.headers }),
           ...(input?.signal && { signal: input.signal }),
         })
+      // TanStack Query keys are built from these.
+      return Object.assign(leaf, { method: r.method, path: r.path })
     }
     const out: Record<string, unknown> = {}
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) out[k] = walk(v)

@@ -319,7 +319,9 @@ function walkInline<T extends RouteLike>(root: TrieNode<T>, pathname: string): W
 
   if (i >= len) return new WalkHit<T>(node, null)
 
-  while (i < len) {
+  // `<=` keeps the empty segment after a trailing slash. Bun's router treats `/a/`
+  // and `/a` as different paths, and guards that compare paths depend on that.
+  while (i <= len) {
     let j = i
     while (j < len && pathname.charCodeAt(j) !== 47) j++
     const seg = pathname.slice(i, j)
@@ -369,7 +371,7 @@ function walkRecur<T extends RouteLike>(
   vals: string[],
 ): TrieNode<T> | null {
   const len = pathname.length
-  if (i >= len) return node
+  if (i > len) return node
   let j = i
   while (j < len && pathname.charCodeAt(j) !== 47) j++
   const seg = pathname.slice(i, j)
@@ -408,7 +410,7 @@ function walkRecur<T extends RouteLike>(
 
   // 2b) Pure-segment param.
   const pure = node.pureParam
-  if (pure !== null) {
+  if (pure !== null && seg !== "") {
     const mark = keys.length
     keys.push(pure.name)
     vals.push(decodeSegment(seg))
@@ -420,7 +422,7 @@ function walkRecur<T extends RouteLike>(
   }
 
   // 3) Wildcard catch-all.
-  if (node.wildcard !== null) {
+  if (node.wildcard !== null && i < len) {
     keys.push("*")
     vals.push(decodeSegment(pathname.slice(i)))
     return node.wildcard
@@ -428,9 +430,14 @@ function walkRecur<T extends RouteLike>(
   return null
 }
 
-/** Skip decodeURIComponent when no `%` is present (common fast path). */
+/** Decode a segment, passing malformed escapes (`%zz`) through as Bun's router does. */
 function decodeSegment(s: string): string {
-  return s.indexOf("%") === -1 ? s : decodeURIComponent(s)
+  if (s.indexOf("%") === -1) return s
+  try {
+    return decodeURIComponent(s)
+  } catch {
+    return s
+  }
 }
 
 function* enumerate<T extends RouteLike>(node: TrieNode<T>): Generator<T> {

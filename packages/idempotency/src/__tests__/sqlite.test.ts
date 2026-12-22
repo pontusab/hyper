@@ -1,4 +1,8 @@
+import { Database } from "bun:sqlite"
 import { describe, expect, test } from "bun:test"
+import { mkdtempSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
 import { sqliteIdempotency } from "../sqlite.ts"
 
 describe("@hyper/idempotency/sqlite", () => {
@@ -24,4 +28,18 @@ describe("@hyper/idempotency/sqlite", () => {
     expect(await s.lock("x", 1_000)).toBe(true)
     s.close()
   })
+})
+
+test("adds the fingerprint column to a database made by an older version", async () => {
+  const path = join(mkdtempSync(join(tmpdir(), "hyper-idem-")), "store.db")
+  const old = new Database(path)
+  old.run(
+    "CREATE TABLE hyper_idempotency (k TEXT PRIMARY KEY, status INTEGER NOT NULL, headers TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)",
+  )
+  old.close()
+  const s = sqliteIdempotency({ path })
+  const value = { status: 200, headers: {}, body: "", createdAt: Date.now(), fingerprint: "abc" }
+  await s.set("k", value, 60_000)
+  expect((await s.get("k"))?.fingerprint).toBe("abc")
+  s.close()
 })

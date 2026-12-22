@@ -13,7 +13,7 @@
  * is safe without AsyncLocalStorage (which is reserved for useEnv()).
  */
 
-import type { HyperPlugin } from "@hyper/core"
+import { HyperError, type HyperPlugin, requestPathname } from "@hyper/core"
 import { createLogBuilder } from "./builder.ts"
 import { stdoutDrain } from "./drains.ts"
 import { compileRedactSet, DEFAULT_REDACT, redactWithSet } from "./redact.ts"
@@ -24,25 +24,6 @@ const REQUEST_ID_HEADER = "x-request-id"
 function makeId(): string {
   if (typeof crypto !== "undefined" && "randomUUID" in crypto) return crypto.randomUUID()
   return `r_${Math.random().toString(36).slice(2)}${Date.now().toString(36)}`
-}
-
-function fastPathname(rawUrl: string): string {
-  let afterScheme: number
-  if (rawUrl.charCodeAt(4) === 58 /* ':' */) {
-    afterScheme = 7
-  } else if (rawUrl.charCodeAt(5) === 58 /* ':' */) {
-    afterScheme = 8
-  } else {
-    const idx = rawUrl.indexOf("://")
-    if (idx < 0) return "/"
-    afterScheme = idx + 3
-  }
-  const pathStart = rawUrl.indexOf("/", afterScheme)
-  if (pathStart < 0) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  const hIdx = rawUrl.indexOf("#", pathStart)
-  const end = qIdx < 0 ? hIdx : hIdx < 0 ? qIdx : qIdx < hIdx ? qIdx : hIdx
-  return end < 0 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, end)
 }
 
 export interface HyperLogPluginConfig extends LogConfig {
@@ -77,6 +58,7 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
 
   return {
     name: "@hyper/log",
+    reportsErrors: true,
     request: {
       before({ req, ctx }) {
         const startedAt = clock()
@@ -84,7 +66,7 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
         const parentFields: Record<string, unknown> = {
           request_id: requestId,
           method: req.method,
-          path: fastPathname(req.url),
+          path: requestPathname(req),
         }
         if (includeHeaders) {
           parentFields.headers = Object.fromEntries(req.headers.entries())
@@ -133,15 +115,18 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
         const log = ctxAny.log
         if (!log) return
         const durMs = ctxAny._logStartedAt ? clock() - ctxAny._logStartedAt : undefined
-        const err = error as { message?: string; code?: string; why?: string; fix?: string }
+        const err = error as Partial<Error> & { code?: string; why?: string; fix?: string }
         log.set({
           ...(durMs !== undefined ? { duration_ms: durMs } : {}),
           ...(route ? { route: route.path, method: route.method } : {}),
           err: {
-            message: err?.message,
+            name: err?.name,
+            message: err?.message ?? String(error),
             code: err?.code,
             why: err?.why,
             fix: err?.fix,
+            // Declared errors are expected; for the rest, the client only sees a generic 500.
+            ...(!(error instanceof HyperError) && { stack: err?.stack }),
           },
         })
         log.level("error").finish("request_error")

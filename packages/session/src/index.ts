@@ -1,5 +1,5 @@
 /**
- * @hyper/session — encrypted, signed-cookie session middleware.
+ * @hyper/session — signed-cookie session middleware.
  *
  * - Cookie stores a short opaque id; payload lives in the pluggable
  *   `SessionStore` (in-memory by default).
@@ -132,6 +132,7 @@ export function session(config: SessionConfig): Middleware {
     idRef: { id: string },
     data: Record<string, unknown>,
     state: { dirty: boolean; destroyed: boolean; regenerated: boolean },
+    existing: boolean,
   ): Response | Promise<Response> => {
     const res = out instanceof Response ? out : coerce(out)
     if (state.destroyed && idRef.id) {
@@ -170,6 +171,14 @@ export function session(config: SessionConfig): Middleware {
         if (isThenable(d)) return d.then(persistAndSetCookie)
       }
     }
+    if (existing && !state.regenerated && (state.dirty || rolling)) {
+      // Another request may have logged out while this one ran. Saving now would undo it.
+      const current = store.get(idRef.id)
+      if (isThenable<Record<string, unknown> | undefined>(current)) {
+        return Promise.resolve(current).then((c) => (c === undefined ? res : persistAndSetCookie()))
+      }
+      if (current === undefined) return res
+    }
     return persistAndSetCookie()
   }
 
@@ -180,6 +189,9 @@ export function session(config: SessionConfig): Middleware {
     const runWithData = (
       loaded: Record<string, unknown> | undefined,
     ): Response | Promise<Response> => {
+      // Don't adopt an id the store doesn't know: whoever planted it would share the new login.
+      if (loaded === undefined) idRef.id = ""
+      const existing = loaded !== undefined
       const data: Record<string, unknown> = loaded ?? {}
       const state = { dirty: false, destroyed: false, regenerated: false }
       const handle: SessionHandle = {
@@ -209,9 +221,9 @@ export function session(config: SessionConfig): Middleware {
 
       const out = next()
       if (isThenable<HandlerReturn>(out)) {
-        return Promise.resolve(out).then((v) => finishSession(v, idRef, data, state))
+        return Promise.resolve(out).then((v) => finishSession(v, idRef, data, state, existing))
       }
-      return finishSession(out, idRef, data, state)
+      return finishSession(out, idRef, data, state, existing)
     }
 
     if (idRef.id) {

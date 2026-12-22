@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test"
-import { app, created, ok, route } from "@hyper/core"
+import { mkdtempSync, rmSync } from "node:fs"
+import { join } from "node:path"
+import { Hyper, app, created, notFound, ok, route } from "@hyper/core"
 import { applyPathParams, createClient } from "../client.ts"
 import { generateClient } from "../codegen.ts"
+import { queryOptions } from "../tanstack-query.ts"
 import type { Transport } from "../types.ts"
 
 function appAsTransport(a: ReturnType<typeof app>, baseUrl = "http://local"): Transport {
@@ -93,9 +96,9 @@ describe("codegen", () => {
     expect(out.runtime).toContain("createClient")
     expect(out.runtime).toContain("/users")
     expect(out.declaration).toContain("users: {")
-    expect(out.declaration).toContain("list: Leaf")
-    expect(out.declaration).toContain("create: Leaf")
-    expect(out.declaration).toContain("get: Leaf")
+    expect(out.declaration).toContain("list: {")
+    expect(out.declaration).toContain("create: {")
+    expect(out.declaration).toContain("get: {")
   })
 
   test("resultTypes: true emits Result<T, Errors> tagged unions", () => {
@@ -118,10 +121,124 @@ describe("codegen", () => {
       rootName: "api",
       resultTypes: true,
     })
-    expect(out.declaration).toContain("export type Result<T, C extends string>")
-    expect(out.declaration).toContain("ok: true")
-    expect(out.declaration).toContain('"http_404"')
-    expect(out.declaration).toContain('"email_exists"')
+    expect(out.declaration).toContain('Promise<Result<T, 404, "email_exists">>')
     expect(out.runtime).toContain("ok: false")
+  })
+})
+
+describe("generated client", () => {
+  const jsonSchema = (schema: Record<string, unknown>) =>
+    ({
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate: (value: unknown) => ({ value }),
+        jsonSchema: { input: () => schema },
+      },
+    }) as unknown as import("@hyper/core").StandardSchemaV1
+
+  const a = new Hyper()
+    .get("/users", () => ok([]))
+    .get("/users/:id", ({ params }) =>
+      params.id === "x" ? notFound({ code: "user_missing", message: "nope" }) : ok(params),
+    )
+    .post(
+      "/users",
+      {
+        meta: { name: "users.create" },
+        body: jsonSchema({
+          type: "object",
+          properties: { email: { type: "string" }, role: { enum: ["admin", "member"] } },
+          required: ["email"],
+        }),
+      },
+      ({ body }) => ok(body),
+    )
+    .build()
+
+  type Generated = { build: (opts: { transport: Transport }) => any }
+  async function load(resultTypes: boolean, check?: string) {
+    const dir = mkdtempSync(join(import.meta.dir, "generated-"))
+    try {
+      const out = generateClient({ manifest: a.toClientManifest(), resultTypes })
+      await Bun.write(join(dir, "client.js"), out.runtime)
+      await Bun.write(join(dir, "client.d.ts"), out.declaration)
+      const mod = (await import(join(dir, "client.js"))) as Generated
+      let types = ""
+      if (check) {
+        await Bun.write(join(dir, "check.ts"), check)
+        const tsc = Bun.spawnSync(["bun", "check", "--no-script", join(dir, "check.ts")], {
+          cwd: join(import.meta.dir, "../.."),
+          stderr: "pipe",
+        })
+        types = tsc.stdout.toString() + tsc.stderr.toString()
+      }
+      return { api: mod.build({ transport: appAsTransport(a) }), types }
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
+  }
+
+  test("includes every unnamed route and gives each its own query key", async () => {
+    const { api } = await load(false)
+    expect(await api.getUsers()).toEqual([])
+    expect(await api.getUsersById({ params: { id: 7 } })).toEqual({ id: "7" })
+    const key = (leaf: any, input?: any) => JSON.stringify(queryOptions(leaf, input).queryKey)
+    const input = { params: { id: "1" }, signal: new AbortController().signal }
+    expect(key(api.getUsers)).toBe('["hyper","GET","/users",{}]')
+    expect(key(api.getUsersById, input)).toBe('["hyper","GET","/users/:id",{"params":{"id":"1"}}]')
+  })
+
+  test("result types report the server's error code", async () => {
+    const { api } = await load(true)
+    expect(await api.getUsersById({ params: { id: "x" } })).toMatchObject({
+      ok: false,
+      error: { status: 404, code: "user_missing", message: "nope" },
+    })
+    expect(await api.getUsers()).toEqual({ ok: true, data: [] })
+  })
+
+  test("a path param can't climb to another route", () => {
+    for (const id of ["..", ".", ""]) {
+      expect(() => applyPathParams("/users/:id/posts", { id })).toThrow(/path param/)
+    }
+  })
+
+  test("refuses two routes with the same name, and a name inside another", () => {
+    const named = (x: string, y: string) =>
+      new Hyper()
+        .get("/a", { meta: { name: x } }, () => ok({}))
+        .get("/b", { meta: { name: y } }, () => ok({}))
+        .build()
+        .toClientManifest()
+    for (const [x, y] of [
+      ["users.get", "users.get"],
+      ["users", "users.get"],
+      ["users.get", "users"],
+    ] as const) {
+      expect(() => generateClient({ manifest: named(x, y) })).toThrow(/GET \/a and GET \/b/)
+    }
+  })
+
+  test("inputs are type-checked", async () => {
+    const { types } = await load(
+      false,
+      `import { queryOptions } from "@hyper/client/tanstack-query"
+import { api } from "./client.js"
+const ok1: Promise<{ id: string }> = api.getUsersById<{ id: string }>({ params: { id: "1" } })
+const ok2 = api.users.create({ body: { email: "a@b.c", role: "admin" } })
+const ok3 = [api.getUsers(), queryOptions(api.getUsers), queryOptions(api.getUsersById, { params: { id: 1 } })]
+void [ok1, ok2, ok3]
+// @ts-expect-error id is required
+api.getUsersById()
+// @ts-expect-error id is required
+queryOptions(api.getUsersById)
+// @ts-expect-error email is required
+api.users.create({ body: { wrong: 123 } })
+// @ts-expect-error not a role
+api.users.create({ body: { email: "a", role: "owner" } })
+`,
+    )
+    expect(types).toContain("No type errors")
   })
 })

@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { app, ok, route, useEnv } from "../index.ts"
 import type { StandardSchemaV1 } from "../standard-schema.ts"
 
@@ -51,7 +51,8 @@ describe("decorate + env", () => {
     expect(await res.json()).toEqual({ NODE_ENV: "test" })
   })
 
-  test("env parse error throws at boot (first request) with why/fix", async () => {
+  test("env parse error is logged, and the client gets a generic 500", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
     const schema = envSchema()
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
@@ -59,8 +60,9 @@ describe("decorate + env", () => {
     })
     const res = await a.fetch(new Request("http://localhost/"))
     expect(res.status).toBe(500)
-    const body = (await res.json()) as { error: { message: string } }
-    expect(body.error.message).toContain("Environment did not match")
+    expect(await res.text()).not.toContain("NODE_ENV")
+    expect(String(logged.mock.calls[0]?.[1])).toContain("Environment did not match")
+    logged.mockRestore()
   })
 
   test("plugins receive context() and request hooks", async () => {

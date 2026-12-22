@@ -1,7 +1,9 @@
 /**
  * @hyper/cache — stale-while-revalidate + ETag + stampede protection.
  *
- * Keyed by method + URL. Only caches GET/HEAD.
+ * Keyed by method + URL. Only caches GET/HEAD, and only for callers it can't identify:
+ * a request carrying credentials skips the cache unless you set `key`. Responses that set
+ * a cookie, vary by request header, or are marked `private`/`no-store` are never stored.
  *
  *   fresh (age <= maxAge):       serve from cache (no revalidation)
  *   stale (age <= maxAge+swr):   serve stale + kick off background refresh
@@ -13,7 +15,13 @@
  *   - If `If-None-Match` matches, we return 304.
  */
 
-import { type HandlerReturn, type Middleware, coerce, isThenable } from "@hyper/core"
+import {
+  type AppContext,
+  type HandlerReturn,
+  type Middleware,
+  coerce,
+  isThenable,
+} from "@hyper/core"
 
 export interface CacheEntry {
   readonly status: number
@@ -96,6 +104,28 @@ export interface CacheConfig {
   /** Seconds of stale grace for SWR. */
   readonly staleWhileRevalidate?: number
   readonly methods?: readonly string[]
+  /**
+   * What the response depends on besides the URL, such as a user or tenant id. Required to
+   * cache for signed-in callers, who skip the cache by default. Return `null` to skip it.
+   */
+  readonly key?: (args: { req: Request; ctx: AppContext }) => string | null
+}
+
+type Next = () => Promise<HandlerReturn> | HandlerReturn
+
+/** `entry` when the response may be shared, `response` when only this caller may have it. */
+type Fetched =
+  | { readonly entry: CacheEntry; readonly response?: undefined }
+  | { readonly entry?: undefined; readonly response: Response }
+
+const CREDENTIAL_HEADERS = ["authorization", "cookie", "x-api-key"]
+const IDENTITY_CTX = ["user", "session", "apiKey", "basicUser"]
+
+function anonymousOnly({ req, ctx }: { req: Request; ctx: AppContext }): string | null {
+  for (const name of CREDENTIAL_HEADERS) if (req.headers.has(name)) return null
+  const identity = ctx as unknown as Record<string, unknown>
+  for (const name of IDENTITY_CTX) if (identity[name] !== undefined) return null
+  return ""
 }
 
 export function cache(config: CacheConfig): Middleware {
@@ -105,95 +135,110 @@ export function cache(config: CacheConfig): Middleware {
   const maxAgeMs = maxAgeSec * 1000
   const staleLimitMs = maxAgeMs + swrSec * 1000
   const methods = new Set(config.methods ?? ["GET", "HEAD"])
-  const inFlight = new Map<string, Promise<CacheEntry>>()
+  const keyOf = config.key ?? anonymousOnly
+  // Resolves to the shared entry, or `undefined` when the response can't be shared.
+  const inFlight = new Map<string, Promise<CacheEntry | undefined>>()
+  // A custom key means the response is caller-specific, so CDNs mustn't share it.
+  const scope = config.key ? "private" : "public"
   const cacheControl =
     maxAgeSec > 0
       ? swrSec > 0
-        ? `public, max-age=${maxAgeSec}, stale-while-revalidate=${swrSec}`
-        : `public, max-age=${maxAgeSec}`
+        ? `${scope}, max-age=${maxAgeSec}, stale-while-revalidate=${swrSec}`
+        : `${scope}, max-age=${maxAgeSec}`
       : null
 
-  const handleWithEntry = (
-    existing: CacheEntry | undefined,
-    key: string,
-    now: number,
-    ifNoneMatch: string | null,
-    next: () => Promise<HandlerReturn> | HandlerReturn,
-  ): Response | Promise<Response> => {
-    if (existing !== undefined) {
-      const age = now - existing.createdAt
-      if (age <= maxAgeMs) {
-        if (ifNoneMatch !== null && ifNoneMatch === existing.etag) {
-          return notModified(existing.etag)
-        }
-        return materialize(existing, "fresh", Math.floor(age / 1000), cacheControl)
-      }
-      if (age <= staleLimitMs) {
-        if (!inFlight.has(key)) {
-          inFlight.set(
-            key,
-            refresh(next, store, key)
-              .catch(() => existing)
-              .finally(() => inFlight.delete(key)),
-          )
-        }
-        if (ifNoneMatch !== null && ifNoneMatch === existing.etag) {
-          return notModified(existing.etag)
-        }
-        return materialize(existing, "stale", Math.floor(age / 1000), cacheControl)
-      }
-    }
-
-    let p = inFlight.get(key)
-    if (p === undefined) {
-      p = refresh(next, store, key)
-      inFlight.set(key, p)
-      p.finally(() => inFlight.delete(key))
-    }
-    return p.then((entry) => {
-      if (ifNoneMatch !== null && ifNoneMatch === entry.etag) return notModified(entry.etag)
-      return materialize(entry, "miss", 0, cacheControl)
-    })
+  const lead = (key: string, next: Next): Promise<Fetched> => {
+    const fetched = refresh(next, store, key)
+    const shared = fetched.then(
+      (r) => r.entry,
+      () => undefined,
+    )
+    inFlight.set(key, shared)
+    void shared.then(() => inFlight.delete(key))
+    return fetched
   }
 
-  return ({ req, next }) => {
+  const serve = (
+    entry: CacheEntry,
+    mode: "fresh" | "stale" | "miss",
+    age: number,
+    ifNoneMatch: string | null,
+  ): Response =>
+    ifNoneMatch !== null && ifNoneMatch === entry.etag
+      ? notModified(entry.etag)
+      : materialize(entry, mode, Math.floor(age / 1000), cacheControl)
+
+  const handleWithEntry = async (
+    existing: CacheEntry | undefined,
+    key: string,
+    ifNoneMatch: string | null,
+    next: Next,
+  ): Promise<Response> => {
+    const waiting = inFlight.get(key)
+    if (existing !== undefined) {
+      const age = Date.now() - existing.createdAt
+      if (age <= maxAgeMs) return serve(existing, "fresh", age, ifNoneMatch)
+      if (age <= staleLimitMs) {
+        // A failed refresh keeps the stale entry until it expires.
+        if (waiting === undefined) lead(key, next).catch(() => {})
+        return serve(existing, "stale", age, ifNoneMatch)
+      }
+    }
+    if (waiting !== undefined) {
+      const entry = await waiting
+      if (entry !== undefined) return serve(entry, "miss", 0, ifNoneMatch)
+      const out = await next()
+      return out instanceof Response ? out : coerce(out)
+    }
+    const fetched = await lead(key, next)
+    return fetched.entry ? serve(fetched.entry, "miss", 0, ifNoneMatch) : fetched.response
+  }
+
+  return ({ req, ctx, next }) => {
     if (!methods.has(req.method)) return next()
-    const key = `${req.method} ${req.url}`
-    const now = Date.now()
+    const extra = keyOf({ req, ctx })
+    if (extra === null) return next()
+    const key = extra === "" ? `${req.method} ${req.url}` : `${req.method} ${req.url} ${extra}`
     const ifNoneMatch = req.headers.get("if-none-match")
     const existing = store.get(key)
     if (isThenable<CacheEntry | undefined>(existing)) {
-      return existing.then((e) => handleWithEntry(e, key, now, ifNoneMatch, next))
+      return existing.then((e) => handleWithEntry(e, key, ifNoneMatch, next))
     }
-    return handleWithEntry(existing, key, now, ifNoneMatch, next)
+    return handleWithEntry(existing, key, ifNoneMatch, next)
   }
 }
 
-async function refresh(
-  next: () => Promise<HandlerReturn> | HandlerReturn,
-  store: CacheStore,
-  key: string,
-): Promise<CacheEntry> {
+/** Whether one caller's response is safe to give to another. */
+function isShareable(res: Response): boolean {
+  if (!res.ok) return false
+  const h = res.headers
+  if (h.has("set-cookie")) return false
+  if (/\b(private|no-store|no-cache)\b/i.test(h.get("cache-control") ?? "")) return false
+  if (h.get("content-type")?.startsWith("text/event-stream")) return false
+  // An uncompressed body suits every client, so varying on encoding alone is fine.
+  const vary = h.get("vary")
+  return vary === null || (vary.toLowerCase() === "accept-encoding" && !h.has("content-encoding"))
+}
+
+async function refresh(next: Next, store: CacheStore, key: string): Promise<Fetched> {
   const out = await next()
   const res = out instanceof Response ? out : coerce(out)
-  const body = new Uint8Array(await res.clone().arrayBuffer())
+  if (!isShareable(res)) return { response: res }
+  const body = new Uint8Array(await res.arrayBuffer())
   const headers: Record<string, string> = {}
   res.headers.forEach((v, k) => {
     headers[k] = v
   })
-  const etag = `W/"${etagOfSync(body)}"`
   const entry: CacheEntry = {
     status: res.status,
     headers,
     body,
-    etag,
+    etag: `W/"${etagOfSync(body)}"`,
     createdAt: Date.now(),
   }
-  if (res.status >= 200 && res.status < 300) {
-    const saved = store.set(key, entry)
-    if (isThenable(saved)) await saved
-  }
-  return entry
+  const saved = store.set(key, entry)
+  if (isThenable(saved)) await saved
+  return { entry }
 }
 
 function materialize(

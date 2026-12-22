@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, ok, setClientIp } from "@hyper/core"
 import { compileIpMatcher, ipFilter, ipFilterPlugin } from "../index.ts"
 
 describe("@hyper/ip-filter", () => {
@@ -62,12 +62,12 @@ describe("@hyper/ip-filter", () => {
     )
     expect(spoof.status).toBe(403)
 
-    const valid = await app.fetch(
-      new Request("http://local/local", {
-        headers: { "x-real-ip": "127.0.0.1" },
-      }),
-    )
-    expect(valid.status).toBe(200)
+    const realIp = new Request("http://local/local", { headers: { "x-real-ip": "127.0.0.1" } })
+    expect((await app.fetch(realIp)).status).toBe(403)
+
+    const valid = new Request("http://local/local")
+    setClientIp(valid, "127.0.0.1")
+    expect((await app.fetch(valid)).status).toBe(200)
   })
 
   test("throws at boot on invalid CIDR syntax", () => {

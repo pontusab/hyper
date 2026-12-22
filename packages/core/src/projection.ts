@@ -19,6 +19,8 @@ import type { Route, RouteMeta } from "./types.ts"
 export interface SchemaDescriptor {
   readonly kind: "unknown" | "object" | "string" | "number" | "boolean" | "array"
   readonly properties?: Record<string, SchemaDescriptor>
+  /** What the caller sends. Missing when the schema can't describe itself. */
+  readonly jsonSchema?: Record<string, unknown>
 }
 
 /** A raw route as projected into any manifest. */
@@ -201,28 +203,89 @@ export interface MCPTool {
   readonly inputSchema: {
     readonly type: "object"
     readonly properties: Record<string, unknown>
+    readonly required?: readonly string[]
   }
 }
 
-export function toMCPManifest(routes: readonly Route[]): MCPManifest {
+/** Turns a validation schema into JSON Schema. The `openapi-*` components export these. */
+export interface JsonSchemaConverter {
+  readonly canHandle: (schema: unknown) => boolean
+  readonly toJsonSchema: (schema: unknown) => Record<string, unknown>
+}
+
+/** Options for manifests that describe route inputs. */
+export interface ManifestConfig {
+  /**
+   * For libraries whose schemas don't describe themselves, such as Valibot. Zod v4,
+   * ArkType and Effect need none. Undescribed inputs are listed as plain objects.
+   */
+  readonly converters?: readonly JsonSchemaConverter[]
+}
+
+type JsonObject = Record<string, unknown>
+
+function describeSchema(
+  schema: unknown,
+  converters: readonly JsonSchemaConverter[],
+): JsonObject | undefined {
+  for (const c of converters) if (c.canHandle(schema)) return c.toJsonSchema(schema)
+  const std = (
+    schema as {
+      "~standard"?: { jsonSchema?: { input?: (o: { target: string }) => JsonObject } }
+    }
+  )["~standard"]
+  try {
+    const { $schema: _dialect, ...out } =
+      std?.jsonSchema?.input?.({ target: "draft-2020-12" }) ?? {}
+    return Object.keys(out).length > 0 ? out : undefined
+  } catch {
+    // Some types, such as dates, have no JSON Schema form.
+    return undefined
+  }
+}
+
+function toolInputSchema(
+  r: Route,
+  converters: readonly JsonSchemaConverter[],
+): MCPTool["inputSchema"] {
+  const properties: JsonObject = {}
+  const required: string[] = []
+  const names = [...new Set([...r.path.matchAll(CORE_PATH_PARAM)].map((m) => m[1]!))]
+  if (names.length > 0) {
+    const described = r.params && describeSchema(r.params, converters)
+    properties.params = described ?? {
+      type: "object",
+      properties: Object.fromEntries(names.map((n) => [n, { type: "string" }])),
+      required: names,
+    }
+    required.push("params")
+  } else if (r.params) {
+    properties.params = describeSchema(r.params, converters) ?? { type: "object" }
+  }
+  if (r.query) {
+    const query = describeSchema(r.query, converters) ?? { type: "object" }
+    properties.query = query
+    if (Array.isArray(query.required) && query.required.length > 0) required.push("query")
+  }
+  if (r.body) {
+    properties.body = describeSchema(r.body, converters) ?? { type: "object" }
+    required.push("body")
+  }
+  return { type: "object", properties, ...(required.length > 0 && { required }) }
+}
+
+export function toMCPManifest(routes: readonly Route[], cfg: ManifestConfig = {}): MCPManifest {
   const tools: MCPTool[] = []
   for (const r of routes) {
     if (r.meta.internal) continue
     if (!r.meta.mcp) continue
-    const cfg = r.meta.mcp as { description: string }
+    const { description } = r.meta.mcp as { description: string }
     tools.push({
       name: r.meta.name ?? `${r.method.toLowerCase()}_${r.path.replace(/[^a-z0-9]+/gi, "_")}`,
-      description: cfg.description,
+      description,
       method: r.method,
       path: r.path,
-      inputSchema: {
-        type: "object",
-        properties: {
-          ...(r.params ? { params: { type: "object" } } : {}),
-          ...(r.query ? { query: { type: "object" } } : {}),
-          ...(r.body ? { body: { type: "object" } } : {}),
-        },
-      },
+      inputSchema: toolInputSchema(r, cfg.converters ?? []),
     })
   }
   return { version: "1.0", tools }
@@ -234,6 +297,26 @@ export interface ClientManifest {
   readonly routes: readonly ProjectedRoute[]
 }
 
-export function toClientManifest(routes: readonly Route[]): ClientManifest {
-  return { version: "1.0", routes: projectRoutes(routes) }
+export function toClientManifest(
+  routes: readonly Route[],
+  cfg: ManifestConfig = {},
+): ClientManifest {
+  const describe = (schema: unknown): { jsonSchema?: JsonObject } => {
+    const jsonSchema = describeSchema(schema, cfg.converters ?? [])
+    return jsonSchema ? { jsonSchema } : {}
+  }
+  return {
+    version: "1.0",
+    routes: routes
+      .filter((r) => !r.meta.internal)
+      .map((r) => {
+        const p = projectRoute(r)
+        return {
+          ...p,
+          ...(p.params && { params: { ...p.params, ...describe(r.params) } }),
+          ...(p.query && { query: { ...p.query, ...describe(r.query) } }),
+          ...(p.body && { body: { ...p.body, ...describe(r.body) } }),
+        }
+      }),
+  }
 }

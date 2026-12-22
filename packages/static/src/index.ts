@@ -15,7 +15,7 @@
 
 import { stat } from "node:fs/promises"
 import { resolve, sep } from "node:path"
-import type { HyperPlugin } from "@hyper/core"
+import { type HyperPlugin, requestPathname } from "@hyper/core"
 
 export interface StaticConfig {
   /** Directory on disk to serve files from. */
@@ -60,14 +60,6 @@ function normalizePrefix(prefix: string | undefined): string {
   let p = prefix.startsWith("/") ? prefix : `/${prefix}`
   while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1)
   return p
-}
-
-function extractPathname(rawUrl: string): string {
-  const schemeEnd = rawUrl.indexOf("://")
-  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
-  if (pathStart === -1) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
 }
 
 function hasDotSegment(relPath: string): boolean {
@@ -302,7 +294,7 @@ export function serveStatic(config: StaticConfig): (req: Request) => Promise<Res
     if (method !== "GET" && method !== "HEAD") return undefined
     const isHead = method === "HEAD"
 
-    const rawPath = extractPathname(req.url)
+    const rawPath = requestPathname(req)
     let subPath: string
     if (prefix === "/") {
       subPath = rawPath.slice(1)

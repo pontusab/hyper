@@ -223,7 +223,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   client: {
     usage: "hyper client <outDir> [entry] [options]",
-    summary: "Generate a typed RPC client (client.ts + client.d.ts) from your app's routes.",
+    summary: "Generate a typed RPC client (client.js + client.d.ts) from your app's routes.",
     options: [
       ["--baseUrl <url>", "Default base URL baked into the client"],
       ["--name <ident>", "Root export name (default: api)"],

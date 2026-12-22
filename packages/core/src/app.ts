@@ -20,6 +20,7 @@
  */
 
 import { buildBunRoutes } from "./bun-routes.ts"
+import { setClientIp, trackServer } from "./client-ip.ts"
 import { RequestContext } from "./context.ts"
 import { type ContextBlueprint, resolveStaticContext } from "./decorate.ts"
 import {
@@ -36,9 +37,11 @@ import {
   notFoundRouteResponse,
 } from "./dispatch.ts"
 import { parseEnv, withEnv } from "./env.ts"
+import { HyperError } from "./error.ts"
 import {
   type ClientManifest,
   type MCPManifest,
+  type ManifestConfig,
   type OpenAPIManifest,
   type OpenAPIManifestConfig,
   toClientManifest,
@@ -264,7 +267,8 @@ export function app(config: AppConfig = {}): HyperApp {
     return withEnv(booted.env, () => dispatchMatched(cr, params, req, https, booted))
   }
 
-  const fetch = (req: Request): Response | Promise<Response> => {
+  const fetch = (req: Request, server?: unknown): Response | Promise<Response> => {
+    if (server !== undefined) trackServer(server)
     const rawUrl = req.url
     const https = isHttpsUrl(rawUrl)
 
@@ -305,11 +309,15 @@ export function app(config: AppConfig = {}): HyperApp {
     https: boolean,
     booted: BootedState,
   ): Promise<Response> => {
-    for (let i = 0; i < hooks.preRoute.length; i++) {
-      const r = await hooks.preRoute[i]!({ req })
-      if (r instanceof Response) {
-        return finalizeSlow(r, https, useHeaders, hstsEnv, null)
+    try {
+      for (let i = 0; i < hooks.preRoute.length; i++) {
+        const r = await hooks.preRoute[i]!({ req })
+        if (r instanceof Response) {
+          return finalizeSlow(r, https, useHeaders, hstsEnv, null)
+        }
       }
+    } catch (e) {
+      return handleErrorSync(e, https, useHeaders, hstsEnv)
     }
     return matchAndDispatch(req, rawUrl, qIdx, https, booted)
   }
@@ -359,7 +367,14 @@ export function app(config: AppConfig = {}): HyperApp {
     const resolvedPath = input.params
       ? rawPath.replace(/:([A-Za-z0-9_]+)/g, (_, k: string) => {
           const v = input.params?.[k]
-          if (v === undefined) throw new Error(`invoke: missing path param :${k}`)
+          if (v === undefined) {
+            throw new HyperError({
+              status: 400,
+              code: "missing_path_param",
+              message: `invoke: missing path param :${k}`,
+            })
+          }
+          if (v === "" || v === "." || v === "..") throw invalidPathParam(k)
           return encodeURIComponent(v)
         })
       : rawPath
@@ -383,6 +398,7 @@ export function app(config: AppConfig = {}): HyperApp {
         : {}),
     }
     const req = new Request(url, init)
+    if (input.clientIp !== undefined) setClientIp(req, input.clientIp)
     const res = await fetch(req)
     const ct = res.headers.get("content-type") ?? ""
     const data = ct.includes("application/json") ? await res.json() : await res.text()
@@ -391,8 +407,8 @@ export function app(config: AppConfig = {}): HyperApp {
 
   const toOpenAPIFn = (cfg: OpenAPIManifestConfig = {}): OpenAPIManifest =>
     toOpenAPI(allRoutes, cfg)
-  const toMCPFn = (): MCPManifest => toMCPManifest(allRoutes)
-  const toClientFn = (): ClientManifest => toClientManifest(allRoutes)
+  const toMCPFn = (cfg: ManifestConfig = {}): MCPManifest => toMCPManifest(allRoutes, cfg)
+  const toClientFn = (cfg: ManifestConfig = {}): ClientManifest => toClientManifest(allRoutes, cfg)
 
   let disposed = false
   const dispose = async (): Promise<void> => {
@@ -482,6 +498,15 @@ function makeTestApp(base: AppConfig, overrides: TestOverrides): HyperApp {
 function toArray<T>(x: T | readonly T[] | undefined): readonly T[] {
   if (x === undefined) return []
   return Array.isArray(x) ? (x as readonly T[]) : [x as T]
+}
+
+/** URL parsing collapses dot segments, so `/users/:id/x` with `..` would reach another route. */
+function invalidPathParam(name: string): HyperError {
+  return new HyperError({
+    status: 400,
+    code: "invalid_path_param",
+    message: `Path param "${name}" can't be empty, "." or "..".`,
+  })
 }
 
 async function noopAsync(): Promise<void> {}

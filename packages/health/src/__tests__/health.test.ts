@@ -1,14 +1,35 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { Hyper, ok } from "@hyper/core"
 import { health } from "../index.ts"
 
 describe("@hyper/health", () => {
+  test("keeps failure details out of the response and logs them once per outage", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    let up = false
+    const check = () => {
+      if (!up) throw new Error("connect ECONNREFUSED postgres://admin:hunter2@10.0.0.3")
+    }
+    const app = new Hyper().use(health({ checks: { db: check } }))
+    const probe = async () => (await app.fetch(new Request("http://local/readyz"))).text()
+
+    expect(await probe()).not.toContain("hunter2")
+    await probe()
+    expect(logged).toHaveBeenCalledTimes(1)
+    up = true
+    await probe()
+    up = false
+    await probe()
+    expect(logged).toHaveBeenCalledTimes(2)
+    logged.mockRestore()
+  })
+
   test("serves /livez, /readyz, and /healthz with parallel checks", async () => {
     let dbUp = true
     const app = new Hyper()
       .use(
         health({
           timeoutMs: 100,
+          exposeErrors: true,
           checks: {
             db: () => (dbUp ? { ok: true } : { ok: false, message: "connection lost" }),
             cache: async () => true,
@@ -58,6 +79,7 @@ describe("@hyper/health", () => {
     const app = new Hyper().use(
       health({
         timeoutMs: 25,
+        exposeErrors: true,
         cacheMs: 5_000,
         checks: {
           fast: () => {

@@ -2,16 +2,20 @@
  * Codegen — consumes a `ClientManifest` (from @hyper/core) and emits a
  * pair of files:
  *
- *   client.ts       — a runtime proxy wrapping fetchTransport
- *   client.d.ts     — compile-time types for every route
+ *   client.js       — a runtime proxy wrapping fetchTransport
+ *   client.d.ts     — a typed method for every route
  *
- * This is the moral equivalent of tRPC's router typings, minus reflection.
+ * Inputs are typed from the route's schemas. Responses aren't: a handler's return
+ * type isn't in the manifest, so callers name it, as in `api.users.get<User>(...)`.
  *
  * Live-watch integration (hyper dev) is added in the CLI; this module stays
  * a pure function so it can be called from tests and from build pipelines.
  */
 
 import type { ClientManifest } from "@hyper/core"
+import { type JsonSchema, schemaToTs } from "./schema-to-ts.ts"
+
+type ManifestRoute = ClientManifest["routes"][number]
 
 export interface CodegenOptions {
   readonly manifest: ClientManifest
@@ -20,9 +24,8 @@ export interface CodegenOptions {
   /** Name for the generated root client (defaults to "api"). */
   readonly rootName?: string
   /**
-   * Emit `Result<T, Errors>` tagged-union leaf signatures alongside the
-   * exception-throwing leaves. Off by default for minimum-diff ergonomics;
-   * apps that prefer explicit error handling should opt in.
+   * Return `{ ok: true, data } | { ok: false, error }` instead of throwing on a
+   * failed request. Off by default.
    */
   readonly resultTypes?: boolean
 }
@@ -43,11 +46,7 @@ export function generateClient(opts: CodegenOptions): {
 
 interface Leaf {
   readonly kind: "leaf"
-  readonly method: string
-  readonly path: string
-  readonly name: string
-  readonly errors?: readonly string[]
-  readonly throws?: readonly number[]
+  readonly route: ManifestRoute
 }
 interface Branch {
   readonly kind: "branch"
@@ -56,31 +55,41 @@ interface Branch {
 
 type Node = Leaf | Branch
 
-function buildTree(routes: readonly ClientManifest["routes"][number][]): Branch {
+function buildTree(routes: readonly ManifestRoute[]): Branch {
   const root: Branch = { kind: "branch", children: new Map() }
-  for (const r of routes) {
-    const name = r.name ?? defaultName(r.method, r.path)
-    const segments = splitName(name)
-    let cur: Branch = root
-    for (let i = 0; i < segments.length - 1; i++) {
-      const seg = segments[i]!
-      let next = cur.children.get(seg)
-      if (!next || next.kind !== "branch") {
-        next = { kind: "branch", children: new Map() }
+  for (const route of routes) {
+    const segments = route.name ? splitName(route.name) : []
+    if (segments.length === 0) segments.push(defaultName(route.method, route.path))
+    let cur = root
+    for (const [i, seg] of segments.entries()) {
+      const existing = cur.children.get(seg)
+      if (i === segments.length - 1) {
+        if (existing) throw nameTaken(route, segments, existing)
+        cur.children.set(seg, { kind: "leaf", route })
+      } else if (existing?.kind === "leaf") {
+        throw nameTaken(route, segments, existing)
+      } else {
+        const next: Branch = existing ?? { kind: "branch", children: new Map() }
         cur.children.set(seg, next)
+        cur = next
       }
-      cur = next
     }
-    cur.children.set(segments[segments.length - 1]!, {
-      kind: "leaf",
-      method: r.method,
-      path: r.path,
-      name,
-      ...(r.errors && r.errors.length > 0 && { errors: r.errors }),
-      ...(r.throws && r.throws.length > 0 && { throws: r.throws }),
-    })
   }
   return root
+}
+
+function firstRoute(node: Node): ManifestRoute {
+  return node.kind === "leaf" ? node.route : firstRoute([...node.children.values()][0]!)
+}
+
+function nameTaken(route: ManifestRoute, segments: readonly string[], existing: Node): Error {
+  const other = firstRoute(existing)
+  return new Error(
+    `Two routes need the client name "${segments.join(".")}": ` +
+      `${other.method} ${other.path} and ${route.method} ${route.path}. ` +
+      `Set a different \`meta.name\` on one of them. A name can't also be the start of ` +
+      "another, like `users` and `users.list`.",
+  )
 }
 
 function splitName(name: string): string[] {
@@ -90,8 +99,15 @@ function splitName(name: string): string[] {
     .filter((s) => s.length > 0)
 }
 
+/** `GET /users/:id` becomes `getUsersById`. One flat key, so it can't sit inside another name. */
 function defaultName(method: string, path: string): string {
-  return `${method.toLowerCase()}_${path.replace(/[^A-Za-z0-9]+/g, "_")}`
+  const words = path
+    .replace(/:([A-Za-z0-9_]+)/g, "/by/$1/")
+    .replace(/\*/g, "/wildcard/")
+    .split(/[^A-Za-z0-9]+/)
+    .filter((w) => w.length > 0)
+    .map((w) => w[0]!.toUpperCase() + w.slice(1))
+  return method.toLowerCase() + (words.join("") || "Root")
 }
 
 // Emitters
@@ -102,16 +118,35 @@ function emitRuntime(
   baseUrl: string | undefined,
   resultTypes: boolean,
 ): string {
-  const leafHelper = resultTypes
-    ? `const leaf = (method, path) => async (input = {}) => {\n    try {\n      return { ok: true, value: await client.call({ method, path, ...input }) }\n    } catch (e) {\n      return { ok: false, error: { code: e.code ?? "unknown", status: e.status ?? 500, message: e.message ?? String(e) } }\n    }\n  }`
-    : "const leaf = (method, path) => (input = {}) => client.call({ method, path, ...input })"
-  const header = `/* eslint-disable */\n/* Generated by @hyper/client/codegen. Do not edit. */\nimport { createClient } from "@hyper/client"\nimport { fetchTransport } from "@hyper/client"\n\nexport function build(opts = {}) {\n  const transport = opts.transport ?? fetchTransport({ baseUrl: opts.baseUrl ?? ${JSON.stringify(baseUrl ?? "")}, headers: opts.headers })\n  const client = createClient(transport)\n  ${leafHelper}\n  return ${runtimeLiteral(root)}\n}\n\nexport const ${rootName} = build()\n`
-  return header
+  const call = resultTypes
+    ? `async (input = {}) => {
+    try {
+      return { ok: true, data: await client.call({ method, path, ...input }) }
+    } catch (e) {
+      const { status = 0, code = "network_error", message = String(e), why, fix, details } = e ?? {}
+      const known = typeof status === "number" && status > 0
+      return { ok: false, error: { status, code: known ? code : "network_error", message, why, fix, details } }
+    }
+  }`
+    : "(input = {}) => client.call({ method, path, ...input })"
+  return `/* eslint-disable */
+/* Generated by @hyper/client/codegen. Do not edit. */
+import { createClient, fetchTransport } from "@hyper/client"
+
+export function build(opts = {}) {
+  const transport = opts.transport ?? fetchTransport({ baseUrl: opts.baseUrl ?? ${JSON.stringify(baseUrl ?? "")}, headers: opts.headers })
+  const client = createClient(transport)
+  const leaf = (method, path) => Object.assign(${call}, { method, path })
+  return ${runtimeLiteral(root)}
+}
+
+export const ${rootName} = build()
+`
 }
 
 function runtimeLiteral(node: Node): string {
   if (node.kind === "leaf")
-    return `leaf(${JSON.stringify(node.method)}, ${JSON.stringify(node.path)})`
+    return `leaf(${JSON.stringify(node.route.method)}, ${JSON.stringify(node.route.path)})`
   const entries: string[] = []
   for (const [k, child] of node.children) {
     entries.push(`  ${safeKey(k)}: ${runtimeLiteral(child)}`)
@@ -120,27 +155,89 @@ function runtimeLiteral(node: Node): string {
 }
 
 function emitDts(root: Branch, rootName: string, resultTypes: boolean): string {
-  const preamble = resultTypes
-    ? `export type Ok<T> = { readonly ok: true; readonly value: T }\nexport type Err<C extends string> = { readonly ok: false; readonly error: { readonly code: C; readonly status: number; readonly message: string } }\nexport type Result<T, C extends string> = Ok<T> | Err<C>\nexport type Leaf<T = unknown, C extends string = "unknown"> = (input?: Input) => Promise<Result<T, C>>\n`
-    : "export type Leaf<T = unknown> = (input?: Input) => Promise<T>\n"
-  const header = `/* Generated by @hyper/client/codegen. Do not edit. */\nimport type { Transport } from "@hyper/client"\n\nexport type Input = {\n  params?: Record<string, string>\n  query?: Record<string, unknown>\n  body?: unknown\n  headers?: Record<string, string>\n  signal?: AbortSignal\n}\n\n${preamble}\nexport type Client = ${dtsLiteral(root, 0, resultTypes)}\n\nexport const ${rootName}: Client\nexport function build(opts?: { baseUrl?: string; headers?: Record<string, string>; transport?: Transport }): Client\n`
-  return header
+  const result = resultTypes
+    ? `
+/** Any request can also fail in ways the route doesn't declare. Status 0 means no response. */
+export interface RpcError<Status extends number, Code extends string> {
+  readonly status: Status | (number & {})
+  readonly code: Code | (string & {})
+  readonly message: string
+  readonly why?: string
+  readonly fix?: string
+  readonly details?: unknown
+}
+export type Result<T, Status extends number = never, Code extends string = never> =
+  | { readonly ok: true; readonly data: T }
+  | { readonly ok: false; readonly error: RpcError<Status, Code> }
+`
+    : ""
+  return `/* Generated by @hyper/client/codegen. Do not edit. */
+import type { FetchTransportConfig, Transport } from "@hyper/client"
+
+export interface RequestOptions {
+  headers?: Record<string, string>
+  signal?: AbortSignal
+}
+${result}
+/** Responses are \`unknown\` until you name their type: \`api.users.get<User>(...)\`. */
+export interface Client ${dtsLiteral(root, 0, resultTypes)}
+
+export const ${rootName}: Client
+export function build(opts?: {
+  baseUrl?: string
+  headers?: FetchTransportConfig["headers"]
+  transport?: Transport
+}): Client
+`
 }
 
 function dtsLiteral(node: Node, indent: number, resultTypes: boolean): string {
-  if (node.kind === "leaf") {
-    if (!resultTypes) return "Leaf"
-    const codes = [...(node.errors ?? []), ...(node.throws ?? []).map((n) => `http_${n}`)]
-    if (codes.length === 0) return "Leaf"
-    const union = codes.map((c) => JSON.stringify(c)).join(" | ")
-    return `Leaf<unknown, ${union}>`
-  }
   const pad = "  ".repeat(indent + 1)
+  if (node.kind === "leaf") return leafType(node.route, resultTypes, pad)
   const entries: string[] = []
   for (const [k, child] of node.children) {
     entries.push(`${pad}${safeKey(k)}: ${dtsLiteral(child, indent + 1, resultTypes)}`)
   }
   return `{\n${entries.join("\n")}\n${"  ".repeat(indent)}}`
+}
+
+function leafType(route: ManifestRoute, resultTypes: boolean, pad: string): string {
+  const { type, optional } = inputType(route)
+  const union = (values: readonly unknown[]): string =>
+    values.length > 0 ? values.map((v) => JSON.stringify(v)).join(" | ") : "never"
+  const output = resultTypes
+    ? `Result<T, ${union(route.throws ?? [])}, ${union(route.errors ?? [])}>`
+    : "T"
+  return `{
+${pad}<T = unknown>(input${optional ? "?" : ""}: ${type} & RequestOptions): Promise<${output}>
+${pad}readonly method: ${JSON.stringify(route.method)}
+${pad}readonly path: ${JSON.stringify(route.path)}
+${pad.slice(2)}}`
+}
+
+function inputType(route: ManifestRoute): { type: string; optional: boolean } {
+  const fields: string[] = []
+  let optional = true
+  const names = new Set([...route.path.matchAll(/:([A-Za-z0-9_]+)/g)].map((m) => m[1]!))
+  if (names.size > 0) {
+    optional = false
+    fields.push(`params: { ${[...names].map((n) => `${n}: string | number`).join("; ")} }`)
+  }
+  const query = route.query?.jsonSchema as JsonSchema | undefined
+  if (query && Array.isArray(query.required) && query.required.length > 0) {
+    optional = false
+    fields.push(`query: ${schemaToTs(query)}`)
+  } else {
+    fields.push(`query?: ${query ? schemaToTs(query) : "Record<string, unknown>"}`)
+  }
+  if (route.body) {
+    optional = false
+    const body = route.body.jsonSchema as JsonSchema | undefined
+    fields.push(`body: ${body ? schemaToTs(body) : "unknown"}`)
+  } else if (route.method !== "GET" && route.method !== "HEAD") {
+    fields.push("body?: unknown")
+  }
+  return { type: `{ ${fields.join("; ")} }`, optional }
 }
 
 function safeKey(k: string): string {

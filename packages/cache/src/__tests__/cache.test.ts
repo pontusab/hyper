@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { describe, expect, spyOn, test } from "bun:test"
+import { Hyper, app, route } from "@hyper/core"
 import { cache } from "../index.ts"
 
 describe("@hyper/cache", () => {
@@ -44,5 +44,78 @@ describe("@hyper/cache", () => {
     await a.fetch(new Request("http://local/w", { method: "POST" }))
     await a.fetch(new Request("http://local/w", { method: "POST" }))
     expect(calls).toBe(2)
+  })
+})
+
+describe("@hyper/cache never shares private responses", () => {
+  const setup = (
+    config: Partial<Parameters<typeof cache>[0]>,
+    handler: (req: Request, calls: number) => Response | Promise<Response>,
+  ) => {
+    let calls = 0
+    const a = new Hyper()
+      .use(cache({ maxAge: 60, ...config }))
+      .get("/", ({ req }) => handler(req, ++calls))
+      .build()
+    const get = async (headers: Record<string, string> = {}) => {
+      const res = await a.fetch(new Request("http://local/", { headers }))
+      return { status: res.status, body: await res.text(), headers: res.headers }
+    }
+    return { get, calls: () => calls }
+  }
+  const whoami = (req: Request) => new Response(req.headers.get("authorization") ?? "anonymous")
+
+  test("requests with credentials skip the cache by default", async () => {
+    const { get } = setup({}, whoami)
+    expect((await get({ authorization: "alice" })).body).toBe("alice")
+    expect((await get({ authorization: "bob" })).body).toBe("bob")
+    expect((await get()).body).toBe("anonymous")
+  })
+
+  test("a key separates callers and keeps CDNs out", async () => {
+    const { get, calls } = setup({ key: ({ req }) => req.headers.get("authorization") }, whoami)
+    await get({ authorization: "alice" })
+    const again = await get({ authorization: "alice" })
+    expect(again.body).toBe("alice")
+    expect(again.headers.get("cache-control")).toStartWith("private")
+    expect(calls()).toBe(1)
+    expect((await get({ authorization: "bob" })).body).toBe("bob")
+  })
+
+  test("errors, cookies, private and varying responses pass through unstored", async () => {
+    const responses: ResponseInit[] = [
+      { status: 401 },
+      { status: 500 },
+      { headers: { "set-cookie": "sid=1" } },
+      { headers: { "cache-control": "private" } },
+      { headers: { "cache-control": "no-store" } },
+      { headers: { vary: "accept-language" } },
+    ]
+    for (const init of responses) {
+      const { get, calls } = setup({}, (_req, n) => new Response(String(n), init))
+      const first = await get()
+      expect(first.headers.get("cache-control") ?? "").not.toContain("public")
+      expect((await get()).body).toBe("2")
+      expect(calls()).toBe(2)
+    }
+  })
+
+  test("concurrent callers don't receive a response that can't be shared", async () => {
+    const { get } = setup({}, async (_req, n) => {
+      await Bun.sleep(5)
+      return new Response(String(n), { headers: { "set-cookie": `sid=${n}` } })
+    })
+    const all = await Promise.all([get(), get(), get()])
+    expect(new Set(all.map((r) => r.headers.get("set-cookie"))).size).toBe(3)
+  })
+
+  test("a throwing handler gives a 500, not an unhandled rejection", async () => {
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    const { get } = setup({}, () => {
+      throw new Error("db down")
+    })
+    expect((await Promise.all([get(), get()])).map((r) => r.status)).toEqual([500, 500])
+    await Bun.sleep(1)
+    logged.mockRestore()
   })
 })

@@ -64,12 +64,16 @@ export class HookPlugins {
   readonly hasBefore: boolean
   readonly hasAfter: boolean
   readonly hasOnError: boolean
+  /** A plugin already reports unhandled errors, so core shouldn't print them too. */
+  readonly reportsErrors: boolean
   constructor(plugins: readonly HyperPlugin[]) {
     const preRoute: PreRouteHookFn[] = []
     const before: BeforeHookFn[] = []
     const after: AfterHookFn[] = []
     const onError: OnErrorHookFn[] = []
+    let reportsErrors = false
     for (let i = 0; i < plugins.length; i++) {
+      if (plugins[i]!.reportsErrors === true) reportsErrors = true
       const r = plugins[i]!.request
       if (r === undefined) continue
       if (r.preRoute !== undefined) preRoute.push(r.preRoute)
@@ -85,6 +89,7 @@ export class HookPlugins {
     this.hasBefore = before.length > 0
     this.hasAfter = after.length > 0
     this.hasOnError = onError.length > 0
+    this.reportsErrors = reportsErrors
   }
 }
 
@@ -216,7 +221,7 @@ export async function dispatchFullAsync(
         if (isThenable(r)) await r
       }
     }
-    return handleErrorSync(e, https, useHeaders, hstsEnv)
+    return handleErrorSync(e, https, useHeaders, hstsEnv, hooks.reportsErrors)
   }
 }
 
@@ -340,19 +345,26 @@ export function handleErrorSync(
   https: boolean,
   useHeaders: boolean,
   hstsEnv: string | false,
+  alreadyReported = false,
 ): Response {
-  const err =
-    e instanceof SchemaValidationError
-      ? schemaToHyperError(e)
-      : e instanceof PrototypePollutionError
-        ? new HyperError({
-            status: 400,
-            code: "prototype_pollution_rejected",
-            message: e.message,
-            why: "Request JSON contained a forbidden prototype-chain key (__proto__, constructor, or prototype).",
-            fix: "Remove forbidden keys from the JSON payload.",
-          })
-        : asHyperError(e)
+  let err: HyperError
+  if (e instanceof HyperError) {
+    err = e
+  } else if (e instanceof SchemaValidationError) {
+    err = schemaToHyperError(e)
+  } else if (e instanceof PrototypePollutionError) {
+    err = new HyperError({
+      status: 400,
+      code: "prototype_pollution_rejected",
+      message: e.message,
+      why: "Request JSON contained a forbidden prototype-chain key (__proto__, constructor, or prototype).",
+      fix: "Remove forbidden keys from the JSON payload.",
+    })
+  } else {
+    err = asHyperError(e)
+    // The client only sees a generic 500, so this is the one place the cause shows up.
+    if (!alreadyReported) console.error("hyper: unhandled error", e)
+  }
   return finalizeFast(errorResponse(err), https, useHeaders, hstsEnv, null, false)
 }
 

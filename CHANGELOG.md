@@ -12,6 +12,11 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `memoryCache({ maxEntries, maxBytes })` options.
 - `valibotConverter` now emits length and range limits, formats, patterns, defaults, titles, descriptions, and examples, and supports strict objects, records, tuples, variants, and intersections.
 - Components have display names, such as "JWT auth" for `auth-jwt`, shown in `hyper add`, `hyper list`, `hyper init`, and the docs. Search matches them too. Import paths and `hyper add auth-jwt` are unchanged. The name is set with `hyper.title` in the component's `package.json`.
+- `clientIp()` in core, and `trustedProxies` / `trustedHeader` options on `rateLimit()`, `authRateLimit()`, and `ipFilter()` for apps behind a proxy.
+- `hyper security --check` warns about MCP tools that change data without auth.
+- MCP tools and generated clients get their inputs from the route's schemas. `mcpServer()` takes `converters` for validators without JSON Schema support, such as Valibot, and `allowedOrigins`.
+- Generated clients accept a function for `headers`, evaluated per request.
+- `SECURITY.md`, and a check that the examples in the docs compile.
 
 ### Changed
 
@@ -20,6 +25,12 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `memoryCache()` is now an LRU bounded to 10,000 entries and 64 MiB by default. It was unbounded.
 - Async handlers with a request timeout allocate less and resolve one microtask earlier.
 - Compiled binaries are about 5 MB smaller and idle about 2 MB lower: core no longer blocks `bun compile --trim` from removing `eval`, the interpreter, and `node:crypto`.
+- **Breaking:** `hyper client` writes `client.js` instead of `client.ts`. Unnamed routes get names like `getUsersById`, two routes with the same name are an error, and responses are `unknown` until you name their type: `api.users.get<User>()`.
+- **Breaking:** paths match exactly, so `/users/` no longer reaches `/users`.
+- **Breaking:** app middleware always runs before route middleware.
+- **Breaking:** `hyper mcp` listens on localhost. Pass `--host` to accept other connections.
+- `Vary: Origin` is sent on every CORS response unless any origin is allowed.
+- The Scalar and Swagger UI scripts are pinned to exact versions.
 
 ### Deprecated
 
@@ -30,6 +41,20 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - **Requests no longer share `ctx`.** Without `.derive()`, every request used the same context object, so concurrent requests could read each other's `ctx.user`, `ctx.session`, and other values set by middleware or plugins, and later requests could read values left by earlier ones. This affects 0.1.0 through 1.0.1. Update with `hyper update core`.
 - **`authJwtPlugin()` now requires a valid token.** It only added the `route.auth()` helper, although the docs said it protected the whole app. Routes that should stay public, such as login, need `meta: { auth: false }`. `authJwt()` was not affected.
+- **Static text routes run middleware and hooks.** `.get("/path", "text")` skipped them, including auth. **Breaking:** with an auth plugin installed, public ones such as `/health` need `meta: { auth: false }`.
+- **Unexpected errors return a generic 500.** Their message was sent to the client. **Breaking:** throw a `HyperError` for messages clients should see. The original error is logged.
+- **Rate limits and IP filters use the socket address.** They read headers a client can set (`X-Forwarded-For`, `X-Real-IP`, `CF-Connecting-IP`), so a limit or block could be avoided by changing one. **Breaking:** set `trustedProxies` or `trustedHeader` behind a proxy. `proxy()` also drops incoming `X-Forwarded-*` headers unless `trustForwardedHeaders` is set.
+- **`cache()` no longer shares responses between signed-in users.** **Breaking:** requests with credentials skip the cache unless `key` is set.
+- **Idempotency keys belong to a caller and URL.** Two users sending the same key and body to the same path shared one response. **Breaking:** reusing a key with a different body returns 422. Cookies are no longer replayed.
+- **`authJwt({ loadUser })` rejects the request when no user is found.** **Breaking:** it ran the handler with no user.
+- **`devMcp()` checks the socket address**, and refuses requests from web pages. It trusted the `Host` and `X-Forwarded-For` headers, which a remote client can set. Credentials in recorded requests are masked.
+- **MCP calls carry the caller's headers and IP**, so route auth and rate limits apply. Requests from unknown web origins, and bodies that aren't JSON, are refused.
+- **`health()` hides failure details** unless `exposeErrors` is set. **Breaking:** it defaulted to showing them.
+- `apiKey()` and `basicAuth()` refuse to start with empty credentials.
+- Body limits apply to multipart and binary bodies, webhook payloads (`maxBytes`), and MessagePack nesting.
+- tRPC and Effect handlers no longer send internal error messages.
+- `hyper add` refuses files that would be written outside the project.
+- Updated dependencies with known vulnerabilities. `bun.lock` is now committed, and CI runs `bun audit`.
 
 ### Fixed
 
@@ -41,6 +66,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `wrapDrizzle()` keeps the client's other methods. `db.select()` and the rest were `undefined` on the wrapped client.
 - Corrected docs and README examples that used options, methods, or imports that don't exist.
 - `memoryLimiter()`, `memorySessions()`, and the idempotency `memoryStore()` now reclaim expired keys that are never read again. They previously grew for the life of the process.
+- `circuitBreaker()` no longer opens on thrown 4xx errors.
+- A missing path parameter in `invoke()` is a 400 instead of a 500.
 
 ## [1.0.1] - 2026-12-22
 

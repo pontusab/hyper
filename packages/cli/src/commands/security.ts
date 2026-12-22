@@ -177,6 +177,27 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
     }
   }
 
+  const AUTH = ["@hyper/auth-jwt", "@hyper/api-key", "@hyper/basic-auth"]
+  const openTools = app.routeList.filter(
+    (r) =>
+      r.meta.mcp !== undefined &&
+      MUTATING.has(r.method) &&
+      (r.meta as { auth?: unknown }).auth !== true &&
+      !(r.middlewareTags ?? []).some((tag) => AUTH.includes(tag)),
+  )
+  if (openTools.length > 0) {
+    out.push({
+      id: "sec-mcp-auth",
+      level: "warn",
+      message: `${openTools.length} MCP tool(s) can change data without auth: ${openTools
+        .slice(0, 3)
+        .map((r) => `${r.method} ${r.path}`)
+        .join(", ")}${openTools.length > 3 ? ", ..." : ""}`,
+      why: "Any client that can reach the MCP server can call them.",
+      fix: "Add auth middleware, or set `meta: { auth: true }` if yours isn't a Hyper component.",
+    })
+  }
+
   const hasAuthRl = plugins.some((p) => p.name === "@hyper/rate-limit:auth")
   const authRoutes = app.routeList.filter((r) => r.meta.authEndpoint === true)
   if (authRoutes.length > 0 && !hasAuthRl) {

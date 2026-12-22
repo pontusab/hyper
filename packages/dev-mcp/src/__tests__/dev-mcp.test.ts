@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { type HyperApp, app, route, setClientIp } from "@hyper/core"
 import { DevRecorder, devMcp } from "../index.ts"
 
 describe("@hyper/dev-mcp", () => {
@@ -17,12 +17,18 @@ describe("@hyper/dev-mcp", () => {
     plugins: [devMcp({ enabled: true, recorder })],
   })
 
+  /** As if the request came over a socket from this machine. */
+  function fetchLocal(req: Request, target: HyperApp = a, ip = "127.0.0.1"): Promise<Response> {
+    setClientIp(req, ip)
+    return Promise.resolve(target.fetch(req))
+  }
+
   async function call(
     method: string,
     params?: unknown,
   ): Promise<{ result?: unknown; error?: unknown }> {
-    const res = await a.fetch(
-      new Request("http://local/.hyper/mcp", {
+    const res = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
@@ -68,7 +74,7 @@ describe("@hyper/dev-mcp", () => {
   })
 
   test("recent_requests records handled requests", async () => {
-    await a.fetch(new Request("http://local/hi"))
+    await fetchLocal(new Request("http://local/hi"))
     const r = await call("tools/call", {
       name: "recent_requests",
       arguments: { limit: 10 },
@@ -94,13 +100,13 @@ describe("@hyper/dev-mcp", () => {
       plugins: [devMcp({ enabled: false })],
     })
     const res = await quiet.fetch(
-      new Request("http://local/.hyper/mcp", { method: "POST", body: "{}" }),
+      new Request("http://localhost/.hyper/mcp", { method: "POST", body: "{}" }),
     )
     expect(res.status).toBe(404)
   })
 
   test("handles IPv6 loopback host, rejects non-loopback hosts, bad versions, and accepts notifications", async () => {
-    const ipv6Ok = await a.fetch(
+    const ipv6Ok = await fetchLocal(
       new Request("http://[::1]:3000/.hyper/mcp", {
         method: "POST",
         headers: { host: "[::1]:3000", "content-type": "application/json" },
@@ -109,7 +115,7 @@ describe("@hyper/dev-mcp", () => {
     )
     expect(ipv6Ok.status).toBe(200)
 
-    const remoteDenied = await a.fetch(
+    const remoteDenied = await fetchLocal(
       new Request("http://evil.example.com/.hyper/mcp", {
         method: "POST",
         headers: { host: "evil.example.com", "content-type": "application/json" },
@@ -118,8 +124,8 @@ describe("@hyper/dev-mcp", () => {
     )
     expect(remoteDenied.status).toBe(403)
 
-    const badVer = await a.fetch(
-      new Request("http://local/.hyper/mcp", {
+    const badVer = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
         method: "POST",
         headers: {
           "content-type": "application/json",
@@ -130,13 +136,70 @@ describe("@hyper/dev-mcp", () => {
     )
     expect(badVer.status).toBe(400)
 
-    const notif = await a.fetch(
-      new Request("http://local/.hyper/mcp", {
+    const notif = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/cancelled" }),
       }),
     )
     expect(notif.status).toBe(202)
+  })
+
+  describe("access control", () => {
+    const post = (headers: Record<string, string> = {}, body?: string) =>
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: body ?? JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      })
+
+    test("goes by the socket address, not the Host header", async () => {
+      const spoofed = post({ host: "localhost", "x-forwarded-for": "127.0.0.1" })
+      expect((await fetchLocal(spoofed, a, "203.0.113.9")).status).toBe(403)
+      // Unknown caller: the app was called without a server.
+      expect((await a.fetch(post({ host: "localhost" }))).status).toBe(403)
+    })
+
+    test("refuses web pages and requests that skip the CORS preflight", async () => {
+      expect((await fetchLocal(post({ origin: "https://evil.example" }))).status).toBe(403)
+      expect((await fetchLocal(post({ origin: "null" }))).status).toBe(403)
+      expect((await fetchLocal(post({ origin: "http://localhost:3000" }))).status).toBe(200)
+      expect((await fetchLocal(post({ "content-type": "text/plain" }))).status).toBe(415)
+    })
+  })
+
+  test("records bodies without breaking the handler, and masks credentials", async () => {
+    const recorder = new DevRecorder()
+    const login = route.post("/login").handle(({ body }) => ({ got: body }))
+    const b = app({ routes: [login], plugins: [devMcp({ enabled: true, recorder })] })
+    const res = await fetchLocal(
+      new Request("http://localhost/login?token=abc", {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: "Bearer s3cret" },
+        body: JSON.stringify({ email: "a@b.c", password: "hunter2" }),
+      }),
+      b,
+    )
+    expect(res.status).toBe(200)
+
+    const shown = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "recent_requests" },
+        }),
+      }),
+      b,
+    )
+    const text = await shown.text()
+    expect(text).toContain("a@b.c")
+    for (const secret of ["hunter2", "s3cret", "abc"]) expect(text).not.toContain(secret)
+    // Replays need the real values.
+    expect(recorder.requests(1)[0]?.body).toContain("hunter2")
   })
 })

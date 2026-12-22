@@ -10,7 +10,7 @@
  */
 
 import { isThenable } from "./standard-schema.ts"
-import type { AppContext, HandlerReturn } from "./types.ts"
+import type { AppContext, HandlerReturn, HttpMethod, Route } from "./types.ts"
 
 export interface MiddlewareArgs<C = AppContext, I = unknown> {
   readonly ctx: C
@@ -252,6 +252,31 @@ export function compileRouteChain(
       })
     }
     return dispatch()
+  }
+}
+
+/** Name shown by `hyper security --check` and `hyper mcp --audit`. */
+export function middlewareTag(mw: Middleware): string {
+  return (mw as { __hyperTag?: string }).__hyperTag ?? (mw.name || "middleware")
+}
+
+/**
+ * Wrap a finished route in more middleware, outside any it already has. A static
+ * route becomes a normal one: Bun would serve its `Response` without running them.
+ */
+export function applyMiddleware<M extends HttpMethod>(
+  route: Route<M>,
+  middleware: readonly Middleware[],
+  path: string,
+): Route<M> {
+  if (middleware.length === 0) return route.path === path ? route : { ...route, path }
+  const { staticResponse: _dropped, ...rest } = route
+  return {
+    ...rest,
+    path,
+    kind: "fn",
+    handler: compileRouteChain(middleware, route.handler, path),
+    middlewareTags: [...middleware.map(middlewareTag), ...(route.middlewareTags ?? [])],
   }
 }
 

@@ -51,7 +51,14 @@ export { route, RouteBuilder } from "./route.ts"
 export type { BuilderState, CallableRoute, HandlerCtx, InferIn } from "./route.ts"
 
 // Middleware
-export { compileChain, onError, onFinish, onStart, onSuccess } from "./middleware.ts"
+export {
+  applyMiddleware,
+  compileChain,
+  onError,
+  onFinish,
+  onStart,
+  onSuccess,
+} from "./middleware.ts"
 export type { ChainRunner } from "./middleware.ts"
 export type { Middleware, MiddlewareArgs } from "./middleware.ts"
 
@@ -74,6 +81,13 @@ export type {
   UseArg,
   VerbHandler,
 } from "./hyper.ts"
+
+// Client IP
+export { clientIp, setClientIp, trackServer } from "./client-ip.ts"
+export type { ClientIpOptions } from "./client-ip.ts"
+
+// URL
+export { requestPathname } from "./url.ts"
 
 // Errors
 export { asHyperError, createError, HyperError } from "./error.ts"
@@ -124,7 +138,7 @@ export {
 } from "./security.ts"
 
 // Request
-export { parseBodyAuto, parseJsonBody, readTextBody } from "./request.ts"
+export { parseBodyAuto, parseJsonBody, readBytesBody, readTextBody } from "./request.ts"
 
 // Decorate / derive
 export { applyDerive, resolveStaticContext } from "./decorate.ts"
@@ -163,7 +177,9 @@ export {
 export type {
   ClientManifest,
   CoreOpenAPIVersion,
+  JsonSchemaConverter,
   MCPManifest,
+  ManifestConfig,
   MCPTool,
   OpenAPIManifest,
   OpenAPIManifestConfig,

@@ -9,7 +9,7 @@
  * Per-request cost is effectively zero: one pathname match + ETag check.
  */
 
-import { type HyperPlugin, type Route, xxh3 } from "@hyper/core"
+import { type HyperPlugin, type Route, requestPathname, xxh3 } from "@hyper/core"
 
 export interface LlmsTxtSection {
   readonly title: string
@@ -48,14 +48,6 @@ export interface LlmsTxtConfig {
 export interface GeneratedLlmsTxt {
   readonly index: string
   readonly full: string
-}
-
-function extractPathname(rawUrl: string): string {
-  const schemeEnd = rawUrl.indexOf("://")
-  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
-  if (pathStart === -1) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
 }
 
 function groupByTag(routes: readonly Route[]): Map<string, Route[]> {
@@ -259,7 +251,7 @@ export function llmsTxt(config: LlmsTxtConfig = {}): HyperPlugin {
     request: {
       preRoute({ req }) {
         if (req.method !== "GET" && req.method !== "HEAD") return undefined
-        const pathname = extractPathname(req.url)
+        const pathname = requestPathname(req)
         if (pathname === indexPath && indexDoc !== null) {
           return servePrebaked(req, indexDoc)
         }

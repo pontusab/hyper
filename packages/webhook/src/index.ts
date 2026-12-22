@@ -14,7 +14,7 @@
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto"
-import type { HyperPlugin, Middleware } from "@hyper/core"
+import { type HyperPlugin, type Middleware, readBytesBody, requestPathname } from "@hyper/core"
 
 export type WebhookProvider = "stripe" | "github" | "slack" | "standard" | "hmac"
 
@@ -54,6 +54,8 @@ export interface WebhookPluginConfig extends WebhookConfig {
   readonly path: string | readonly string[] | ((pathname: string, req: Request) => boolean)
   /** HTTP methods verified. Default: `["POST"]`. */
   readonly methods?: readonly string[]
+  /** Largest payload read before its signature is checked. Default: 1 MiB. */
+  readonly maxBytes?: number
 }
 
 declare module "@hyper/core" {
@@ -103,23 +105,17 @@ function normalizeStandardSecret(secret: string): Buffer {
   return Buffer.from(raw, "base64")
 }
 
-function assertValidSecrets(secret: string | readonly string[]): void {
+function assertValidSecrets({ secret, provider }: WebhookConfig): void {
   const secrets = typeof secret === "string" ? [secret] : secret
-  if (secrets.length === 0 || secrets.some((s) => s.length === 0)) {
+  const isEmpty = (s: string): boolean =>
+    !s || (provider === "standard" && normalizeStandardSecret(s).byteLength === 0)
+  if (!secrets || secrets.length === 0 || secrets.some(isEmpty)) {
     throw new Error(
       "@hyper/webhook: `secret` must be a non-empty string or array of non-empty strings. " +
         "Why: empty webhook secrets allow anyone to forge events. " +
         "Fix: pass your provider's signing secret (e.g. `process.env.STRIPE_WEBHOOK_SECRET!`).",
     )
   }
-}
-
-function extractPathname(rawUrl: string): string {
-  const schemeEnd = rawUrl.indexOf("://")
-  const pathStart = schemeEnd === -1 ? 0 : rawUrl.indexOf("/", schemeEnd + 3)
-  if (pathStart === -1) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  return qIdx === -1 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, qIdx)
 }
 
 function createVerifiedWebhook(
@@ -286,9 +282,10 @@ function compilePathMatcher(
   path: WebhookPluginConfig["path"],
 ): (pathname: string, req: Request) => boolean {
   if (typeof path === "function") return path
-  if (typeof path === "string") return (p) => p === path
-  const set = new Set(path)
-  return (p) => set.has(p)
+  // Guard both forms, so a trailing slash in the config can't leave the route unverified.
+  const trim = (p: string): string => (p.length > 1 && p.endsWith("/") ? p.slice(0, -1) : p)
+  const set = new Set((typeof path === "string" ? [path] : path).map(trim))
+  return (p) => set.has(trim(p))
 }
 
 /**
@@ -312,7 +309,7 @@ function webhookAtPath(config: WebhookPluginConfig): HyperPlugin {
       "webhook: `path` is undefined. Set it, or leave it out for route middleware.",
     )
   }
-  assertValidSecrets(config.secret)
+  assertValidSecrets(config)
   const provider = config.provider ?? "hmac"
   const matchPath = compilePathMatcher(config.path)
   const methods = new Set((config.methods ?? ["POST"]).map((m) => m.toUpperCase()))
@@ -322,10 +319,13 @@ function webhookAtPath(config: WebhookPluginConfig): HyperPlugin {
     request: {
       async preRoute({ req }) {
         if (!methods.has(req.method)) return undefined
-        const pathname = extractPathname(req.url)
+        const pathname = requestPathname(req)
         if (!matchPath(pathname, req)) return undefined
 
-        const rawBody = new Uint8Array(await req.clone().arrayBuffer())
+        const rawBody = await readBytesBody(
+          req.clone(),
+          config.maxBytes === undefined ? {} : { maxBytes: config.maxBytes },
+        )
         const result = verifyWebhookSignature(req.headers, rawBody, config)
         if (!result.ok) {
           return new Response(
@@ -347,7 +347,7 @@ function webhookAtPath(config: WebhookPluginConfig): HyperPlugin {
 }
 
 function webhookMiddleware(config: WebhookConfig): Middleware {
-  assertValidSecrets(config.secret)
+  assertValidSecrets(config)
   const provider = config.provider ?? "hmac"
 
   return async ({ ctx, input, req, next }) => {

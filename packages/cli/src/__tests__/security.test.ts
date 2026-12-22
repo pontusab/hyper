@@ -98,4 +98,28 @@ describe("hyper security --check — auditApp", () => {
     const f = (await auditApp(a)).find((x) => x.id === "sec-csrf")
     expect(f).toBeUndefined()
   })
+
+  test("warns about MCP tools that change data without auth", async () => {
+    const mcp = { description: "d" }
+    const a = app({
+      routes: [
+        route
+          .post("/open")
+          .meta({ mcp })
+          .handle(() => ({})),
+        route
+          .post("/declared")
+          .meta({ mcp, auth: true })
+          .handle(() => ({})),
+        route
+          .get("/read")
+          .meta({ mcp })
+          .handle(() => ({})),
+      ],
+    })
+    const f = (await auditApp(a)).find((x) => x.id === "sec-mcp-auth")!
+    expect(f.level).toBe("warn")
+    expect(f.message).toContain("1 MCP tool(s)")
+    expect(f.message).toContain("POST /open")
+  })
 })

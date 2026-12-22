@@ -10,6 +10,8 @@ export interface CachedResponse {
   readonly headers: Record<string, string>
   readonly body: string
   readonly createdAt: number
+  /** Hash of the request body, compared when the key is used again. Stores must keep it. */
+  readonly fingerprint?: string
 }
 
 export interface IdempotencyStore {

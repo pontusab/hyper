@@ -1,0 +1,73 @@
+/** JSON Schema to TypeScript, for the inputs of generated client methods. */
+
+export type JsonSchema = Readonly<Record<string, unknown>>
+
+const PRIMITIVES: Readonly<Record<string, string>> = {
+  string: "string",
+  number: "number",
+  integer: "number",
+  boolean: "boolean",
+  null: "null",
+}
+
+/** Anything it can't express becomes `unknown`, so a valid call is never a type error. */
+export function schemaToTs(schema: JsonSchema): string {
+  return convert(schema, (schema.$defs ?? {}) as Record<string, JsonSchema>, [])
+}
+
+function convert(
+  schema: unknown,
+  defs: Readonly<Record<string, JsonSchema>>,
+  refs: readonly string[],
+): string {
+  if (schema === null || typeof schema !== "object") return "unknown"
+  const s = schema as JsonSchema
+  const each = (value: unknown): string[] => (value as unknown[]).map((v) => convert(v, defs, refs))
+
+  if (typeof s.$ref === "string") {
+    const name = s.$ref.startsWith("#/$defs/") ? s.$ref.slice("#/$defs/".length) : ""
+    // A recursive type would need a named declaration.
+    if (!Object.hasOwn(defs, name) || refs.includes(name)) return "unknown"
+    return convert(defs[name], defs, [...refs, name])
+  }
+  if ("const" in s) return literal(s.const)
+  if (Array.isArray(s.enum)) return union(s.enum.map(literal))
+  if (Array.isArray(s.anyOf)) return union(each(s.anyOf))
+  if (Array.isArray(s.oneOf)) return union(each(s.oneOf))
+  if (Array.isArray(s.allOf)) return each(s.allOf).map(parens).join(" & ") || "unknown"
+  if (Array.isArray(s.type)) return union(s.type.map((type) => convert({ ...s, type }, defs, refs)))
+  if (s.type === "array") {
+    if (Array.isArray(s.prefixItems) && s.items === undefined) {
+      return `[${each(s.prefixItems).join(", ")}]`
+    }
+    return `Array<${convert(s.items, defs, refs)}>`
+  }
+  if (s.type === "object") return objectType(s, (v) => convert(v, defs, refs))
+  return Object.hasOwn(PRIMITIVES, String(s.type)) ? PRIMITIVES[String(s.type)]! : "unknown"
+}
+
+function objectType(s: JsonSchema, toTs: (v: unknown) => string): string {
+  const props = Object.entries((s.properties ?? {}) as Record<string, unknown>)
+  const extra = s.additionalProperties
+  if (props.length === 0) {
+    const value = extra !== null && typeof extra === "object" ? toTs(extra) : "unknown"
+    return `Record<string, ${value}>`
+  }
+  const required = new Set((s.required ?? []) as string[])
+  return `{ ${props
+    .map(([k, v]) => `${JSON.stringify(k)}${required.has(k) ? "" : "?"}: ${toTs(v)}`)
+    .join("; ")} }`
+}
+
+function literal(value: unknown): string {
+  return value !== null && typeof value === "object" ? "unknown" : JSON.stringify(value)
+}
+
+function union(types: readonly string[]): string {
+  if (types.length === 0 || types.includes("unknown")) return "unknown"
+  return [...new Set(types)].join(" | ")
+}
+
+function parens(type: string): string {
+  return type.includes("|") ? `(${type})` : type
+}

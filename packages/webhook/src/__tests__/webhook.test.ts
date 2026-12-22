@@ -168,3 +168,32 @@ describe("@hyper/webhook", () => {
     ).toBe(true)
   })
 })
+
+describe("@hyper/webhook hardening", () => {
+  const secret = "a-long-enough-secret"
+  const post = (path: string, body: string) =>
+    new Request(`http://local${path}`, {
+      method: "POST",
+      body,
+      headers: { "content-type": "application/json" },
+    })
+
+  test("a trailing slash in the config still guards the route", async () => {
+    const app = new Hyper()
+      .use(webhook({ path: "/hook/", secret }))
+      .post("/hook", () => ok({ reached: true }))
+    expect((await app.fetch(post("/hook", "{}"))).status).toBe(401)
+  })
+
+  test("limits the body before hashing it", async () => {
+    const app = new Hyper()
+      .use(webhook({ path: "/hook", secret, maxBytes: 16 }))
+      .post("/hook", () => ok({}))
+    expect((await app.fetch(post("/hook", JSON.stringify("x".repeat(64))))).status).toBe(413)
+  })
+
+  test("refuses empty secrets", () => {
+    expect(() => webhook({ path: "/hook", secret: "" })).toThrow()
+    expect(() => webhook({ path: "/hook", provider: "standard", secret: "whsec_" })).toThrow()
+  })
+})

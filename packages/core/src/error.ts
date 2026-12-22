@@ -69,22 +69,19 @@ export function createError(init: HyperErrorInit): HyperError {
   return new HyperError(init)
 }
 
-/** Project unknown errors into a HyperError at the boundary. */
+/**
+ * Project unknown errors into a HyperError at the boundary.
+ *
+ * The original message stays on `cause` and never reaches the client: it can hold
+ * SQL, file paths, hostnames, or credentials. Throw a `HyperError` to send a message.
+ */
 export function asHyperError(e: unknown): HyperError {
   if (e instanceof HyperError) return e
-  if (e instanceof Error) {
-    return new HyperError({
-      status: 500,
-      message: e.message || "Internal Server Error",
-      why: "Handler threw an unhandled error.",
-      fix: "Check server logs for the stack trace.",
-      cause: e,
-    })
-  }
   return new HyperError({
     status: 500,
+    code: "internal_error",
     message: "Internal Server Error",
-    why: "Handler threw a non-Error value.",
+    fix: "Check the server logs for the original error.",
     cause: e,
   })
 }

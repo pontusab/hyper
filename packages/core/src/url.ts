@@ -26,6 +26,15 @@ export function extractPathname(url: string, qIdx: number): string {
 }
 
 /**
+ * The path a request is routed by, without query or fragment. Plugins that match
+ * paths should use this so they always agree with the router.
+ */
+export function requestPathname(req: Request): string {
+  const url = req.url
+  return extractPathname(url, url.indexOf("?"))
+}
+
+/**
  * Single-pass ASCII query string parser (no intermediate query substring slice,
  * no extra indexOf scans). Automatically falls back to URLSearchParams when
  * `%` or `+` encoding is encountered.

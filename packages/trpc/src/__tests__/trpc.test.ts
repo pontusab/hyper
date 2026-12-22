@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { app, route } from "@hyper/core"
 import { trpcHandler, trpcToHyper } from "../index.ts"
 
@@ -145,4 +145,23 @@ describe(".actionable() marker", () => {
     const a = app({ routes: [r] })
     expect(a.routeList[0]!.meta.action).toBe(true)
   })
+})
+
+test("trpcHandler hides internal errors and inherited property names", async () => {
+  const logged = spyOn(console, "error").mockImplementation(() => {})
+  const boom = Object.assign(
+    async () => {
+      throw new Error("SELECT * FROM users WHERE token='s3cret'")
+    },
+    { _def: { type: "query" } },
+  )
+  const handler = trpcHandler({ _def: { procedures: { boom } } })
+  const call = (proc: string) =>
+    handler({ req: new Request("http://local/"), params: { proc }, ctx: {}, body: {} })
+  const res = await call("boom")
+  expect(res.status).toBe(500)
+  expect(await res.text()).not.toContain("s3cret")
+  expect(logged).toHaveBeenCalledTimes(1)
+  expect((await call("toString")).status).toBe(404)
+  logged.mockRestore()
 })

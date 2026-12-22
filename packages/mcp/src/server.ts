@@ -10,10 +10,20 @@
  *
  * Anything declared with `meta.mcp = { description }` becomes a tool.
  * Tool invocation funnels through the shared `app.invoke()` path so
- * middleware, logging, and validation run exactly once.
+ * middleware, logging, and validation run exactly once. The caller's headers and IP
+ * go with it, so auth and rate limits see the same caller they would over HTTP.
  */
 
-import type { HttpMethod, HyperApp, MCPManifest } from "@hyper/core"
+import {
+  type HttpMethod,
+  type HyperApp,
+  HyperError,
+  type JsonSchemaConverter,
+  type MCPManifest,
+  clientIp,
+  readTextBody,
+  trackServer,
+} from "@hyper/core"
 
 export const LATEST_MCP_PROTOCOL_VERSION = "2025-11-25" as const
 
@@ -38,10 +48,12 @@ function negotiateProtocolVersion(params: unknown): string {
 }
 
 export interface McpServer {
-  readonly handle: (req: Request) => Promise<Response>
+  /** Pass Bun's `server` as the second argument so rate limits can see the caller's IP. */
+  readonly handle: (req: Request, server?: unknown) => Promise<Response>
   readonly manifest: MCPManifest
   readonly listTools: () => readonly { name: string; description: string }[]
-  readonly callTool: (name: string, args: unknown) => Promise<unknown>
+  /** `req` supplies the caller's credentials and IP. */
+  readonly callTool: (name: string, args: unknown, req?: Request) => Promise<unknown>
 }
 
 interface JsonRpcRequest {
@@ -65,6 +77,53 @@ export interface McpServerConfig {
   readonly authorize?: (args: { toolName: string; req: Request }) => boolean | Promise<boolean>
   /** Server identity (surfaced on initialize). */
   readonly info?: { name: string; version: string }
+  /**
+   * Schema converters from the `openapi-*` components, used to describe tool inputs.
+   * Needed for Valibot; Zod v4, ArkType and Effect schemas describe themselves.
+   */
+  readonly converters?: readonly JsonSchemaConverter[]
+  /**
+   * Web origins allowed to call this server, such as `"https://app.example.com"`. Other
+   * pages are refused so they can't use a visitor's cookies or reach a local server.
+   * Loopback origins and clients that send no `Origin` are always allowed.
+   */
+  readonly allowedOrigins?: readonly string[]
+}
+
+/** Describe the MCP request itself, not the call it carries. */
+const NOT_FORWARDED = new Set([
+  "accept",
+  "accept-encoding",
+  "connection",
+  "content-encoding",
+  "content-length",
+  "content-type",
+  "expect",
+  "host",
+  "idempotency-key",
+  "if-none-match",
+  "if-modified-since",
+  "keep-alive",
+  "origin",
+  "range",
+  "te",
+  "trailer",
+  "transfer-encoding",
+  "upgrade",
+])
+
+function forwardedHeaders(req: Request): Record<string, string> {
+  const out: Record<string, string> = {}
+  req.headers.forEach((value, name) => {
+    if (!NOT_FORWARDED.has(name) && !name.startsWith("mcp-")) out[name] = value
+  })
+  return out
+}
+
+function isLoopbackOrigin(origin: string): boolean {
+  if (!URL.canParse(origin)) return false
+  const { hostname } = new URL(origin)
+  return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
 }
 
 function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
@@ -80,7 +139,10 @@ function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
 }
 
 export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
-  const manifest = cfg.manifest ?? app.toMCPManifest()
+  const manifest =
+    cfg.manifest ?? app.toMCPManifest(cfg.converters ? { converters: cfg.converters } : {})
+  const allowedOrigins = new Set(cfg.allowedOrigins ?? [])
+  const maxBytes = app.__config.security?.bodyLimitBytes
   const byName = new Map(manifest.tools.map((t) => [t.name, t]))
   const listedTools = manifest.tools.map((t) => ({
     name: t.name,
@@ -90,7 +152,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const summaryTools = manifest.tools.map((t) => ({ name: t.name, description: t.description }))
   const serverInfo = cfg.info ?? { name: "hyper-mcp", version: "0.0.0" }
 
-  const callTool = async (name: string, args: unknown): Promise<unknown> => {
+  const callTool = async (name: string, args: unknown, req?: Request): Promise<unknown> => {
     const tool = byName.get(name)
     if (!tool) throw rpcError(-32601, `unknown tool: ${name}`)
     const input = (args && typeof args === "object" ? args : {}) as {
@@ -98,10 +160,13 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
       query?: Record<string, unknown>
       body?: unknown
     }
+    const ip = req && clientIp(req)
     const result = await app.invoke({
+      ...(req && { headers: forwardedHeaders(req) }),
+      ...(ip && { clientIp: ip }),
       method: tool.method as HttpMethod,
       path: tool.path,
-      ...(input.params && { params: input.params }),
+      params: input.params ?? {},
       ...(input.query && { query: input.query }),
       ...(input.body !== undefined && { body: input.body }),
     })
@@ -111,12 +176,22 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     return result.data
   }
 
-  const handle = async (req: Request): Promise<Response> => {
+  const handle = async (req: Request, server?: unknown): Promise<Response> => {
+    trackServer(server)
+    const origin = req.headers.get("origin")
+    if (origin !== null && !allowedOrigins.has(origin) && !isLoopbackOrigin(origin)) {
+      return refuse(403, `origin ${origin} is not in allowedOrigins`)
+    }
     if (req.method !== "POST") {
       return json(
         { jsonrpc: "2.0", id: null, error: { code: -32600, message: "expected POST" } },
         405,
       )
+    }
+
+    // Browsers can send other types cross-origin without a preflight.
+    if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+      return refuse(415, "expected content-type application/json")
     }
 
     const headerVersion = req.headers.get("mcp-protocol-version")
@@ -136,8 +211,9 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
 
     let raw: unknown
     try {
-      raw = await req.json()
-    } catch {
+      raw = JSON.parse(await readTextBody(req, maxBytes === undefined ? {} : { maxBytes }))
+    } catch (e) {
+      if (e instanceof HyperError) return refuse(e.status, e.message)
       return json(
         { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } },
         400,
@@ -196,7 +272,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
               return rpcErr(msg.id ?? null, -32001, `unauthorized: ${params.name}`)
             }
           }
-          const output = await callTool(params.name, params.arguments)
+          const output = await callTool(params.name, params.arguments, req)
           const isRecord = output !== null && typeof output === "object" && !Array.isArray(output)
           return rpcOk(msg.id ?? null, {
             content: [{ type: "text", text: JSON.stringify(output) }],
@@ -207,8 +283,13 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
           return rpcErr(msg.id ?? null, -32601, `method not found: ${msg.method}`)
       }
     } catch (e) {
-      const err = e as { code?: number; message?: string; data?: unknown }
-      return rpcErr(msg.id ?? null, err.code ?? -32000, err.message ?? "server error", err.data)
+      const id = msg.id ?? null
+      // Bad arguments, such as a missing path param.
+      if (e instanceof HyperError) return rpcErr(id, -32602, e.message)
+      const err = e as { code?: unknown; message?: string; data?: unknown }
+      if (typeof err.code === "number") return rpcErr(id, err.code, err.message ?? "", err.data)
+      console.error("hyper: MCP request failed:", e)
+      return rpcErr(id, -32603, "internal error")
     }
   }
 
@@ -254,4 +335,8 @@ function json(body: unknown, status: number, headers?: Record<string, string>): 
   return status === 200 && !headers
     ? Response.json(body)
     : Response.json(body, { status, ...(headers && { headers }) })
+}
+
+function refuse(status: number, message: string): Response {
+  return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message } }, status)
 }

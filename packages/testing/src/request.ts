@@ -6,7 +6,7 @@
  * without the ceremony of building headers by hand.
  */
 
-import type { HttpMethod } from "@hyper/core"
+import { type HttpMethod, setClientIp } from "@hyper/core"
 
 export interface FakeRequestInit {
   readonly query?: Record<string, string | number | boolean>
@@ -15,6 +15,7 @@ export interface FakeRequestInit {
   readonly text?: string
   readonly auth?: string
   readonly cookie?: Record<string, string> | string
+  /** The caller's socket address, as `clientIp()` sees it. */
   readonly ip?: string
   readonly headers?: Record<string, string>
   readonly origin?: string
@@ -34,7 +35,6 @@ export function fakeRequest(method: HttpMethod, path: string, init: FakeRequestI
     const cookie = typeof init.cookie === "string" ? init.cookie : toCookieHeader(init.cookie)
     headers.set("cookie", cookie)
   }
-  if (init.ip) headers.set("x-forwarded-for", init.ip)
 
   let body: BodyInit | undefined
   if (init.json !== undefined) {
@@ -47,7 +47,9 @@ export function fakeRequest(method: HttpMethod, path: string, init: FakeRequestI
     if (!headers.has("content-type")) headers.set("content-type", "text/plain; charset=utf-8")
   }
 
-  return new Request(url, { method, headers, ...(body !== undefined && { body }) })
+  const req = new Request(url, { method, headers, ...(body !== undefined && { body }) })
+  if (init.ip) setClientIp(req, init.ip)
+  return req
 }
 
 function toCookieHeader(jar: Record<string, string>): string {

@@ -22,6 +22,16 @@ This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framew
 6. Use `.ts` extensions on relative imports (`from "./routes/users.ts"`).
 7. Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>()` for modular route files.
 
+## Security
+
+- Protect routes with auth middleware on the app, and open public ones with `meta: { auth: false }`. Tools exposed over MCP need auth too.
+- Mark login, reset, and token routes `meta: { authEndpoint: true }` and add `authRateLimit()`.
+- Check that the caller may access the record, not only that they are signed in.
+- Throw `createError()` for messages the client should see. Never put a caught error's message in a response.
+- Don't read `X-Forwarded-For` directly. Use `clientIp()` from `@hyper/core`, and set `trustedProxies` only to the number of proxies in front of the app.
+- Keep secrets in validated env, never in code, logs, or responses.
+- Run `hyper security --check` after changing routes, auth, or plugins.
+
 ## Installing & managing components
 
 Always use the `hyper` CLI instead of hand-writing component boilerplate:

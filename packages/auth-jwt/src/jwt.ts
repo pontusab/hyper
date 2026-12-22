@@ -52,6 +52,23 @@ const HMAC_ALG: Record<JwtAlgorithm, "sha256" | "sha384" | "sha512"> = {
   HS512: "sha512",
 }
 
+function parsePart(part: string): Record<string, unknown> {
+  let value: unknown
+  try {
+    value = JSON.parse(Buffer.from(part, "base64url").toString("utf8"))
+  } catch {
+    throw new JwtError("invalid_token", "malformed jwt")
+  }
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
+    throw new JwtError("invalid_token", "malformed jwt")
+  }
+  return value as Record<string, unknown>
+}
+
+function isNumericDate(value: unknown): boolean {
+  return value === undefined || (typeof value === "number" && Number.isFinite(value))
+}
+
 const DEFAULT_ALGS: ReadonlySet<string> = new Set(["HS256"])
 
 export interface CompiledJwtVerifier {
@@ -89,7 +106,7 @@ export function compileJwtVerifier(options: VerifyOptions): CompiledJwtVerifier 
       const p = token.slice(dot1 + 1, dot2)
       const sig = token.slice(dot2 + 1)
 
-      const header = JSON.parse(Buffer.from(h, "base64url").toString("utf8")) as JwtHeader
+      const header = parsePart(h) as unknown as JwtHeader
       const alg = header.alg as JwtAlgorithm
       if (!allowed.has(alg)) throw new JwtError("alg_not_allowed", `disallowed alg: ${alg}`)
 
@@ -103,8 +120,12 @@ export function compileJwtVerifier(options: VerifyOptions): CompiledJwtVerifier 
         throw new JwtError("bad_signature", "jwt signature mismatch")
       }
 
-      const payload = JSON.parse(Buffer.from(p, "base64url").toString("utf8")) as JwtPayload
+      const payload = parsePart(p) as JwtPayload
       const now = Math.floor(Date.now() / 1000)
+      // `"exp": "1700000000"` would otherwise be skipped, giving a token that never expires.
+      if (!isNumericDate(payload.exp) || !isNumericDate(payload.nbf)) {
+        throw new JwtError("invalid_token", "exp and nbf must be numbers")
+      }
       if (typeof payload.exp === "number" && now > payload.exp + skew) {
         throw new JwtError("expired", "jwt expired")
       }

@@ -5,11 +5,19 @@
  *
  * Safety:
  *   - Hard-disabled unless enabled=true (or NODE_ENV !== "production").
- *   - Denies requests not coming from loopback.
+ *   - Only accepts connections from this machine, going by the socket address.
+ *   - Rejects foreign `Host` and `Origin` headers, so a web page you visit can't call it.
+ *   - Masks credentials in recorded requests before showing them.
  *   - Never projects routes tagged `meta.internal: true`.
  */
 
-import type { HyperApp, HyperPlugin } from "@hyper/core"
+import {
+  type HyperApp,
+  type HyperPlugin,
+  clientIp,
+  readTextBody,
+  requestPathname,
+} from "@hyper/core"
 import { DevRecorder } from "./recorder.ts"
 import { type DevTool, buildTools } from "./tools.ts"
 
@@ -22,31 +30,16 @@ export interface DevMcpConfig {
   readonly enabled?: boolean
   /** URL path the dev MCP server lives at. Default: /.hyper/mcp */
   readonly path?: string
-  /** Extra IP prefixes permitted in addition to 127.* and ::1. */
+  /**
+   * Extra client IPs and hostnames to accept besides loopback, such as a container's gateway
+   * address. Anyone who can reach these can read recorded traffic and call any route.
+   */
   readonly allowedHosts?: readonly string[]
   readonly recorder?: DevRecorder
 }
 
-const LOOPBACK = new Set(["127.0.0.1", "::1", "localhost"])
-
-function fastPathname(rawUrl: string): string {
-  let afterScheme: number
-  if (rawUrl.charCodeAt(4) === 58 /* ':' */) {
-    afterScheme = 7
-  } else if (rawUrl.charCodeAt(5) === 58 /* ':' */) {
-    afterScheme = 8
-  } else {
-    const idx = rawUrl.indexOf("://")
-    if (idx < 0) return "/"
-    afterScheme = idx + 3
-  }
-  const pathStart = rawUrl.indexOf("/", afterScheme)
-  if (pathStart < 0) return "/"
-  const qIdx = rawUrl.indexOf("?", pathStart)
-  const hIdx = rawUrl.indexOf("#", pathStart)
-  const end = qIdx < 0 ? hIdx : hIdx < 0 ? qIdx : qIdx < hIdx ? qIdx : hIdx
-  return end < 0 ? rawUrl.slice(pathStart) : rawUrl.slice(pathStart, end)
-}
+const LOOPBACK = ["127.0.0.1", "::1", "localhost"]
+const MAX_RECORDED_BODY = 64 * 1024
 
 export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
   const enabled = config.enabled ?? process.env.NODE_ENV !== "production"
@@ -63,6 +56,7 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
 
   const requestIds = new WeakMap<Request, string>()
   const startTimes = new WeakMap<Request, number>()
+  const bodies = new WeakMap<Request, string>()
 
   return {
     name: "@hyper/dev-mcp",
@@ -72,18 +66,20 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
     },
     request: {
       preRoute({ req }) {
-        if (fastPathname(req.url) !== base) return
-        if (!isLocal(req, allowed)) {
-          return new Response(JSON.stringify({ error: "forbidden" }), {
-            status: 403,
-            headers: { "content-type": "application/json" },
-          })
+        if (requestPathname(req) !== base) return
+        const denied = whyDenied(req, allowed)
+        if (denied !== null) {
+          return Response.json({ error: "forbidden", message: denied }, { status: 403 })
         }
         if (req.method !== "POST") {
           return new Response(JSON.stringify({ error: "method_not_allowed" }), {
             status: 405,
             headers: { "content-type": "application/json" },
           })
+        }
+        // Browsers can send other types cross-origin without a preflight.
+        if (!req.headers.get("content-type")?.startsWith("application/json")) {
+          return Response.json({ error: "unsupported_media_type" }, { status: 415 })
         }
         const headerVersion = req.headers.get("mcp-protocol-version")
         if (headerVersion !== null && !SUPPORTED_MCP_PROTOCOLS.has(headerVersion)) {
@@ -116,14 +112,22 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
             return handle(body, tools)
           })
       },
-      before({ req }) {
+      async before({ req }) {
         requestIds.set(req, crypto.randomUUID())
         startTimes.set(req, performance.now())
+        // By `after`, the body has been consumed.
+        const size = Number(req.headers.get("content-length") ?? 0)
+        if (req.body && size <= MAX_RECORDED_BODY) {
+          bodies.set(
+            req,
+            await readTextBody(req.clone(), { maxBytes: MAX_RECORDED_BODY }).catch(() => ""),
+          )
+        }
       },
-      async after({ req, res, route }) {
+      after({ req, res, route }) {
         if (!appRef) return
         if (route?.meta.internal) return
-        const pathname = fastPathname(req.url)
+        const pathname = requestPathname(req)
         if (pathname === base) return
         const url = new URL(req.url)
         recorder.push({
@@ -136,21 +140,14 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
           startedAt: Date.now(),
           headers: Object.fromEntries(req.headers.entries()),
           query: Object.fromEntries(url.searchParams.entries()),
-          ...(req.body
-            ? {
-                body: await req
-                  .clone()
-                  .text()
-                  .catch(() => ""),
-              }
-            : {}),
+          ...(bodies.has(req) && { body: bodies.get(req)! }),
         })
       },
       onError({ req, error, route }) {
         recorder.pushError({
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
-          path: fastPathname(req.url),
+          path: requestPathname(req),
           ...(route?.path !== undefined && { route: route.path }),
           at: Date.now(),
           message: error instanceof Error ? error.message : String(error),
@@ -300,13 +297,21 @@ function extractHostName(rawHost: string): string {
   return colon < 0 ? trimmed : trimmed.slice(0, colon)
 }
 
-function isLocal(req: Request, allowed: Set<string>): boolean {
-  const host = extractHostName(req.headers.get("host") ?? "")
-  if (allowed.has(host)) return true
-  // When behind a proxy / inside Bun.serve, fall back to x-forwarded-for.
-  const xff = req.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-  if (xff && allowed.has(xff)) return true
-  return !host || host === "local"
+function whyDenied(req: Request, allowed: ReadonlySet<string>): string | null {
+  const ip = clientIp(req)
+  if (ip === null) {
+    return "Can't see the caller's IP. Pass the server along: `fetch: (req, server) => app.fetch(req, server)`."
+  }
+  if (!ip.startsWith("127.") && !allowed.has(ip)) return `${ip} is not a local address.`
+  // DNS rebinding points an attacker's domain at 127.0.0.1, so a local socket isn't enough.
+  const host = extractHostName(req.headers.get("host") ?? new URL(req.url).host)
+  if (!allowed.has(host)) return `Host "${host}" is not allowed.`
+  const origin = req.headers.get("origin")
+  if (origin !== null) {
+    const name = URL.canParse(origin) ? extractHostName(new URL(origin).host) : origin
+    if (!allowed.has(name)) return `Origin "${origin}" is not allowed.`
+  }
+  return null
 }
 
 /** @deprecated Use {@link devMcp}. */

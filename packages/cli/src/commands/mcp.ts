@@ -1,12 +1,13 @@
 /**
- * `hyper mcp` — serve the app over MCP (JSON-RPC).
+ * `hyper mcp` — serve the app over MCP (JSON-RPC) on localhost. `--host 0.0.0.0` exposes it
+ *   to the network.
  * `hyper mcp --audit` — print the exposed surface without serving.
  * `hyper mcp --manifest` — write the manifest JSON to stdout.
  */
 
 import { type ParsedArgs, isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
-import { loadApp, loadComponentModule } from "../load-app.ts"
+import { loadApp, loadComponentModule, loadInstalledConverters } from "../load-app.ts"
 
 export async function runMcp(args: ParsedArgs): Promise<number> {
   const entry = await resolveEntry(args.positional)
@@ -26,7 +27,7 @@ export async function runMcp(args: ParsedArgs): Promise<number> {
   }
 
   if (args.flags.manifest === true) {
-    const manifest = app.toMCPManifest()
+    const manifest = app.toMCPManifest({ converters: await loadInstalledConverters() })
     console.log(JSON.stringify(manifest, null, 2))
     return 0
   }
@@ -41,10 +42,11 @@ export async function runMcp(args: ParsedArgs): Promise<number> {
     return 0
   }
 
-  const server = mod.mcpServer(app)
+  const server = mod.mcpServer(app, { converters: await loadInstalledConverters() })
   const port = Number(args.flags.port ?? process.env.PORT ?? 5174)
-  const bun = Bun.serve({ port, fetch: server.handle })
-  console.log(`MCP server listening on http://localhost:${bun.port}`)
+  const hostname = typeof args.flags.host === "string" ? args.flags.host : "localhost"
+  const bun = Bun.serve({ port, hostname, fetch: server.handle })
+  console.log(`MCP server listening on http://${bun.hostname}:${bun.port}`)
   process.on("SIGTERM", () => bun.stop(false))
   process.on("SIGINT", () => bun.stop(false))
   return await new Promise<number>(() => {})

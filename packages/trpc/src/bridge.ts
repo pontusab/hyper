@@ -43,7 +43,7 @@ export function trpcHandler<Ctx>(
     if (!procName) {
       return json({ error: { code: "BAD_REQUEST", message: "missing procedure" } }, 400)
     }
-    const proc = procedures[procName]
+    const proc = Object.hasOwn(procedures, procName) ? procedures[procName] : undefined
     if (!proc) {
       return json({ error: { code: "NOT_FOUND", message: `unknown procedure: ${procName}` } }, 404)
     }
@@ -61,16 +61,17 @@ export function trpcHandler<Ctx>(
       return json({ result: { data } }, 200)
     } catch (e) {
       opts.onError?.({ path: procName, error: e })
-      const err = e as { code?: string; message?: string; cause?: unknown }
-      return json(
-        {
-          error: {
-            code: err.code ?? "INTERNAL_SERVER_ERROR",
-            message: err.message ?? "tRPC procedure failed",
-          },
-        },
-        statusOf(e) ?? 500,
-      )
+      const status = statusOf(e)
+      if (status === undefined) {
+        // The message may hold internals such as SQL, so only the server sees it.
+        if (!opts.onError) console.error(`hyper: tRPC procedure "${procName}" failed:`, e)
+        return json(
+          { error: { code: "INTERNAL_SERVER_ERROR", message: "Internal server error" } },
+          500,
+        )
+      }
+      const { code, message } = e as { code: string; message: string }
+      return json({ error: { code, message } }, status)
     }
   }
 }
