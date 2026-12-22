@@ -32,15 +32,15 @@ export default new Hyper()
 
 ## Options
 
-| Option            | Default         | Description                                                                           |
-| ----------------- | --------------- | ------------------------------------------------------------------------------------- |
-| `keys`            | `undefined`     | Static key list (`string[]`) or `Record<string, ApiKeyInfo>` pre-hashed at boot.      |
-| `verify`          | `undefined`     | Dynamic `(key, req) => ApiKeyInfo \| boolean \| null` callback (sync or async).       |
-| `headers`         | `["x-api-key"]` | Header names inspected for the API key.                                               |
-| `bearer`          | `true`          | Accept `Authorization: Bearer <key>`.                                                 |
-| `queryParam`      | `undefined`     | Optional query parameter name (disabled by default to avoid leaking secrets in URLs). |
-| `prefix`          | `undefined`     | Rejects keys not starting with this prefix before hitting `verify`.                   |
-| `scopes`          | `undefined`     | Required scopes that the verified key must carry (`403 Forbidden` if missing).        |
-| `cacheTtlMs`      | `0`             | In-memory TTL cache for `verify` results, keyed by SHA-256 digest (never plaintext).  |
-| `cacheMaxEntries` | `1000`          | Upper bound on cached verification entries.                                           |
-| `realm`           | `"api"`         | Realm emitted in the `WWW-Authenticate: Bearer` challenge header.                     |
+| Option            | Default         | Description                                                                                                                    |
+| ----------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `keys`            | `undefined`     | Static key list (`string[]`) or `Record<string, ApiKeyInfo>` pre-hashed at boot.                                               |
+| `verify`          | `undefined`     | Dynamic `(key, req) => ApiKeyInfo \| boolean \| null` callback (sync or async). Any falsy return value is rejected with `401`. |
+| `headers`         | `["x-api-key"]` | Header names inspected for the API key.                                                                                        |
+| `bearer`          | `true`          | Accept `Authorization: Bearer <key>`.                                                                                          |
+| `queryParam`      | `undefined`     | Optional query parameter name (disabled by default to avoid leaking secrets in URLs).                                          |
+| `prefix`          | `undefined`     | Rejects keys not starting with this prefix before hitting `verify`.                                                            |
+| `scopes`          | `undefined`     | Required scopes that the verified key must carry (`403 Forbidden` if missing).                                                 |
+| `cacheTtlMs`      | `0`             | In-memory TTL cache for `verify` results, keyed by SHA-256 digest (never plaintext).                                           |
+| `cacheMaxEntries` | `1000`          | Upper bound on cached verification entries.                                                                                    |
+| `realm`           | `"api"`         | Realm emitted in the `WWW-Authenticate: Bearer` challenge header.                                                              |

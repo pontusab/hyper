@@ -129,6 +129,79 @@ describe("@hyper/session CSRF double-submit", () => {
     const r2 = await a.fetch(new Request("http://local/safe", { headers: { cookie: sid } }))
     expect(r2.status).toBe(200)
   })
+
+  test("rejects a CSRF token planted before login and rotates on regenerate()", async () => {
+    const s = memorySessions()
+    const appWithRegen = new Hyper()
+      .use(session({ secret: SECRET, secure: false, store: s }))
+      .use(csrfGuard({ secure: false }))
+      .post("/login", ({ ctx }) => {
+        ctx.session!.regenerate()
+        ctx.session!.set("user", "ann")
+        return "ok"
+      })
+      .post("/pay", () => "paid")
+      .post("/logout", ({ ctx }) => {
+        ctx.session!.destroy()
+        return "bye"
+      })
+
+    const post = (path: string, headers: Record<string, string>) =>
+      appWithRegen.fetch(new Request(`http://local${path}`, { method: "POST", headers }))
+
+    const login1 = await post("/login", { cookie: "csrf=planted" })
+    const cookies1 = login1.headers.getSetCookie()
+    const sid1 = cookies1.find((c) => c.startsWith("hyper.sid="))!.split(";")[0]!
+    const csrf1Pair = cookies1.find((c) => c.startsWith("csrf="))!.split(";")[0]!
+    const csrf1 = csrf1Pair.split("=", 2)[1]!
+    expect(csrf1).not.toBe("planted")
+
+    // Planted pre-login token must fail even when cookie and header agree.
+    const planted = await post("/pay", {
+      cookie: `csrf=planted; ${sid1}`,
+      "x-csrf-token": "planted",
+    })
+    expect(planted.status).toBe(403)
+
+    // Session-bound token from login succeeds.
+    const okPay = await post("/pay", {
+      cookie: `${csrf1Pair}; ${sid1}`,
+      "x-csrf-token": csrf1,
+    })
+    expect(okPay.status).toBe(200)
+
+    // Regenerating the session issues a new CSRF token and invalidates the old one.
+    const login2 = await post("/login", {
+      cookie: `${csrf1Pair}; ${sid1}`,
+      "x-csrf-token": csrf1,
+    })
+    expect(login2.status).toBe(200)
+    const cookies2 = login2.headers.getSetCookie()
+    const sid2 = cookies2.find((c) => c.startsWith("hyper.sid="))!.split(";")[0]!
+    const csrf2Pair = cookies2.find((c) => c.startsWith("csrf="))!.split(";")[0]!
+    const csrf2 = csrf2Pair.split("=", 2)[1]!
+    expect(csrf2).not.toBe(csrf1)
+
+    const stale = await post("/pay", {
+      cookie: `${csrf1Pair}; ${sid2}`,
+      "x-csrf-token": csrf1,
+    })
+    expect(stale.status).toBe(403)
+
+    const fresh = await post("/pay", {
+      cookie: `${csrf2Pair}; ${sid2}`,
+      "x-csrf-token": csrf2,
+    })
+    expect(fresh.status).toBe(200)
+
+    // Destroying the session clears the csrf cookie.
+    const out = await post("/logout", {
+      cookie: `${csrf2Pair}; ${sid2}`,
+      "x-csrf-token": csrf2,
+    })
+    expect(out.status).toBe(200)
+    expect(out.headers.getSetCookie().some((c) => c.startsWith("csrf=; Max-Age=0"))).toBe(true)
+  })
 })
 
 describe("@hyper/session lifecycle", () => {

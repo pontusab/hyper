@@ -118,4 +118,36 @@ describe("@hyper/cache never shares private responses", () => {
     await Bun.sleep(1)
     logged.mockRestore()
   })
+
+  test("Range requests skip the cache and never poison cached full responses", async () => {
+    const { get, calls } = setup({}, (req) => {
+      if (req.headers.get("range") === "bytes=0-2") {
+        return new Response("012", {
+          status: 206,
+          headers: { "content-range": "bytes 0-2/10" },
+        })
+      }
+      return new Response("0123456789", { status: 200 })
+    })
+
+    // Cold cache: a Range request must not store its 206 for other callers.
+    const partial1 = await get({ range: "bytes=0-2" })
+    expect(partial1.status).toBe(206)
+    expect(partial1.body).toBe("012")
+
+    const full1 = await get()
+    expect(full1.status).toBe(200)
+    expect(full1.body).toBe("0123456789")
+
+    // Warm cache: a Range request must bypass the cached 200 and still receive 206.
+    const partial2 = await get({ range: "bytes=0-2" })
+    expect(partial2.status).toBe(206)
+    expect(partial2.body).toBe("012")
+
+    // Subsequent full request still hits the cached 200.
+    const full2 = await get()
+    expect(full2.status).toBe(200)
+    expect(full2.body).toBe("0123456789")
+    expect(calls()).toBe(3)
+  })
 })

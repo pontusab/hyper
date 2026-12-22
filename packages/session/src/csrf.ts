@@ -1,10 +1,13 @@
 /**
- * CSRF double-submit protection for cookie-authenticated routes.
+ * CSRF protection for cookie-authenticated routes.
  *
  * Strategy: on every response where a session is active, we issue a
- * non-HttpOnly `csrf` cookie containing a random token. For mutating
- * methods (POST/PUT/PATCH/DELETE), we verify that the client echoed
- * the token back in the `X-CSRF-Token` header (constant-time compare).
+ * non-HttpOnly `csrf` cookie containing a token derived from the session ID
+ * (HMAC-SHA256 with the session secret). For mutating methods
+ * (POST/PUT/PATCH/DELETE), we verify in constant time that the client echoed
+ * the token in the `X-CSRF-Token` header AND that it matches the active
+ * session, so a cookie planted before login or from a sibling subdomain
+ * cannot be used after login or `session.regenerate()`.
  *
  * Usage:
  *
@@ -12,16 +15,18 @@
  *   const guard = csrfGuard()
  *   route.post("/mutate").use(sess).use(guard).handle(...)
  *
- * Or pre-bind the pair:
- *
- *   const { session: sess, csrf: guard } = sessionWithCsrf({ secret })
- *
  * Pure-bearer endpoints that deliberately ignore cookies can omit
  * `csrfGuard()` — it only acts when `ctx.session` is present.
  */
 
 import { randomBytes, timingSafeEqual } from "node:crypto"
 import { type HandlerReturn, type Middleware, coerce, createError, isThenable } from "@hyper/core"
+
+/** Internal channel from `session()` to `csrfGuard()` for session-bound tokens. */
+export const CSRF_TOKEN: unique symbol = Symbol.for("@hyper/session/csrf-token")
+
+/** `string` = active session token, `""` = destroyed session, `null` = no session. */
+export type CsrfTokenFn = () => string | null
 
 export interface CsrfConfig {
   readonly cookieName?: string
@@ -41,24 +46,39 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
   const secure = config.secure ?? true
   const exempt = new Set((config.exemptMethods ?? DEFAULT_EXEMPT).map((m) => m.toUpperCase()))
   const cookieSuffix = `; Path=/; SameSite=${sameSite}${secure ? "; Secure" : ""}`
+  const clearCookie = `${cookieName}=; Max-Age=0${cookieSuffix}`
 
-  const attachCsrfCookie = (out: HandlerReturn): Response => {
+  const setToken = (out: HandlerReturn, token: string): Response => {
     const res = out instanceof Response ? out : coerce(out)
-    res.headers.append("set-cookie", `${cookieName}=${newToken()}${cookieSuffix}`)
+    res.headers.append("set-cookie", `${cookieName}=${token}${cookieSuffix}`)
+    return res
+  }
+
+  const clearToken = (out: HandlerReturn): Response => {
+    const res = out instanceof Response ? out : coerce(out)
+    res.headers.append("set-cookie", clearCookie)
     return res
   }
 
   const mw: Middleware = ({ ctx, req, next }) => {
-    const sess = (ctx as { session?: { id?: string } }).session
+    const sess = (ctx as { session?: { id?: string; [CSRF_TOKEN]?: CsrfTokenFn } }).session
     if (!sess) return next()
 
+    const bound = sess[CSRF_TOKEN]
+    const initialId = sess.id ?? ""
     // Only enforce CSRF on cookie-loaded sessions (new logins have no csrf cookie to echo yet).
-    const isEstablished = !!sess.id
+    const isEstablished = initialId !== ""
     const cookieToken = readCookie(req, cookieName)
 
     if (isEstablished && !exempt.has(req.method)) {
       const headerToken = req.headers.get(headerName)
-      if (!cookieToken || !headerToken || !constantTimeEq(cookieToken, headerToken)) {
+      const expected = bound ? bound.call(sess) : null
+      const valid =
+        cookieToken !== null &&
+        headerToken !== null &&
+        constantTimeEq(cookieToken, headerToken) &&
+        (expected === null || (expected !== "" && constantTimeEq(cookieToken, expected)))
+      if (!valid) {
         throw createError({
           status: 403,
           code: "csrf_token_mismatch",
@@ -69,12 +89,28 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
       }
     }
 
-    const out = next()
-    if (cookieToken) return out
-    if (isThenable<HandlerReturn>(out)) {
-      return out.then(attachCsrfCookie)
+    const syncCookie = (out: HandlerReturn): HandlerReturn => {
+      if (bound) {
+        const nextToken = bound.call(sess)
+        if (nextToken === "") {
+          return cookieToken !== null ? clearToken(out) : out
+        }
+        if (nextToken === null) return out
+        if (cookieToken !== null && constantTimeEq(cookieToken, nextToken)) return out
+        return setToken(out, nextToken)
+      }
+      // Fallback for custom `ctx.session` objects not created by `@hyper/session`.
+      const currentId = sess.id ?? ""
+      if (!currentId) return out
+      if (cookieToken !== null && currentId === initialId) return out
+      return setToken(out, newToken())
     }
-    return attachCsrfCookie(out)
+
+    const out = next()
+    if (isThenable<HandlerReturn>(out)) {
+      return out.then(syncCookie)
+    }
+    return syncCookie(out)
   }
   ;(mw as unknown as { __hyperTag: string }).__hyperTag = "@hyper/session:csrf"
   return mw

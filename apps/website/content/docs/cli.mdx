@@ -8,19 +8,19 @@ Run commands via `bunx hyper <command>` or add `@usehyper/cli` to your project s
 
 ## Core commands
 
-| Command                  | Description                                                                      |
-| ------------------------ | -------------------------------------------------------------------------------- |
-| `hyper init [template]`  | Scaffold a project (`minimal`, `api`, `ai`, `production`).                       |
-| `hyper dev [entry]`      | Start development server with hot reload and request logging.                    |
-| `hyper build [entry]`    | Compile standalone AOT binary with `route-graph.json`.                           |
-| `hyper routes [entry]`   | Print the resolved route table (`method`, `path`, schemas, meta).                |
-| `hyper test`             | Run tests (`--aot`, `--fuzz`, `--types`).                                        |
-| `hyper typecheck`        | Run TypeScript typechecking across the project.                                  |
-| `hyper env --check`      | Validate declared `env` schema against the current environment.                  |
-| `hyper security --check` | Audit security baseline settings and misconfigurations.                          |
-| `hyper bench [entry]`    | Run a local HTTP throughput benchmark against the app.                           |
-| `hyper compress <dir>`   | Write `.zst`, `.br`, and `.gz` files for `staticFiles({ precompressed: true })`. |
-| `hyper version`          | Print CLI and runtime version info.                                              |
+| Command                  | Description                                                                                               |
+| ------------------------ | --------------------------------------------------------------------------------------------------------- |
+| `hyper init [template]`  | Scaffold a project (`minimal`, `api`, `ai`, `production`).                                                |
+| `hyper dev [entry]`      | Start development server with hot reload and request logging.                                             |
+| `hyper build [entry]`    | Compile standalone AOT binary with `route-graph.json`.                                                    |
+| `hyper routes [entry]`   | Print the resolved route table (`method`, `path`, schemas, meta).                                         |
+| `hyper test`             | Run tests (`--aot`, `--fuzz`, `--types`).                                                                 |
+| `hyper typecheck`        | Run TypeScript typechecking across the project.                                                           |
+| `hyper env --check`      | Validate declared `env` schema and print variable names only (pass `--unsafe-print` for resolved values). |
+| `hyper security --check` | Audit security baseline settings and misconfigurations.                                                   |
+| `hyper bench [entry]`    | Run a local HTTP throughput benchmark against the app.                                                    |
+| `hyper compress <dir>`   | Write `.zst`, `.br`, and `.gz` files for `staticFiles({ precompressed: true })`.                          |
+| `hyper version`          | Print CLI and runtime version info.                                                                       |
 
 ## Code generation & introspection
 

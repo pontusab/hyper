@@ -44,6 +44,11 @@ export function useEnv<T = Record<string, unknown>>(): T {
   return env as T
 }
 
+/** Current request's env, or `{}` when no env schema is active. */
+export function currentEnv(): Record<string, unknown> {
+  return envStorage?.getStore() ?? {}
+}
+
 export function withEnv<T>(env: Record<string, unknown>, fn: () => T): T {
   if (envStorage === null) envStorage = new AsyncLocalStorage<Record<string, unknown>>()
   return envStorage.run(env, fn)

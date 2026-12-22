@@ -104,7 +104,7 @@
     },
     "packages/api-key": {
       "name": "@hyper/api-key",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -137,7 +137,7 @@
     },
     "packages/cache": {
       "name": "@hyper/cache",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -159,7 +159,7 @@
     },
     "packages/cli": {
       "name": "@usehyper/cli",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "bin": {
         "hyper": "bin/hyper.js",
       },
@@ -207,7 +207,7 @@
     },
     "packages/core": {
       "name": "@hyper/core",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "devDependencies": {
         "@types/bun": "1.5.0",
         "expect-type": "1.2.2",
@@ -226,7 +226,7 @@
     },
     "packages/create-hyper": {
       "name": "create-hyper",
-      "version": "1.2.0",
+      "version": "1.3.0",
       "bin": {
         "create-hyper": "bin/create-hyper.js",
       },
@@ -339,7 +339,7 @@
     },
     "packages/log": {
       "name": "@hyper/log",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -454,7 +454,7 @@
     },
     "packages/session": {
       "name": "@hyper/session",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",

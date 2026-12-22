@@ -3,14 +3,11 @@ import { resolveEntry } from "../entry.ts"
 import { loadApp, loadComponentModule } from "../load-app.ts"
 
 /**
- * `hyper env --check` — boots the app just far enough to run env parsing
- * and reports why/fix. Since boot happens on the first `fetch`, we send
- * a synthetic request through the app.
+ * `hyper env --check` — validate declared env schemas against the environment
+ * and print variable names only (never values, so secrets can't leak to CI logs).
  *
- * `hyper env --unsafe-print` — resolve env against declared schemas and
- * print the merged object. Secrets (as declared via `secret(...)` or
- * the `secrets: [...]` list) are redacted UNLESS this flag is passed,
- * so the opt-in makes leaking them an explicit, auditable action.
+ * `hyper env --unsafe-print` — resolve env against declared schemas and print
+ * the merged values. Explicit opt-in for local debugging.
  */
 export async function runEnvCheck(args: ParsedArgs): Promise<number> {
   const entry = await resolveEntry(args.positional)
@@ -33,23 +30,28 @@ export async function runEnvCheck(args: ParsedArgs): Promise<number> {
     }
     const cfg = app.__config
     const schemas = collectEnvSchemas(cfg)
-    const secretPaths = Array.isArray(cfg.env?.secrets) ? (cfg.env?.secrets ?? []) : []
+    if (schemas.length === 0) {
+      if (isJson(args.flags)) {
+        console.log(JSON.stringify({ ok: true, schema: false, keys: [] }))
+      } else {
+        console.log("no env schema")
+      }
+      return 0
+    }
+
     const source = cfg.env?.source ?? process.env
     const merged = await core.parseEnv(schemas, source as Record<string, string | undefined>)
 
     if (unsafe) {
-      const output = { ...merged }
-      if (isJson(args.flags)) console.log(JSON.stringify(output, null, 2))
-      else console.log(JSON.stringify(output, null, 2))
+      console.log(JSON.stringify({ ...merged }, null, 2))
       return 0
     }
 
-    const redacted = redact(merged, secretPaths)
+    const keys = collectKeys(merged)
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ ok: true, env: redacted }))
+      console.log(JSON.stringify({ ok: true, keys }))
     } else {
-      console.log("env ok")
-      console.log(JSON.stringify(redacted, null, 2))
+      console.log(keys.length > 0 ? `env ok (${keys.join(", ")})` : "env ok")
     }
     return 0
   } catch (e) {
@@ -80,13 +82,18 @@ function collectEnvSchemas(cfg: {
   return schemas
 }
 
-function redact(env: Record<string, unknown>, paths: readonly string[]): Record<string, unknown> {
-  if (paths.length === 0) return env
-  const out: Record<string, unknown> = { ...env }
-  for (const p of paths) {
-    if (p in out && out[p] !== undefined) {
-      out[p] = "[redacted]"
+function collectKeys(obj: Record<string, unknown>, prefix = ""): string[] {
+  const keys: string[] = []
+  for (const k of Object.keys(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k
+    const v = obj[k]
+    if (v !== null && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date)) {
+      const nested = collectKeys(v as Record<string, unknown>, path)
+      if (nested.length > 0) keys.push(...nested)
+      else keys.push(path)
+    } else {
+      keys.push(path)
     }
   }
-  return out
+  return keys
 }

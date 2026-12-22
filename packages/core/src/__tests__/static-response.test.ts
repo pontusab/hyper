@@ -27,4 +27,39 @@ describe("route.staticResponse() + Bun.serve native static routes", () => {
     expect(only.kind).toBe("static")
     expect(only.staticResponse).toBeInstanceOf(Response)
   })
+
+  test("native static routes carry default security headers and route overrides", async () => {
+    const page = new Response("<h1>Hi</h1>", { headers: { "content-type": "text/html" } })
+    const r = route
+      .get("/")
+      .meta({ headers: { "cache-control": "max-age=60" } })
+      .staticResponse(page)
+    const a = app({ routes: [r] })
+    const mounted = (a.routes["/"] as Record<string, Response>).GET!
+    expect(mounted).toBeInstanceOf(Response)
+    expect(mounted.headers.get("x-frame-options")).toBe("DENY")
+    expect(mounted.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(mounted.headers.get("cache-control")).toBe("max-age=60")
+    // Does not mutate the caller's Response object.
+    expect(page.headers.get("x-frame-options")).toBeNull()
+
+    // Live Bun.serve matches app.fetch().
+    const server = Bun.serve({ port: 0, routes: a.routes as never, fetch: a.fetch })
+    try {
+      const viaListen = await fetch(`http://localhost:${server.port}/`)
+      expect(viaListen.headers.get("x-frame-options")).toBe("DENY")
+      expect(viaListen.headers.get("x-content-type-options")).toBe("nosniff")
+      expect(viaListen.headers.get("cache-control")).toBe("max-age=60")
+    } finally {
+      await server.stop(true)
+    }
+
+    // Opting out via security.headers: false leaves default headers off.
+    const bare = app({
+      routes: [route.get("/").staticResponse(new Response("<h1>Hi</h1>"))],
+      security: { headers: false },
+    })
+    const bareMounted = (bare.routes["/"] as Record<string, Response>).GET!
+    expect(bareMounted.headers.get("x-frame-options")).toBeNull()
+  })
 })

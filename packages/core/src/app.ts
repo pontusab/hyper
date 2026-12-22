@@ -38,7 +38,7 @@ import {
   methodOverrideRejected,
   notFoundRouteResponse,
 } from "./dispatch.ts"
-import { parseEnv, withEnv } from "./env.ts"
+import { markSecrets, parseEnv, withEnv } from "./env.ts"
 import { HyperError } from "./error.ts"
 import {
   type ClientManifest,
@@ -145,11 +145,12 @@ export function app(config: AppConfig = {}): HyperApp {
   const derives = config.derive ?? []
   const hasDerives = derives.length > 0
   const envRequired = config.env?.schema !== undefined
+  const hasEnvSecrets = (config.env?.secrets?.length ?? 0) > 0
   const blueprint: ContextBlueprint = { decorators, derives }
 
   let bootedPromise: Promise<BootedState> | null = null
   let bootedCache: BootedState | null =
-    !envRequired && decorators.length === 0 && !hasBootPlugins
+    !envRequired && !hasEnvSecrets && decorators.length === 0 && !hasBootPlugins
       ? new BootedState({}, {}, noopAsync, blueprint)
       : null
 
@@ -157,9 +158,11 @@ export function app(config: AppConfig = {}): HyperApp {
     const envLayers: StandardSchemaV1[] = []
     if (config.env?.schema) envLayers.push(config.env.schema as StandardSchemaV1)
     const env = await parseEnv(envLayers, config.env?.source)
+    if (config.env?.secrets?.length) markSecrets(env, config.env.secrets)
 
     const { ctx: staticCtx, dispose } = await resolveStaticContext(blueprint, env)
 
+    let builtPlugins = 0
     try {
       for (let i = 0; i < plugins.length; i++) {
         const p = plugins[i]!
@@ -173,8 +176,19 @@ export function app(config: AppConfig = {}): HyperApp {
         }
         const onBuild = p.build
         if (onBuild) await onBuild(instance)
+        builtPlugins = i + 1
       }
     } catch (e) {
+      for (let j = builtPlugins - 1; j >= 0; j--) {
+        const d = plugins[j]?.dispose
+        if (d) {
+          try {
+            await d()
+          } catch (err) {
+            console.error("hyper: plugin dispose failed:", err)
+          }
+        }
+      }
       await dispose()
       throw e
     }

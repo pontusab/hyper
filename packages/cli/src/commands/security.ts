@@ -200,11 +200,14 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
 
   const hasAuthRl = plugins.some((p) => p.name === "@hyper/rate-limit:auth")
   const authRoutes = app.routeList.filter((r) => r.meta.authEndpoint === true)
-  if (authRoutes.length > 0 && !hasAuthRl) {
+  const unguardedAuth = hasAuthRl
+    ? []
+    : authRoutes.filter((r) => !(r.middlewareTags ?? []).includes("@hyper/rate-limit:auth"))
+  if (unguardedAuth.length > 0) {
     out.push({
       id: "sec-auth-rate",
       level: "fail",
-      message: `${authRoutes.length} route(s) marked authEndpoint but no auto-rate-limit plugin installed.`,
+      message: `${unguardedAuth.length} route(s) marked authEndpoint but no auto-rate-limit plugin installed.`,
       why: "Auth endpoints unthrottled are trivially credential-stuffable.",
       fix: "Add `authRateLimit()` from @hyper/rate-limit (limit: 10, window: '1m' is a good default).",
     })

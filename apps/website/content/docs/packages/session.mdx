@@ -4,7 +4,7 @@ seoTitle: Cookie Sessions and CSRF for Bun
 description: Signed HttpOnly cookie sessions with SQLite persistence and double-submit CSRF protection.
 ---
 
-`@hyper/session` manages server-backed sessions via HMAC-signed cookies (`HttpOnly`, `SameSite`, HTTPS-aware `Secure`) and includes `csrfGuard()` for double-submit CSRF verification on state-changing verbs.
+`@hyper/session` manages server-backed sessions via HMAC-signed cookies (`HttpOnly`, `SameSite`, HTTPS-aware `Secure`) and includes `csrfGuard()` for session-bound CSRF verification on state-changing verbs. `csrfGuard()` derives the token from the active session ID (HMAC-SHA256 with the session secret), rotates it on login and `ctx.session.regenerate()`, and clears it on `ctx.session.destroy()`.
 
 ## Install
 

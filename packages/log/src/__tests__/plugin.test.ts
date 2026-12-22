@@ -58,4 +58,32 @@ describe("@hyper/log plugin", () => {
     await a.fetch(new Request("http://localhost/", { headers: { "x-request-id": "req_abc" } }))
     expect(drain.events[0]!.request_id).toBe("req_abc")
   })
+
+  test("redacts fields listed in env.secrets automatically", async () => {
+    const drain = memoryDrain()
+    const r = route.get("/").handle((c) => {
+      const l = (c.ctx as unknown as { log?: { set: (f: object) => void } }).log
+      l?.set({
+        config: { DATABASE_URL: "postgres://app:hunter2@db/x", host: "db" },
+        db: { url: "postgres://nested:secret@db/y" },
+      })
+      return ok({ ok: true })
+    })
+    const a = app({
+      routes: [r],
+      env: {
+        secrets: ["DATABASE_URL", "db.url"],
+        source: { DATABASE_URL: "postgres://app:hunter2@db/x" },
+      },
+      plugins: [log({ drains: [drain] })],
+    })
+    await a.fetch(new Request("http://localhost/"))
+    const ev = drain.events[0] as unknown as {
+      config: { DATABASE_URL: string; host: string }
+      db: { url: string }
+    }
+    expect(ev.config.DATABASE_URL).toBe("[REDACTED]")
+    expect(ev.config.host).toBe("db")
+    expect(ev.db.url).toBe("[REDACTED]")
+  })
 })

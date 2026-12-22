@@ -3,8 +3,8 @@
   "registryUrl": "https://hyperjs.ai",
   "components": {
     "core": {
-      "version": "1.2.0",
-      "installedAt": "2026-12-22T11:08:18.040Z",
+      "version": "1.3.0",
+      "installedAt": "2026-12-22T11:52:43.936Z",
       "alias": "@hyper",
       "files": [
         {
@@ -17,11 +17,11 @@
         },
         {
           "path": "src/hyper/core/app.ts",
-          "sha256": "cdd03fab9759d8c057255286ab4160306b753be62a89de347832f094c05cb7f4"
+          "sha256": "c83d521001eb8eda25ddfb56d3fdb9af789af003fc9d9b2944722bfe9e629c3e"
         },
         {
           "path": "src/hyper/core/bun-routes.ts",
-          "sha256": "84102f608fb6dbd7f2fe230f36f8f8db8a7b9ecaf9c96bf95dd310523621fb57"
+          "sha256": "383c15392983bac175a2f672e7f67e0b3911ee0879020f5e9e8e90f9b1a60a51"
         },
         {
           "path": "src/hyper/core/client-ip.ts",
@@ -41,7 +41,7 @@
         },
         {
           "path": "src/hyper/core/env.ts",
-          "sha256": "926ce3133e6bb26f643892899ae34cd0803729859bdb3f6ce4b75cf9b2a35b17"
+          "sha256": "837102815683b4bc4776936441acc7d4fade18f4f01558cf465058848d51b3de"
         },
         {
           "path": "src/hyper/core/error.ts",
@@ -65,7 +65,7 @@
         },
         {
           "path": "src/hyper/core/hyper.ts",
-          "sha256": "111afc59fd29ad8e01540d6781c411cb6508c17eefcc97ad0e1164f652a5c9f3"
+          "sha256": "db52e494c4073e711da8949b0d551525752e89d5ce104abb8168b85ff7f2fc84"
         },
         {
           "path": "src/hyper/core/index.ts",
@@ -77,7 +77,7 @@
         },
         {
           "path": "src/hyper/core/middleware.ts",
-          "sha256": "34675f0c5d14483e7ecf98a19b92db3865c660ad8ac1a580467494f7cca68055"
+          "sha256": "2c46c082eaf530378e208742ff8e501b34be3bd33bb84456e343be4b7e0b7c7a"
         },
         {
           "path": "src/hyper/core/projection.ts",
@@ -112,6 +112,10 @@
           "sha256": "a40ca4224172f47c1dbd04dbe592b61d0a9dd1d9e6b5b1eac1b9a43e741b1c52"
         },
         {
+          "path": "src/hyper/core/sub-app.ts",
+          "sha256": "3e2095351d2324f237a6bd8ddb8c1d36f8b79a9bdee9dd1b422664ed9947b0de"
+        },
+        {
           "path": "src/hyper/core/timeout.ts",
           "sha256": "8c8789ff75cb84093d99ebfee9e46602e5bd11a93bc447b08564d9e58fde229c"
         },
@@ -126,8 +130,8 @@
       ]
     },
     "log": {
-      "version": "1.2.0",
-      "installedAt": "2026-12-22T11:08:18.041Z",
+      "version": "1.2.1",
+      "installedAt": "2026-12-22T11:52:43.937Z",
       "alias": "@hyper",
       "files": [
         {
@@ -156,7 +160,7 @@
         },
         {
           "path": "src/hyper/log/plugin.ts",
-          "sha256": "490af3dc264dec5378c870c3efb2ebb7d36552ca60c7e39b90db35c936e35058"
+          "sha256": "e0cefb269f9a39a6c8ddbf47b6a3319cfdfd74e4f5c513ba7e9b3b5cfd971553"
         },
         {
           "path": "src/hyper/log/prisma.ts",

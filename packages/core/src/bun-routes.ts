@@ -33,7 +33,7 @@ import {
   isBunNativePath,
   shadowedPaths,
 } from "./router.ts"
-import { assertNoProtoKeys } from "./security.ts"
+import { applyDefaultHeaders, assertNoProtoKeys } from "./security.ts"
 import {
   SchemaValidationError,
   type StandardSchemaV1Props,
@@ -887,7 +887,7 @@ export function buildBunRoutes(
       const cr = list[i]!
       const entry: Response | BunRouteHandler =
         nativeStatic && cr.isStatic && cr.staticResponse !== null
-          ? cr.staticResponse
+          ? prepareStaticResponse(cr.staticResponse, useHeaders, cr.routeOverrides)
           : cr.zeroArg && !hasLifecycleHooks && !hasDerives
             ? compileVerbHandler(cr, isParameterized)
             : tracked(compileVerbHandler(cr, isParameterized))
@@ -914,4 +914,26 @@ export function buildBunRoutes(
     }
   }
   return map
+}
+
+/** Bake default security headers and route overrides once, so Bun still serves natively. */
+function prepareStaticResponse(
+  res: Response,
+  useHeaders: boolean,
+  overrides: Readonly<Record<string, string>> | null,
+): Response {
+  if (!useHeaders && overrides === null) return res
+  const copy = res.clone()
+  if (useHeaders) {
+    return applyDefaultHeaders(copy, {
+      https: false,
+      emitHsts: false,
+      ...(overrides !== null && { overrides }),
+    })
+  }
+  for (const k in overrides) {
+    const v = overrides[k]
+    if (v !== undefined) copy.headers.set(k.toLowerCase(), v)
+  }
+  return copy
 }

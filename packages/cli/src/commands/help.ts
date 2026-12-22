@@ -246,8 +246,8 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
     usage: "hyper env [entry] [options]",
     summary: "Validate environment variables against your app's declared schema.",
     options: [
-      ["--check", "Validate env and print redacted values (default)"],
-      ["--unsafe-print", "Print resolved values without secret redaction"],
+      ["--check", "Validate env and print variable names only (default)"],
+      ["--unsafe-print", "Print resolved schema values without redaction"],
       ["--json", "Emit JSON output"],
     ],
     examples: ["hyper env --check", "hyper env --check --json"],

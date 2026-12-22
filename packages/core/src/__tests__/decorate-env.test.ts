@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { app, ok, route, useEnv } from "../index.ts"
+import { app, getSecretPaths, ok, route, useEnv } from "../index.ts"
 import type { StandardSchemaV1 } from "../standard-schema.ts"
 
 // Bare Standard Schema for env
@@ -79,5 +79,44 @@ describe("decorate + env", () => {
     const a = app({ routes: [r], plugins: [plugin] })
     await a.fetch(new Request("http://localhost/"))
     expect(calls).toEqual(["before", "after"])
+  })
+
+  test("env.secrets are attached to parsed env via getSecretPaths()", async () => {
+    const schema = envSchema()
+    const r = route.get("/env").handle(() => ok({ secrets: getSecretPaths(useEnv()) ?? [] }))
+    const a = app({
+      routes: [r],
+      env: { schema, secrets: ["NODE_ENV"], source: { NODE_ENV: "prod" } },
+    })
+    const res = await a.fetch(new Request("http://localhost/env"))
+    expect(await res.json()).toEqual({ secrets: ["NODE_ENV"] })
+  })
+
+  test("failed plugin boot disposes earlier plugins before retrying", async () => {
+    let disposed = 0
+    let attempts = 0
+    const p1 = {
+      name: "first",
+      build: () => {},
+      dispose: () => {
+        disposed++
+      },
+    }
+    const p2 = {
+      name: "second",
+      build: () => {
+        attempts++
+        if (attempts === 1) throw new Error("not ready")
+      },
+    }
+    const a = app({ routes: [route.get("/").handle(() => "ok")], plugins: [p1, p2] })
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      expect((await a.fetch(new Request("http://localhost/"))).status).toBe(500)
+      expect(disposed).toBe(1)
+      expect((await a.fetch(new Request("http://localhost/"))).status).toBe(200)
+    } finally {
+      logged.mockRestore()
+    }
   })
 })

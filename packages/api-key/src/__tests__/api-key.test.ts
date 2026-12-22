@@ -95,3 +95,25 @@ test("refuses to boot with an empty key", () => {
   expect(() => apiKey({ keys: [undefined as unknown as string] })).toThrow(/empty key/)
   expect(() => apiKey({ keys: { "": { id: "admin" } } })).toThrow(/empty key/)
 })
+
+test("rejects every falsy return value from verify (0, empty string, NaN)", async () => {
+  const rows = new Map<string, unknown>([
+    ["zero", 0],
+    ["empty", ""],
+    ["nan", Number.NaN],
+    ["active", 1],
+  ])
+  const app = new Hyper()
+    .use(apiKey({ verify: (key) => rows.get(key) as never }))
+    .get("/", ({ ctx }) => ok({ id: ctx.apiKey?.id }))
+
+  for (const k of ["zero", "empty", "nan", "missing"]) {
+    const res = await app.fetch(new Request("http://local/", { headers: { "x-api-key": k } }))
+    expect(res.status).toBe(401)
+  }
+  const okRes = await app.fetch(
+    new Request("http://local/", { headers: { "x-api-key": "active" } }),
+  )
+  expect(okRes.status).toBe(200)
+  expect(await okRes.json()).toEqual({ id: "verified" })
+})

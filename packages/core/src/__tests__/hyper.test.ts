@@ -131,6 +131,129 @@ describe("Hyper — prefix + sub-app composition", () => {
       ;(app as unknown as { use: (p: string, s: unknown) => void }).use("/x", {})
     }).toThrow(/must be a Hyper instance/i)
   })
+
+  test(".router() keeps prefix and middleware without publishing a duplicate copy", async () => {
+    const authed = new Hyper({ prefix: "/admin" })
+      .use(({ req, next }) =>
+        req.headers.has("authorization") ? next() : new Response("denied", { status: 401 }),
+      )
+      .router({ users: route.get("/users").handle(() => ({ secret: "all users" })) })
+
+    expect(authed.routeList.map((r) => r.path)).toEqual(["/admin/users"])
+    expect((await authed.fetch(new Request("http://x/admin/users"))).status).toBe(401)
+    expect((await authed.fetch(new Request("http://x/users"))).status).toBe(404)
+    expect(
+      (
+        await authed.fetch(
+          new Request("http://x/admin/users", { headers: { authorization: "Bearer ok" } }),
+        )
+      ).status,
+    ).toBe(200)
+
+    // Without a prefix, .router() must not register the route twice and throw Duplicate route.
+    const plain = new Hyper().router({
+      ping: route.get("/ping").handle(() => "pong"),
+    })
+    const res = await plain.fetch(new Request("http://x/ping"))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe("pong")
+  })
+
+  test("mounting a sub-app keeps its .derive() scoped to the sub-app's routes", async () => {
+    const guarded = new Hyper()
+      .derive(({ req }) => {
+        if (!req.headers.has("x-ok")) throw new Error("not allowed")
+        return { caller: req.headers.get("x-ok")! }
+      })
+      .get("/data", ({ ctx }) => ok({ caller: ctx.caller }))
+
+    const parent = new Hyper().get("/public", () => "open").use("/v1", guarded)
+
+    expect((await parent.fetch(new Request("http://x/public"))).status).toBe(200)
+    expect((await parent.fetch(new Request("http://x/v1/data"))).status).toBe(500)
+    const allowed = await parent.fetch(
+      new Request("http://x/v1/data", { headers: { "x-ok": "ann" } }),
+    )
+    expect(allowed.status).toBe(200)
+    expect(await allowed.json()).toEqual({ caller: "ann" })
+  })
+
+  test("mounting a sub-app keeps its before/after/onError plugin hooks scoped to its routes", async () => {
+    let seen = 0
+    const errors: string[] = []
+    const limiter = {
+      name: "test-limiter",
+      request: {
+        before({ route: r }: { route?: { path: string; meta: Record<string, unknown> } }) {
+          if (!r?.meta.authEndpoint) return
+          seen++
+          if (seen > 2) throw new Error(`limited:${r.path}`)
+        },
+        after({ res, route: r }: { res: Response; route?: { path: string } }) {
+          res.headers.set("x-sub-route", r?.path ?? "")
+        },
+        onError({ error }: { error: unknown }) {
+          errors.push(error instanceof Error ? error.message : String(error))
+        },
+      },
+    }
+    const auth = new Hyper()
+      .use(limiter)
+      .post("/login", { meta: { authEndpoint: true } }, () => "ok")
+
+    const parent = new Hyper().get("/public", () => "open").use("/auth", auth)
+
+    const pub = await parent.fetch(new Request("http://x/public"))
+    expect(pub.status).toBe(200)
+    expect(pub.headers.get("x-sub-route")).toBeNull()
+
+    const r1 = await parent.fetch(new Request("http://x/auth/login", { method: "POST" }))
+    const r2 = await parent.fetch(new Request("http://x/auth/login", { method: "POST" }))
+    const r3 = await parent.fetch(new Request("http://x/auth/login", { method: "POST" }))
+    expect([r1.status, r2.status, r3.status]).toEqual([200, 200, 500])
+    expect(r1.headers.get("x-sub-route")).toBe("/auth/login")
+    expect(errors).toEqual(["limited:/auth/login"])
+  })
+
+  test("mounting a sub-app carries .decorate() and disposes it on close()", async () => {
+    let disposed = false
+    const sub = new Hyper()
+      .decorate(() => ({
+        db: {
+          value: 7,
+          [Symbol.asyncDispose]: async () => {
+            disposed = true
+          },
+        },
+      }))
+      .get("/v", ({ ctx }) => ok({ v: ctx.db.value }))
+
+    const parent = new Hyper().use("/sub", sub)
+    const res = await parent.fetch(new Request("http://x/sub/v"))
+    expect(await res.json()).toEqual({ v: 7 })
+    await parent.close()
+    expect(disposed).toBe(true)
+  })
+
+  test("mounting a sub-app throws when it has app-wide plugin hooks, env, or security overrides", () => {
+    const withPreRoute = new Hyper()
+      .use({ name: "pre", request: { preRoute: () => undefined } })
+      .get("/", () => "ok")
+    expect(() => new Hyper().use("/a", withPreRoute)).toThrow(
+      /app-wide hooks \(request\.preRoute\)/,
+    )
+
+    const withOnResponse = new Hyper()
+      .use({ name: "resp", request: { onResponse: () => {} } })
+      .get("/", () => "ok")
+    expect(() => new Hyper().use("/a", withOnResponse)).toThrow(/request\.onResponse/)
+
+    const withEnv = new Hyper({ env: { source: {} } }).get("/", () => "ok")
+    expect(() => new Hyper().use("/a", withEnv)).toThrow(/declares `env`/)
+
+    const withSecurity = new Hyper({ security: { headers: false } }).get("/", () => "ok")
+    expect(() => new Hyper().use("/a", withSecurity)).toThrow(/overrides `security`/)
+  })
 })
 
 // ---------------------------------------------------------------------

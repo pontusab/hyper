@@ -233,26 +233,29 @@ export function compileRouteChain(
     }
   }
 
-  const mws = middleware.slice()
-  return (ictx) => {
-    const ctx = ictx.ctx
-    const req = ictx.req
-    const params = ictx.params
-    let i = 0
-    const dispatch = (mapped?: unknown): Promise<HandlerReturn> | HandlerReturn => {
-      if (i >= mws.length) return zeroArgBase ? zeroArgFn() : fn(ictx)
-      const mw = mws[i++]!
-      return mw({
+  type RouteStep = (
+    ictx: import("./types.ts").InternalHandlerCtx,
+    ctx: AppContext,
+    req: Request,
+    params: Record<string, string>,
+    mapped: unknown,
+  ) => Promise<HandlerReturn> | HandlerReturn
+
+  let step: RouteStep = zeroArgBase ? () => zeroArgFn() : (ictx) => fn(ictx)
+  for (let i = len - 1; i >= 0; i--) {
+    const mw = middleware[i]!
+    const nextStep = step
+    step = (ictx, ctx, req, params, mapped) =>
+      mw({
         ctx,
         input: mapped !== undefined ? mapped : ictx,
         req,
         path,
         params,
-        next: dispatch,
+        next: (m?: unknown) => nextStep(ictx, ctx, req, params, m),
       })
-    }
-    return dispatch()
   }
+  return (ictx) => step(ictx, ictx.ctx, ictx.req, ictx.params, undefined)
 }
 
 /** Name shown by `hyper security --check` and `hyper mcp --audit`. */
@@ -323,21 +326,25 @@ export function compileChain(middleware: readonly Middleware[]): ChainRunner {
           }),
       })
   }
-  const mws = middleware.slice()
-  return (args, base) => {
-    let i = 0
-    const dispatch = (mapped?: unknown): Promise<HandlerReturn> | HandlerReturn => {
-      if (i >= mws.length) return base()
-      const mw = mws[i++]!
-      return mw({
+  type ChainStep = (
+    args: Omit<MiddlewareArgs, "next">,
+    base: () => Promise<HandlerReturn> | HandlerReturn,
+    mapped: unknown,
+  ) => Promise<HandlerReturn> | HandlerReturn
+
+  let step: ChainStep = (_args, base) => base()
+  for (let i = len - 1; i >= 0; i--) {
+    const mw = middleware[i]!
+    const nextStep = step
+    step = (args, base, mapped) =>
+      mw({
         ctx: args.ctx,
         input: mapped !== undefined ? mapped : args.input,
         req: args.req,
         path: args.path,
         params: args.params,
-        next: dispatch,
+        next: (m?: unknown) => nextStep(args, base, m),
       })
-    }
-    return dispatch()
   }
+  return (args, base) => step(args, base, undefined)
 }

@@ -4,7 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.3.0] - 2026-12-22
+
+Security hardening across core, CLI, session, cache, log, and API key auth, plus single-file `AGENTS.md` agent rules. Some changes tighten behavior: look for **Breaking**.
+
+### Security
+
+- **`.router()` no longer publishes unprefixed/unprotected duplicates.** Routes added with `Hyper.router()` were registered a second time by `app()`, bypassing the app's prefix and middleware (or failing with `Duplicate route` without a prefix).
+- **Mounted sub-apps preserve `.derive()`, `.decorate()`, plugin `dispose`, and scoped plugin hooks (`before`, `after`, `onError`), and fail closed on app-wide config.** Guards in `.derive()` and plugins such as `authRateLimit()` now run on mounted sub-app routes instead of being dropped. **Breaking:** mounting a sub-app with app-wide plugin hooks (`preRoute`, `onResponse`, `onNotFound`, `context`, `build`), `env`, or `security` throws at startup instead of silently ignoring them; move those to the root app.
+- **Calling `next()` twice can no longer skip middleware.** Chains of three or more middleware no longer share a mutable index counter, so retry middleware re-runs intermediate auth checks instead of bypassing them.
+- **`hyper env --check` no longer prints secrets.** When no `env` schema is declared it prints `no env schema` instead of dumping `process.env`; when a schema is declared it prints variable names only unless `--unsafe-print` is passed.
+- **`cache()` skips requests with a `Range` header**, so partial requests neither poison cached full files nor receive a cached `200` body.
+- **`@hyper/log` automatically redacts `env.secrets`.** Names and dot-paths listed in `env.secrets` are merged into the log redaction set at startup and marked on parsed env via `getSecretPaths()`.
+- **`apiKey()` rejects every falsy return value from `verify`** (`0`, `""`, `NaN`, `false`, `null`, `undefined`).
+- **Static responses carry default security headers under `.listen()`.** `route.<verb>().staticResponse()` bakes default headers and route `meta.headers` overrides once when building Bun's native route table, matching `app.fetch()` with zero per-request JS overhead.
+- **`csrfGuard()` binds CSRF tokens to the active session ID.** Tokens are derived with HMAC-SHA256 from the session ID, rotated on login and `ctx.session.regenerate()`, and cleared on `ctx.session.destroy()`, so a cookie planted before login no longer works afterward.
+
+### Fixed
+
+- If a plugin fails during startup, earlier plugins that already built are disposed before the next request retries boot.
 
 ### Changed
 

@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test"
 import { serve } from "../adapters/bun.ts"
-import { Hyper } from "../index.ts"
+import { DEFAULT_RESPONSE_HEADERS, Hyper, route } from "../index.ts"
 import { shadowedPaths } from "../router.ts"
 
 function rng(seed: number) {
@@ -148,4 +148,48 @@ describe("shadowedPaths", () => {
       "/a/:y/:z",
     ])
   })
+})
+
+test("security headers match between app.fetch() and listen() across all route kinds", async () => {
+  const staticRes = new Response("raw", { headers: { "x-custom": "1" } })
+  const app = new Hyper()
+    .get("/text", "hello")
+    .use(route.get("/static").staticResponse(staticRes))
+    .use(
+      route
+        .get("/static-override")
+        .meta({ headers: { "x-frame-options": "SAMEORIGIN" } })
+        .staticResponse(new Response("frame")),
+    )
+    .use(route.get("/json").staticJson({ ok: true }))
+    .get("/sync", () => ({ mode: "sync" }))
+    .get("/async", async () => ({ mode: "async" }))
+    .get("/items/:id", ({ params }) => ({ id: params.id }))
+
+  const server = serve(app.build(), { port: 0 })
+  const keys = [...Object.keys(DEFAULT_RESPONSE_HEADERS), "x-custom"]
+  const pickHeaders = (r: Response) => Object.fromEntries(keys.map((k) => [k, r.headers.get(k)]))
+
+  try {
+    for (const path of [
+      "/text",
+      "/static",
+      "/static-override",
+      "/json",
+      "/sync",
+      "/async",
+      "/items/42",
+      "/missing",
+    ]) {
+      const url = `http://localhost:${server.port}${path}`
+      const viaFetch = await app.fetch(new Request(url))
+      const viaListen = await fetch(url)
+      expect(viaListen.status, path).toBe(viaFetch.status)
+      expect(pickHeaders(viaListen), path).toEqual(pickHeaders(viaFetch))
+    }
+    // Building Bun's native route table must not mutate the caller's Response.
+    expect(staticRes.headers.get("x-content-type-options")).toBeNull()
+  } finally {
+    await server.stop(true)
+  }
 })

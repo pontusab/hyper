@@ -10,6 +10,7 @@
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
 import { type HandlerReturn, type Middleware, coerce, isThenable } from "@hyper/core"
+import { CSRF_TOKEN } from "./csrf.ts"
 
 export { csrfGuard, type CsrfConfig } from "./csrf.ts"
 
@@ -126,6 +127,62 @@ declare module "@hyper/core" {
 
 const WEEK = 7 * 24 * 60 * 60 * 1000
 
+class SessionHandleImpl implements SessionHandle {
+  _id: string
+  readonly _originalId: string
+  readonly _existing: boolean
+  readonly _data: Record<string, unknown>
+  _changes: Record<string, unknown> | null = null
+  readonly _secret: Buffer
+  _dirty = false
+  _destroyed = false
+  _regenerated = false
+
+  constructor(id: string, loaded: Record<string, unknown> | undefined, secret: Buffer) {
+    this._existing = loaded !== undefined
+    this._id = this._existing ? id : ""
+    this._originalId = this._id
+    this._data = loaded !== undefined ? { ...loaded } : {}
+    this._secret = secret
+  }
+
+  get id(): string {
+    return this._id
+  }
+
+  get dirty(): boolean {
+    return this._dirty
+  }
+
+  get<T = unknown>(k: string): T | undefined {
+    return this._data[k] as T | undefined
+  }
+
+  set(k: string, v: unknown): void {
+    if (!this._id) this._id = newId()
+    this._data[k] = v
+    if (this._changes === null) this._changes = {}
+    this._changes[k] = v
+    this._dirty = true
+  }
+
+  destroy(): void {
+    this._destroyed = true
+    this._dirty = true
+  }
+
+  regenerate(): void {
+    this._id = newId()
+    this._regenerated = true
+    this._dirty = true
+  }
+
+  [CSRF_TOKEN](): string | null {
+    if (this._destroyed) return ""
+    return this._id ? deriveCsrfSync(this._id, this._secret) : null
+  }
+}
+
 export function session(config: SessionConfig): Middleware {
   validateSessionSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
   const store = config.store ?? memorySessions()
@@ -141,16 +198,12 @@ export function session(config: SessionConfig): Middleware {
 
   const finishSession = (
     out: HandlerReturn,
-    idRef: { id: string },
-    data: Record<string, unknown>,
-    changes: Record<string, unknown>,
-    state: { dirty: boolean; destroyed: boolean; regenerated: boolean },
-    existing: boolean,
+    handle: SessionHandleImpl,
   ): Response | Promise<Response> => {
     const res = out instanceof Response ? out : coerce(out)
-    if (state.destroyed) {
-      if (!idRef.id) return res
-      const d = store.destroy(idRef.id)
+    if (handle._destroyed) {
+      if (!handle._originalId) return res
+      const d = store.destroy(handle._originalId)
       if (isThenable(d)) {
         return d.then(() => {
           res.headers.append("set-cookie", clearCookie)
@@ -160,29 +213,28 @@ export function session(config: SessionConfig): Middleware {
       res.headers.append("set-cookie", clearCookie)
       return res
     }
-    const needsNewId = state.regenerated || (!idRef.id && hasOwnKeys(data))
     const withCookie = (): Response => {
-      const signed = signCookieSync(idRef.id, secretBuf)
+      const signed = signCookieSync(handle._id, secretBuf)
       res.headers.append("set-cookie", `${name}=${signed}${setCookieSuffix}`)
       return res
     }
     const save = (toSave: Record<string, unknown>): Response | Promise<Response> => {
-      if (!state.dirty && !(rolling && idRef.id)) return res
-      if (!idRef.id) idRef.id = newId()
-      const saved = store.set(idRef.id, toSave, ttl)
+      if (!handle._dirty && !(rolling && handle._id)) return res
+      if (!handle._id) handle._id = newId()
+      const saved = store.set(handle._id, toSave, ttl)
       return isThenable(saved) ? saved.then(withCookie) : withCookie()
     }
-    if (needsNewId) {
-      const oldId = idRef.id
-      idRef.id = newId()
-      if (oldId) {
-        const d = store.destroy(oldId)
-        if (isThenable(d)) return d.then(() => save(data))
+    if (handle._regenerated) {
+      if (!handle._id) handle._id = newId()
+      if (handle._originalId) {
+        const d = store.destroy(handle._originalId)
+        if (isThenable(d)) return d.then(() => save(handle._data))
       }
+      return save(handle._data)
     }
-    if (existing && !state.regenerated && (state.dirty || rolling)) {
-      if (!state.dirty && store.touch !== undefined) {
-        const alive = store.touch(idRef.id, ttl)
+    if (handle._existing && (handle._dirty || rolling)) {
+      if (!handle._dirty && store.touch !== undefined) {
+        const alive = store.touch(handle._id, ttl)
         if (isThenable<boolean>(alive)) return alive.then((ok) => (ok ? withCookie() : res))
         return alive ? withCookie() : res
       }
@@ -191,59 +243,32 @@ export function session(config: SessionConfig): Middleware {
       const saveOver = (
         current: Record<string, unknown> | undefined,
       ): Response | Promise<Response> =>
-        current === undefined ? res : save(state.dirty ? { ...current, ...changes } : current)
-      const current = store.get(idRef.id)
+        current === undefined
+          ? res
+          : save(handle._dirty && handle._changes ? { ...current, ...handle._changes } : current)
+      const current = store.get(handle._id)
       return isThenable<Record<string, unknown> | undefined>(current)
         ? Promise.resolve(current).then(saveOver)
         : saveOver(current)
     }
-    return save(data)
+    return save(handle._data)
   }
 
   const mw: Middleware = ({ ctx, req, next }) => {
-    const existingId = readSignedCookieSync(req, name, secretBuf)
-    const idRef = { id: existingId ?? "" }
+    const existingId = readSignedCookieSync(req, name, secretBuf) ?? ""
 
     const runWithData = (
       loaded: Record<string, unknown> | undefined,
     ): Response | Promise<Response> => {
       // Don't adopt an id the store doesn't know: whoever planted it would share the new login.
-      if (loaded === undefined) idRef.id = ""
-      const existing = loaded !== undefined
-      const data: Record<string, unknown> = { ...loaded }
-      const changes: Record<string, unknown> = {}
-      const state = { dirty: false, destroyed: false, regenerated: false }
-      const handle: SessionHandle = {
-        get id() {
-          return idRef.id
-        },
-        get<T>(k: string): T | undefined {
-          return data[k] as T | undefined
-        },
-        set(k: string, v: unknown) {
-          data[k] = v
-          changes[k] = v
-          state.dirty = true
-        },
-        destroy() {
-          state.destroyed = true
-          state.dirty = true
-        },
-        regenerate() {
-          state.regenerated = true
-          state.dirty = true
-        },
-        get dirty() {
-          return state.dirty
-        },
-      }
+      const handle = new SessionHandleImpl(existingId, loaded, secretBuf)
       ;(ctx as { session?: SessionHandle }).session = handle
 
-      const finish = (v: HandlerReturn): Response | Promise<Response> =>
-        finishSession(v, idRef, data, changes, state, existing)
+      const finish = (v: HandlerReturn): Response | Promise<Response> => finishSession(v, handle)
       // `destroy()` signs the user out even when something fails after it.
       const fail = (error: unknown): Promise<never> => {
-        const destroyed = state.destroyed && idRef.id ? store.destroy(idRef.id) : undefined
+        const destroyed =
+          handle._destroyed && handle._originalId ? store.destroy(handle._originalId) : undefined
         return Promise.resolve(destroyed).then(() => {
           throw error
         })
@@ -258,8 +283,8 @@ export function session(config: SessionConfig): Middleware {
       return finish(out)
     }
 
-    if (idRef.id) {
-      const loaded = store.get(idRef.id)
+    if (existingId) {
+      const loaded = store.get(existingId)
       if (isThenable<Record<string, unknown> | undefined>(loaded)) {
         return Promise.resolve(loaded).then(runWithData)
       }
@@ -269,11 +294,6 @@ export function session(config: SessionConfig): Middleware {
   }
   ;(mw as unknown as { __hyperTag: string }).__hyperTag = "@hyper/session"
   return mw
-}
-
-function hasOwnKeys(obj: Record<string, unknown>): boolean {
-  for (const _ in obj) return true
-  return false
 }
 
 function readCookieValue(req: Request, name: string): string | null {
@@ -309,6 +329,10 @@ function newId(): string {
 function signCookieSync(id: string, secretBuf: Buffer): string {
   const sig = createHmac("sha256", secretBuf).update(id).digest("base64url")
   return `${id}.${sig}`
+}
+
+function deriveCsrfSync(id: string, secretBuf: Buffer): string {
+  return createHmac("sha256", secretBuf).update("csrf:").update(id).digest("base64url")
 }
 
 function verifyCookieSync(value: string, secretBuf: Buffer): string | null {

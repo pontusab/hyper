@@ -104,3 +104,80 @@ describe("hyper build --smol", () => {
     }
   }, 60_000)
 })
+
+describe("hyper env --check", () => {
+  const runEnv = async (
+    dir: string,
+    extraArgs: string[] = [],
+    env: Record<string, string> = {},
+  ) => {
+    const p = Bun.spawn(
+      ["bun", join(import.meta.dir, "../bin.ts"), "env", "app.ts", ...extraArgs],
+      { cwd: dir, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" },
+    )
+    const [out, err, code] = await Promise.all([p.stdout.text(), p.stderr.text(), p.exited])
+    return { code, out, err }
+  }
+
+  test("does not print process.env secrets when no env schema is declared", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-env-none-"))
+    try {
+      const core = JSON.stringify(join(import.meta.dir, "../../../core/src/index.ts"))
+      await writeFile(
+        join(dir, "app.ts"),
+        `import { Hyper } from ${core}\nexport default new Hyper().get("/", () => "ok")\n`,
+      )
+      const r = await runEnv(dir, ["--check"], { DB_PASSWORD: "hunter2-secret-value" })
+      expect(r.code).toBe(0)
+      expect(r.out).toContain("no env schema")
+      expect(r.out + r.err).not.toContain("hunter2-secret-value")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("prints only variable names by default, and values only with --unsafe-print", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-env-schema-"))
+    try {
+      const core = JSON.stringify(join(import.meta.dir, "../../../core/src/index.ts"))
+      await writeFile(
+        join(dir, "app.ts"),
+        `import { Hyper } from ${core}
+const schema = {
+  "~standard": {
+    version: 1,
+    vendor: "test",
+    validate(v) {
+      const src = v
+      if (!src.DB_URL) return { issues: [{ message: "missing", path: ["DB_URL"] }] }
+      return { value: { PORT: src.PORT ?? "3000", db: { url: src.DB_URL } } }
+    },
+  },
+}
+export default new Hyper({ env: { schema, secrets: ["db.url"] } }).get("/", () => "ok")
+`,
+      )
+      const secret = "postgres://app:hunter2@db/prod"
+      const checked = await runEnv(dir, ["--check"], { DB_URL: secret, PORT: "8080" })
+      expect(checked.code).toBe(0)
+      expect(checked.out).toContain("PORT")
+      expect(checked.out).toContain("db.url")
+      expect(checked.out + checked.err).not.toContain("hunter2")
+      expect(checked.out + checked.err).not.toContain("8080")
+
+      const jsonChecked = await runEnv(dir, ["--check", "--json"], { DB_URL: secret })
+      expect(jsonChecked.code).toBe(0)
+      expect(JSON.parse(jsonChecked.out)).toEqual({ ok: true, keys: ["PORT", "db.url"] })
+      expect(jsonChecked.out).not.toContain("hunter2")
+
+      const unsafe = await runEnv(dir, ["--unsafe-print"], { DB_URL: secret, PORT: "8080" })
+      expect(unsafe.code).toBe(0)
+      expect(unsafe.out).toContain(secret)
+
+      const invalid = await runEnv(dir, ["--check"], { DB_URL: "" })
+      expect(invalid.code).toBe(1)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})

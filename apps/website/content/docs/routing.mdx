@@ -18,7 +18,7 @@ const api = new Hyper()
   .delete("/users/:id", () => noContent())
 ```
 
-Passing a string literal as the second argument (like `.get("/health", "ok")`) registers a static `Response` directly on `Bun.serve({ routes })` with zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
+Passing a string literal as the second argument (like `.get("/health", "ok")`) or calling `route.<verb>(path).staticResponse(res)` registers a static `Response` directly on `Bun.serve({ routes })` with default security headers baked in at build time and zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
 
 Paths match exactly: `/users/` is not `/users`.
 
@@ -60,6 +60,8 @@ import { users } from "./routes/users"
 
 export default new Hyper().use("/api/v1/users", users)
 ```
+
+Mounting a sub-app carries over its middleware, `.derive()`, `.decorate()`, plugin `dispose`, and per-route plugin hooks (`request.before`, `request.after`, `request.onError` — such as `authRateLimit()`), scoped to the sub-app's routes. App-wide plugins (`preRoute`, `onResponse`, `onNotFound`, `context`, `build` — such as `cors()`, `csp()`, `webhook({ path })`, `log()`, `staticFiles()`), `env`, and `security` must be registered on the root app; mounting a sub-app that declares them throws at startup rather than silently dropping them.
 
 ## Standalone `route.<verb>` builders
 

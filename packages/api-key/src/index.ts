@@ -106,9 +106,9 @@ function hasAllScopes(
 }
 
 function normalizeVerifyResult(res: ApiKeyInfo | boolean | null | undefined): ApiKeyInfo | null {
-  if (res === null || res === undefined || res === false) return null
+  if (!res) return null
   if (res === true) return { id: "verified" }
-  return res
+  return typeof res === "object" ? res : { id: "verified" }
 }
 
 export function apiKey(config: ApiKeyConfig): Middleware {

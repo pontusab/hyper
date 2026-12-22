@@ -45,7 +45,7 @@ cache({ maxAge: 60, key: ({ ctx }) => ctx.session?.get<string>("tenantId") ?? nu
 
 Those responses are sent as `Cache-Control: private`, which keeps CDNs from sharing them. Returning `null` skips the cache.
 
-Errors, partial (`206`) responses, event streams, and responses that set a cookie, have `Vary`, or are marked `private`, `no-store` or `no-cache` are passed through and never stored.
+Requests with a `Range` header skip the cache. Errors, partial (`206`) responses, event streams, and responses that set a cookie, have `Vary`, or are marked `private`, `no-store` or `no-cache` are passed through and never stored.
 
 ## More than one server
 

@@ -196,7 +196,7 @@ export function cache(config: CacheConfig): Middleware {
   }
 
   return ({ req, ctx, next }) => {
-    if (!methods.has(req.method)) return next()
+    if (!methods.has(req.method) || req.headers.has("range")) return next()
     const extra = keyOf({ req, ctx })
     if (extra === null) return next()
     const key = extra === "" ? `${req.method} ${req.url}` : `${req.method} ${req.url} ${extra}`

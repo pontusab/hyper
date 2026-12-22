@@ -37,7 +37,9 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
   const drains = config.drains ?? [stdoutDrain()]
   const minLevel = config.level ?? "info"
   const clock = config.clock ?? Date.now
-  const redactSet = compileRedactSet(config.redact ?? DEFAULT_REDACT)
+  const baseRedact = config.redact ?? DEFAULT_REDACT
+  const baseRedactSet = compileRedactSet(baseRedact)
+  let redactSet = baseRedactSet
   const sampleRate = config.sampleRate ?? 1
   const keep = config.keep
   const service = config.service
@@ -59,6 +61,13 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
   return {
     name: "@hyper/log",
     reportsErrors: true,
+    build(app) {
+      const secrets = app.__config.env?.secrets
+      redactSet =
+        secrets && secrets.length > 0
+          ? compileRedactSet([...baseRedact, ...secrets])
+          : baseRedactSet
+    },
     async dispose() {
       // Batching drains still hold the last events.
       await Promise.all(

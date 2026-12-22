@@ -97,4 +97,37 @@ describe("middleware", () => {
     // even if the current route type hides them for DX.
     expect(typeof r.handler).toBe("function")
   })
+
+  test("calling next() twice in a 3+ middleware chain never skips intermediate middleware", async () => {
+    let authCalls = 0
+    let handlerReached = false
+    const retryOnce: import("../middleware.ts").Middleware = async ({ next }) => {
+      try {
+        return await next()
+      } catch {
+        return next()
+      }
+    }
+    const auth: import("../middleware.ts").Middleware = () => {
+      authCalls++
+      throw new Error("auth failed")
+    }
+    const passthrough: import("../middleware.ts").Middleware = ({ next }) => next()
+
+    const r = route
+      .get("/")
+      .use(retryOnce)
+      .use(auth)
+      .use(passthrough)
+      .handle(() => {
+        handlerReached = true
+        return "secret"
+      })
+
+    const a = app({ routes: [r] })
+    const res = await a.fetch(new Request("http://localhost/"))
+    expect(res.status).toBe(500)
+    expect(authCalls).toBe(2)
+    expect(handlerReached).toBe(false)
+  })
 })

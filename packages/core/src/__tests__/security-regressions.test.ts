@@ -293,3 +293,91 @@ test("sse() strips line breaks from id and event", async () => {
     "id: 1data: forged\nevent: aevent: b\ndata: x\ndata: y\n\n",
   )
 })
+
+describe("composition and re-entrant dispatch", () => {
+  test(".router() does not publish unprefixed or unprotected duplicates under listen()", async () => {
+    const a = new Hyper({ prefix: "/api" }).use(auth).router({
+      admin: {
+        secret: route.get("/secret").handle(() => "top-secret"),
+      },
+    })
+    const base = serve(a)
+    // Unprefixed path must not exist.
+    expect((await fetch(`${base}/secret`)).status).toBe(404)
+    // Prefixed path must enforce app middleware.
+    expect((await fetch(`${base}/api/secret`)).status).toBe(401)
+    expect(
+      await (await fetch(`${base}/api/secret`, { headers: { "x-token": "good" } })).text(),
+    ).toBe("top-secret")
+  })
+
+  test("mounted sub-apps enforce .derive() guards and scoped plugin hooks under listen()", async () => {
+    const sub = new Hyper()
+      .derive(({ req }) => {
+        if (req.headers.get("x-token") !== "good") {
+          throw new HyperError({ status: 401, message: "unauthorized" })
+        }
+        return { user: "alice" }
+      })
+      .use({
+        name: "sub-guard",
+        request: {
+          before: ({ req }) => {
+            if (req.headers.get("x-blocked") === "1") {
+              throw new HyperError({ status: 429, message: "slow down" })
+            }
+          },
+        },
+      })
+      .get("/me", ({ ctx }) => ({ user: (ctx as unknown as { user: string }).user }))
+
+    const root = new Hyper().use("/v1", sub)
+    const base = serve(root)
+
+    expect((await fetch(`${base}/v1/me`)).status).toBe(401)
+    expect(
+      (await fetch(`${base}/v1/me`, { headers: { "x-token": "good", "x-blocked": "1" } })).status,
+    ).toBe(429)
+    expect(await (await fetch(`${base}/v1/me`, { headers: { "x-token": "good" } })).json()).toEqual(
+      { user: "alice" },
+    )
+  })
+
+  test("mounted sub-apps fail closed on root-only config", () => {
+    const withPreRoute = new Hyper().use({
+      name: "cors-like",
+      request: { preRoute: () => undefined },
+    })
+    expect(() => new Hyper().use("/api", withPreRoute)).toThrow(/app-wide hooks/)
+
+    const withSecurity = new Hyper({ security: { bodyLimitBytes: 128 } })
+    expect(() => new Hyper().use("/api", withSecurity)).toThrow(/security/)
+  })
+
+  test("calling next() twice never skips intermediate auth across chain lengths 2..4", async () => {
+    for (const extra of [0, 1, 2]) {
+      let authRuns = 0
+      const retry: Middleware = async ({ next }) => {
+        const first = await next()
+        return first instanceof Response && first.status === 401 ? next() : first
+      }
+      const noop: Middleware = ({ next }) => next()
+      const strictAuth: Middleware = ({ next }) => {
+        authRuns++
+        return new Response("denied", { status: 401 })
+      }
+      const chain: Middleware[] = [retry]
+      for (let i = 0; i < extra; i++) chain.push(noop)
+      chain.push(strictAuth)
+
+      const a = new Hyper().get("/x", { use: chain }, () => "leaked")
+      const base = serve(a)
+      const res = await fetch(`${base}/x`)
+      expect(res.status, `extra=${extra}`).toBe(401)
+      expect(await res.text(), `extra=${extra}`).toBe("denied")
+      expect(authRuns, `extra=${extra}`).toBe(2)
+      await running?.close(false)
+      running = undefined
+    }
+  })
+})

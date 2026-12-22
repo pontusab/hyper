@@ -29,6 +29,7 @@ import { PREBAKED_TEXT_HEADERS } from "./response.ts"
 import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
+import { mountSubApp } from "./sub-app.ts"
 import type {
   AppConfig,
   AppContext,
@@ -51,7 +52,7 @@ import type {
 } from "./types.ts"
 
 /** Version string for the banner line. Stays in sync with `@hyper/core`. */
-const HYPER_VERSION = "1.2.0"
+const HYPER_VERSION = "1.3.0"
 
 /** Constructor-time options. */
 export interface HyperOptions {
@@ -365,7 +366,6 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   readonly #decorators: DecorateFactory[] = []
   readonly #derives: DeriveFactory[] = []
   readonly #plugins: HyperPlugin[] = []
-  #routerConfig?: PlainRouterConfig
   #envConfig?: EnvConfigLike
   #securityOverrides: Partial<SecurityDefaults> = {}
   #built: HyperApp | undefined
@@ -544,8 +544,6 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     for (const r of g.build().routes) {
       this.#routes.push(this.#prefixAndWrap(r, ""))
     }
-    // Retained for tooling that inspects `app.__config.router` (e.g. typed clients).
-    this.#routerConfig = cfg
     return this
   }
 
@@ -653,7 +651,6 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       derive: this.#derives,
       ...(this.#envConfig && { env: this.#envConfig }),
       security: this.#securityOverrides,
-      ...(this.#routerConfig && { router: this.#routerConfig }),
     }
     this.#built = app(config)
     return this.#built
@@ -846,11 +843,16 @@ export class Hyper<Ctx extends AppContext = AppContext> {
   }
 
   #useSubApp(sub: Hyper<any> | HyperBuilderLike, extraPrefix: string): this {
-    // Sub-app routes already carry the sub-app's own prefix.
-    const built = sub.build()
-    for (const r of built.routeList) {
-      this.#routes.push(this.#prefixAndWrap(r, extraPrefix))
-    }
+    // Sub-app routes already carry the sub-app's own prefix, middleware, and transformRoute.
+    const mounted = mountSubApp(
+      sub.build(),
+      joinPaths(this.#prefix, extraPrefix),
+      this.#middleware.slice(),
+      joinPaths,
+    )
+    if (mounted.disposePlugins.length > 0) this.#plugins.push(...mounted.disposePlugins)
+    if (mounted.decorators.length > 0) this.#decorators.push(...mounted.decorators)
+    this.#routes.push(...mounted.routes)
     return this
   }
 

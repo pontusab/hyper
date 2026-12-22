@@ -122,4 +122,16 @@ describe("hyper security --check — auditApp", () => {
     expect(f.message).toContain("1 MCP tool(s)")
     expect(f.message).toContain("POST /open")
   })
+
+  test("passes sec-auth-rate when authRateLimit is mounted on a sub-app", async () => {
+    const authSub = new (await import("@hyper/core")).Hyper()
+      .use({
+        name: "@hyper/rate-limit:auth",
+        request: { before: () => {} },
+      })
+      .post("/login", { meta: { authEndpoint: true } }, () => "ok")
+    const root = new (await import("@hyper/core")).Hyper().use("/auth", authSub).build()
+    const f = (await auditApp(root)).find((x) => x.id === "sec-auth-rate")!
+    expect(f.level).toBe("pass")
+  })
 })
