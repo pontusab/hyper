@@ -4,11 +4,20 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.0.1] - 2026-12-21
+## [1.0.1] - 2026-12-22
+
+### Added
+
+- Interactive Clack-style CLI UX with zero runtime dependencies: searchable grouped component picker (`hyper add`), interactive setup wizard (`bun create hyper` / `hyper init`), spinners, styled tables, and unified LCS hunk diffs (`hyper diff`).
+- New `ai` (OpenAPI 3.1 + Scalar `/docs` + MCP) and `production` (logging, CORS, rate limiting, `/healthz` probes, Scalar `/docs`) scaffolding templates.
+- New `hyper doctor [--fix]` command to diagnose toolchain, `tsconfig.json` alias & DOM libs, peer deps, local drift, and registry health.
+- New `hyper remove` (`rm`) command to uninstall registry components with reverse-dependency safety checks.
+- Per-command `--help`, fuzzy `"Did you mean?"` suggestions, global `-C`/`--cwd`, `--flag=value` parsing, and redesigned 24-bit truecolor `HYPER` terminal wordmark matching `hyperjs.ai`.
 
 ### Fixed
 
 - Scaffolded apps include DOM TypeScript libs so `bun run dev` (`bun --hot --check`) typechecks the copied core source.
+- `@hyper/testing` now declares `expect-type` in `peerDependencies` so `hyper add testing` prompts/installs it.
 
 ## [1.0.0] - 2026-12-21
 

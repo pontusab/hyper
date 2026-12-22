@@ -37,7 +37,8 @@
     "test": "bun test"
   },
   "peerDependencies": {
-    "@hyper/core": "workspace:*"
+    "@hyper/core": "workspace:*",
+    "expect-type": "^1.2.2"
   },
   "devDependencies": {
     "@hyper/core": "workspace:*",

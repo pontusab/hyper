@@ -2,60 +2,129 @@
  * `hyper update [component...]` — bump installed components to the
  * latest registry version.
  *
- * Strategy: for each component listed in the lockfile (or the explicit
- * positional list), fetch the latest manifest from the registry. If the
- * version is newer, re-apply the component (subject to the same drift
- * protection as `hyper add`).
- *
- * Conflicts are reported and skip that component's update — fix them with
- * `hyper diff` + commit, or pass `--force`.
+ * Flags:
+ *   --check     Check for available updates without writing (exits 1 if updates exist)
+ *   --dry-run   Preview updates without writing
+ *   --force     Overwrite locally edited files
+ *   --yes, -y   Apply updates without confirmation prompt
+ *   --json      Machine-readable JSON output
  */
 
-import { type ParsedArgs, isJson } from "../args.ts"
+import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
 import { applyComponents, createRegistryClient } from "../registry/index.ts"
+import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 export async function runUpdate(args: ParsedArgs): Promise<number> {
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
   const config = await readConfig()
-  const client = createRegistryClient({ url: config.registryUrl })
+  const client = createRegistryClient({
+    url: config.registryUrl,
+    offline: boolFlag(args.flags, "offline"),
+  })
   const lock = await readLock()
 
-  const installed = Object.keys(lock.components)
+  const installed = Object.keys(lock.components).sort()
   if (installed.length === 0) {
-    console.error("no components installed (run `hyper add <component>` first)")
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: "no components installed" }))
+    } else {
+      ui.error("No components installed in this project", {
+        hint: `Run ${ui.err.cmd("hyper add core")} to install components first.`,
+      })
+    }
     return 2
   }
 
   const targets = args.positional.length > 0 ? args.positional : installed
-  const force = args.flags.force === true
-  const dryRun = args.flags["dry-run"] === true || args.flags.n === true
+  const force = boolFlag(args.flags, "force", "overwrite", "f", "o")
+  const checkOnly = boolFlag(args.flags, "check")
+  const dryRun = checkOnly || boolFlag(args.flags, "dry-run", "n")
+
+  const sp = ui.spinner()
+  if (mode.format === "human" && !mode.quiet) {
+    sp.start(`Checking ${targets.length} component(s) against ${config.registryUrl}…`)
+  }
 
   const candidates: { name: string; from: string; to: string }[] = []
+  const missingTargets: string[] = []
+  const fetchFailures: string[] = []
+
   for (const name of targets) {
     const cur = lock.components[name]
     if (!cur) {
-      console.error(`not installed: ${name}`)
+      missingTargets.push(name)
       continue
     }
     const latest = await client.getComponent(name).catch(() => null)
     if (!latest) {
-      console.error(`fetch failed: ${name}`)
+      fetchFailures.push(name)
       continue
     }
     if (latest.version !== cur.version) {
       candidates.push({ name, from: cur.version, to: latest.version })
     }
   }
+  sp.clear()
+
+  for (const name of missingTargets) {
+    if (!isJson(args.flags)) {
+      ui.warn(`Not installed: "${name}"`)
+      const s = suggest(name, installed)
+      if (s.length > 0) {
+        console.error(`   ${ui.err.dim("Did you mean:")} ${s.map((x) => ui.err.cyan(x)).join(", ")}?`)
+      }
+    }
+  }
+  for (const name of fetchFailures) {
+    if (!isJson(args.flags)) ui.warn(`Failed to fetch latest manifest for "${name}"`)
+  }
 
   if (candidates.length === 0) {
-    if (isJson(args.flags)) console.log(JSON.stringify({ updated: [], dryRun }))
-    else console.log("everything up-to-date.")
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ updated: [], dryRun }))
+    } else {
+      console.log(`${ui.out.green(ui.out.sym.ok)} Everything is up-to-date.`)
+    }
     return 0
   }
 
+  if (checkOnly) {
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ outdated: candidates, dryRun: true }, null, 2))
+    } else {
+      ui.table(
+        ["component", "current", "latest"],
+        candidates.map((c) => [ui.out.cyan(c.name), ui.out.dim(c.from), ui.out.green(c.to)]),
+      )
+      console.log(
+        `\n${ui.out.yellow(`${candidates.length} update(s) available.`)} Run ${ui.out.cmd("hyper update")} to apply.`,
+      )
+    }
+    return 1
+  }
+
   if (isJson(args.flags) && dryRun) {
-    console.log(JSON.stringify({ candidates, dryRun: true }))
+    console.log(JSON.stringify({ candidates, dryRun: true }, null, 2))
     return 0
+  }
+
+  if (mode.interactive && !dryRun && !mode.consent) {
+    ui.table(
+      ["component", "current", "latest"],
+      candidates.map((c) => [ui.err.cyan(c.name), ui.err.dim(c.from), ui.err.green(c.to)]),
+      { stream: process.stderr },
+    )
+    process.stderr.write("\n")
+    const ok = await ui.confirm({
+      message: `Apply ${candidates.length} component update(s)?`,
+      initialValue: true,
+    })
+    if (isCancel(ok) || !ok) {
+      ui.cancel("Update cancelled.")
+      return isCancel(ok) ? 130 : 0
+    }
   }
 
   const outcome = await applyComponents(
@@ -71,21 +140,33 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   )
 
   if (outcome.conflicts.length > 0) {
-    console.error("conflicts (use --force, or `hyper diff <component>` first):")
-    for (const c of outcome.conflicts) console.error(`  ${c.path}  (${c.component})`)
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: "conflicts", conflicts: outcome.conflicts }, null, 2))
+      return 1
+    }
+    ui.error("Update blocked by local modifications", {
+      hint: `Inspect with ${ui.err.cmd("hyper diff")} or overwrite with ${ui.err.cmd("hyper update --force")}.`,
+    })
+    for (const c of outcome.conflicts) {
+      console.error(`  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`)
+    }
     return 1
   }
 
   if (!dryRun) await writeLock(outcome.lock)
 
   if (isJson(args.flags)) {
-    console.log(JSON.stringify({ updated: candidates, written: outcome.written, dryRun }))
+    console.log(JSON.stringify({ updated: candidates, written: outcome.written, dryRun }, null, 2))
     return 0
   }
 
-  for (const c of candidates) console.log(`  ${c.name}: ${c.from} → ${c.to}`)
+  const s = ui.out
+  for (const c of candidates) {
+    console.log(`  ${s.cyan(c.name)}  ${s.dim(c.from)} ${s.gray(s.sym.arrow)} ${s.green(c.to)}`)
+  }
+  const tag = dryRun ? s.yellow("(dry-run) ") : ""
   console.log(
-    `${dryRun ? "(dry-run) " : ""}${candidates.length} component(s) updated, ${outcome.written.length} file(s) ${dryRun ? "would be " : ""}written.`,
+    `\n${tag}${s.green(s.sym.ok)} ${candidates.length} component(s) updated, ${outcome.written.length} file(s) ${dryRun ? "would be " : ""}written.`,
   )
   return 0
 }

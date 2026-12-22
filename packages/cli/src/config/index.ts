@@ -21,5 +21,12 @@ export {
   writeConfig,
   writeLock,
 } from "./io.ts"
-export { parseJsonc, patchTsConfig, readTsConfig, upsertAlias, writeTsConfig } from "./tsconfig.ts"
+export {
+  ensureDomLibs,
+  parseJsonc,
+  patchTsConfig,
+  readTsConfig,
+  upsertAlias,
+  writeTsConfig,
+} from "./tsconfig.ts"
 export type { TsConfig } from "./tsconfig.ts"

@@ -1,60 +1,57 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { basename, dirname, extname, join, resolve } from "node:path"
-import { type ParsedArgs, isJson } from "../args.ts"
+import { basename, dirname, extname, join, relative, resolve } from "node:path"
+import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp } from "../load-app.ts"
+import { createUI, formatBytes, formatDuration, resolveMode } from "../ui/index.ts"
 
 /**
  * `hyper build` — compile ahead-of-time via `bun compile`, trimmed by default.
- *
- * Flags:
- *   --outDir <dir>           Output directory (default: dist)
- *   --outfile <path>         Explicit output path for the compiled binary
- *   --bundle                 Emit a JS bundle via Bun.build instead of a native binary
- *   --minify                 Minify the JS bundle (implies --bundle)
- *   --dts                    Emit .d.ts declarations via Bun.build({ dts: true }) (implies --bundle)
- *   --no-trim                Keep the full Bun runtime in the compiled binary
- *   --no-compile-runtime     Emit compact AOT artifact without embedding the Bun runtime
- *   --strict                 Pass --disallow-code-generation-from-strings=strict
- *   --explain[=<mode>]       Print Bun AOT diagnostics (text, json, allocations, guards, trim)
- *   --aot-order <file>       Profile-guided AOT layout order file
- *   --aot-record-order       Build an instrumented AOT executable that records layout order
- *   --force                  Bypass the build cache
- *
- * `--aot` and `--trim` are accepted and redundant: both are the default.
  */
 export async function runBuild(args: ParsedArgs): Promise<number> {
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
+  const t0 = performance.now()
+
   const entry = await resolveEntry(args.positional)
   if (!entry) {
-    console.error("error: no entry file found")
+    if (isJson(args.flags)) console.log(JSON.stringify({ error: "no entry file found" }))
+    else {
+      ui.error("No entry file found", {
+        detail: "Tried src/app.ts, app.ts, src/index.ts, index.ts",
+        hint: `Pass an explicit path: ${ui.err.cmd("hyper build src/app.ts")}`,
+      })
+    }
     return 2
   }
-  const outDir = typeof args.flags.outDir === "string" ? args.flags.outDir : "dist"
+  const outDir = stringFlag(args.flags, "outDir", "out-dir", "out") ?? "dist"
   const absOut = resolve(process.cwd(), outDir)
   await mkdir(absOut, { recursive: true })
 
   if (typeof Bun === "undefined") {
-    console.error("error: hyper build requires Bun")
+    ui.error("hyper build requires Bun", { hint: "Run this command with Bun >= 1.5.0." })
     return 2
   }
 
-  const bundle = args.flags.bundle === true || args.flags.minify === true || args.flags.dts === true
+  const bundle =
+    boolFlag(args.flags, "bundle") ||
+    boolFlag(args.flags, "minify") ||
+    boolFlag(args.flags, "dts")
   const aot = !bundle
-  const noCompileRuntime = args.flags["no-compile-runtime"] === true
-  // Trim is the default. `--no-compile-runtime` cannot be combined with it.
-  const trim = aot && args.flags["no-trim"] !== true && !noCompileRuntime
-  const strict = args.flags.strict === true
-  const minify = args.flags.minify === true || args.flags.minify === "true"
-  const dts = args.flags.dts === true
+  const noCompileRuntime = boolFlag(args.flags, "no-compile-runtime")
+  const trim = aot && !boolFlag(args.flags, "no-trim") && !noCompileRuntime
+  const strict = boolFlag(args.flags, "strict")
+  const minify = boolFlag(args.flags, "minify")
+  const dts = boolFlag(args.flags, "dts")
   const explain = args.flags.explain
-  const aotOrder = typeof args.flags["aot-order"] === "string" ? args.flags["aot-order"] : undefined
-  const aotRecordOrder = args.flags["aot-record-order"] === true
-  const explicitOutfile = typeof args.flags.outfile === "string" ? args.flags.outfile : undefined
+  const aotOrder = stringFlag(args.flags, "aot-order")
+  const aotRecordOrder = boolFlag(args.flags, "aot-record-order")
+  const explicitOutfile = stringFlag(args.flags, "outfile")
 
   if (trim && noCompileRuntime) {
-    console.error("error: --trim cannot be combined with --no-compile-runtime")
+    ui.error("--trim cannot be combined with --no-compile-runtime")
     return 2
   }
 
@@ -72,10 +69,16 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
   const cacheKey = await computeCacheKey(entry, flagsKey)
   const cacheFile = join(absOut, ".hyper-cache.json")
   const cached = await readJsonOrNull<{ key: string; summary: unknown }>(cacheFile)
-  const bypassCache = args.flags.force === true || explain !== undefined
+  const bypassCache = boolFlag(args.flags, "force", "f") || explain !== undefined
   if (!bypassCache && cached?.key === cacheKey) {
-    if (isJson(args.flags)) console.log(JSON.stringify(cached.summary))
-    else console.log(`build cached -> ${absOut} (key ${cacheKey.slice(0, 8)})`)
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify(cached.summary))
+    } else {
+      const s = ui.out
+      console.log(
+        `${s.green(s.sym.ok)} ${s.bold("build cached")} ${s.gray(s.sym.arrow)} ${s.cyan(relative(process.cwd(), absOut) || absOut)}  ${s.dim(`(key ${cacheKey.slice(0, 8)}, --force to rebuild)`)}`,
+      )
+    }
     return 0
   }
 
@@ -168,20 +171,35 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     await writeFile(graphPath, JSON.stringify(graph, null, 2))
   }
 
+  let totalBytes = 0
+  for (const a of artifacts) {
+    const st = await stat(a).catch(() => null)
+    if (st) totalBytes += st.size
+  }
+
+  const elapsedMs = Math.round(performance.now() - t0)
   const summary = {
     entry,
     outDir: absOut,
     mode: aot ? "aot" : "bundle",
     artifacts,
+    sizeBytes: totalBytes,
     routeCount: app?.routeList.length ?? 0,
+    durationMs: elapsedMs,
     cacheKey,
   }
   await writeFile(cacheFile, JSON.stringify({ key: cacheKey, summary }))
   if (isJson(args.flags)) {
     console.log(JSON.stringify(summary))
   } else {
-    console.log(`build ok (${summary.mode}) -> ${absOut}`)
-    console.log(`  ${summary.artifacts.length} artifact(s), ${summary.routeCount} route(s)`)
+    const s = ui.out
+    const relOut = relative(process.cwd(), absOut) || absOut
+    console.log(
+      `${s.green(s.sym.ok)} ${s.bold("build ok")} ${s.dim(`(${summary.mode})`)} ${s.gray(s.sym.arrow)} ${s.cyan(relOut)}  ${s.dim(formatDuration(elapsedMs))}`,
+    )
+    console.log(
+      `  ${summary.artifacts.length} artifact(s) ${s.dim(`(${formatBytes(totalBytes)})`)}  ${s.dim(s.sym.dot)}  ${summary.routeCount} route(s)`,
+    )
   }
   return 0
 }

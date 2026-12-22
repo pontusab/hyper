@@ -1,0 +1,168 @@
+/**
+ * `hyper remove [component...]` (alias: `hyper rm`) — remove installed
+ * registry components from the project and update `hyper.lock.json`.
+ *
+ * Refuses to remove a component that another installed component still
+ * depends on (unless `--force` is passed).
+ */
+
+import { readdir, rm } from "node:fs/promises"
+import { dirname, resolve } from "node:path"
+import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
+import { readConfig, readLock, writeLock } from "../config/index.ts"
+import { createRegistryClient } from "../registry/index.ts"
+import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
+
+export async function runRemove(args: ParsedArgs): Promise<number> {
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
+  const config = await readConfig()
+  const lock = await readLock()
+  const installed = Object.keys(lock.components).sort()
+
+  if (installed.length === 0) {
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ removed: [], files: [] }))
+    } else {
+      ui.info("No registry components are currently installed.")
+    }
+    return 0
+  }
+
+  let targets = [...args.positional]
+
+  if (targets.length === 0) {
+    if (!mode.interactive) {
+      if (isJson(args.flags)) {
+        console.log(JSON.stringify({ error: "missing component names", installed }))
+      } else {
+        ui.error("No component specified to remove", {
+          hint: `Installed: ${installed.join(", ")}. Run ${ui.err.cmd("hyper remove <component>")}.`,
+        })
+      }
+      return 2
+    }
+
+    ui.intro("hyper remove", `${installed.length} installed`)
+    const picked = await ui.multiselect({
+      message: "Which installed components would you like to remove?",
+      searchable: true,
+      required: true,
+      options: installed.map((name) => ({
+        value: name,
+        label: name,
+        hint: `${lock.components[name]!.files.length} file(s) · v${lock.components[name]!.version}`,
+      })),
+    })
+    if (isCancel(picked)) {
+      ui.cancel("Nothing removed.")
+      return 130
+    }
+    targets = picked
+  }
+
+  // Validate all targets are installed.
+  const unknown = targets.filter((t) => !lock.components[t])
+  if (unknown.length > 0) {
+    const first = unknown[0]!
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: `not installed: ${unknown.join(", ")}`, installed }))
+    } else {
+      ui.error(`Component not installed: ${unknown.join(", ")}`, {
+        suggestions: suggest(first, installed),
+        hint: `Installed components: ${installed.join(", ")}`,
+      })
+    }
+    return 2
+  }
+
+  const force = boolFlag(args.flags, "force", "f")
+  const dryRun = boolFlag(args.flags, "dry-run", "n")
+  const targetSet = new Set(targets)
+
+  // Check reverse dependencies among remaining installed components.
+  if (!force) {
+    const client = createRegistryClient({ url: config.registryUrl, offline: true })
+    const idx = await client.getIndex().catch(() => null)
+    if (idx) {
+      const depsByName = new Map(idx.components.map((c) => [c.name, c.registryDeps]))
+      const blockers: { target: string; neededBy: string[] }[] = []
+      for (const t of targets) {
+        const neededBy = installed.filter(
+          (other) => !targetSet.has(other) && (depsByName.get(other)?.includes(t) ?? false),
+        )
+        if (neededBy.length > 0) blockers.push({ target: t, neededBy })
+      }
+      if (blockers.length > 0) {
+        if (isJson(args.flags)) {
+          console.log(JSON.stringify({ error: "dependency-conflict", blockers }))
+        } else {
+          for (const b of blockers) {
+            ui.error(`Cannot remove "${b.target}" — still required by ${b.neededBy.join(", ")}`, {
+              hint: `Remove ${b.neededBy.join(" ")} too, or pass ${ui.err.cmd("--force")}.`,
+            })
+          }
+        }
+        return 1
+      }
+    }
+  }
+
+  const filesToRemove: string[] = []
+  for (const name of targets) {
+    const entry = lock.components[name]!
+    for (const f of entry.files) filesToRemove.push(f.path)
+  }
+
+  if (mode.interactive && !dryRun && !mode.consent) {
+    const ok = await ui.confirm({
+      message: `Remove ${targets.join(", ")} (${filesToRemove.length} file(s))?`,
+      initialValue: false,
+    })
+    if (isCancel(ok) || !ok) {
+      ui.cancel("Nothing removed.")
+      return isCancel(ok) ? 130 : 0
+    }
+  }
+
+  const cwd = process.cwd()
+  const dirsToPrune = new Set<string>()
+  if (!dryRun) {
+    for (const rel of filesToRemove) {
+      const abs = resolve(cwd, rel)
+      await rm(abs, { force: true })
+      dirsToPrune.add(dirname(abs))
+    }
+    // Clean up empty directories under baseDir.
+    const baseAbs = resolve(cwd, config.baseDir)
+    for (const dir of [...dirsToPrune].sort((a, b) => b.length - a.length)) {
+      let cur = dir
+      while (cur.startsWith(baseAbs) && cur !== baseAbs) {
+        const entries = await readdir(cur).catch(() => null)
+        if (!entries || entries.length > 0) break
+        await rm(cur, { recursive: true, force: true })
+        cur = dirname(cur)
+      }
+    }
+
+    const remaining = { ...lock.components }
+    for (const name of targets) delete remaining[name]
+    await writeLock({ ...lock, components: remaining }, cwd)
+  }
+
+  if (isJson(args.flags)) {
+    console.log(JSON.stringify({ removed: targets, files: filesToRemove, dryRun }, null, 2))
+    return 0
+  }
+
+  const s = ui.out
+  const tag = dryRun ? s.yellow("(dry-run) ") : ""
+  console.log(`${tag}${s.green(s.sym.ok)} ${s.bold("removed:")} ${s.cyan(targets.join(", "))}`)
+  for (const rel of filesToRemove.slice(0, 25)) {
+    console.log(`  ${s.red("-")} ${rel}`)
+  }
+  if (filesToRemove.length > 25) {
+    console.log(`  ${s.dim(`… (${filesToRemove.length - 25} more)`)}`)
+  }
+  return 0
+}

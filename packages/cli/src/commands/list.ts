@@ -1,46 +1,125 @@
 /**
- * `hyper list` / `hyper search <q>` — browse the registry from the CLI.
+ * `hyper list [query]` / `hyper search <query>` — browse the registry catalog.
  *
- * Reads the index manifest and prints a name/version/description table.
- * Supports `--json` and a substring filter via positional `query` (used by
- * `hyper search`).
+ * Groups components by category when listing the full catalog, marks already
+ * installed components from `hyper.lock.json`, and supports filtering by
+ * substring query, `--category`, and `--installed`.
  */
 
-import { type ParsedArgs, isJson } from "../args.ts"
-import { readConfig } from "../config/index.ts"
+import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
+import { readConfig, readLock } from "../config/index.ts"
 import { createRegistryClient } from "../registry/index.ts"
+import { CATEGORY_ORDER, categoryOf, createUI, resolveMode } from "../ui/index.ts"
 
 export async function runList(args: ParsedArgs): Promise<number> {
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
   const config = await readConfig()
-  const client = createRegistryClient({ url: config.registryUrl })
-  const index = await client.getIndex()
+  const client = createRegistryClient({
+    url: config.registryUrl,
+    offline: boolFlag(args.flags, "offline"),
+  })
+
+  const sp = ui.spinner()
+  if (mode.format === "human" && !mode.quiet) {
+    sp.start(`Fetching catalog from ${config.registryUrl}…`)
+  }
+  let index: Awaited<ReturnType<typeof client.getIndex>>
+  try {
+    index = await client.getIndex()
+    sp.clear()
+  } catch (err) {
+    sp.fail(`Could not load registry catalog: ${(err as Error).message}`)
+    return 1
+  }
+
+  const lock = await readLock()
+  const installedSet = new Set(Object.keys(lock.components))
+  const onlyInstalled = boolFlag(args.flags, "installed")
+  const catFilter = stringFlag(args.flags, "category")?.toLowerCase()
   const q = args.positional[0]?.toLowerCase()
-  const filtered = q
-    ? index.components.filter(
-        (c) =>
-          c.name.toLowerCase().includes(q) ||
-          c.description.toLowerCase().includes(q) ||
-          c.registryDeps.some((d) => d.toLowerCase().includes(q)),
+
+  const filtered = index.components.filter((c) => {
+    if (onlyInstalled && !installedSet.has(c.name)) return false
+    if (catFilter && !categoryOf(c.name).toLowerCase().includes(catFilter)) return false
+    if (q) {
+      return (
+        c.name.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q) ||
+        categoryOf(c.name).toLowerCase().includes(q) ||
+        c.registryDeps.some((d) => d.toLowerCase().includes(q))
       )
-    : index.components
+    }
+    return true
+  })
 
   if (isJson(args.flags)) {
-    console.log(JSON.stringify(filtered, null, 2))
+    console.log(
+      JSON.stringify(
+        filtered.map((c) => ({
+          ...c,
+          category: categoryOf(c.name),
+          installed: installedSet.has(c.name),
+        })),
+        null,
+        2,
+      ),
+    )
     return 0
   }
 
   if (filtered.length === 0) {
-    console.log(q ? `no components matching "${q}"` : "no components in registry")
+    const reason = q
+      ? `no components matching "${q}"`
+      : onlyInstalled
+        ? "no components installed in this project yet"
+        : "no components in registry"
+    console.log(ui.out.dim(reason))
     return 0
   }
 
-  const w = Math.max(8, ...filtered.map((c) => c.name.length))
-  console.log(`registry: ${client.url}`)
-  console.log(`${"name".padEnd(w)}  version  description`)
-  console.log(`${"".padEnd(w, "-")}  -------  -----------`)
-  for (const c of filtered) {
-    console.log(`${c.name.padEnd(w)}  ${c.version.padEnd(7)}  ${c.description}`)
+  if (mode.quiet) {
+    for (const c of filtered) console.log(c.name)
+    return 0
   }
-  console.log(`\n${filtered.length} component(s)`)
+
+  const s = ui.out
+  console.log(
+    `${s.dim("registry:")} ${s.cyan(client.url)}  ${s.dim("·")}  ${s.bold(String(filtered.length))} component(s)${installedSet.size > 0 ? s.dim(` (${installedSet.size} installed)`) : ""}\n`,
+  )
+
+  if (q || onlyInstalled || catFilter) {
+    const rows = filtered.map((c) => [
+      installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
+      s.dim(c.version),
+      s.dim(categoryOf(c.name)),
+      c.description,
+    ])
+    ui.table(["name", "version", "category", "description"], rows)
+  } else {
+    const byCat = new Map<string, typeof filtered>()
+    for (const c of filtered) {
+      const cat = categoryOf(c.name)
+      const list = byCat.get(cat) ?? []
+      list.push(c)
+      byCat.set(cat, list)
+    }
+    for (const cat of CATEGORY_ORDER) {
+      const items = byCat.get(cat)
+      if (!items || items.length === 0) continue
+      console.log(s.bold(cat))
+      const rows = items.map((c) => [
+        installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
+        s.dim(c.version),
+        c.description,
+      ])
+      ui.table(["name", "version", "description"], rows, { indent: "  " })
+      console.log()
+    }
+  }
+
+  console.log(
+    `${s.dim("Add with:")} ${s.cmd("hyper add <name>")}  ${s.dim("or")}  ${s.cmd("hyper add")} ${s.dim("(interactive picker)")}`,
+  )
   return 0
 }

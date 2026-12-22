@@ -1,48 +1,137 @@
 /**
- * `hyper add <component>...` — copy component source into the user's repo.
+ * `hyper add [component...]` — copy component source into the user's repo.
  *
+ *   hyper add                      # interactive searchable component picker (TTY)
  *   hyper add cors                 # install cors + transitively required deps
  *   hyper add auth-jwt session     # install multiple
- *   hyper add cors --info          # print readme + file list, install nothing
- *   hyper add cors --force         # overwrite local edits
+ *   hyper add --all                # install every component in the registry
+ *   hyper add cors --info          # print readme + metadata, install nothing
+ *   hyper add cors --view          # preview file contents (implies --dry-run)
+ *   hyper add cors --diff          # preview unified diff (implies --dry-run)
+ *   hyper add cors --force         # overwrite local edits (alias: --overwrite, -o)
  *   hyper add cors --dry-run       # preview without writing
- *   hyper add list                 # list all available components
- *
- * Files are content-hash verified: a locally-edited file (sha differs from
- * lockfile + differs from registry) refuses to overwrite without --force.
- * If the local sha matches the lockfile but differs from the registry, that
- * counts as a clean update and is applied.
+ *   hyper add cors --install       # auto-install required peer deps via `bun add`
  */
 
-import { type ParsedArgs, isJson } from "../args.ts"
+import { spawn } from "node:child_process"
+import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { applyComponents, createRegistryClient } from "../registry/index.ts"
+import {
+  applyComponents,
+  createRegistryClient,
+  readLocalFile,
+  resolveDeps,
+  resolveTarget,
+  rewriteFile,
+} from "../registry/index.ts"
+import {
+  CATEGORY_ORDER,
+  type UI,
+  categoryOf,
+  computeDiff,
+  createUI,
+  formatDiffHunks,
+  isCancel,
+  resolveMode,
+  suggest,
+} from "../ui/index.ts"
 
 export async function runAdd(args: ParsedArgs): Promise<number> {
-  const positional = args.positional
-  if (positional.length === 0) {
-    console.error("usage: hyper add <component>... [--force] [--dry-run] [--info] [--list]")
-    return 2
-  }
-
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
   const config = await readConfig()
-  const client = createRegistryClient({ url: config.registryUrl })
+  const client = createRegistryClient({
+    url: config.registryUrl,
+    offline: boolFlag(args.flags, "offline"),
+  })
 
-  if (positional[0] === "list" || args.flags.list === true) {
-    return await listComponents(client, args)
+  if (args.positional[0] === "list" || boolFlag(args.flags, "list")) {
+    return await listComponents(client, args, ui)
   }
 
-  if (args.flags.info === true) {
-    return await infoComponent(positional, client, args)
+  let requested = [...args.positional]
+
+  if (boolFlag(args.flags, "all", "a")) {
+    const idx = await client.getIndex()
+    requested = idx.components.map((c) => c.name)
+  } else if (requested.length === 0) {
+    if (!mode.interactive) {
+      if (isJson(args.flags)) {
+        console.log(JSON.stringify({ error: "missing component names" }))
+      } else {
+        ui.error("No components specified", {
+          hint: `Run ${ui.err.cmd("hyper add <component>...")} or ${ui.err.cmd("hyper list")} to browse the registry.`,
+        })
+      }
+      return 2
+    }
+
+    const sp = ui.spinner()
+    sp.start(`Fetching catalog from ${config.registryUrl}…`)
+    let index: Awaited<ReturnType<typeof client.getIndex>>
+    try {
+      index = await client.getIndex()
+      sp.clear()
+    } catch (err) {
+      sp.fail(`Could not load registry catalog: ${(err as Error).message}`)
+      return 1
+    }
+
+    const lock = await readLock()
+    const installedSet = new Set(Object.keys(lock.components))
+
+    // Sort options by category order, then alphabetically within each category.
+    const sorted = [...index.components].sort((a, b) => {
+      const ca = CATEGORY_ORDER.indexOf(categoryOf(a.name))
+      const cb = CATEGORY_ORDER.indexOf(categoryOf(b.name))
+      if (ca !== cb) return ca - cb
+      return a.name.localeCompare(b.name)
+    })
+
+    ui.intro("hyper add", `${index.components.length} components`)
+    const picked = await ui.multiselect({
+      message: "Which components would you like to add?",
+      searchable: true,
+      required: true,
+      pageSize: 12,
+      options: sorted.map((c) => ({
+        value: c.name,
+        label: installedSet.has(c.name) ? `${c.name} (installed)` : c.name,
+        hint: c.description,
+        group: categoryOf(c.name),
+      })),
+    })
+    if (isCancel(picked)) {
+      ui.cancel("No components added.")
+      return 130
+    }
+    requested = picked
+  }
+
+  if (boolFlag(args.flags, "info")) {
+    return await infoComponent(requested, client, args, ui)
+  }
+
+  if (boolFlag(args.flags, "view")) {
+    return await viewComponents(requested, client, config, args, ui)
+  }
+
+  if (boolFlag(args.flags, "diff")) {
+    return await previewDiff(requested, client, config, args, ui)
   }
 
   const lock = await readLock()
-  const force = args.flags.force === true
-  const dryRun = args.flags["dry-run"] === true || args.flags.n === true
+  const force = boolFlag(args.flags, "force", "overwrite", "o", "f")
+  const dryRun = boolFlag(args.flags, "dry-run", "n")
+
+  const sp = ui.spinner()
+  if (mode.format === "human" && !mode.quiet) {
+    sp.start(`Resolving ${requested.join(", ")}…`)
+  }
 
   let outcome: Awaited<ReturnType<typeof applyComponents>>
   try {
-    outcome = await applyComponents(positional, {
+    outcome = await applyComponents(requested, {
       cwd: process.cwd(),
       config,
       client,
@@ -50,14 +139,37 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       force,
       dryRun,
     })
+    sp.clear()
   } catch (err) {
-    console.error(`error: ${(err as Error).message}`)
+    sp.clear()
+    const msg = (err as Error).message
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: msg }))
+      return 1
+    }
+    const suggestions = await suggestComponentFromError(msg, client)
+    ui.error(msg, {
+      ...(suggestions.length > 0 && { suggestions }),
+      hint: `Run ${ui.err.cmd("hyper list")} to see all available components.`,
+    })
     return 1
   }
 
   if (outcome.conflicts.length > 0) {
-    console.error("conflicts (use --force to overwrite, or `hyper diff <component>` to inspect):")
-    for (const c of outcome.conflicts) console.error(`  ${c.path}  (${c.component})`)
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: "conflicts", conflicts: outcome.conflicts }, null, 2))
+      return 1
+    }
+    ui.error("Local modifications conflict with registry files", {
+      detail: `${outcome.conflicts.length} file(s) were edited locally since installation.`,
+    })
+    for (const c of outcome.conflicts) {
+      console.error(`  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`)
+    }
+    const first = outcome.conflicts[0]?.component ?? requested[0] ?? "<component>"
+    console.error(
+      `\n  ${ui.err.dim("Inspect with:")} ${ui.err.cmd(`hyper diff ${first}`)}\n  ${ui.err.dim("Overwrite with:")} ${ui.err.cmd(`hyper add ${requested.join(" ")} --force`)}`,
+    )
     return 1
   }
 
@@ -91,8 +203,47 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
     return 0
   }
 
-  printOutcome(outcome, dryRun, config.alias)
+  printOutcome(outcome, dryRun, config.alias, ui)
+
+  // Offer or run peer dependency installation when required peer deps exist.
+  const peers = Object.entries(outcome.peerDeps)
+  if (!dryRun && peers.length > 0) {
+    const specs = peers.map(([k, v]) => `${k}@${v}`)
+    let shouldInstall = boolFlag(args.flags, "install")
+    if (!shouldInstall && mode.interactive) {
+      const ans = await ui.confirm({
+        message: `Install required peer dependencies now? (${specs.join(", ")})`,
+        initialValue: true,
+      })
+      if (!isCancel(ans)) shouldInstall = ans
+    }
+    if (shouldInstall) {
+      const isp = ui.spinner()
+      isp.start(`Running bun add ${specs.join(" ")}…`)
+      const ok = await runBunAdd(process.cwd(), specs)
+      if (ok) isp.stop(`Installed peer dependencies: ${ui.err.dim(specs.join(", "))}`)
+      else isp.warn(`Failed to install peers — run manually: bun add ${specs.join(" ")}`)
+    }
+  }
+
   return 0
+}
+
+async function suggestComponentFromError(
+  msg: string,
+  client: ReturnType<typeof createRegistryClient>,
+): Promise<readonly string[]> {
+  const m = msg.match(/component not found:\s*(\S+)/i)
+  if (!m?.[1]) return []
+  try {
+    const idx = await client.getIndex()
+    return suggest(
+      m[1],
+      idx.components.map((c) => c.name),
+    )
+  } catch {
+    return []
+  }
 }
 
 /** Map component name -> docs blurb, only for components that wrote files. */
@@ -108,19 +259,19 @@ function collectDocs(outcome: Awaited<ReturnType<typeof applyComponents>>): Reco
 async function listComponents(
   client: ReturnType<typeof createRegistryClient>,
   args: ParsedArgs,
+  ui: UI,
 ): Promise<number> {
   const all = await client.listComponents()
   if (isJson(args.flags)) {
     console.log(JSON.stringify(all, null, 2))
     return 0
   }
-  const w = Math.max(8, ...all.map((c) => c.name.length))
-  console.log(`${"name".padEnd(w)}  version  description`)
-  console.log(`${"".padEnd(w, "-")}  -------  -----------`)
-  for (const c of all) {
-    const summary = c.title ? `${c.title} — ${c.description}` : c.description
-    console.log(`${c.name.padEnd(w)}  ${c.version.padEnd(7)}  ${summary}`)
-  }
+  const rows = all.map((c) => [
+    ui.out.cyan(c.name),
+    ui.out.dim(c.version),
+    c.title ? `${c.title} — ${c.description}` : c.description,
+  ])
+  ui.table(["name", "version", "description"], rows)
   return 0
 }
 
@@ -128,47 +279,156 @@ async function infoComponent(
   names: readonly string[],
   client: ReturnType<typeof createRegistryClient>,
   args: ParsedArgs,
+  ui: UI,
 ): Promise<number> {
   for (const name of names) {
     const c = await client.getComponent(name).catch((err) => {
-      console.error(`error: ${(err as Error).message}`)
-      return null
+      return err as Error
     })
-    if (!c) return 2
+    if (c instanceof Error) {
+      if (isJson(args.flags)) {
+        console.log(JSON.stringify({ error: c.message }))
+      } else {
+        const suggestions = await suggestComponentFromError(c.message, client)
+        ui.error(c.message, {
+          ...(suggestions.length > 0 && { suggestions }),
+          hint: `Run ${ui.err.cmd("hyper list")} to see all components.`,
+        })
+      }
+      return 2
+    }
     if (isJson(args.flags)) {
       console.log(JSON.stringify(c, null, 2))
       continue
     }
-    console.log(`# ${c.name}@${c.version}`)
+    const s = ui.out
+    console.log(`${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`)
     console.log(c.description)
-    if (c.registryDeps.length > 0) console.log(`\nneeds: ${c.registryDeps.join(", ")}`)
+    if (c.registryDeps.length > 0) {
+      console.log(`\n${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)
+    }
     if (Object.keys(c.peerDeps).length > 0) {
       console.log(
-        `peers: ${Object.entries(c.peerDeps)
+        `${s.dim("peers:")}          ${Object.entries(c.peerDeps)
           .map(([k, v]) => `${k}@${v}`)
           .join(", ")}`,
       )
     }
     if (Object.keys(c.optionalPeerDeps).length > 0) {
       console.log(
-        `optional peers: ${Object.entries(c.optionalPeerDeps)
+        `${s.dim("optional peers:")} ${Object.entries(c.optionalPeerDeps)
           .map(([k, v]) => `${k}@${v}`)
           .join(", ")}`,
       )
     }
     if (c.envVars && Object.keys(c.envVars).length > 0) {
-      console.log("\nenv vars (written to .env.local on install):")
-      for (const [k, v] of Object.entries(c.envVars)) console.log(`  ${k}=${v}`)
+      console.log(`\n${s.dim("env vars (written to .env.local on install):")}`)
+      for (const [k, v] of Object.entries(c.envVars)) console.log(`  ${s.cyan(k)}=${s.dim(v)}`)
     }
-    console.log(`\nfiles (${c.files.length}):`)
-    for (const f of c.files) console.log(`  ${f.path}`)
+    console.log(`\n${s.dim(`files (${c.files.length}):`)}`)
+    for (const f of c.files) console.log(`  ${s.dim(s.sym.dot)} ${f.path}`)
     if (c.docs) {
-      console.log("\n# Setup notes\n")
+      console.log(`\n${s.bold("Setup notes")}\n`)
       console.log(c.docs)
     }
     if (c.readme) {
-      console.log(`\n${"-".repeat(60)}\n`)
+      console.log(`\n${s.gray(s.sym.hline.repeat(60))}\n`)
       console.log(c.readme)
+    }
+  }
+  return 0
+}
+
+async function viewComponents(
+  names: readonly string[],
+  client: ReturnType<typeof createRegistryClient>,
+  config: Awaited<ReturnType<typeof readConfig>>,
+  args: ParsedArgs,
+  ui: UI,
+): Promise<number> {
+  let components: Awaited<ReturnType<typeof resolveDeps>>
+  try {
+    components = await resolveDeps(names, client)
+  } catch (err) {
+    ui.error((err as Error).message)
+    return 1
+  }
+  const subpaths = new Map(components.map((c) => [c.name, c.subpaths]))
+  const out: { component: string; path: string; contents: string }[] = []
+
+  for (const c of components) {
+    if (!names.includes(c.name)) continue
+    for (const f of c.files) {
+      const resolved = resolveTarget(f, c.name, config.baseDir)
+      const rewritten = resolved.rewriteImports
+        ? rewriteFile(f.contents, {
+            alias: config.alias,
+            targetPath: resolved.relPath,
+            baseDir: config.baseDir,
+            subpathsByComponent: subpaths,
+          })
+        : f.contents
+      out.push({ component: c.name, path: resolved.relPath, contents: rewritten })
+    }
+  }
+
+  if (isJson(args.flags)) {
+    console.log(JSON.stringify(out, null, 2))
+    return 0
+  }
+  const s = ui.out
+  for (const item of out) {
+    console.log(`${s.bold(s.cyan(item.path))}  ${s.dim(`(${item.component})`)}`)
+    console.log(s.gray(s.sym.hline.repeat(60)))
+    console.log(item.contents)
+  }
+  return 0
+}
+
+async function previewDiff(
+  names: readonly string[],
+  client: ReturnType<typeof createRegistryClient>,
+  config: Awaited<ReturnType<typeof readConfig>>,
+  args: ParsedArgs,
+  ui: UI,
+): Promise<number> {
+  let components: Awaited<ReturnType<typeof resolveDeps>>
+  try {
+    components = await resolveDeps(names, client)
+  } catch (err) {
+    ui.error((err as Error).message)
+    return 1
+  }
+  const subpaths = new Map(components.map((c) => [c.name, c.subpaths]))
+  const s = ui.out
+
+  for (const c of components) {
+    for (const f of c.files) {
+      const resolved = resolveTarget(f, c.name, config.baseDir)
+      const expected = resolved.rewriteImports
+        ? rewriteFile(f.contents, {
+            alias: config.alias,
+            targetPath: resolved.relPath,
+            baseDir: config.baseDir,
+            subpathsByComponent: subpaths,
+          })
+        : f.contents
+      const local = await readLocalFile(process.cwd(), config, c.name, f)
+      if (local === null) {
+        console.log(`${s.green("+ new")}      ${resolved.relPath}`)
+        continue
+      }
+      if (local === expected) {
+        console.log(`${s.dim("· same")}     ${s.dim(resolved.relPath)}`)
+        continue
+      }
+      const d = computeDiff(local, expected)
+      console.log(
+        `${s.yellow("~ change")}   ${resolved.relPath}  ${s.green(`+${d.additions}`)} ${s.red(`-${d.deletions}`)}`,
+      )
+      for (const line of formatDiffHunks(d, s, boolFlag(args.flags, "full") ? 10_000 : 40)) {
+        console.log(`  ${line}`)
+      }
     }
   }
   return 0
@@ -178,55 +438,77 @@ function printOutcome(
   outcome: Awaited<ReturnType<typeof applyComponents>>,
   dryRun: boolean,
   alias: string,
+  ui: UI,
 ): void {
-  const tag = dryRun ? "(dry-run) " : ""
+  const s = ui.out
+  const tag = dryRun ? s.yellow("(dry-run) ") : ""
   const componentNames = outcome.components.map((c) => c.name).join(", ")
-  console.log(`${tag}installed: ${componentNames}`)
   const newCount = outcome.written.filter((w) => w.reason === "new").length
   const updatedCount = outcome.written.filter((w) => w.reason === "updated").length
   const upToDateCount = outcome.unchanged.length
-  console.log(
-    `${tag}${newCount} new, ${updatedCount} updated, ${upToDateCount} up-to-date — alias: ${alias}`,
-  )
-  for (const w of outcome.written.slice(0, 30)) {
-    console.log(`  ${w.reason === "new" ? "+" : "~"} ${w.path}`)
+
+  if (ui.mode.quiet) {
+    console.log(`${dryRun ? "dry-run " : ""}${componentNames} (+${newCount} ~${updatedCount})`)
+    return
   }
-  if (outcome.written.length > 30) console.log(`  ... (${outcome.written.length - 30} more)`)
+
+  console.log(`${tag}${s.green(s.sym.ok)} ${s.bold("installed:")} ${s.cyan(componentNames)}`)
+  console.log(
+    `  ${s.green(`${newCount} new`)}, ${s.yellow(`${updatedCount} updated`)}, ${s.dim(`${upToDateCount} up-to-date`)}  ${s.dim(`(alias: ${alias})`)}`,
+  )
+
+  for (const w of outcome.written.slice(0, 30)) {
+    const glyph = w.reason === "new" ? s.green("+") : s.yellow("~")
+    console.log(`  ${glyph} ${w.path}`)
+  }
+  if (outcome.written.length > 30) {
+    console.log(`  ${s.dim(`… (${outcome.written.length - 30} more)`)}`)
+  }
 
   const peers = Object.entries(outcome.peerDeps)
   const optionalPeers = Object.entries(outcome.optionalPeerDeps)
-  if (peers.length > 0) {
-    console.log(`\nrun:  bun add ${peers.map(([k, v]) => `${k}@${v}`).join(" ")}`)
+  if (peers.length > 0 && (dryRun || !ui.mode.interactive)) {
+    const cmd = `bun add ${peers.map(([k, v]) => `${k}@${v}`).join(" ")}`
+    console.log(`\n  ${s.dim("run:")}  ${s.cmd(cmd)}`)
   }
   if (optionalPeers.length > 0) {
     console.log(
-      `optional peers: ${optionalPeers.map(([k]) => k).join(", ")}  (install only if you use them)`,
+      `  ${s.dim("optional peers:")} ${optionalPeers.map(([k]) => k).join(", ")}  ${s.dim("(install only if you use them)")}`,
     )
   }
 
   if (outcome.envVars.added.length > 0) {
-    console.log(`\nenv:  ${outcome.envVars.added.length} key(s) added to ${outcome.envVars.path}`)
-    for (const k of outcome.envVars.added) console.log(`  + ${k}`)
+    console.log(
+      `\n  ${s.dim("env:")}  ${outcome.envVars.added.length} key(s) added to ${s.cyan(outcome.envVars.path)}`,
+    )
+    for (const k of outcome.envVars.added) console.log(`    ${s.green("+")} ${k}`)
   }
   if (outcome.envVars.preserved.length > 0) {
     console.log(
-      `env:  preserved existing ${outcome.envVars.preserved.length} key(s) in ${outcome.envVars.path}`,
+      `  ${s.dim("env:")}  preserved ${outcome.envVars.preserved.length} existing key(s) in ${outcome.envVars.path}`,
     )
   }
 
   if (outcome.warnings.length > 0) {
-    console.log("\nwarnings:")
-    for (const w of outcome.warnings) console.log(`  ! ${w}`)
+    console.log()
+    for (const w of outcome.warnings) ui.warn(w)
   }
 
-  // Per-component setup notes — only for newly-installed components, so
-  // re-running `hyper add` doesn't re-spam the user.
+  // Per-component setup notes — only for newly-written components.
   const touched = new Set(outcome.written.map((w) => w.component))
   for (const c of outcome.components) {
     if (!c.docs || !touched.has(c.name)) continue
-    console.log(`\n${"-".repeat(60)}`)
-    console.log(`# ${c.title ?? c.name}`)
+    console.log(`\n${s.gray(s.sym.hline.repeat(60))}`)
+    console.log(s.bold(`# ${c.title ?? c.name}`))
     console.log()
     console.log(c.docs)
   }
+}
+
+async function runBunAdd(cwd: string, specs: readonly string[]): Promise<boolean> {
+  return await new Promise<boolean>((res) => {
+    const child = spawn("bun", ["add", ...specs], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    child.on("error", () => res(false))
+    child.on("exit", (code) => res(code === 0))
+  })
 }

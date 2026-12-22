@@ -1,45 +1,99 @@
-import type { Route } from "@hyper/core"
-import { type ParsedArgs, isJson } from "../args.ts"
+/**
+ * `hyper routes [entry]` — print the app's route graph.
+ *
+ * Flags:
+ *   --method <M>    Filter by HTTP method (e.g. --method GET)
+ *   --filter <q>    Filter by path, name, or tag substring
+ *   --mcp           Only show routes exposed via MCP
+ *   --json          Machine-readable JSON output
+ */
+
+import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp } from "../load-app.ts"
+import { createUI, resolveMode } from "../ui/index.ts"
 
 export async function runRoutes(args: ParsedArgs): Promise<number> {
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
+
   const entry = await resolveEntry(args.positional)
   if (!entry) {
-    console.error("error: no entry file found (tried src/app.ts, app.ts, src/index.ts)")
+    if (isJson(args.flags)) console.log(JSON.stringify({ error: "no entry file found" }))
+    else {
+      ui.error("No entry file found", {
+        detail: "Tried src/app.ts, app.ts, src/index.ts, index.ts",
+        hint: `Pass an explicit entry (${ui.err.cmd("hyper routes src/server.ts")}) or run ${ui.err.cmd("hyper init")}.`,
+      })
+    }
     return 2
   }
   const app = await loadApp(entry)
   if (!app) {
-    console.error(`error: no default/named 'app' export in ${entry}`)
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: `no default/named 'app' export in ${entry}` }))
+    } else {
+      ui.error(`No default or named 'app' export found in ${entry}`)
+    }
     return 2
   }
-  const list = app.routeList.map((r) => ({
-    method: r.method,
-    path: r.path,
-    name: r.meta.name,
-    tags: r.meta.tags ?? [],
-    mcp: Boolean(r.meta.mcp),
-  }))
+
+  const methodFilter = stringFlag(args.flags, "method", "m")?.toUpperCase()
+  const textFilter = stringFlag(args.flags, "filter")?.toLowerCase()
+  const onlyMcp = boolFlag(args.flags, "mcp")
+
+  const list = app.routeList
+    .map((r) => ({
+      method: r.method,
+      path: r.path,
+      name: r.meta.name,
+      summary: r.meta.summary,
+      tags: r.meta.tags ?? [],
+      mcp: Boolean(r.meta.mcp),
+      auth: Boolean(r.meta.authEndpoint),
+    }))
+    .filter((r) => {
+      if (methodFilter && r.method.toUpperCase() !== methodFilter) return false
+      if (onlyMcp && !r.mcp) return false
+      if (textFilter) {
+        return (
+          r.path.toLowerCase().includes(textFilter) ||
+          (r.name?.toLowerCase().includes(textFilter) ?? false) ||
+          r.tags.some((t) => t.toLowerCase().includes(textFilter))
+        )
+      }
+      return true
+    })
+
   if (isJson(args.flags)) {
     console.log(JSON.stringify(list, null, 2))
     return 0
   }
-  printTable(list, app.routeList)
-  return 0
-}
 
-function printTable(
-  list: readonly { method: string; path: string; name: string | undefined; mcp: boolean }[],
-  routes: readonly Route[],
-): void {
-  const methodW = Math.max(6, ...list.map((r) => r.method.length))
-  const pathW = Math.max(4, ...list.map((r) => r.path.length))
-  console.log(`${"method".padEnd(methodW)}  ${"path".padEnd(pathW)}  name / meta`)
-  console.log(`${"".padEnd(methodW, "-")}  ${"".padEnd(pathW, "-")}  -----------`)
-  for (const r of list) {
-    const mcpTag = r.mcp ? "  [mcp]" : ""
-    console.log(`${r.method.padEnd(methodW)}  ${r.path.padEnd(pathW)}  ${r.name ?? ""}${mcpTag}`)
+  if (list.length === 0) {
+    console.log(ui.out.dim("No routes matched."))
+    return 0
   }
-  console.log(`\n${routes.length} route(s)`)
+
+  if (mode.quiet) {
+    for (const r of list) console.log(`${r.method} ${r.path}`)
+    return 0
+  }
+
+  const s = ui.out
+  const rows = list.map((r) => {
+    const badges: string[] = []
+    if (r.mcp) badges.push(s.magenta("[mcp]"))
+    if (r.auth) badges.push(s.yellow("[auth]"))
+    const meta = [r.name ? s.bold(r.name) : "", r.summary ? s.dim(r.summary) : "", ...badges]
+      .filter(Boolean)
+      .join("  ")
+    return [s.method(r.method), s.path(r.path), meta]
+  })
+
+  ui.table(["method", "path", "name / meta"], rows)
+  console.log(
+    `\n${s.bold(String(list.length))} route(s)${list.length !== app.routeList.length ? s.dim(` (of ${app.routeList.length} total)`) : ""}`,
+  )
+  return 0
 }

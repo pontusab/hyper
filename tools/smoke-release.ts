@@ -125,8 +125,9 @@ async function main(): Promise<number> {
       // Bypass `bun create` (which insists on the public registry) and run the
       // CLI's `init` command directly out of the freshly-packed tarball — the
       // exact same code path `create-hyper` would invoke after npm propagation.
-      // `--no-install` keeps the smoke offline-friendly; we boot `hyper dev`
-      // afterwards which doesn't need node_modules.
+      // Pass `--no-install` first so we can point `@usehyper/cli` at the local
+      // tarball before running `bun install` (otherwise unreleased versions
+      // wouldn't resolve on npm yet).
       await mkdir(target, { recursive: true })
       const r = await run(
         "bunx",
@@ -135,6 +136,19 @@ async function main(): Promise<number> {
       )
       if (r.code !== 0) {
         throw new Error(`init failed (code ${r.code}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`)
+      }
+      const pkgPath = join(target, "package.json")
+      const pkg = JSON.parse(await readFile(pkgPath, "utf8")) as {
+        devDependencies?: Record<string, string>
+      }
+      pkg.devDependencies = { ...pkg.devDependencies, "@usehyper/cli": `file:${cliTgz}` }
+      await Bun.write(pkgPath, `${JSON.stringify(pkg, null, 2)}\n`)
+
+      const inst = await run("bun", ["install"], { cwd: target, timeoutMs: 60_000 })
+      if (inst.code !== 0) {
+        throw new Error(
+          `bun install failed (code ${inst.code}):\nSTDOUT:\n${inst.stdout}\nSTDERR:\n${inst.stderr}`,
+        )
       }
     })
 
@@ -147,19 +161,58 @@ async function main(): Promise<number> {
       }
     })
 
-    await step("boot hyper dev for 4s", async () => {
-      // Smoke-boot the dev server. Killed by SIGTERM after the timeout —
-      // exit code is non-zero in that case, which is what we want.
-      const r = await run("bunx", [`--package=${cliTgz}`, "hyper", "dev"], {
-        cwd: target,
-        timeoutMs: 4_000,
-      })
-      // SIGTERM exits with 143 on most shells, or null code from spawn.
-      const acceptable = r.code === 143 || r.code === 0 || r.code === null
-      if (!acceptable) {
+    await step("typecheck + test scaffolded app", async () => {
+      const check = await run("bun", ["check", "--no-script"], { cwd: target, timeoutMs: 30_000 })
+      if (check.code !== 0) {
         throw new Error(
-          `dev exited unexpectedly (code ${r.code}):\nSTDOUT:\n${r.stdout}\nSTDERR:\n${r.stderr}`,
+          `bun check failed (code ${check.code}):\nSTDOUT:\n${check.stdout}\nSTDERR:\n${check.stderr}`,
         )
+      }
+      const testRes = await run("bun", ["test"], { cwd: target, timeoutMs: 30_000 })
+      if (testRes.code !== 0) {
+        throw new Error(
+          `bun test failed (code ${testRes.code}):\nSTDOUT:\n${testRes.stdout}\nSTDERR:\n${testRes.stderr}`,
+        )
+      }
+    })
+
+    await step("boot bun run dev and hit /health", async () => {
+      const port = String(43000 + Math.floor(Math.random() * 1000))
+      const child = spawn("bun", ["run", "dev"], {
+        cwd: target,
+        env: { ...process.env, PORT: port },
+        stdio: ["ignore", "pipe", "pipe"],
+      })
+      let stdout = ""
+      let stderr = ""
+      child.stdout?.on("data", (b) => {
+        stdout += b.toString()
+      })
+      child.stderr?.on("data", (b) => {
+        stderr += b.toString()
+      })
+      try {
+        let healthy = false
+        for (let i = 0; i < 24; i++) {
+          if (child.exitCode !== null) break
+          try {
+            const res = await fetch(`http://localhost:${port}/health`)
+            if (res.ok) {
+              healthy = true
+              break
+            }
+          } catch {
+            // Server still booting.
+          }
+          await Bun.sleep(250)
+        }
+        if (!healthy) {
+          throw new Error(
+            `dev server did not respond on /health (exit=${child.exitCode}):\nSTDOUT:\n${stdout}\nSTDERR:\n${stderr}`,
+          )
+        }
+      } finally {
+        child.kill("SIGTERM")
       }
     })
 

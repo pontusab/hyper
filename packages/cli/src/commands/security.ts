@@ -1,28 +1,17 @@
 /**
- * `hyper security --check` — static analysis of the booted app's
+ * `hyper security [--check] [entry]` — static analysis of the booted app's
  * security posture.
  *
  * The command loads the app, introspects routes + plugins + config, and
  * prints a pass/warn/fail report. Exit code is 0 when no fails are
  * found, 1 otherwise. `--json` emits a machine-readable report for CI.
- *
- * Checks:
- *   [sec-headers]       applyDefaultHeaders is enabled (security.headers)
- *   [sec-body-limit]    bodyLimitBytes is within the sane range (>=8KB, <=50MB)
- *   [sec-proto]         JSON prototype-pollution guard is enabled
- *   [sec-method-override] rejectMethodOverride is enabled
- *   [sec-timeout]       requestTimeoutMs is a positive finite number
- *   [sec-jwt-secret]    Any @hyper/auth-jwt secret env is >=32 bytes at boot
- *   [sec-session-secret] Any @hyper/session secret env is >=32 bytes at boot
- *   [sec-cors-wildcard] corsPlugin(origin:"*") is opt-in only
- *   [sec-auth-rate]     Routes with meta.authEndpoint have an auto-rate-limit plugin
- *   [sec-route-timeout] No route declares timeoutMs > global request budget
  */
 
 import type { HyperApp, Route } from "@hyper/core"
 import { type ParsedArgs, isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp } from "../load-app.ts"
+import { createUI, resolveMode } from "../ui/index.ts"
 
 type Level = "pass" | "warn" | "fail"
 interface Finding {
@@ -34,45 +23,58 @@ interface Finding {
 }
 
 export async function runSecurity(args: ParsedArgs): Promise<number> {
-  // Accept both `hyper security --check [entry]` and `hyper security check [entry]`.
-  let check = args.flags.check === true || args.positional[0] === "check"
+  const mode = resolveMode(args.flags)
+  const ui = createUI(mode)
+
+  // Accept `hyper security [entry]`, `hyper security --check [entry]`, and `hyper security check [entry]`.
   const positionals = [...args.positional.filter((p) => p !== "check")]
   if (typeof args.flags.check === "string") {
-    check = true
     positionals.push(args.flags.check)
-  }
-  if (!check) {
-    console.error("usage: hyper security --check [entry]")
-    return 2
   }
 
   const entry = await resolveEntry(positionals)
   if (!entry) {
-    console.error("error: no entry file found (tried src/app.ts, app.ts, index.ts)")
+    if (isJson(args.flags)) console.log(JSON.stringify({ error: "no entry file found" }))
+    else {
+      ui.error("No entry file found", {
+        detail: "Tried src/app.ts, app.ts, src/index.ts, index.ts",
+        hint: `Run ${ui.err.cmd("hyper security src/app.ts")}.`,
+      })
+    }
     return 2
   }
   const app = await loadApp(entry)
   if (!app) {
-    console.error(`error: no default/named 'app' export in ${entry}`)
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: `no default/named 'app' export in ${entry}` }))
+    } else {
+      ui.error(`No default or named 'app' export found in ${entry}`)
+    }
     return 2
   }
 
   const findings = await audit(app)
   const failed = findings.filter((f) => f.level === "fail")
   const warned = findings.filter((f) => f.level === "warn")
+  const passed = findings.filter((f) => f.level === "pass")
 
   if (isJson(args.flags)) {
     console.log(JSON.stringify({ findings, ok: failed.length === 0 }, null, 2))
   } else {
+    const s = ui.out
     for (const f of findings) {
-      const tag = f.level === "pass" ? "PASS" : f.level === "warn" ? "WARN" : "FAIL"
-      const prefix = `[${tag}] ${f.id}`.padEnd(30)
-      console.log(`${prefix} ${f.message}`)
-      if (f.why) console.log(`${" ".repeat(30)}  why: ${f.why}`)
-      if (f.fix) console.log(`${" ".repeat(30)}  fix: ${f.fix}`)
+      const badge =
+        f.level === "pass"
+          ? s.green(`${s.sym.ok} PASS`)
+          : f.level === "warn"
+            ? s.yellow(`${s.sym.warn} WARN`)
+            : s.red(`${s.sym.fail} FAIL`)
+      console.log(`  ${badge}  ${s.dim(f.id.padEnd(20))} ${f.message}`)
+      if (f.why) console.log(`          ${" ".repeat(20)} ${s.dim("why:")} ${f.why}`)
+      if (f.fix) console.log(`          ${" ".repeat(20)} ${s.dim("fix:")} ${f.fix}`)
     }
     console.log(
-      `\nsummary: ${findings.filter((f) => f.level === "pass").length} pass, ${warned.length} warn, ${failed.length} fail`,
+      `\n${s.dim("summary:")} ${s.green(`${passed.length} pass`)}, ${warned.length > 0 ? s.yellow(`${warned.length} warn`) : s.dim("0 warn")}, ${failed.length > 0 ? s.red(`${failed.length} fail`) : s.dim("0 fail")}`,
     )
   }
   return failed.length === 0 ? 0 : 1
@@ -163,7 +165,6 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
       fix: `Chain csrfGuard() after session() on: ${sessionNoCsrf.slice(0, 3).join(", ")}${sessionNoCsrf.length > 3 ? ", ..." : ""}. Ignore if this endpoint uses bearer auth.`,
     })
   } else {
-    // Only emit a pass marker when session is actually used somewhere.
     const anySession = app.routeList.some((r) =>
       (r.middlewareTags ?? []).includes("@hyper/session"),
     )

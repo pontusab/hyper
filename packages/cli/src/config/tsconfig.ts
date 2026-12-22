@@ -20,6 +20,7 @@ export interface TsConfig {
   extends?: string
   compilerOptions?: {
     baseUrl?: string
+    lib?: string[]
     paths?: Record<string, string[]>
     [k: string]: unknown
   }
@@ -123,7 +124,32 @@ export function upsertAlias(
   return { config: next, changed: true }
 }
 
-/** Convenience: read → upsert → write, only writing if something changed. */
+/**
+ * Ensure `compilerOptions.lib` includes `"DOM"` and `"DOM.Iterable"` whenever
+ * `lib` is explicitly set (TypeScript omits DOM types when `lib` only lists
+ * ES libs, which breaks `bun --check` against `@hyper/core`).
+ */
+export function ensureDomLibs(config: TsConfig): { config: TsConfig; changed: boolean } {
+  const lib = config.compilerOptions?.lib
+  if (!Array.isArray(lib)) return { config, changed: false }
+  const lower = new Set(lib.map((x) => x.toLowerCase()))
+  const missing: string[] = []
+  if (!lower.has("dom")) missing.push("DOM")
+  if (!lower.has("dom.iterable")) missing.push("DOM.Iterable")
+  if (missing.length === 0) return { config, changed: false }
+  return {
+    config: {
+      ...config,
+      compilerOptions: {
+        ...config.compilerOptions,
+        lib: [...lib, ...missing],
+      },
+    },
+    changed: true,
+  }
+}
+
+/** Convenience: read → upsert alias + ensure DOM libs → write if changed. */
 export async function patchTsConfig(
   alias: string,
   baseDir: string,
@@ -131,8 +157,9 @@ export async function patchTsConfig(
 ): Promise<"missing" | "unchanged" | "patched"> {
   const cur = await readTsConfig(cwd)
   if (!cur) return "missing"
-  const { config: next, changed } = upsertAlias(cur.parsed, alias, baseDir)
-  if (!changed) return "unchanged"
-  await writeTsConfig(next, cwd)
+  const step1 = upsertAlias(cur.parsed, alias, baseDir)
+  const step2 = ensureDomLibs(step1.config)
+  if (!step1.changed && !step2.changed) return "unchanged"
+  await writeTsConfig(step2.config, cwd)
   return "patched"
 }
