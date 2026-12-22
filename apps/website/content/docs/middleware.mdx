@@ -76,6 +76,10 @@ import { serverTiming } from "./middleware/timing"
 export default new Hyper().use(serverTiming).get("/ping", () => ({ pong: true }))
 ```
 
+App and sub-app middleware runs first, then the route's own, whichever was added first. Auth on the app therefore always runs before, say, a cache on a route.
+
+Middleware runs after the body is parsed. Read it from `input.body`; the `req` stream has already been consumed.
+
 ### Lifecycle middleware helpers
 
 For non-wrapping hooks, `@hyper/core` exports four lightweight helpers:

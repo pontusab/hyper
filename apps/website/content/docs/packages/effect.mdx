@@ -123,7 +123,8 @@ Failures in Effect's `E` channel map cleanly to HTTP responses:
 2. `TaggedHttpError(tag, defaults)` and `HttpError` are yieldable Effect errors carrying HTTP `status`, `code`, `why`, and `fix`.
 3. `.catchTag(tag, mapper)` and `.catchTags({ ... })` autocomplete every tagged error yielded by routes, middleware, and mounted sub-apps, infer `e` automatically, and map them to a status code, `HyperErrorInit`, `HyperError`, or `Response`.
 4. Built-in Effect errors map automatically (and remain overridable via `.catchTag()`): `Schema.SchemaError` → `400`, `Cause.NoSuchElementError` (`Effect.fromOption`) → `404`, `Cause.TimeoutError` (`Effect.timeout`) → `504`, `Cause.IllegalArgumentError` → `400`.
-5. Unmapped defects (`Effect.die`) never leak internal messages onto the wire unless explicitly mapped via `.catchDefect(...)`.
+5. Unmapped errors and defects (`Effect.die`) are logged, and the client gets a generic `500`. Map a defect with `.catchDefect(...)` to change that.
+6. Mapping a tag to a status of `500` or above sends the tag as the message. Use a mapper function to send your own.
 
 ## Effect Schema & Zero-Config OpenAPI 3.2
 

@@ -35,6 +35,18 @@ export default new Hyper()
   .get("/catalog", () => ok({ generatedAt: Date.now() }))
 ```
 
+## Signed-in users
+
+A request with an `Authorization`, `Cookie` or `x-api-key` header, or with a user or session on `ctx`, skips the cache, so one user can't receive another's response. To cache for signed-in callers, return what the response depends on from `key`:
+
+```ts
+cache({ maxAge: 60, key: ({ ctx }) => ctx.session?.get<string>("tenantId") ?? null })
+```
+
+Those responses are sent as `Cache-Control: private`, which keeps CDNs from sharing them. Returning `null` skips the cache.
+
+Errors, event streams, and responses that set a cookie, have `Vary`, or are marked `private`, `no-store` or `no-cache` are passed through and never stored.
+
 ## Options
 
 | Option                 | Default           | Description                                                                                                                                                                     |
@@ -42,4 +54,5 @@ export default new Hyper()
 | `maxAge`               | Required          | Fresh window in seconds (`Cache-Control: public, max-age=...`).                                                                                                                 |
 | `staleWhileRevalidate` | `0`               | Stale grace window in seconds while refreshing in the background.                                                                                                               |
 | `store`                | `memoryCache()`   | LRU: 10,000 entries, 64 MiB; override via `memoryCache({ maxEntries, maxBytes })`. Or a custom `CacheStore`, or `sqliteCache({ path, maxEntries })` from `@hyper/cache/sqlite`. |
+| `key`                  | Anonymous only    | `({ req, ctx }) => string \| null`. Added to the method and URL; `null` skips the cache.                                                                                        |
 | `methods`              | `["GET", "HEAD"]` | HTTP methods eligible for caching.                                                                                                                                              |

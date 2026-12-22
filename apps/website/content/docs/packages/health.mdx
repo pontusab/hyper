@@ -39,6 +39,8 @@ export default new Hyper()
   })
 ```
 
+Put auth in front of a route like `/admin/drain`, since anyone who can call it takes the instance out of rotation.
+
 When `setDraining(true)` is called during rolling deploys, `/readyz` immediately flips to `503 Service Unavailable` (`status: "draining"`) while `/livez` continues returning `200 OK` until in-flight traffic completes.
 
 ## Options
@@ -51,4 +53,4 @@ When `setDraining(true)` is called during rolling deploys, `/readyz` immediately
 | `checks`        | `{}`         | Named check functions returning `void`, `boolean`, or `{ ok, message?, details? }`. |
 | `timeoutMs`     | `3000`       | Per-check timeout in milliseconds.                                                  |
 | `cacheMs`       | `0`          | Cache check results for N ms to shield databases from aggressive probes.            |
-| `exposeErrors`  | `true`       | Include error messages on failed checks in JSON responses.                          |
+| `exposeErrors`  | `false`      | Include messages and details of failed checks in responses. They are always logged. |

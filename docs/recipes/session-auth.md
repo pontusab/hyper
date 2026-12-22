@@ -1,7 +1,7 @@
 # Recipe: Session-based auth
 
-`@hyper/session` implements encrypted, signed-cookie sessions with CSRF
-double-submit protection. Works for any classical web app.
+`@hyper/session` keeps sessions on the server and gives the browser a signed
+id in a cookie, with CSRF double-submit protection. Works for any classical web app.
 
 ## Setup
 

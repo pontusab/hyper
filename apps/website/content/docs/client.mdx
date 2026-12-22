@@ -4,40 +4,58 @@ seoTitle: Generate a Typed TypeScript API Client
 description: Generate zero-runtime-bloat typed TypeScript clients from your Hyper route graph, or use fetchTransport directly.
 ---
 
-Hyper projects your declared route schemas and return types into a standalone typed client (`client.ts` + `client.d.ts`) that runs in browsers, Node, Bun, and edge workers.
+Hyper turns your routes into a small typed client (`client.js` + `client.d.ts`) that runs in browsers, Node, Bun, and edge workers.
 
 ## Generate a typed client
 
-Add the client runtime or install `@hyper/client`, then generate from your app entrypoint:
+Install the client component, then generate from your app entrypoint:
 
 ```bash title="Terminal"
 hyper add client
-hyper client ./src/generated/client src/app.ts --baseUrl https://api.example.com
+hyper client ./src/generated src/app.ts --baseUrl https://api.example.com
 ```
 
-This writes `client.ts` and `client.d.ts` with typed methods for every route:
+The first argument is a directory. Use `api` as it is, or `build` to set the base URL and headers:
 
-```ts title="web/src/api.ts"
-import { createApi } from "./generated/client"
+```ts title="src/api.ts"
+import { build } from "./generated/client.js"
 
-export const api = createApi({
+export const api = build({
   baseUrl: "https://api.example.com",
   headers: () => ({ authorization: `Bearer ${getToken()}` }),
 })
 
-const user = await api.users.get({ params: { id: "u_1" } })
+const user = await api.users.get<User>({ params: { id: "u_1" } })
 ```
+
+`headers` can be a function, which runs for every request.
+
+### Inputs and outputs
+
+Inputs are typed from each route's `params`, `query`, and `body` schemas. Responses are `unknown` until you name their type, as with `get<User>` above, because a handler's return type can't be read from the running app.
+
+### Method names
+
+Give a route a name to choose where it lives on the client. Dots create groups:
+
+```ts
+new Hyper().get("/users/:id", { meta: { name: "users.get" } }, ({ params }) =>
+  ok({ id: params.id }),
+)
+```
+
+Without a name, the method and path are used: `GET /users/:id` becomes `api.getUsersById`. Two routes that end up with the same name are an error.
 
 ## Result-typed errors (`--result-types`)
 
-Pass `--result-types` to return discriminated `{ ok: true; data } | { ok: false; error }` objects instead of throwing on non-2xx responses:
+By default a failed request throws. Pass `--result-types` to get `{ ok: true, data }` or `{ ok: false, error }` instead:
 
 ```bash title="Terminal"
-hyper client ./src/generated/client src/app.ts --result-types
+hyper client ./src/generated src/app.ts --result-types
 ```
 
-```ts title="web/src/users.ts"
-const result = await api.users.create({ body: { email: "ada@example.com" } })
+```ts title="src/users.ts"
+const result = await api.users.create<User>({ body: { email: "ada@example.com" } })
 
 if (!result.ok) {
   console.error(result.error.status, result.error.code, result.error.fix)
@@ -70,4 +88,4 @@ const res = await client.call({
 ## SSE subscriptions & TanStack Query
 
 - **Server-Sent Events**: `import { subscribe } from "@hyper/client"` wraps `EventSource` / streaming `fetch` with typed event payloads and automatic abort cleanup.
-- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` generates type-safe query keys and options from generated client endpoints.
+- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` builds query keys and options from a generated method: `useQuery(queryOptions(api.users.get, { params: { id } }))`.

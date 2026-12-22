@@ -23,12 +23,7 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes with `meta: { auth: false }`.
-
-<Callout title="Static text routes are always public" tone="warn">
-  Routes registered with a plain string, such as `.get("/health", "ok")`, are served by Bun without
-  running middleware. Use a handler for anything that needs auth.
-</Callout>
+Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes, including static text ones such as `/health`, with `meta: { auth: false }`.
 
 <Callout title="Minimum secret length" tone="warn">
   Both `@hyper/auth-jwt` and `@hyper/session` reject secrets shorter than 32 bytes
@@ -68,15 +63,15 @@ export default new Hyper()
   })
 ```
 
-| Session option | Default                     | Description                                                             |
-| -------------- | --------------------------- | ----------------------------------------------------------------------- |
-| `secret`       | Required                    | Signing key (minimum 32 bytes).                                         |
-| `store`        | `memorySessions()`          | Session store (`sqliteSessions({ path })` for single-node persistence). |
-| `cookieName`   | `"hyper_sid"`               | Cookie name sent with `HttpOnly` flag.                                  |
-| `ttlMs`        | `86_400_000` (24 h)         | Session expiration duration.                                            |
-| `rolling`      | `false`                     | Extends expiry on active requests.                                      |
-| `secure`       | `NODE_ENV === "production"` | Restricts cookie to HTTPS.                                              |
-| `sameSite`     | `"Lax"`                     | Cookie `SameSite` policy (`"Strict"`, `"Lax"`, `"None"`).               |
+| Session option | Default                | Description                                                             |
+| -------------- | ---------------------- | ----------------------------------------------------------------------- |
+| `secret`       | Required               | Signing key (minimum 32 bytes).                                         |
+| `store`        | `memorySessions()`     | Session store (`sqliteSessions({ path })` for single-node persistence). |
+| `cookieName`   | `"hyper.sid"`          | Cookie name sent with `HttpOnly` flag.                                  |
+| `ttlMs`        | `604_800_000` (7 days) | Session expiration duration.                                            |
+| `rolling`      | `true`                 | Extends expiry on active requests.                                      |
+| `secure`       | `true`                 | Restricts cookie to HTTPS. Set `false` for local HTTP.                  |
+| `sameSite`     | `"Lax"`                | Cookie `SameSite` policy (`"Strict"`, `"Lax"`, `"None"`).               |
 
 ## Rate limiting (`@hyper/rate-limit`)
 
@@ -96,5 +91,19 @@ export default new Hyper()
     }),
   )
   .use(authRateLimit({ window: "1m", limit: 5 }))
-  .get("/health", () => ok({ ok: true }))
+  .post("/login", { meta: { authEndpoint: true } }, () => ok({ ok: true }))
 ```
+
+`authRateLimit()` only covers routes marked `meta: { authEndpoint: true }`.
+
+## Behind a proxy
+
+Rate limits and IP filters use the address of the socket, because any client can send `X-Forwarded-For`. Behind a load balancer or CDN that address is the proxy's, so all visitors would share one limit. Tell the component what to trust:
+
+| Your setup                                          | Option                              |
+| --------------------------------------------------- | ----------------------------------- |
+| One reverse proxy (nginx, a load balancer)          | `trustedProxies: 1`                 |
+| A CDN in front of a load balancer                   | `trustedProxies: 2`                 |
+| Cloudflare, with the origin closed to everyone else | `trustedHeader: "cf-connecting-ip"` |
+
+`clientIp(req, options)` from `@hyper/core` does the same lookup in your own code. If you call `app.fetch` from your own `Bun.serve`, pass the server along so it can see the socket: `fetch: (req, server) => app.fetch(req, server)`.

@@ -35,10 +35,24 @@ const mcp = mcpServer(built)
 Bun.serve({ port: 5174, fetch: mcp.handle })
 ```
 
+## Auth, origins and inputs
+
+A tool call carries the headers of the MCP request, including `Authorization` and `Cookie`, and the caller's IP. Auth middleware and rate limits therefore work as they do over HTTP.
+
+Requests from web pages are refused unless the page is on localhost or listed in `allowedOrigins`. Clients that aren't browsers send no `Origin` and are not affected.
+
+Tool inputs are described from the route's schemas. Zod v4, ArkType and Effect schemas need no setup. For Valibot, pass a converter:
+
+```ts
+import { valibotConverter } from "@hyper/openapi-valibot"
+
+mcpServer(app, { converters: [valibotConverter], allowedOrigins: ["https://app.example.com"] })
+```
+
 ## Exports
 
 | Export                     | Purpose                                                                                          |
 | -------------------------- | ------------------------------------------------------------------------------------------------ |
 | `mcpServer(app, config?)`  | Creates an MCP HTTP handler (`{ handle }`) serving `initialize`, `tools/list`, and `tools/call`. |
-| `auditMcp(app)`            | Produces an `AuditReport` flagging unauthenticated mutations or missing descriptions.            |
+| `auditMcp(app)`            | Lists each tool, whether it requires auth, and which can change data without it.                 |
 | `formatAuditHuman(report)` | Formats an `AuditReport` for terminal/CI output (`hyper mcp --audit`).                           |

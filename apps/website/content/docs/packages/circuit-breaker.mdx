@@ -43,6 +43,8 @@ export const stripeBreaker = createCircuitBreaker({
 export const charge = () => stripeBreaker.execute(() => callStripe())
 ```
 
+Thrown `HyperError`s below `500`, such as a `404`, are the caller's mistake and don't count as failures.
+
 ## Options
 
 | Option              | Default                      | Description                                                   |

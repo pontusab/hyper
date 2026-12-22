@@ -29,12 +29,9 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes with `meta: { auth: false }`.
+Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes, including static text ones such as `/health`, with `meta: { auth: false }`.
 
-<Callout title="Static text routes are always public" tone="warn">
-  Routes registered with a plain string, such as `.get("/health", "ok")`, are served by Bun without
-  running middleware. Use a handler for anything that needs auth.
-</Callout>
+Pass `loadUser(payload)` to look up the user behind the token. Returning `null` or `undefined` rejects the request with `401 unknown_user`, so tokens of deleted users stop working.
 
 `authJwt()` also works on a sub-app or an individual `route.<verb>`.
 

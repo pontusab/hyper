@@ -57,13 +57,13 @@ describe("users", () => {
   Client: {
     filename: "src/client.ts",
     code: `// bunx hyper add client && bunx hyper client ./client
-import { build } from "./client/client.ts"
+import { build } from "./client/client.js"
 
 const api = build({ baseUrl: "http://localhost:3000" })
 
-const users = await api.get.users()
-const ada = await api.get.users.id({ params: { id: "1" } })
-const grace = await api.post.users({
+const users = await api.getUsers()
+const ada = await api.getUsersById({ params: { id: "1" } })
+const grace = await api.postUsers({
   body: { name: "Grace", email: "grace@hyperjs.ai" },
 })`,
   },

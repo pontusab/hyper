@@ -18,7 +18,9 @@ const api = new Hyper()
   .delete("/users/:id", () => noContent())
 ```
 
-Passing a string literal as the second argument (like `.get("/health", "ok")`) registers a static `Response` directly on `Bun.serve({ routes })` with zero JS handler execution per request.
+Passing a string literal as the second argument (like `.get("/health", "ok")`) registers a static `Response` directly on `Bun.serve({ routes })` with zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
+
+Paths match exactly: `/users/` is not `/users`.
 
 ## Path parameter inference
 

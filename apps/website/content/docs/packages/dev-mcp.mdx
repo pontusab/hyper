@@ -31,6 +31,12 @@ export default new Hyper().use(devMcp()).get("/users/:id", ({ params }) => ok({ 
 | `recent_requests` | Returns recent recorded requests, statuses, and durations from `DevRecorder`.     |
 | `invoke_route`    | Invokes a route handler in-process via `app.invoke()` without leaving the server. |
 
+## Who can connect
+
+These tools can read recorded traffic and call any route, so only processes on your machine can connect. The socket address must be loopback, and requests with a foreign `Host` or `Origin` are refused, which stops a web page you visit from reaching the server. Credentials in recorded requests are masked in tool output.
+
+In a container the caller is the gateway, so allow it explicitly: `devMcp({ allowedHosts: ["172.17.0.1"] })`.
+
 <Callout title="Zero production footprint">
   `devMcp()` automatically becomes a no-op when `NODE_ENV === "production"` unless `enabled: true`
   is passed explicitly, and `hyper build` strips it during AOT trimming.

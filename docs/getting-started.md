@@ -107,9 +107,9 @@ Use `--p50`/`--p95` as CI gates. Exits non-zero on miss.
 hyper security --check
 ```
 
-Checks default headers, timeout budgets, JWT/session secret lengths, CORS
-wildcards, auth rate-limiting, and CSRF coverage on cookie-authenticated
-mutating routes. `--json` for machine-readable output.
+Checks default headers, timeout budgets, auth rate-limiting, CSRF coverage on
+cookie-authenticated mutating routes, and MCP tools that change data without
+auth. `--json` for machine-readable output.
 
 ## Emit a typed client
 
@@ -117,7 +117,7 @@ mutating routes. `--json` for machine-readable output.
 hyper client ./client-out
 ```
 
-This writes `client.ts` (runtime) + `client.d.ts` (types) based on your
+This writes `client.js` (runtime) + `client.d.ts` (types) based on your
 registered routes. Opt into tagged-union error handling with
 `--result-types`:
 

@@ -12,7 +12,7 @@ requires configuration — it's the default for every `new Hyper()`.
 | `Referrer-Policy`              | `strict-origin-when-cross-origin`                                         | Tight referrer for links out               |
 | `Cross-Origin-Opener-Policy`   | `same-origin`                                                             | Process isolation for browsing contexts    |
 | `Cross-Origin-Resource-Policy` | `same-origin`                                                             | Blocks cross-origin asset loads by default |
-| `Strict-Transport-Security`    | `max-age=31536000; includeSubDomains` on HTTPS when `NODE_ENV=production` | HSTS never leaks on localhost/dev          |
+| `Strict-Transport-Security`    | `max-age=15552000; includeSubDomains` on HTTPS when `NODE_ENV=production` | HSTS never leaks on localhost/dev          |
 | `Server`                       | suppressed                                                                | Zero footprinting                          |
 
 Content Security Policy is opt-in via `@hyper/csp` (sensible strict
@@ -21,8 +21,8 @@ API defaults + nonce support for HTML-serving apps).
 ## Request hardening
 
 - **1 MB body limit** (overridable per route) with early rejection.
-- **JSON prototype-pollution guard** strips `__proto__`, `constructor`,
-  `prototype` on decode.
+- **JSON prototype-pollution guard** rejects bodies containing `__proto__`,
+  `constructor`, or `prototype` keys.
 - **Path traversal guard** on route params (`..`, encoded variants).
 - **Method-override rejection** — `X-HTTP-Method-Override`,
   `X-Method-Override`, `_method` query/param all return
@@ -32,6 +32,11 @@ API defaults + nonce support for HTML-serving apps).
 - **Explicit CORS** — never `*` by accident. `@hyper/cors` refuses
   any config that would emit `*` + `credentials: true`, and rejects
   bare `*` unless you set `allowAnyOrigin: true`.
+
+- **Generic 500s** — only a thrown `HyperError` or a returned response reaches
+  the client. Any other error becomes `internal_error` and is logged.
+- **Proxy headers ignored** — client addresses come from the socket until
+  `trustedProxies` or `trustedHeader` says otherwise.
 
 ## Secrets & auth
 
@@ -44,8 +49,7 @@ API defaults + nonce support for HTML-serving apps).
   `csrf` cookie and must echo in `X-CSRF-Token`.
 - **Auth rate-limit plugin** — mark endpoints with
   `meta: { authEndpoint: true }` to opt into automatic per-route rate
-  limits. Returns `429 auth_rate_limit_exceeded` as a proper
-  `HyperError`.
+  limits. Returns `429 rate_limit_exceeded` as a proper `HyperError`.
 
 ## Static analysis — `hyper security --check`
 
@@ -56,7 +60,8 @@ hyper security --check --json | jq
 
 Reports pass/warn/fail for the posture above plus common
 misconfigurations (disabled headers, weak timeouts, missing auth rate
-limits, disabled method-override guard). Exits non-zero on any `fail`
+limits, disabled method-override guard, MCP tools that change data without
+auth). Exits non-zero on any `fail`
 — run this in CI.
 
 ## Overriding defaults

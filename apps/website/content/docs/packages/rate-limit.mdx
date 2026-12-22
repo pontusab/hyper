@@ -31,6 +31,17 @@ export default new Hyper()
   .post("/login", { meta: { authEndpoint: true } }, () => ok({ ok: true }))
 ```
 
+## Which address is limited
+
+The key is the address of the socket; IPv6 callers are grouped by `/64`. `X-Forwarded-For` is ignored, because clients can set it to anything. Behind a proxy, set `trustedProxies` to the number you run, or `trustedHeader` to one your edge always overwrites:
+
+```ts
+rateLimit({ window: "1m", limit: 120, trustedProxies: 1 })
+authRateLimit({ trustedHeader: "cf-connecting-ip" })
+```
+
+`authRateLimit()` runs before route middleware. A route with its own `rateLimit()` gets both limits.
+
 ## Exports
 
 | Export                                       | Entrypoint                 | Purpose                                                                               |

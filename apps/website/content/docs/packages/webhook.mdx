@@ -52,6 +52,7 @@ Without `path`, `webhook()` is middleware for a single route. JSON bodies are al
 | `path`         | `undefined`         | Path, list of paths, or `(pathname, req) => boolean` to verify before the body is parsed. Recommended. |
 | `provider`     | `"hmac"`            | Provider preset (`"stripe"`, `"github"`, `"slack"`, `"standard"`, `"hmac"`).                           |
 | `secret`       | Required            | Single signing secret or array of secrets for zero-downtime key rotation.                              |
+| `maxBytes`     | `1_048_576`         | Largest payload read before its signature is checked. Larger ones return `413`.                        |
 | `toleranceSec` | `300`               | Max allowed clock skew / replay window in seconds (`0` disables).                                      |
 | `header`       | `"x-signature-256"` | Signature header name (for `provider: "hmac"`).                                                        |
 | `prefix`       | `""`                | Optional prefix stripped before decoding (for `provider: "hmac"`).                                     |

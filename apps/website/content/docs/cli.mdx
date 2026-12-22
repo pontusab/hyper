@@ -23,11 +23,11 @@ Run commands via `bunx hyper <command>` or add `@hyper/cli` to your project scri
 
 ## Code generation & introspection
 
-| Command                      | Flags                         | Description                                                  |
-| ---------------------------- | ----------------------------- | ------------------------------------------------------------ |
-| `hyper client <out> [entry]` | `--baseUrl`, `--result-types` | Emit typed `client.ts` + `client.d.ts` from the route graph. |
-| `hyper openapi [out]`        | —                             | Write OpenAPI 3.1 JSON document from declared routes.        |
-| `hyper mcp [entry]`          | `--audit`, `--manifest`       | Inspect or audit routes exposed as MCP tools.                |
+| Command                         | Flags                         | Description                                                    |
+| ------------------------------- | ----------------------------- | -------------------------------------------------------------- |
+| `hyper client <outDir> [entry]` | `--baseUrl`, `--result-types` | Emit a typed `client.js` + `client.d.ts` from the route graph. |
+| `hyper openapi [out]`           | —                             | Write OpenAPI 3.1 JSON document from declared routes.          |
+| `hyper mcp [entry]`             | `--audit`, `--manifest`       | Inspect or audit routes exposed as MCP tools.                  |
 
 ## Registry commands
 

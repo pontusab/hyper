@@ -80,6 +80,7 @@ import { asHyperError, type HyperPlugin } from "@hyper/core"
 
 export const errorReporter: HyperPlugin = {
   name: "error-reporter",
+  reportsErrors: true,
   request: {
     onError({ error, req }) {
       const err = asHyperError(error)
@@ -92,6 +93,7 @@ export const errorReporter: HyperPlugin = {
 ```
 
 <Callout title="Unknown errors">
-  Plain `Error` instances and non-Error throws are converted by `asHyperError()` into `500 Internal
-  Server Error` with `cause` kept out of the HTTP body.
+  Anything other than a `HyperError` becomes a generic `500` with `code: "internal_error"`, and the
+  original is printed to stderr. Set `reportsErrors: true` on a plugin that logs errors itself to
+  avoid printing them twice.
 </Callout>

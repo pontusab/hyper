@@ -41,7 +41,7 @@ export default new Hyper()
 
 - **Own the code** — Components install as editable source into `src/hyper/` via `hyper add`, not locked in `node_modules`.
 - **Built for Bun** — Native `Bun.serve` static routes, zero-alloc hot paths, and single-binary AOT builds.
-- **Secure by default** — Production HSTS, body limits, prototype-pollution guards, timeouts, CSRF, and auth rate-limiting out of the box.
+- **Secure by default** — Production HSTS, body limits, prototype-pollution guards, and timeouts out of the box, with CSRF and auth rate limiting one component away.
 - **AI- & spec-native** — Every route projects to OpenAPI 3.2, a typed RPC client, OpenTelemetry, and MCP — plus opt-in [Effect v4](https://hyperjs.ai/docs/packages/effect).
 
 ## Packages

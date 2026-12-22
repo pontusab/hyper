@@ -46,12 +46,20 @@ Bun.serve({
 
 ## Audit the MCP surface before shipping
 
-Run `hyper mcp --audit` to print every exposed tool, its HTTP verb, input schema, and whether auth or destructive-mutation guards are attached:
+Run `hyper mcp --audit` to print every exposed tool, its HTTP verb, and whether it requires auth. Tools that can change data without auth are flagged:
 
 ```bash title="Terminal"
 hyper mcp src/app.ts --audit
 hyper mcp src/app.ts --manifest > mcp-manifest.json
 ```
+
+The audit recognises `@hyper/auth-jwt`, `@hyper/api-key` and `@hyper/basic-auth`. If you wrote your own auth middleware, mark its routes with `meta: { auth: true }`.
+
+`hyper mcp` without flags serves the tools on localhost. Pass `--host 0.0.0.0` to accept connections from other machines.
+
+## Authentication
+
+Tool calls carry the caller's `Authorization` and `Cookie` headers and IP address, so the route's own auth middleware decides who may call it. Web pages are refused unless their origin is in `mcpServer(app, { allowedOrigins })` or on localhost.
 
 <Callout title="Actionable tool errors">
   When an MCP-exposed route throws a `HyperError`, its `code`, `why`, and `fix` fields are forwarded

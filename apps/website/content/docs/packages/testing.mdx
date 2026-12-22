@@ -56,7 +56,7 @@ describe("users", () => {
 
 | Export                                          | Purpose                                                                                                 |
 | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`).                |
+| `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`, `ip`).          |
 | `assertResponse(res)`                           | Fluent chain: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`, `.hasText()`, `.isError()`. |
 | `asUser(id \| user)` / `mockCtx` / `mockPlugin` | Stubs for authenticated context and plugin replacement in `app.test()`.                                 |
 | `useTestClock` / `advanceTime`                  | Deterministic clock override for TTL and expiry tests.                                                  |

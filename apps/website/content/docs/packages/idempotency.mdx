@@ -4,7 +4,7 @@ seoTitle: Idempotency-Key Middleware for Bun
 description: RFC-aligned Idempotency-Key middleware with in-flight locking, response replay, and SQLite persistence.
 ---
 
-`@hyper/idempotency` protects mutating endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) against client retries by hashing `Idempotency-Key + method + path + body`, serializing concurrent duplicates (`409`), and replaying cached responses with `Idempotent-Replayed: true`.
+`@hyper/idempotency` protects mutating endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) against client retries. The first response for an `Idempotency-Key` is stored and replayed with `Idempotent-Replayed: true`.
 
 ## Install
 
@@ -29,10 +29,19 @@ export default new Hyper()
   .post("/charges", () => created({ chargeId: crypto.randomUUID() }))
 ```
 
+A key belongs to the caller and URL that used it:
+
+- The same key from another user, or on another URL, runs the handler.
+- The same key with a different body returns `422`.
+- A retry while the first request is still running returns `409`.
+
+Cookies are not stored or replayed.
+
 ## Options
 
-| Option    | Default                              | Description                                                                                    |
-| --------- | ------------------------------------ | ---------------------------------------------------------------------------------------------- |
-| `store`   | `memoryStore()`                      | `IdempotencyStore` implementation (`sqliteIdempotency({ path })` for single-node persistence). |
-| `ttlMs`   | `86_400_000` (24 h)                  | Replay retention window in milliseconds.                                                       |
-| `methods` | `["POST", "PUT", "PATCH", "DELETE"]` | HTTP methods inspected for `Idempotency-Key`.                                                  |
+| Option    | Default                                       | Description                                                                                    |
+| --------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `store`   | `memoryStore()`                               | `IdempotencyStore` implementation (`sqliteIdempotency({ path })` for single-node persistence). |
+| `ttlMs`   | `86_400_000` (24 h)                           | Replay retention window in milliseconds.                                                       |
+| `scope`   | User, session, API key, or credential headers | `({ req, ctx }) => string` identifying the caller. It must stay the same across a retry.       |
+| `methods` | `["POST", "PUT", "PATCH", "DELETE"]`          | HTTP methods inspected for `Idempotency-Key`.                                                  |

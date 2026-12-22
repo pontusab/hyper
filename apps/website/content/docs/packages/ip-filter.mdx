@@ -33,15 +33,16 @@ export default new Hyper()
 
 ## Options
 
-| Option           | Default            | Description                                                                           |
-| ---------------- | ------------------ | ------------------------------------------------------------------------------------- |
-| `allow`          | `undefined`        | Allowlist of IPs/CIDRs. When set, any IP not matching an allow rule is denied.        |
-| `deny`           | `undefined`        | Denylist of IPs/CIDRs. Always evaluated before `allow`.                               |
-| `trustedProxies` | `0`                | Number of trusted reverse proxies appending to `X-Forwarded-For` (`0` ignores `XFF`). |
-| `getIp`          | Built-in extractor | Custom `(req: Request) => string \| null` extractor (e.g. `server.requestIP(req)`).   |
-| `onDenied`       | `403` JSON         | Custom response builder `(req, ip) => Response` when a request is blocked.            |
+| Option           | Default         | Description                                                                           |
+| ---------------- | --------------- | ------------------------------------------------------------------------------------- |
+| `allow`          | `undefined`     | Allowlist of IPs/CIDRs. When set, any IP not matching an allow rule is denied.        |
+| `deny`           | `undefined`     | Denylist of IPs/CIDRs. Always evaluated before `allow`.                               |
+| `trustedProxies` | `0`             | Number of trusted reverse proxies appending to `X-Forwarded-For` (`0` ignores `XFF`). |
+| `trustedHeader`  | `undefined`     | Single-address header your edge always overwrites, such as `cf-connecting-ip`.        |
+| `getIp`          | Built-in lookup | Custom `(req: Request) => string \| null` lookup, used instead of the options above.  |
+| `onDenied`       | `403` JSON      | Custom response builder `(req, ip) => Response` when a request is blocked.            |
 
 <Callout title="Spoofing protection" tone="warn">
-  `X-Forwarded-For` is ignored by default (`trustedProxies: 0`) so clients cannot spoof their IP.
-  Only raise `trustedProxies` to match the exact number of reverse proxies in front of your server.
+  The socket address is checked by default, and no proxy header is read, because clients can send
+  any value. Set `trustedProxies` to the exact number of reverse proxies in front of your server.
 </Callout>

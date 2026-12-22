@@ -58,11 +58,25 @@ export default new Hyper({ security: MINIMAL_SECURITY }).get("/health", "ok")
 
 ## Static security audit
 
-Run `hyper security --check` in CI to catch disabled guards, short JWT/session secrets (`< 32` bytes), wildcard CORS with credentials, or unauthenticated MCP mutations:
+Run `hyper security --check` in CI to catch disabled guards, cookie sessions without CSRF protection, auth routes without a rate limit, and MCP tools that change data without auth:
 
 ```bash title="Terminal"
 hyper security --check
 ```
+
+Short JWT and session secrets, empty API keys and passwords, and wildcard CORS don't need a check: the components refuse to start.
+
+## Errors never reach the client
+
+Only a `HyperError` you throw, or a response you return, is sent as written. Any other error becomes a generic `500` with `code: "internal_error"`, because its message can hold SQL, paths or credentials. The original goes to stderr, or to `@hyper/log` when installed.
+
+## Client addresses
+
+`X-Forwarded-For` and similar headers are ignored until you say which proxies you run. See [Behind a proxy](/docs/auth#behind-a-proxy).
+
+## Report a vulnerability
+
+Please use [GitHub's private reporting](https://github.com/pontusab/hyper/security/advisories/new) rather than a public issue.
 
 <Callout title="CORS, CSP & CSRF" tone="note">
   For browser-facing APIs, add `@hyper/cors`, `@hyper/csp`, and `@hyper/session` (`csrfGuard()`) via
