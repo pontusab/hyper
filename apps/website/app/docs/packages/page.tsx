@@ -1,15 +1,19 @@
-import type { Metadata } from "next"
 import { ModuleBrowser } from "@/components/module-browser"
 import { ModuleCard, PACKAGES_CATALOG } from "@/components/module-grid"
+import { JsonLd } from "@/components/json-ld"
+import { pageMetadata } from "@/lib/site"
+import { docJsonLd } from "@/lib/structured-data"
 
 export const dynamic = "force-static"
 
-export const metadata: Metadata = {
-  title: "Packages",
-  description:
-    "Browse all official Hyper packages and registry modules with full API documentation and install commands.",
-  alternates: { canonical: "https://hyperjs.ai/docs/packages" },
-}
+const DESCRIPTION =
+  "Browse all official Hyper packages: auth, rate limiting, CORS, caching, OpenAPI, MCP, and more, with API docs and install commands."
+
+export const metadata = pageMetadata({
+  title: "Bun API Middleware and Packages",
+  description: DESCRIPTION,
+  path: "/docs/packages",
+})
 
 export default function PackagesPage() {
   const items = [...PACKAGES_CATALOG]
@@ -22,6 +26,9 @@ export default function PackagesPage() {
 
   return (
     <div className="mx-auto w-full max-w-[74rem] px-6 py-10 sm:px-10 lg:py-12">
+      <JsonLd
+        data={docJsonLd({ title: "Packages", description: DESCRIPTION, path: "/docs/packages" })}
+      />
       <header className="mb-8 max-w-2xl">
         <div className="mb-2.5 font-mono text-[11px] font-medium tracking-[0.1em] text-zinc-400 uppercase">
           Packages

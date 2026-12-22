@@ -29,6 +29,8 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
       { slug: "", title: "Introduction", href: "/docs" },
       { slug: "quick-start", title: "Quick Start", href: "/docs/quick-start" },
       { slug: "cli", title: "CLI", href: "/docs/cli" },
+      { slug: "comparison", title: "Comparison", href: "/docs/comparison" },
+      { slug: "benchmarks", title: "Benchmarks", href: "/docs/benchmarks" },
     ],
   },
   {
@@ -259,6 +261,8 @@ export const FLAT_DOCS: readonly DocNavItem[] = DOCS_NAV.flatMap((g) => g.items)
 
 export interface DocFrontmatter {
   readonly title: string
+  /** Search result title. Falls back to `title`, which is the visible H1. */
+  readonly seoTitle: string
   readonly description: string
 }
 
@@ -266,6 +270,8 @@ export interface TocHeading {
   readonly id: string
   readonly text: string
   readonly level: 2 | 3
+  /** Set when the heading sits inside `<HumanOnly>` or `<AgentOnly>`. */
+  readonly audience?: "human" | "agent"
 }
 
 export interface CompiledDoc {
@@ -286,12 +292,15 @@ const DOCS_DIR = join(process.cwd(), "content", "docs")
  * resolve cleanly to the rendered heading elements.
  */
 function slugifyHeading(text: string): string {
-  return text
-    .toLowerCase()
-    .trim()
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
-    .replace(/\s+/g, "-")
+  return (
+    text
+      .toLowerCase()
+      .trim()
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+      // One hyphen per space: github-slugger keeps both when punctuation between them is dropped.
+      .replace(/\s/g, "-")
+  )
 }
 
 function extractToc(source: string): TocHeading[] {
@@ -299,6 +308,7 @@ function extractToc(source: string): TocHeading[] {
   const headings: TocHeading[] = []
   const seen = new Map<string, number>()
   let inFence = false
+  let audience: TocHeading["audience"]
   let inFrontmatter = lines[0]?.trim() === "---"
   let i = inFrontmatter ? 1 : 0
 
@@ -315,6 +325,8 @@ function extractToc(source: string): TocHeading[] {
       continue
     }
     if (!inFence) {
+      const block = /^<(\/?)(Human|Agent)Only>/.exec(line)
+      if (block) audience = block[1] ? undefined : block[2] === "Human" ? "human" : "agent"
       const m = /^(#{2,3})\s+(.+)$/.exec(line)
       if (m?.[1] && m[2]) {
         const level = m[1].length as 2 | 3
@@ -326,7 +338,7 @@ function extractToc(source: string): TocHeading[] {
         const count = seen.get(base) ?? 0
         seen.set(base, count + 1)
         const id = count === 0 ? base : `${base}-${count}`
-        headings.push({ id, text, level })
+        headings.push({ id, text, level, audience })
       }
     }
     i += 1
@@ -402,7 +414,7 @@ export async function compileDoc(slugParts?: readonly string[]): Promise<Compile
   }
 
   const toc = extractToc(source)
-  const { content, frontmatter } = await compileMDX<DocFrontmatter>({
+  const { content, frontmatter } = await compileMDX<Partial<DocFrontmatter>>({
     source,
     components: mdxComponents,
     options: {
@@ -420,6 +432,7 @@ export async function compileDoc(slugParts?: readonly string[]): Promise<Compile
     group: nav.group,
     frontmatter: {
       title: frontmatter.title ?? nav.item.title,
+      seoTitle: frontmatter.seoTitle ?? frontmatter.title ?? nav.item.title,
       description: frontmatter.description ?? "",
     },
     content,

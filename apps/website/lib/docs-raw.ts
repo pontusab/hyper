@@ -1,9 +1,10 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
+import { benchmarkMarkdown } from "./benchmark-table"
 import { DOCS_NAV, FLAT_DOCS, normalizeSlug } from "./docs"
+import { DESCRIPTION, SITE_URL } from "./site"
 
 const DOCS_DIR = join(process.cwd(), "content", "docs")
-const SITE_URL = "https://hyperjs.ai"
 
 interface ParsedMdx {
   readonly title: string
@@ -66,6 +67,7 @@ function mdxToCleanMarkdown(source: string): string {
         "```",
       ].join("\n"),
     )
+    .replace(/<BenchmarkTable\s*\/>/g, () => benchmarkMarkdown())
     // Unwrap <HumanOnly> and <AgentOnly> tags cleanly.
     .replace(/<\/?(?:HumanOnly|AgentOnly)>/g, "")
     // Convert <Callout title="..." ...>...</Callout> into a Markdown blockquote.
@@ -117,7 +119,9 @@ export async function buildLlmsTxt(): Promise<string> {
   const lines: string[] = [
     "# Hyper",
     "",
-    "> Bun-first, AI-native TypeScript API framework compiled onto Bun.serve({ routes }) with Standard Schema validation, secure-by-default headers, and source-owned components.",
+    `> The fastest way to build APIs for humans and agents. ${DESCRIPTION}`,
+    "",
+    "Hyper is an open-source (MIT) API framework that runs on Bun. Routes compile onto `Bun.serve({ routes })` with Standard Schema validation and secure-by-default headers. Components are copied into your repository as TypeScript source.",
     "",
     "## Quick start for coding agents",
     "",

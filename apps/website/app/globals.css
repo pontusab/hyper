@@ -20,9 +20,13 @@
     7 #e4e8f0;
 }
 
-.code-highlight,
-.code-highlight code {
+/* Set by HighlightFont once the font has loaded. */
+[data-highlight="ready"] .code-highlight {
   font-family: GeistMonoHighlight, var(--font-mono), monospace;
+}
+
+.code-highlight {
+  font-family: var(--font-mono), monospace;
   font-kerning: none;
   font-synthesis: none;
   letter-spacing: normal;

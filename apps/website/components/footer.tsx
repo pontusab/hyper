@@ -8,7 +8,8 @@ const groups = [
     links: [
       ["Docs", "/docs"],
       ["Packages", "/docs/packages"],
-      ["Benchmarks", "/#benchmarks"],
+      ["Comparison", "/docs/comparison"],
+      ["Benchmarks", "/docs/benchmarks"],
       ["Examples", "/#examples"],
     ],
   },

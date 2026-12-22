@@ -1,7 +1,10 @@
 ---
 title: Introduction
+seoTitle: Introduction to the Hyper API Framework
 description: TypeScript API framework built on Bun's native HTTP router, Standard Schema validation, and source-owned components.
 ---
+
+Hyper is an open-source TypeScript framework for building APIs on [Bun](https://bun.sh). You define a route once, and Hyper generates a typed client, an OpenAPI spec, and MCP tools for AI agents from that definition.
 
 Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them with Standard Schema validation, secure-by-default headers, and a source-owned component registry.
 
@@ -42,9 +45,27 @@ export default new Hyper()
 - **Bun 1.5+** (recommended for AOT single-file builds, native `Bun.serve({ routes })`, and `reusePort`).
 - **TypeScript 5.8+** with `strict: true`.
 
+## Common questions
+
+### Does Hyper run on Node.js?
+
+No. Hyper uses Bun APIs such as `Bun.serve({ routes })` directly, so it needs Bun 1.5 or later. See [Comparison](/docs/comparison) for frameworks that run on Node.js.
+
+### Is Hyper an npm package?
+
+The framework is not. The scaffolder (`create-hyper`) and the CLI (`@usehyper/cli`) are on npm. The CLI copies framework components into `src/hyper/` as TypeScript files that you can edit.
+
+### Which validation libraries work with Hyper?
+
+Any library that implements Standard Schema v1, including Zod, Valibot, and ArkType. See [Validation](/docs/validation).
+
+### Are my routes exposed to AI agents automatically?
+
+No. A route becomes an MCP tool only when you add `meta.mcp` to it. See [MCP](/docs/mcp).
+
 ## Next steps
 
 - [Quick Start](/docs/quick-start) — Scaffold an app and hit your first endpoint (or hand off to your coding agent).
 - [Routing](/docs/routing) — Verb chains, `:param` inference, `route.<verb>`, and sub-apps.
 - [Validation](/docs/validation) — Typed `body`, `query`, `params`, and `headers` schemas.
-- [Packages](/docs/packages) — Browse all 38 official packages with Human & Agent install instructions.
+- [Packages](/docs/packages) — Browse every official package with Human & Agent install instructions.

@@ -1,6 +1,7 @@
 ---
 title: "@hyper/rate-limit"
-description: Sliding-window rate limiting middleware, SQLite store, and automatic auth-endpoint protection plugin.
+seoTitle: Rate Limiting Middleware for Bun
+description: Fixed-window rate limiting middleware, SQLite store, and automatic auth-endpoint protection plugin.
 ---
 
 `@hyper/rate-limit` caps request throughput per key (IP or custom extractor), emits `429 Too Many Requests` with `Retry-After`, and provides `authRateLimitPlugin` to automatically guard routes marked `meta.authEndpoint = true`.

@@ -1,1 +1,1 @@
-Hyper — Ship insanely fast APIs.
+Hyper — The fastest way to build APIs for humans and agents.

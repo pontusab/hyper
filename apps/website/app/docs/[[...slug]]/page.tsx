@@ -5,8 +5,11 @@ import { notFound } from "next/navigation"
 import { PackageSetupCard } from "@/components/audience-blocks"
 import { DocActions } from "@/components/doc-actions"
 import { DocsToc } from "@/components/docs-toc"
+import { JsonLd } from "@/components/json-ld"
 import { compileDoc, FLAT_DOCS } from "@/lib/docs"
 import { docMarkdownHref, readDocMarkdown } from "@/lib/docs-raw"
+import { pageMetadata } from "@/lib/site"
+import { docJsonLd } from "@/lib/structured-data"
 
 interface PageProps {
   readonly params: Promise<{ readonly slug?: string[] }>
@@ -25,10 +28,12 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params
   const doc = await compileDoc(slug)
   if (!doc) return { title: "Docs" }
-  return {
-    title: doc.frontmatter.title,
+  return pageMetadata({
+    title: doc.frontmatter.seoTitle,
     description: doc.frontmatter.description,
-  }
+    path: doc.href,
+    markdownPath: docMarkdownHref(doc.slug),
+  })
 }
 
 export default async function DocPage({ params }: PageProps) {
@@ -41,6 +46,13 @@ export default async function DocPage({ params }: PageProps) {
 
   return (
     <div className="mx-auto flex w-full max-w-[74rem] items-start justify-center gap-12 px-6 py-10 sm:px-10 lg:py-12">
+      <JsonLd
+        data={docJsonLd({
+          title: doc.frontmatter.title,
+          description: doc.frontmatter.description,
+          path: doc.href,
+        })}
+      />
       <article className="min-w-0 w-full max-w-3xl pb-20">
         <header className="mb-8 border-b border-white/6 pb-6">
           <div className="mb-2.5 font-mono text-[11px] font-medium tracking-[0.1em] text-zinc-400 uppercase">

@@ -1,5 +1,6 @@
-import { FLAT_DOCS } from "@/lib/docs"
+import { FLAT_DOCS, findNavEntry, normalizeSlug } from "@/lib/docs"
 import { readDocMarkdown } from "@/lib/docs-raw"
+import { absoluteUrl } from "@/lib/site"
 
 export const dynamic = "force-static"
 export const dynamicParams = false
@@ -16,7 +17,8 @@ export async function GET(
 ): Promise<Response> {
   const { slug } = await context.params
   const markdown = await readDocMarkdown(slug)
-  if (markdown === null) {
+  const entry = findNavEntry(normalizeSlug(slug))
+  if (markdown === null || entry === null) {
     return new Response("Not Found\n", {
       status: 404,
       headers: { "content-type": "text/plain; charset=utf-8" },
@@ -26,6 +28,8 @@ export async function GET(
     status: 200,
     headers: {
       "content-type": "text/markdown; charset=utf-8",
+      // The HTML page is the version search engines should index.
+      link: `<${absoluteUrl(entry.item.href)}>; rel="canonical"`,
       "cache-control": "public, max-age=300, stale-while-revalidate=3600",
     },
   })

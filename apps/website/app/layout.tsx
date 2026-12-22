@@ -1,6 +1,8 @@
 import { Analytics } from "@vercel/analytics/next"
 import type { Metadata } from "next"
 import { Geist, Inter, JetBrains_Mono } from "next/font/google"
+import { HighlightFont } from "@/components/highlight-font"
+import { DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL } from "@/lib/site"
 import "./globals.css"
 
 const sans = Inter({
@@ -21,27 +23,25 @@ const display = Geist({
   display: "swap",
 })
 
-const TITLE = "Hyper — The fastest way to build APIs for humans and agents"
-const DESCRIPTION =
-  "A Bun-native TypeScript framework with source code you own. Define routes once. Generate typed clients, OpenAPI specs, and MCP tools."
-
 export const metadata: Metadata = {
-  metadataBase: new URL("https://hyperjs.ai"),
+  metadataBase: new URL(SITE_URL),
   title: {
-    default: TITLE,
-    template: "%s · Hyper",
+    default: HOME_TITLE,
+    template: `%s · ${SITE_NAME}`,
   },
   description: DESCRIPTION,
   openGraph: {
-    title: TITLE,
+    title: HOME_TITLE,
     description: DESCRIPTION,
     type: "website",
-    url: "https://hyperjs.ai",
+    url: SITE_URL,
+    siteName: SITE_NAME,
   },
   twitter: {
     card: "summary_large_image",
-    title: TITLE,
+    title: HOME_TITLE,
     description: DESCRIPTION,
+    creator: "@pontusab",
   },
 }
 
@@ -50,6 +50,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
     <html lang="en" className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}>
       <body className="min-h-screen bg-black text-white antialiased">
         {children}
+        <HighlightFont />
         <Analytics />
       </body>
     </html>

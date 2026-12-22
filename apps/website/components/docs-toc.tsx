@@ -1,9 +1,15 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import type { TocHeading } from "@/lib/docs"
+import { useAudience } from "./audience-context"
 
-export function DocsToc({ headings }: { readonly headings: readonly TocHeading[] }) {
+export function DocsToc({ headings: all }: { readonly headings: readonly TocHeading[] }) {
+  const { audience } = useAudience()
+  const headings = useMemo(
+    () => all.filter((h) => h.audience === undefined || h.audience === audience),
+    [all, audience],
+  )
   const [activeId, setActiveId] = useState<string>(headings[0]?.id ?? "")
 
   useEffect(() => {

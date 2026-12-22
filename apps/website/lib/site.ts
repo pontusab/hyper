@@ -1,0 +1,62 @@
+import type { Metadata } from "next"
+
+export const SITE_URL = "https://hyperjs.ai"
+export const SITE_NAME = "Hyper"
+export const REPO_URL = "https://github.com/pontusab/hyper"
+
+/** Same copy as the hero headline and description in `components/hero.tsx`. */
+export const HOME_TITLE = "Hyper — The fastest way to build APIs for humans and agents"
+export const DESCRIPTION =
+  "A Bun-native TypeScript framework with source code you own. Define routes once. Generate typed clients, OpenAPI specs, and MCP tools."
+
+const OG_IMAGE = {
+  url: "/opengraph-image.png",
+  width: 1200,
+  height: 630,
+  alt: HOME_TITLE,
+}
+
+export function absoluteUrl(path: string): string {
+  return path === "/" ? SITE_URL : `${SITE_URL}${path}`
+}
+
+/**
+ * Metadata for a single page. Next merges `openGraph` and `twitter` shallowly, so
+ * each page has to restate the full objects or it inherits the homepage's URL and title.
+ */
+export function pageMetadata({
+  title,
+  description,
+  path,
+  markdownPath,
+}: {
+  readonly title: string
+  readonly description: string
+  readonly path: string
+  readonly markdownPath?: string
+}): Metadata {
+  const socialTitle = `${title} · ${SITE_NAME}`
+  return {
+    title,
+    description,
+    alternates: {
+      canonical: absoluteUrl(path),
+      ...(markdownPath ? { types: { "text/markdown": absoluteUrl(markdownPath) } } : {}),
+    },
+    openGraph: {
+      title: socialTitle,
+      description,
+      type: "article",
+      url: absoluteUrl(path),
+      siteName: SITE_NAME,
+      images: [OG_IMAGE],
+    },
+    twitter: {
+      card: "summary_large_image",
+      title: socialTitle,
+      description,
+      creator: "@pontusab",
+      images: [OG_IMAGE],
+    },
+  }
+}

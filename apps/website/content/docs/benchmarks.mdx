@@ -1,0 +1,44 @@
+---
+title: Benchmarks
+seoTitle: Hyper vs Hono, Elysia, Fastify Benchmarks
+description: Throughput, memory, and bundle size for Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel, with the full method.
+---
+
+Hyper had the highest throughput of the 12 framework builds in this suite, in all four request types. It did not have the smallest bundle or the lowest memory use: h3 and Hono ship smaller bundles, and h3, Hono, Gin, and Echo used less memory.
+
+## Results
+
+<BenchmarkTable />
+
+## What each column measures
+
+| Column         | Request                                                                          |
+| -------------- | -------------------------------------------------------------------------------- |
+| Plain text     | `GET /plaintext` returning `Hello, World!`, with 16 pipelined requests per batch |
+| JSON           | `GET /json` returning a freshly serialized object, no pipelining                 |
+| Params + query | `GET /users/:id` with a query string, no pipelining                              |
+| JSON POST      | `POST /users` with a JSON body, no pipelining                                    |
+| Memory         | Resident memory of the server process after the load runs                        |
+| Bundle         | Minified JavaScript bundle of a hello-world app                                  |
+
+The "Real-world" tab on the homepage is the average of the params + query and JSON POST columns.
+
+## How to read these numbers
+
+- **The load generator shares the machine with the server.** Absolute numbers will differ on your hardware. Compare rows, not totals.
+- **Runtimes differ.** Hyper, Elysia, Hono, and h3 run as Bun AOT builds. Fastify, Koa, Express, and Nest run on Node.js. Part of the gap between those groups comes from the runtime, not the framework.
+- **Handlers do almost no work.** Once a route queries a database, the database usually dominates response time and the gap between frameworks shrinks.
+
+## Run it yourself
+
+The suite is in the Hyper repository as [`tools/bench-techempower.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-techempower.ts). These settings match the published run:
+
+```bash title="Terminal"
+git clone https://github.com/pontusab/hyper && cd hyper
+bun install
+TFB_SERVER_WORKERS=1 TFB_LOAD_WORKERS=2 TFB_CONNS=64 TFB_DURATION_MS=2000 bun run bench:tfb
+```
+
+Results are written to `bench-reports/techempower.json`.
+
+See [Comparison](/docs/comparison) for differences beyond speed.

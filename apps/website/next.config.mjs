@@ -16,6 +16,16 @@ const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
   outputFileTracingRoot: join(__dirname, "../.."),
+  async headers() {
+    return [
+      {
+        source: "/fonts/:path*",
+        headers: [
+          { key: "cache-control", value: "public, max-age=604800, stale-while-revalidate=86400" },
+        ],
+      },
+    ]
+  },
   async redirects() {
     return [
       {

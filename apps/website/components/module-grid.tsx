@@ -22,7 +22,7 @@ const featured = [
     name: "rate-limit",
     label: "Rate limiting",
     category: "Security",
-    summary: "Limit requests with token buckets.",
+    summary: "Limit requests per client in fixed windows.",
     path: "M5 22L2 18V12L6 6L12 4H17L21 6M25 12V18L22 22H5M12 17L24 5M7 13H9M12 9L13 10",
   },
   {

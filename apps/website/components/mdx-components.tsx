@@ -2,6 +2,7 @@ import Link from "next/link"
 import type { ComponentPropsWithoutRef, ReactElement, ReactNode } from "react"
 import { AgentOnly, AgentToolSetup, HumanOnly } from "./audience-blocks"
 import { AudienceToggle } from "./audience-context"
+import { BenchmarkTable } from "./benchmark-table"
 import { CodePanel } from "./code-panel"
 import { CreateCommand } from "./create-command"
 
@@ -99,4 +100,5 @@ export const mdxComponents = {
   AgentOnly,
   AgentToolSetup,
   AudienceToggle,
+  BenchmarkTable,
 }
