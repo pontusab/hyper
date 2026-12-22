@@ -22,6 +22,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Security
 
 - **Requests no longer share `ctx`.** Without `.derive()`, every request used the same context object, so concurrent requests could read each other's `ctx.user`, `ctx.session`, and other values set by middleware or plugins, and later requests could read values left by earlier ones. This affects 0.1.0 through 1.0.1. Update with `hyper update core`.
+- **`authJwtPlugin()` now requires a valid token.** It only added the `route.auth()` helper, although the docs said it protected the whole app. Routes that should stay public, such as login, need `meta: { auth: false }`. `authJwt()` was not affected.
 
 ### Fixed
 

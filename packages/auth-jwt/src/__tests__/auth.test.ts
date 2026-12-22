@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { Hyper, app, route } from "@hyper/core"
 import {
   MIN_JWT_SECRET_BYTES,
   authJwt,
+  authJwtPlugin,
   installAuthMethod,
   validateJwtSecret,
   verifyJwt,
@@ -75,5 +76,75 @@ describe("@hyper/auth-jwt", () => {
 
   test("MIN_JWT_SECRET_BYTES = 32", () => {
     expect(MIN_JWT_SECRET_BYTES).toBe(32)
+  })
+})
+
+describe("authJwtPlugin", () => {
+  const plugin = authJwtPlugin({ secret: SECRET })
+  const me = ({ ctx }: { ctx: { user?: unknown } }) => ({ sub: (ctx.user as { sub: string }).sub })
+  const status = async (a: { fetch: (r: Request) => Response | Promise<Response> }, path: string) =>
+    (await a.fetch(new Request(`http://local${path}`))).status
+
+  test("rejects requests without a token on every route, whatever the order", async () => {
+    const a = new Hyper()
+      .get("/before", () => ({}))
+      .use(plugin)
+      .get("/after/:id", () => ({}))
+      .use(
+        "/sub",
+        new Hyper().get("/", () => ({})),
+      )
+      .build()
+    for (const path of ["/before", "/after/1", "/sub"]) expect(await status(a, path)).toBe(401)
+
+    const server = Bun.serve({
+      port: 0,
+      routes: a.routes as Record<string, Response>,
+      fetch: a.fetch,
+    })
+    try {
+      for (const path of ["/before", "/after/1", "/sub"]) {
+        expect((await fetch(new URL(path, server.url))).status).toBe(401)
+      }
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("accepts a valid token and sets ctx.user", async () => {
+    const a = new Hyper().use(plugin).get("/me", me)
+    const token = await signJwt({ sub: "user-1", exp: Math.floor(Date.now() / 1000) + 60 })
+    const res = await a.fetch(
+      new Request("http://local/me", { headers: { authorization: `Bearer ${token}` } }),
+    )
+    expect(await res.json()).toEqual({ sub: "user-1" })
+  })
+
+  test("meta.auth: false and static text routes stay public", async () => {
+    const a = new Hyper()
+      .use(plugin)
+      .get("/health", "ok")
+      .post("/login", { meta: { auth: false } }, () => ({ ok: true }))
+    expect(await status(a, "/health")).toBe(200)
+    const login = await a.fetch(new Request("http://local/login", { method: "POST" }))
+    expect(login.status).toBe(200)
+  })
+
+  test("works through app({ plugins }) and stays inside a sub-app", async () => {
+    const r = route.get("/me").handle(() => ({}))
+    expect(await status(app({ routes: [r], plugins: [plugin] }), "/me")).toBe(401)
+
+    const parent = new Hyper()
+      .use(
+        "/private",
+        new Hyper().use(plugin).get("/", () => ({})),
+      )
+      .get("/public", () => ({}))
+    expect(await status(parent, "/private")).toBe(401)
+    expect(await status(parent, "/public")).toBe(200)
+  })
+
+  test("rejects short secrets", () => {
+    expect(() => authJwtPlugin({ secret: "short" })).toThrow(/minimum is 32/)
   })
 })

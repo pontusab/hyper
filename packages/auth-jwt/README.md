@@ -14,10 +14,10 @@ Wires the alias `@hyper/auth-jwt` to `src/hyper/auth-jwt/` (configurable in `hyp
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { authJwtPlugin } from "@hyper/auth-jwt"
+import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
-  .use(authJwtPlugin({ secretEnv: "JWT_SECRET" }))
+  .use(authJwt({ secret: process.env.JWT_SECRET! }))
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
   .listen(3000)
 ```

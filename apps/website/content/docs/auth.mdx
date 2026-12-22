@@ -12,18 +12,23 @@ Verify `Authorization: Bearer <token>` headers and populate `ctx.user` (or your 
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { authJwtPlugin } from "@hyper/auth-jwt"
+import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
   .use(
-    authJwtPlugin({
+    authJwt({
       secret: process.env.JWT_SECRET!, // minimum 32 bytes
     }),
   )
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-For per-route verification instead of app-wide auth, attach `authJwt({ secret })` as route middleware.
+Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes with `meta: { auth: false }`.
+
+<Callout title="Static text routes are always public" tone="warn">
+  Routes registered with a plain string, such as `.get("/health", "ok")`, are served by Bun without
+  running middleware. Use a handler for anything that needs auth.
+</Callout>
 
 <Callout title="Minimum secret length" tone="warn">
   Both `@hyper/auth-jwt` and `@hyper/session` reject secrets shorter than 32 bytes

@@ -6,14 +6,13 @@ double-submit protection. Works for any classical web app.
 ## Setup
 
 ```ts
-import { Database } from "bun:sqlite"
 import { Hyper } from "@hyper/core"
 import { csrfGuard, session, sqliteSessions } from "@hyper/session"
 
-const sessions = sqliteSessions(new Database("sessions.db"))
+const sessions = sqliteSessions({ path: "sessions.db" })
 
 export default new Hyper()
-  .use(session({ store: sessions, secretEnv: "SESSION_SECRET" }))
+  .use(session({ store: sessions, secret: process.env.SESSION_SECRET! }))
   .use(csrfGuard())
   .listen(3000)
 ```
@@ -39,7 +38,8 @@ export default new Hyper()
     async ({ body, ctx }) => {
       const user = await verifyPassword(body.email, body.password)
       if (!user) return unauthorized({ code: "invalid_credentials" })
-      await ctx.session.create({ userId: user.id })
+      ctx.session!.regenerate()
+      ctx.session!.set("userId", user.id)
       return ok({ id: user.id })
     },
   )
@@ -50,7 +50,7 @@ export default new Hyper()
 
 ```ts
 .post("/auth/logout", async ({ ctx }) => {
-  await ctx.session.destroy()
+  ctx.session!.destroy()
   return new Response(null, { status: 204 })
 })
 ```
@@ -70,5 +70,5 @@ with `meta.authEndpoint: true`:
 ```ts
 import { authRateLimitPlugin } from "@hyper/rate-limit"
 
-new Hyper().use(authRateLimitPlugin({ max: 5, windowMs: 60_000 }))
+new Hyper().use(authRateLimitPlugin({ limit: 5, window: "1m" }))
 ```

@@ -260,7 +260,7 @@ Package-derived components can carry the new fields under a top-level
   "hyper": {
     "title": "JWT auth",
     "envVars": { "JWT_SECRET": "${random:hex:32}" },
-    "docs": "Mount with `app.use(authJwtPlugin())`. Verifies HS256 by default."
+    "docs": "Mount with `app.use(authJwt({ secret }))`. Verifies HS256 by default."
   }
 }
 ```

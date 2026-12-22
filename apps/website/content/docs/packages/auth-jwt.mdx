@@ -16,11 +16,11 @@ hyper add auth-jwt
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
-import { authJwtPlugin } from "@hyper/auth-jwt"
+import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
   .use(
-    authJwtPlugin({
+    authJwt({
       secret: process.env.JWT_SECRET!,
       issuer: "https://auth.example.com",
       audience: "api",
@@ -29,17 +29,24 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-For per-route enforcement instead of app-wide auth, pass `authJwt({ secret })` to `.use(...)` on a sub-app or individual `route.<verb>`.
+Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes with `meta: { auth: false }`.
+
+<Callout title="Static text routes are always public" tone="warn">
+  Routes registered with a plain string, such as `.get("/health", "ok")`, are served by Bun without
+  running middleware. Use a handler for anything that needs auth.
+</Callout>
+
+`authJwt()` also works on a sub-app or an individual `route.<verb>`.
 
 ## Exports & options
 
-| Export                                     | Purpose                                                              |
-| ------------------------------------------ | -------------------------------------------------------------------- |
-| `authJwt(config)`                          | Route middleware returning `401` on missing/invalid/expired tokens.  |
-| `authJwtPlugin(config)`                    | App-wide `HyperPlugin` running verification in the request pipeline. |
-| `verifyJwt(token, opts)` / `verifyJwtSync` | Standalone token verification helpers.                               |
-| `compileJwtVerifier(opts)`                 | Pre-compiles key material once for hot-path verification.            |
-| `validateJwtSecret(secret)`                | Asserts secret length is at least `MIN_JWT_SECRET_BYTES` (`32`).     |
+| Export                                     | Purpose                                                             |
+| ------------------------------------------ | ------------------------------------------------------------------- |
+| `authJwt(config)`                          | Route middleware returning `401` on missing/invalid/expired tokens. |
+| `authJwtPlugin(config)`                    | Requires a token on every route, except `meta: { auth: false }`.    |
+| `verifyJwt(token, opts)` / `verifyJwtSync` | Standalone token verification helpers.                              |
+| `compileJwtVerifier(opts)`                 | Pre-compiles key material once for hot-path verification.           |
+| `validateJwtSecret(secret)`                | Asserts secret length is at least `MIN_JWT_SECRET_BYTES` (`32`).    |
 
 <Callout title="Secret length guard" tone="warn">
   Secrets shorter than 32 bytes throw at boot with a `why`/`fix` error. Pass `allowShortSecret:

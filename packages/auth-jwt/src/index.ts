@@ -1,15 +1,18 @@
 /**
  * @hyper/auth-jwt — JWT authentication middleware + `.auth()` route sugar.
  *
- *   app({ plugins: [authJwtPlugin({ secret: env.JWT_SECRET })] })
- *   route.get("/me").auth().handle((c) => ok({ user: c.ctx.user }))
+ *   // Protects every route registered after it, or a single sub-app or route.
+ *   new Hyper().use(authJwt({ secret: env.JWT_SECRET }))
  *
- * `route.auth()` is a thin wrapper around `route.meta({ auth: true })`
- * plus a pre-chained middleware that enforces presence of `ctx.user`.
+ *   // Protects every route in the app, except those with `meta: { auth: false }`.
+ *   app({ plugins: [authJwtPlugin({ secret: env.JWT_SECRET })] })
+ *
+ * The plugin also installs `route.auth()`, sugar for `.meta({ auth: true })`
+ * plus the same middleware.
  */
 
-import { RouteBuilder, isThenable } from "@hyper/core"
-import type { HyperPlugin, Middleware } from "@hyper/core"
+import { RouteBuilder, compileChain, isThenable } from "@hyper/core"
+import type { HyperPlugin, Middleware, Route } from "@hyper/core"
 import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
 
 export { JwtError, compileJwtVerifier, verifyJwt, verifyJwtSync } from "./jwt.ts"
@@ -141,16 +144,35 @@ function unauthorized(code: string): Response {
   return new Response(`{"error":"unauthorized","code":${JSON.stringify(code)}}`, UNAUTH_INIT)
 }
 
+/** Marks routes that `.auth()` already wrapped, so the plugin doesn't verify them twice. */
+const APPLIED: unique symbol = Symbol("@hyper/auth-jwt/applied")
+
 /**
- * Plugin — installs the `.auth()` method on the route builder prototype.
- * Consumers only need to chain `use(authJwt(...))` on protected routes,
- * or call `.auth()` as sugar.
+ * Requires a valid token on every route in the app, whatever the registration
+ * order. Opt a route out with `meta: { auth: false }`. Static text routes such as
+ * `.get("/health", "ok")` run no code and stay public.
  */
 export function authJwtPlugin(config: AuthJwtConfig): HyperPlugin {
-  validateJwtSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
-  installAuthMethod(authJwt(config))
+  const mw = authJwt(config)
+  installAuthMethod(mw)
   return {
     name: "@hyper/auth-jwt",
+    transformRoute(route) {
+      const meta = route.meta as Record<PropertyKey, unknown>
+      if (meta.auth === false || route.kind === "static" || meta[APPLIED] === mw) return route
+      return protect(route, mw)
+    },
+  }
+}
+
+function protect(route: Route, mw: Middleware): Route {
+  const run = compileChain([mw])
+  const { handler, path } = route
+  return {
+    ...route,
+    handler: (c) =>
+      run({ ctx: c.ctx, input: c, req: c.req, path, params: c.params }, () => handler(c)),
+    middlewareTags: ["authJwt", ...(route.middlewareTags ?? [])],
   }
 }
 
@@ -164,14 +186,14 @@ export function installAuthMethod(mw: Middleware): void {
       prototype: {
         auth?: () => unknown
         use: (m: Middleware) => unknown
-        meta: (m: Record<string, unknown>) => { use: (m: Middleware) => unknown }
+        meta: (m: Record<PropertyKey, unknown>) => { use: (m: Middleware) => unknown }
       }
     }
   ).prototype
   if (proto.auth) return
   proto.auth = function auth(this: {
-    meta: (m: Record<string, unknown>) => { use: (m: Middleware) => unknown }
+    meta: (m: Record<PropertyKey, unknown>) => { use: (m: Middleware) => unknown }
   }) {
-    return this.meta({ auth: true }).use(mw)
+    return this.meta({ auth: true, [APPLIED]: mw }).use(mw)
   }
 }

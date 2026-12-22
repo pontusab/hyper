@@ -6,53 +6,64 @@ Use `@hyper/auth-jwt` for bearer-token APIs. HS256 or RS256.
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
-import { authJwtPlugin } from "@hyper/auth-jwt"
+import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
-  .use(authJwtPlugin({ secretEnv: "JWT_SECRET", alg: "HS256" }))
-  .get("/me", ({ ctx }) => ok({ id: ctx.user!.sub, scope: ctx.user!.scope }))
+  .use(authJwt({ secret: process.env.JWT_SECRET! }))
+  .get("/me", ({ ctx }) => ok({ user: ctx.user }))
   .listen(3000)
 ```
 
-Declare `JWT_SECRET` (≥32 bytes, HS256) or `JWT_PUBLIC_KEY` (RS256) in
-your env schema so the secret guard catches bad config at boot.
+`authJwt()` protects the routes registered after it. Put public routes, such
+as login, before it.
 
-## Route-level opt-in (no plugin)
+To protect every route whatever the order, use the plugin and open individual
+routes with `meta: { auth: false }`:
+
+```ts
+import { Hyper, ok } from "@hyper/core"
+import { authJwtPlugin } from "@hyper/auth-jwt"
+
+export default new Hyper()
+  .use(authJwtPlugin({ secret: process.env.JWT_SECRET! }))
+  .post("/login", { meta: { auth: false } }, () => ok({ token: "..." }))
+  .get("/me", ({ ctx }) => ok({ user: ctx.user }))
+  .listen(3000)
+```
+
+Static text routes such as `.get("/health", "ok")` run no code, so they stay
+public either way.
+
+## Protect one section
 
 ```ts
 import { Hyper, ok } from "@hyper/core"
 import { authJwt } from "@hyper/auth-jwt"
 
 export default new Hyper()
+  .get("/", () => ok({ public: true }))
   .use(
     "/private",
     new Hyper()
-      .use(authJwt({ secretEnv: "JWT_SECRET" }))
-      .get("/", ({ ctx }) => ok({ hello: ctx.user!.sub })),
+      .use(authJwt({ secret: process.env.JWT_SECRET! }))
+      .get("/", ({ ctx }) => ok({ user: ctx.user })),
   )
   .listen(3000)
 ```
 
 ## Issuing tokens in tests
 
-`@hyper/testing` ships `signJwtHS256`:
+`@hyper/testing/auth` signs real tokens, so tests run the production verify path:
 
 ```ts
-import { bearerAsUser, signJwtHS256 } from "@hyper/testing"
+import { bearerAsUser } from "@hyper/testing/auth"
+import app from "../src/app.ts"
 
-const token = await signJwtHS256({ sub: "u1", scope: ["admin"] }, SECRET_32_BYTES)
 const res = await app.fetch(
-  new Request("http://localhost/me", { headers: { authorization: `Bearer ${token}` } }),
+  new Request("http://localhost/me", {
+    headers: bearerAsUser({ secret: process.env.JWT_SECRET!, id: "u1" }),
+  }),
 )
-```
-
-Or skip the JWT entirely and stub the user via a test-only decorator:
-
-```ts
-import { Hyper } from "@hyper/core"
-import { bearerAsUser } from "@hyper/testing"
-
-const testApp = new Hyper().decorate(() => bearerAsUser({ sub: "u1", scope: ["admin"] }))
 ```
 
 ## Secret enforcement
