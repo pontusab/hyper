@@ -1,7 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { GET as docsMdGET } from "../app/api/docs-md/[[...slug]]/route"
 import robots from "../app/robots"
 import sitemap from "../app/sitemap"
 import { DESCRIPTION, HOME_TITLE, pageMetadata } from "../lib/site"
@@ -42,7 +41,13 @@ describe("metadata", () => {
   })
 
   test("Markdown pages name the HTML page as canonical", async () => {
-    const res = await docsMdGET(new Request("http://localhost/"), {
+    // The docs directory resolves from the cwd at import time, and CI runs from the repo root.
+    const cwd = process.cwd()
+    process.chdir(ROOT)
+    const { GET } = await import("../app/api/docs-md/[[...slug]]/route").finally(() =>
+      process.chdir(cwd),
+    )
+    const res = await GET(new Request("http://localhost/"), {
       params: Promise.resolve({ slug: ["benchmarks"] }),
     })
     expect(res.headers.get("link")).toBe('<https://hyperjs.ai/docs/benchmarks>; rel="canonical"')
