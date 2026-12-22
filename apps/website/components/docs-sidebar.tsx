@@ -102,7 +102,8 @@ function SidebarGroup({
                     href={item.href}
                     onClick={onNavigate}
                     aria-current={active ? "page" : undefined}
-                    className={`docs-nav-link group relative flex items-center gap-2.5 overflow-hidden px-3 py-1.5 font-mono text-[12.5px] transition-colors ${
+                    title={item.packageId}
+                    className={`docs-nav-link group relative flex items-center gap-2.5 overflow-hidden px-3 py-1.5 text-[13.5px] transition-colors ${
                       active ? "docs-nav-link-active text-white" : "text-zinc-400 hover:text-white"
                     }`}
                   >

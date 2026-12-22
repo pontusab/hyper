@@ -3,7 +3,7 @@
  *
  * Tools:
  *   listComponents          — full catalog (name + version + description + deps).
- *   searchComponent {q}     — substring filter on name/description.
+ *   searchComponent {q}     — substring filter on name/title/description.
  *   getComponent    {name}  — full manifest (files + readme + deps).
  *   previewComponent{name}  — manifest minus file contents (lightweight).
  *   getReadme       {name}  — just the README markdown.
@@ -57,7 +57,8 @@ async function buildTools(): Promise<readonly Tool[]> {
     },
     {
       name: "searchComponent",
-      description: "Substring search across name and description. Returns matching index entries.",
+      description:
+        "Substring search across name, title and description. Returns matching index entries.",
       inputSchema: {
         type: "object",
         properties: { q: { type: "string", description: "Case-insensitive query string." } },
@@ -69,6 +70,7 @@ async function buildTools(): Promise<readonly Tool[]> {
         return index.components.filter(
           (c) =>
             c.name.toLowerCase().includes(q) ||
+            c.title?.toLowerCase().includes(q) ||
             c.description.toLowerCase().includes(q) ||
             c.registryDeps.some((d) => d.toLowerCase().includes(q)),
         )

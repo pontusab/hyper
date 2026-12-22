@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Model Context Protocol (MCP) adapter for Hyper.",
+  "hyper": {
+    "title": "MCP"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

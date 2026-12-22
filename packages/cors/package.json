@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Minimal, strict CORS middleware for Hyper.",
+  "hyper": {
+    "title": "CORS"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

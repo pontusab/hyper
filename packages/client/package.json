@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Typed RPC client + codegen for Hyper.",
+  "hyper": {
+    "title": "Typed client"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

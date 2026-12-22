@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "AsyncLocalStorage request context propagation and UUIDv7 request ID middleware for Hyper.",
+  "hyper": {
+    "title": "Context storage"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

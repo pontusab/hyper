@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Ultra-fast xxHash3 ETag generation & RFC 9110 conditional 304 Not Modified middleware for Hyper.",
+  "hyper": {
+    "title": "ETag"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

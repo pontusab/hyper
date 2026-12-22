@@ -45,6 +45,7 @@ export async function runList(args: ParsedArgs): Promise<number> {
     if (q) {
       return (
         c.name.toLowerCase().includes(q) ||
+        c.title?.toLowerCase().includes(q) ||
         c.description.toLowerCase().includes(q) ||
         categoryOf(c.name).toLowerCase().includes(q) ||
         c.registryDeps.some((d) => d.toLowerCase().includes(q))
@@ -91,11 +92,12 @@ export async function runList(args: ParsedArgs): Promise<number> {
   if (q || onlyInstalled || catFilter) {
     const rows = filtered.map((c) => [
       installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
+      c.title ?? "",
       s.dim(c.version),
       s.dim(categoryOf(c.name)),
       c.description,
     ])
-    ui.table(["name", "version", "category", "description"], rows)
+    ui.table(["name", "title", "version", "category", "description"], rows)
   } else {
     const byCat = new Map<string, typeof filtered>()
     for (const c of filtered) {
@@ -110,10 +112,11 @@ export async function runList(args: ParsedArgs): Promise<number> {
       console.log(s.bold(cat))
       const rows = items.map((c) => [
         installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
+        c.title ?? "",
         s.dim(c.version),
         c.description,
       ])
-      ui.table(["name", "version", "description"], rows, { indent: "  " })
+      ui.table(["name", "title", "version", "description"], rows, { indent: "  " })
       console.log()
     }
   }

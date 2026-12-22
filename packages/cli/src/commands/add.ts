@@ -96,8 +96,8 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       pageSize: 12,
       options: sorted.map((c) => ({
         value: c.name,
-        label: installedSet.has(c.name) ? `${c.name} (installed)` : c.name,
-        hint: c.description,
+        label: `${c.title ?? c.name}${installedSet.has(c.name) ? " (installed)" : ""}`,
+        hint: `${c.name} · ${c.description}`,
         group: categoryOf(c.name),
       })),
     })
@@ -270,10 +270,11 @@ async function listComponents(
   }
   const rows = all.map((c) => [
     ui.out.cyan(c.name),
+    c.title ?? "",
     ui.out.dim(c.version),
-    c.title ? `${c.title} — ${c.description}` : c.description,
+    c.description,
   ])
-  ui.table(["name", "version", "description"], rows)
+  ui.table(["name", "title", "version", "description"], rows)
   return 0
 }
 
@@ -307,7 +308,7 @@ async function infoComponent(
     console.log(
       `${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`,
     )
-    console.log(c.description)
+    console.log(c.title ? `${c.title}: ${c.description}` : c.description)
     if (c.registryDeps.length > 0) {
       console.log(`\n${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)
     }

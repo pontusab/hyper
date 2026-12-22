@@ -5,12 +5,15 @@ import type { ReactElement } from "react"
 import rehypeSlug from "rehype-slug"
 import remarkGfm from "remark-gfm"
 import { mdxComponents } from "@/components/mdx-components"
+import { packageId, packageTitle } from "./package-titles"
 
 export interface DocNavItem {
   readonly slug: string
   readonly title: string
   readonly href: string
   readonly icon?: string
+  /** Set on package pages: the name used in imports and install commands. */
+  readonly packageId?: string
 }
 
 export interface DocNavGroup {
@@ -21,6 +24,63 @@ export interface DocNavGroup {
   readonly overviewLabel?: string
   readonly items: readonly DocNavItem[]
 }
+
+const PACKAGES = [
+  "agent-rules",
+  "api-key",
+  "auth-jwt",
+  "basic-auth",
+  "cache",
+  "circuit-breaker",
+  "cli",
+  "client",
+  "compress",
+  "context-storage",
+  "cors",
+  "create-hyper",
+  "cron",
+  "csp",
+  "dev-mcp",
+  "effect",
+  "etag",
+  "health",
+  "idempotency",
+  "ip-filter",
+  "llms-txt",
+  "log",
+  "mcp",
+  "msgpack",
+  "openapi",
+  "openapi-arktype",
+  "openapi-valibot",
+  "openapi-zod",
+  "otel",
+  "proxy",
+  "rate-limit",
+  "session",
+  "static",
+  "subscribe",
+  "testing",
+  "timing",
+  "trpc",
+  "webhook",
+] as const
+
+function packageItem(name: string): DocNavItem {
+  return {
+    slug: `packages/${name}`,
+    title: packageTitle(name),
+    href: `/docs/packages/${name}`,
+    icon: name,
+    packageId: packageId(name),
+  }
+}
+
+/** Core first, then alphabetical by display name. */
+const PACKAGE_ITEMS: readonly DocNavItem[] = [
+  packageItem("core"),
+  ...PACKAGES.map(packageItem).sort((a, b) => a.title.localeCompare(b.title, "en")),
+]
 
 export const DOCS_NAV: readonly DocNavGroup[] = [
   {
@@ -68,192 +128,7 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
     defaultCollapsed: false,
     overviewHref: "/docs/packages",
     overviewLabel: "All packages",
-    items: [
-      { slug: "packages/core", title: "@hyper/core", href: "/docs/packages/core", icon: "core" },
-      {
-        slug: "packages/agent-rules",
-        title: "agent-rules",
-        href: "/docs/packages/agent-rules",
-        icon: "agent-rules",
-      },
-      {
-        slug: "packages/api-key",
-        title: "@hyper/api-key",
-        href: "/docs/packages/api-key",
-        icon: "api-key",
-      },
-      {
-        slug: "packages/auth-jwt",
-        title: "@hyper/auth-jwt",
-        href: "/docs/packages/auth-jwt",
-        icon: "auth-jwt",
-      },
-      {
-        slug: "packages/basic-auth",
-        title: "@hyper/basic-auth",
-        href: "/docs/packages/basic-auth",
-        icon: "basic-auth",
-      },
-      {
-        slug: "packages/cache",
-        title: "@hyper/cache",
-        href: "/docs/packages/cache",
-        icon: "cache",
-      },
-      {
-        slug: "packages/circuit-breaker",
-        title: "@hyper/circuit-breaker",
-        href: "/docs/packages/circuit-breaker",
-        icon: "circuit-breaker",
-      },
-      { slug: "packages/cli", title: "@usehyper/cli", href: "/docs/packages/cli", icon: "cli" },
-      {
-        slug: "packages/client",
-        title: "@hyper/client",
-        href: "/docs/packages/client",
-        icon: "client",
-      },
-      {
-        slug: "packages/compress",
-        title: "@hyper/compress",
-        href: "/docs/packages/compress",
-        icon: "compress",
-      },
-      {
-        slug: "packages/context-storage",
-        title: "@hyper/context-storage",
-        href: "/docs/packages/context-storage",
-        icon: "context-storage",
-      },
-      { slug: "packages/cors", title: "@hyper/cors", href: "/docs/packages/cors", icon: "cors" },
-      {
-        slug: "packages/create-hyper",
-        title: "create-hyper",
-        href: "/docs/packages/create-hyper",
-        icon: "create-hyper",
-      },
-      { slug: "packages/cron", title: "@hyper/cron", href: "/docs/packages/cron", icon: "cron" },
-      { slug: "packages/csp", title: "@hyper/csp", href: "/docs/packages/csp", icon: "csp" },
-      {
-        slug: "packages/dev-mcp",
-        title: "@hyper/dev-mcp",
-        href: "/docs/packages/dev-mcp",
-        icon: "dev-mcp",
-      },
-      {
-        slug: "packages/effect",
-        title: "@hyper/effect",
-        href: "/docs/packages/effect",
-        icon: "effect",
-      },
-      { slug: "packages/etag", title: "@hyper/etag", href: "/docs/packages/etag", icon: "etag" },
-      {
-        slug: "packages/health",
-        title: "@hyper/health",
-        href: "/docs/packages/health",
-        icon: "health",
-      },
-      {
-        slug: "packages/idempotency",
-        title: "@hyper/idempotency",
-        href: "/docs/packages/idempotency",
-        icon: "idempotency",
-      },
-      {
-        slug: "packages/ip-filter",
-        title: "@hyper/ip-filter",
-        href: "/docs/packages/ip-filter",
-        icon: "ip-filter",
-      },
-      {
-        slug: "packages/llms-txt",
-        title: "@hyper/llms-txt",
-        href: "/docs/packages/llms-txt",
-        icon: "llms-txt",
-      },
-      { slug: "packages/log", title: "@hyper/log", href: "/docs/packages/log", icon: "log" },
-      { slug: "packages/mcp", title: "@hyper/mcp", href: "/docs/packages/mcp", icon: "mcp" },
-      {
-        slug: "packages/msgpack",
-        title: "@hyper/msgpack",
-        href: "/docs/packages/msgpack",
-        icon: "msgpack",
-      },
-      {
-        slug: "packages/openapi",
-        title: "@hyper/openapi",
-        href: "/docs/packages/openapi",
-        icon: "openapi",
-      },
-      {
-        slug: "packages/openapi-arktype",
-        title: "@hyper/openapi-arktype",
-        href: "/docs/packages/openapi-arktype",
-        icon: "openapi-arktype",
-      },
-      {
-        slug: "packages/openapi-valibot",
-        title: "@hyper/openapi-valibot",
-        href: "/docs/packages/openapi-valibot",
-        icon: "openapi-valibot",
-      },
-      {
-        slug: "packages/openapi-zod",
-        title: "@hyper/openapi-zod",
-        href: "/docs/packages/openapi-zod",
-        icon: "openapi-zod",
-      },
-      { slug: "packages/otel", title: "@hyper/otel", href: "/docs/packages/otel", icon: "otel" },
-      {
-        slug: "packages/proxy",
-        title: "@hyper/proxy",
-        href: "/docs/packages/proxy",
-        icon: "proxy",
-      },
-      {
-        slug: "packages/rate-limit",
-        title: "@hyper/rate-limit",
-        href: "/docs/packages/rate-limit",
-        icon: "rate-limit",
-      },
-      {
-        slug: "packages/session",
-        title: "@hyper/session",
-        href: "/docs/packages/session",
-        icon: "session",
-      },
-      {
-        slug: "packages/static",
-        title: "@hyper/static",
-        href: "/docs/packages/static",
-        icon: "static",
-      },
-      {
-        slug: "packages/subscribe",
-        title: "@hyper/subscribe",
-        href: "/docs/packages/subscribe",
-        icon: "subscribe",
-      },
-      {
-        slug: "packages/testing",
-        title: "@hyper/testing",
-        href: "/docs/packages/testing",
-        icon: "testing",
-      },
-      {
-        slug: "packages/timing",
-        title: "@hyper/timing",
-        href: "/docs/packages/timing",
-        icon: "timing",
-      },
-      { slug: "packages/trpc", title: "@hyper/trpc", href: "/docs/packages/trpc", icon: "trpc" },
-      {
-        slug: "packages/webhook",
-        title: "@hyper/webhook",
-        href: "/docs/packages/webhook",
-        icon: "webhook",
-      },
-    ],
+    items: PACKAGE_ITEMS,
   },
 ]
 
@@ -278,6 +153,7 @@ export interface CompiledDoc {
   readonly slug: string
   readonly href: string
   readonly group: string
+  readonly packageId?: string
   readonly frontmatter: DocFrontmatter
   readonly content: ReactElement
   readonly toc: readonly TocHeading[]
@@ -430,8 +306,9 @@ export async function compileDoc(slugParts?: readonly string[]): Promise<Compile
     slug,
     href: nav.item.href,
     group: nav.group,
+    packageId: nav.item.packageId,
     frontmatter: {
-      title: frontmatter.title ?? nav.item.title,
+      title: nav.item.packageId ? nav.item.title : (frontmatter.title ?? nav.item.title),
       seoTitle: frontmatter.seoTitle ?? frontmatter.title ?? nav.item.title,
       description: frontmatter.description ?? "",
     },

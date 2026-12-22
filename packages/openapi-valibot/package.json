@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "SchemaConverter for Valibot to @hyper/openapi.",
+  "hyper": {
+    "title": "OpenAPI · Valibot"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

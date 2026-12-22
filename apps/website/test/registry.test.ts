@@ -14,6 +14,7 @@ import { GET as schemaAliasGET } from "../app/schema.json/route"
 import { GET as schemaGET } from "../app/schema/[file]/route"
 import { GET as mcpGET, POST as mcpPOST } from "../app/mcp/route"
 import { loadManifests } from "../lib/manifests"
+import { REGISTRY_INDEX } from "../lib/registry-data"
 
 const dummyReq = new Request("http://localhost/")
 
@@ -72,6 +73,15 @@ describe("/r", () => {
   test("/r/<unknown>.json 404s", async () => {
     const res = await componentGET(dummyReq, ctx("nope-not-real.json"))
     expect(res.status).toBe(404)
+  })
+})
+
+describe("component titles", () => {
+  test("every component has a unique display name", () => {
+    const missing = REGISTRY_INDEX.components.filter((c) => !c.title).map((c) => c.name)
+    expect(missing).toEqual([])
+    const titles = REGISTRY_INDEX.components.map((c) => c.title)
+    expect(new Set(titles).size).toBe(titles.length)
   })
 })
 

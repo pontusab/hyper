@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { benchmarkMarkdown } from "./benchmark-table"
-import { DOCS_NAV, FLAT_DOCS, normalizeSlug } from "./docs"
+import { DOCS_NAV, type DocNavItem, FLAT_DOCS, normalizeSlug } from "./docs"
 import { DESCRIPTION, SITE_URL } from "./site"
 
 const DOCS_DIR = join(process.cwd(), "content", "docs")
@@ -43,8 +43,9 @@ function parseFrontmatter(source: string): ParsedMdx {
  * Converts MDX custom components into clean, token-efficient Markdown
  * suitable for LLM ingestion and clipboard copying.
  */
-function mdxToCleanMarkdown(source: string): string {
-  const { title, description, body } = parseFrontmatter(source)
+function mdxToCleanMarkdown(source: string, heading?: string): string {
+  const { title: ownTitle, description, body } = parseFrontmatter(source)
+  const title = heading ?? ownTitle
 
   let cleaned = body
     // Expand <CreateCommand command="..." /> into a plain bash fence.
@@ -97,15 +98,20 @@ function mdxToCleanMarkdown(source: string): string {
   return `${cleaned}\n`
 }
 
+/** Package pages keep the import name next to the display name: `JWT auth (@hyper/auth-jwt)`. */
+function markdownTitle(item: DocNavItem): string {
+  return item.packageId ? `${item.title} (${item.packageId})` : item.title
+}
+
 export async function readDocMarkdown(slugParts?: readonly string[]): Promise<string | null> {
   const slug = normalizeSlug(slugParts)
-  const exists = FLAT_DOCS.some((d) => d.slug === slug)
-  if (!exists) return null
+  const item = FLAT_DOCS.find((d) => d.slug === slug)
+  if (!item) return null
 
   const file = slug === "" ? "index.mdx" : `${slug}.mdx`
   try {
     const raw = await readFile(join(DOCS_DIR, file), "utf8")
-    return mdxToCleanMarkdown(raw)
+    return mdxToCleanMarkdown(raw, item.packageId && markdownTitle(item))
   } catch {
     return null
   }
@@ -154,8 +160,8 @@ export async function buildLlmsTxt(): Promise<string> {
       }
       lines.push(
         desc
-          ? `- [${item.title}](${SITE_URL}${mdPath}): ${desc}`
-          : `- [${item.title}](${SITE_URL}${mdPath})`,
+          ? `- [${markdownTitle(item)}](${SITE_URL}${mdPath}): ${desc}`
+          : `- [${markdownTitle(item)}](${SITE_URL}${mdPath})`,
       )
     }
   }

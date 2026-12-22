@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Content-Security-Policy + sibling headers (CSP, CORP, COEP, COOP, Report-To) for Hyper.",
+  "hyper": {
+    "title": "Security headers"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

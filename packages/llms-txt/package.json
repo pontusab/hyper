@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Auto-generates and serves pre-rendered /llms.txt and /llms-full.txt documentation directly from Hyper's route graph.",
+  "hyper": {
+    "title": "llms.txt"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

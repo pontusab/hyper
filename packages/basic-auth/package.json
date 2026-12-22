@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Constant-time HTTP Basic Authentication middleware for Hyper.",
+  "hyper": {
+    "title": "Basic auth"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

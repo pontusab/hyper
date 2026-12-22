@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Idempotency-Key middleware — one-shot result caching for mutating requests.",
+  "hyper": {
+    "title": "Idempotency"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

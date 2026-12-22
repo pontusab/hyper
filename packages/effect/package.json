@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Opt-in Effect plugin for Hyper — native Effect handlers, Layers, typed errors, Schema validation, streaming, and fiber interruption with zero overhead when unused.",
+  "hyper": {
+    "title": "Effect"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Kubernetes-grade /healthz, /livez, and /readyz probe plugin with parallel check runners, timeouts, caching, and drain mode.",
+  "hyper": {
+    "title": "Health checks"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

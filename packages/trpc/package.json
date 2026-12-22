@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "tRPC bridge — mount tRPC into Hyper, or convert a tRPC router to Hyper routes.",
+  "hyper": {
+    "title": "tRPC"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

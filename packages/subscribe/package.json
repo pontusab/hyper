@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "route.subscribe() primitive — projects to SSE, MCP resource notifications, tRPC subscriptions.",
+  "hyper": {
+    "title": "Subscriptions"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

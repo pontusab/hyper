@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Zero-allocation 3-state circuit breaker middleware & wrapper for Hyper.",
+  "hyper": {
+    "title": "Circuit breaker"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

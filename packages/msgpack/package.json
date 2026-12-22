@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "MessagePack wire format for Hyper — content-negotiated encode/decode.",
+  "hyper": {
+    "title": "MessagePack"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

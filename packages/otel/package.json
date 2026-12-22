@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "OpenTelemetry tracing + SLO histograms for Hyper.",
+  "hyper": {
+    "title": "OpenTelemetry"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

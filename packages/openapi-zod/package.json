@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "SchemaConverter for Zod (v3 + v4) to @hyper/openapi.",
+  "hyper": {
+    "title": "OpenAPI · Zod"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

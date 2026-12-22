@@ -142,6 +142,11 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     const alreadyInTemplate = new Set(template.components)
     const picks = INIT_ADDON_PICKS.filter((p) => !alreadyInTemplate.has(p.name))
     if (picks.length > 0) {
+      // Titles come from the bundled snapshot, so the prompt never waits on the network.
+      const known = await createRegistryClient({ offline: true })
+        .listComponents()
+        .catch(() => [])
+      const titles = new Map(known.map((c) => [c.name, c.title]))
       const selected = await ui.multiselect({
         message: "Add extra components now? (optional — press Enter to skip)",
         searchable: true,
@@ -149,8 +154,8 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         pageSize: 10,
         options: picks.map((p) => ({
           value: p.name,
-          label: p.name,
-          hint: p.hint,
+          label: titles.get(p.name) ?? p.name,
+          hint: `${p.name} · ${p.hint}`,
           group: p.group,
         })),
       })

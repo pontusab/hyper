@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Constant-time API key & Bearer token authentication middleware for Hyper.",
+  "hyper": {
+    "title": "API keys"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

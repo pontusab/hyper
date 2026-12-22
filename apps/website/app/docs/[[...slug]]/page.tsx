@@ -61,6 +61,9 @@ export default async function DocPage({ params }: PageProps) {
           <h1 className="font-display text-3xl font-medium tracking-[-0.035em] text-white sm:text-4xl">
             {doc.frontmatter.title}
           </h1>
+          {doc.packageId ? (
+            <code className="mt-2 block font-mono text-[13px] text-zinc-500">{doc.packageId}</code>
+          ) : null}
           {doc.frontmatter.description ? (
             <p className="mt-3 text-[15px] leading-relaxed text-zinc-400">
               {doc.frontmatter.description}

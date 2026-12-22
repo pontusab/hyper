@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Token-bucket rate limiting for Hyper. In-memory + pluggable stores.",
+  "hyper": {
+    "title": "Rate limiting"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "High-precision Server-Timing header plugin & middleware powered by Bun.nanoseconds().",
+  "hyper": {
+    "title": "Server-Timing"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

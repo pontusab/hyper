@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Zero-dependency HMAC webhook signature verification (Stripe, GitHub, Slack, Standard Webhooks / Svix, custom) for Hyper.",
+  "hyper": {
+    "title": "Webhooks"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

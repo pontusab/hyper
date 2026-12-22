@@ -12,6 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `memoryCache({ maxEntries, maxBytes })` options.
 - `valibotConverter` now emits length and range limits, formats, patterns, defaults, titles, descriptions, and examples, and supports strict objects, records, tuples, variants, and intersections.
 
+- Components have display names, such as "JWT auth" for `auth-jwt`, shown in `hyper add`, `hyper list`, `hyper init`, and the docs. Search matches them too. Import paths and `hyper add auth-jwt` are unchanged. The name is set with `hyper.title` in the component's `package.json`.
+
 ### Changed
 
 - Docs and the `ai`, `todo`, and `workspace-api` examples use Valibot instead of Zod. Every Standard Schema validator still works, and the Zod and ArkType converters are unchanged.

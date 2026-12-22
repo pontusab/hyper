@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Zero-dependency cron job scheduler & plugin for Hyper with pre-compiled bitmask matching, overlap protection, and timezone support.",
+  "hyper": {
+    "title": "Cron jobs"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

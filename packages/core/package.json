@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Hyper core — Bun-first, AI-native API framework runtime.",
+  "hyper": {
+    "title": "Core"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "JWT auth middleware + .auth() route builder sugar for Hyper.",
+  "hyper": {
+    "title": "JWT auth"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

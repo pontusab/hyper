@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Testing helpers for Hyper apps — app.test, fakeRequest, matchers, memory stores, fuzz.",
+  "hyper": {
+    "title": "Testing"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

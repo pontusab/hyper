@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Content-negotiated gzip/brotli compression plugin for Hyper.",
+  "hyper": {
+    "title": "Compression"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

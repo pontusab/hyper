@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Pre-compiled IPv4/IPv6 CIDR allowlist & denylist middleware and plugin for Hyper.",
+  "hyper": {
+    "title": "IP filter"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "SWR + ETag + stampede protection for Hyper routes.",
+  "hyper": {
+    "title": "Caching"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

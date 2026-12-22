@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Dev-mode app-as-MCP server — expose /.hyper/mcp with introspection + replay tools.",
+  "hyper": {
+    "title": "MCP dev server"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

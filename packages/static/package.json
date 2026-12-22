@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Zero-copy static file & SPA server plugin for Hyper powered by Bun.file().",
+  "hyper": {
+    "title": "Static files"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",

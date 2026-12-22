@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "type": "module",
   "description": "Signed-cookie session middleware for Hyper. Pluggable stores.",
+  "hyper": {
+    "title": "Sessions"
+  },
   "license": "MIT",
   "repository": {
     "type": "git",
