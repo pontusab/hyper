@@ -17,7 +17,13 @@ export {
   INIT_ADDON_PICKS,
   categoryOf,
 } from "./categories.ts"
-export { type DiffHunk, type DiffOp, type DiffResult, computeDiff, formatDiffHunks } from "./diff.ts"
+export {
+  type DiffHunk,
+  type DiffOp,
+  type DiffResult,
+  computeDiff,
+  formatDiffHunks,
+} from "./diff.ts"
 export { type CliMode, detectAgent, detectCI, resolveMode } from "./mode.ts"
 export {
   CANCEL,

@@ -73,7 +73,9 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       ui.warn(`Not installed: "${name}"`)
       const s = suggest(name, installed)
       if (s.length > 0) {
-        console.error(`   ${ui.err.dim("Did you mean:")} ${s.map((x) => ui.err.cyan(x)).join(", ")}?`)
+        console.error(
+          `   ${ui.err.dim("Did you mean:")} ${s.map((x) => ui.err.cyan(x)).join(", ")}?`,
+        )
       }
     }
   }
@@ -148,7 +150,9 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       hint: `Inspect with ${ui.err.cmd("hyper diff")} or overwrite with ${ui.err.cmd("hyper update --force")}.`,
     })
     for (const c of outcome.conflicts) {
-      console.error(`  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`)
+      console.error(
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`,
+      )
     }
     return 1
   }

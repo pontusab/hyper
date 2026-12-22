@@ -156,7 +156,8 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
         checks.push({
           id: "tsconfig-dom-lib",
           status: "fail",
-          message: 'tsconfig.json compilerOptions.lib omits "DOM" / "DOM.Iterable" (causes `bun --check` errors in @hyper/core)',
+          message:
+            'tsconfig.json compilerOptions.lib omits "DOM" / "DOM.Iterable" (causes `bun --check` errors in @hyper/core)',
           fix: 'Run `hyper doctor --fix` or add "DOM", "DOM.Iterable" to compilerOptions.lib',
         })
       }

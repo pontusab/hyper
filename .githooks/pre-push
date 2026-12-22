@@ -1,0 +1,13 @@
+#!/usr/bin/env sh
+set -e
+
+if [ "${SKIP_PRE_PUSH:-0}" = "1" ]; then
+  echo "pre-push: skipped (SKIP_PRE_PUSH=1)"
+  exit 0
+fi
+
+echo "pre-push: running lint, format check, typecheck, and native-only…"
+bun run lint
+bun run fmt:check
+bun run typecheck
+bun run native-only

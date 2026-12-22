@@ -164,7 +164,9 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       detail: `${outcome.conflicts.length} file(s) were edited locally since installation.`,
     })
     for (const c of outcome.conflicts) {
-      console.error(`  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`)
+      console.error(
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`,
+      )
     }
     const first = outcome.conflicts[0]?.component ?? requested[0] ?? "<component>"
     console.error(
@@ -302,7 +304,9 @@ async function infoComponent(
       continue
     }
     const s = ui.out
-    console.log(`${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`)
+    console.log(
+      `${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`,
+    )
     console.log(c.description)
     if (c.registryDeps.length > 0) {
       console.log(`\n${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)

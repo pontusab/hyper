@@ -90,7 +90,13 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
       const local = await readLocalFile(process.cwd(), config, component.name, f)
       if (local === null) {
         drift += 1
-        entries.push({ component: name, path: relPath, status: "missing", additions: 0, deletions: 0 })
+        entries.push({
+          component: name,
+          path: relPath,
+          status: "missing",
+          additions: 0,
+          deletions: 0,
+        })
         if (!isJson(args.flags)) {
           console.log(`${s.red("missing")}  ${relPath}`)
         }

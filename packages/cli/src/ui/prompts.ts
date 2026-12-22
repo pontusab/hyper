@@ -10,7 +10,14 @@
  *   - Supports searchable grouped multiselect for browsing all 37 components.
  */
 
-import { type Styler, createStyler, padEndAnsi, terminalWidth, truncatePlain, visibleWidth } from "./ansi.ts"
+import {
+  type Styler,
+  createStyler,
+  padEndAnsi,
+  terminalWidth,
+  truncatePlain,
+  visibleWidth,
+} from "./ansi.ts"
 import type { CliMode } from "./mode.ts"
 
 export const CANCEL: unique symbol = Symbol("hyper.cli.cancel")
@@ -78,7 +85,8 @@ function parseKey(chunk: Buffer): KeyEvent {
   if (s === "\x1b[C" || s === "\x1bOC") return { name: "right", char: "", ctrl: false }
   if (s === "\x1b[D" || s === "\x1bOD") return { name: "left", char: "", ctrl: false }
   if (s === "\x1b[3~") return { name: "delete", char: "", ctrl: false }
-  if (s === "\x1b[H" || s === "\x1bOH" || s === "\x01") return { name: "home", char: "", ctrl: true }
+  if (s === "\x1b[H" || s === "\x1bOH" || s === "\x01")
+    return { name: "home", char: "", ctrl: true }
   if (s === "\x1b[F" || s === "\x1bOF" || s === "\x05") return { name: "end", char: "", ctrl: true }
   if (s === "\x15") return { name: "ctrl-u", char: "", ctrl: true }
   // Printable characters (single or pasted chunk)
@@ -149,7 +157,10 @@ export interface UI {
   info(message: string): void
   success(message: string): void
   warn(message: string): void
-  error(title: string, opts?: { detail?: string; hint?: string; suggestions?: readonly string[] }): void
+  error(
+    title: string,
+    opts?: { detail?: string; hint?: string; suggestions?: readonly string[] },
+  ): void
   note(lines: readonly string[], title?: string): void
   table(
     headers: readonly string[],
@@ -294,7 +305,9 @@ export function createUI(mode: CliMode): UI {
       writeErr(`${rail(err)}  ${padded}${rail(err)}\n`)
     }
     writeErr(`${rail(err)}${" ".repeat(innerW + 2)}${rail(err)}\n`)
-    writeErr(`${err.gray(err.sym.barMid)}${err.gray(err.sym.hline.repeat(innerW + 2))}${err.gray(err.sym.botRight)}\n`)
+    writeErr(
+      `${err.gray(err.sym.barMid)}${err.gray(err.sym.hline.repeat(innerW + 2))}${err.gray(err.sym.botRight)}\n`,
+    )
     writeErr(`${rail(err)}\n`)
   }
 
@@ -314,9 +327,7 @@ export function createUI(mode: CliMode): UI {
 
     // Keep last column within terminal width when possible.
     const maxCols = terminalWidth()
-    const fixedBeforeLast =
-      indent.length +
-      widths.slice(0, -1).reduce((sum, w) => sum + w + 2, 0)
+    const fixedBeforeLast = indent.length + widths.slice(0, -1).reduce((sum, w) => sum + w + 2, 0)
     const lastMax = Math.max(20, maxCols - fixedBeforeLast - 1)
 
     const headerLine = headers
@@ -394,7 +405,8 @@ export function createUI(mode: CliMode): UI {
         stopTimer()
         if (mode.format === "json") return
         const text = finalMsg ?? msg
-        if (text) process.stderr.write(`${err.yellow(err.sym.warn)}  ${err.yellow(text)}\n${rail(err)}\n`)
+        if (text)
+          process.stderr.write(`${err.yellow(err.sym.warn)}  ${err.yellow(text)}\n${rail(err)}\n`)
       },
       fail(finalMsg?: string) {
         stopTimer()
@@ -457,9 +469,17 @@ export function createUI(mode: CliMode): UI {
       },
       (res) => {
         if (isCancel(res)) {
-          return [`${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`, `${rail(err)}  ${err.dim("cancelled")}`, rail(err)]
+          return [
+            `${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`,
+            `${rail(err)}  ${err.dim("cancelled")}`,
+            rail(err),
+          ]
         }
-        return [`${err.green(err.sym.stepDone)}  ${err.bold(opts.message)}`, `${rail(err)}  ${err.dim(res)}`, rail(err)]
+        return [
+          `${err.green(err.sym.stepDone)}  ${err.bold(opts.message)}`,
+          `${rail(err)}  ${err.dim(res)}`,
+          rail(err),
+        ]
       },
     )
   }
@@ -472,8 +492,12 @@ export function createUI(mode: CliMode): UI {
     return runRawPrompt<boolean>(
       process.stderr,
       () => {
-        const y = val ? `${err.green(err.sym.radioOn)} ${err.bold(yesLabel)}` : `${err.dim(err.sym.radioOff)} ${err.dim(yesLabel)}`
-        const n = !val ? `${err.green(err.sym.radioOn)} ${err.bold(noLabel)}` : `${err.dim(err.sym.radioOff)} ${err.dim(noLabel)}`
+        const y = val
+          ? `${err.green(err.sym.radioOn)} ${err.bold(yesLabel)}`
+          : `${err.dim(err.sym.radioOff)} ${err.dim(yesLabel)}`
+        const n = !val
+          ? `${err.green(err.sym.radioOn)} ${err.bold(noLabel)}`
+          : `${err.dim(err.sym.radioOff)} ${err.dim(noLabel)}`
         return [
           `${err.cyan(err.sym.stepActive)}  ${err.bold(opts.message)}`,
           `${err.cyan(err.sym.bar)}  ${y}  ${err.dim("/")}  ${n}`,
@@ -483,7 +507,12 @@ export function createUI(mode: CliMode): UI {
       (key) => {
         if (key.name === "escape") return { done: true, value: CANCEL }
         if (key.name === "return") return { done: true, value: val }
-        if (key.name === "left" || key.name === "right" || key.name === "tab" || key.name === "space") {
+        if (
+          key.name === "left" ||
+          key.name === "right" ||
+          key.name === "tab" ||
+          key.name === "space"
+        ) {
           val = !val
         } else if (key.char.toLowerCase() === "y") {
           return { done: true, value: true }
@@ -494,7 +523,11 @@ export function createUI(mode: CliMode): UI {
       },
       (res) => {
         if (isCancel(res)) {
-          return [`${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`, `${rail(err)}  ${err.dim("cancelled")}`, rail(err)]
+          return [
+            `${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`,
+            `${rail(err)}  ${err.dim("cancelled")}`,
+            rail(err),
+          ]
         }
         return [
           `${err.green(err.sym.stepDone)}  ${err.bold(opts.message)}`,
@@ -543,7 +576,11 @@ export function createUI(mode: CliMode): UI {
       },
       (res) => {
         if (isCancel(res)) {
-          return [`${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`, `${rail(err)}  ${err.dim("cancelled")}`, rail(err)]
+          return [
+            `${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`,
+            `${rail(err)}  ${err.dim("cancelled")}`,
+            rail(err),
+          ]
         }
         const chosen = items.find((o) => o.value === res)
         return [
@@ -632,7 +669,9 @@ export function createUI(mode: CliMode): UI {
           }
 
           if (winEnd < list.length) {
-            lines.push(`${err.cyan(err.sym.bar)}  ${err.dim(`↓ ${list.length - winEnd} more below`)}`)
+            lines.push(
+              `${err.cyan(err.sym.bar)}  ${err.dim(`↓ ${list.length - winEnd} more below`)}`,
+            )
           }
         }
 
@@ -641,7 +680,9 @@ export function createUI(mode: CliMode): UI {
         } else {
           const footer =
             selected.size > 0
-              ? err.dim(`Selected (${selected.size}): ${[...selected].slice(0, 6).join(", ")}${selected.size > 6 ? ", …" : ""}`)
+              ? err.dim(
+                  `Selected (${selected.size}): ${[...selected].slice(0, 6).join(", ")}${selected.size > 6 ? ", …" : ""}`,
+                )
               : err.dim("None selected")
           lines.push(`${err.cyan(err.sym.barEnd)}  ${footer}`)
         }
@@ -695,7 +736,11 @@ export function createUI(mode: CliMode): UI {
       },
       (res) => {
         if (isCancel(res)) {
-          return [`${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`, `${rail(err)}  ${err.dim("cancelled")}`, rail(err)]
+          return [
+            `${err.red(err.sym.stepCancel)}  ${err.bold(opts.message)}`,
+            `${rail(err)}  ${err.dim("cancelled")}`,
+            rail(err),
+          ]
         }
         const summary = res.length > 0 ? res.join(", ") : "none"
         return [

@@ -36,9 +36,7 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
   }
 
   const bundle =
-    boolFlag(args.flags, "bundle") ||
-    boolFlag(args.flags, "minify") ||
-    boolFlag(args.flags, "dts")
+    boolFlag(args.flags, "bundle") || boolFlag(args.flags, "minify") || boolFlag(args.flags, "dts")
   const aot = !bundle
   const noCompileRuntime = boolFlag(args.flags, "no-compile-runtime")
   const trim = aot && !boolFlag(args.flags, "no-trim") && !noCompileRuntime

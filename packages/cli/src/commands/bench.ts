@@ -98,13 +98,19 @@ export async function runBench(args: ParsedArgs): Promise<number> {
   } else {
     const s = ui.out
     console.log(`${s.dim("route")}        ${s.method(method)} ${s.path(path)}`)
-    console.log(`${s.dim("iterations")}   ${formatNumber(iterations)} ${s.dim(`(warmup ${formatNumber(warmup)})`)}`)
+    console.log(
+      `${s.dim("iterations")}   ${formatNumber(iterations)} ${s.dim(`(warmup ${formatNumber(warmup)})`)}`,
+    )
     console.log(
       `${s.dim("p50/p95/p99")}  ${s.bold(`${report.p50_us}µs`)} ${s.dim("/")} ${report.p95_us}µs ${s.dim("/")} ${report.p99_us}µs`,
     )
-    console.log(`${s.dim("throughput")}   ${s.bold(s.cyan(`${formatNumber(Math.round(report.rps))} req/s`))}`)
+    console.log(
+      `${s.dim("throughput")}   ${s.bold(s.cyan(`${formatNumber(Math.round(report.rps))} req/s`))}`,
+    )
     console.log(`${s.dim("heap delta")}   ${report.heapUsedDeltaMb} MB`)
-    console.log(`${s.dim("target")}       p50<=${targetP50}µs p95<=${targetP95}µs ${s.dim("(5% slack)")}`)
+    console.log(
+      `${s.dim("target")}       p50<=${targetP50}µs p95<=${targetP95}µs ${s.dim("(5% slack)")}`,
+    )
     console.log(
       `${s.dim("status")}       ${report.passed ? s.green(`${s.sym.ok} PASS`) : s.red(`${s.sym.fail} FAIL`)}`,
     )

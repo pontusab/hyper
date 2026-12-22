@@ -76,10 +76,7 @@ export function resolveMode(
 ): CliMode {
   const json = flags.json === true || flags.json === "true"
   const quiet =
-    flags.quiet === true ||
-    flags.q === true ||
-    flags.silent === true ||
-    flags.s === true
+    flags.quiet === true || flags.q === true || flags.silent === true || flags.s === true
   const consent = flags.yes === true || flags.y === true || flags.defaults === true
   const isCI = detectCI(env)
   const isAgent = detectAgent(env)
@@ -92,7 +89,9 @@ export function resolveMode(
     flags.interactive === "false"
 
   const forceInteractive =
-    flags["non-interactive"] === "false" || flags.interactive === true || flags.interactive === "true"
+    flags["non-interactive"] === "false" ||
+    flags.interactive === true ||
+    flags.interactive === "true"
 
   const hasTty = Boolean(process.stdin?.isTTY && process.stderr?.isTTY)
   const interactive =

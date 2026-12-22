@@ -41,12 +41,12 @@ export default api
 
 ## Exports
 
-| Export                                 | Purpose                                                                                         |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------- |
+| Export                                 | Purpose                                                                                                                |
+| -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
 | `openapiHandlers(app, config)`         | Returns `{ spec, docs, doc }` route handlers for JSON spec + Scalar API Reference (or Swagger UI via `ui: "swagger"`). |
 | `openapiPlugin(config)`                | Plugin mounting spec and API documentation endpoints automatically.                                                    |
 | `generate(app, config)`                | Pure function returning the `OpenAPIDoc` object (`3.1.0`, `3.1.1`, or `3.2.0`).                                        |
 | `scalarHtml(opts)`                     | Renders standalone Scalar API Reference HTML pointing at `specUrl` (default UI).                                       |
 | `swaggerHtml(opts)`                    | Renders standalone Swagger UI 5 HTML pointing at `specUrl` (opt-in fallback).                                          |
-| `standardJsonSchemaConverter`          | Built-in Standard JSON Schema v1 converter (auto-applied for Zod v4, Effect v4, ArkType v2.1+). |
-| `firstConverter` / `fallbackConverter` | Composes explicit `SchemaConverter` implementations (`zod` v3, `valibot`, `arktype`, `effect`). |
+| `standardJsonSchemaConverter`          | Built-in Standard JSON Schema v1 converter (auto-applied for Zod v4, Effect v4, ArkType v2.1+).                        |
+| `firstConverter` / `fallbackConverter` | Composes explicit `SchemaConverter` implementations (`zod` v3, `valibot`, `arktype`, `effect`).                        |

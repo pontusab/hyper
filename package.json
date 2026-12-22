@@ -15,6 +15,7 @@
     "lint:fix": "bun lint --no-script --fix",
     "fmt": "bun fmt --no-script",
     "fmt:check": "bun fmt --no-script --check",
+    "check": "bun run lint && bun run fmt:check && bun run typecheck && bun run native-only",
     "test": "bun test",
     "test:aot": "bun test --aot",
     "test:fuzz": "bun run --filter='packages/*' test:fuzz 2>/dev/null || true",
@@ -27,7 +28,8 @@
     "build:snapshots": "bun run ./tools/build-snapshots.ts",
     "release:smoke": "bun run ./tools/smoke-release.ts",
     "bootstrap:examples": "bun run ./tools/bootstrap-examples.ts",
-    "postinstall": "bun run ./tools/build-snapshots.ts && bun run ./tools/bootstrap-examples.ts"
+    "hooks:install": "git config core.hooksPath .githooks",
+    "postinstall": "bun run ./tools/build-snapshots.ts && bun run ./tools/bootstrap-examples.ts && (test -d .git && git config core.hooksPath .githooks || true)"
   },
   "devDependencies": {
     "@types/bun": "1.5.0",

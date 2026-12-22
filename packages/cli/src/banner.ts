@@ -47,8 +47,8 @@ const ROW_GRADIENT_LEFT: readonly RGB[] = [
 const ROW_GRADIENT_RIGHT: readonly RGB[] = [
   [212, 239, 255], // #d4efff  ice chrome
   [140, 224, 255], // #8ce0ff  hyper cyan
-  [99, 164, 255],  // #63a4ff  hyper blue
-  [79, 143, 255],  // #4f8fff  electric cobalt
+  [99, 164, 255], // #63a4ff  hyper blue
+  [79, 143, 255], // #4f8fff  electric cobalt
   [130, 148, 255], // #8294ff  electric indigo
 ]
 
@@ -143,7 +143,8 @@ export interface BannerOptions {
 export function renderBanner(version: string, opts: BannerOptions = {}): string {
   const unicode =
     opts.unicode ??
-    (process.env.TERM !== "dumb" && (process.platform !== "win32" || Boolean(process.env.WT_SESSION)))
+    (process.env.TERM !== "dumb" &&
+      (process.platform !== "win32" || Boolean(process.env.WT_SESSION)))
   const colorEnabled = opts.color ?? true
   const depth = opts.depth ?? detectColorDepth(process.env, colorEnabled)
   const art = unicode ? WORDMARK_UNICODE : WORDMARK_ASCII
@@ -197,7 +198,6 @@ export function printBanner(version: string, opts: BannerOptions = {}): void {
   const stream = opts.stream ?? process.stderr
   if (!stream.isTTY && !process.stdout.isTTY) return
 
-  const useColor =
-    opts.color ?? (process.env.NO_COLOR === undefined && process.env.TERM !== "dumb")
+  const useColor = opts.color ?? (process.env.NO_COLOR === undefined && process.env.TERM !== "dumb")
   stream.write(renderBanner(version, { ...opts, color: useColor }))
 }

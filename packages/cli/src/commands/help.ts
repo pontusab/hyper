@@ -91,7 +91,12 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       ["-q, --quiet", "Print component names only (one per line)"],
       ["--json", "Emit JSON array"],
     ],
-    examples: ["hyper list", "hyper search auth", "hyper list --installed", "hyper list --category api"],
+    examples: [
+      "hyper list",
+      "hyper search auth",
+      "hyper list --installed",
+      "hyper list --category api",
+    ],
   },
   diff: {
     usage: "hyper diff [component...] [options]",
@@ -172,7 +177,8 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   security: {
     usage: "hyper security [entry] [options]",
-    summary: "Audit your app's secure-by-default posture (headers, body limit, proto guard, CSRF, auth rate limits, timeouts).",
+    summary:
+      "Audit your app's secure-by-default posture (headers, body limit, proto guard, CSRF, auth rate limits, timeouts).",
     options: [
       ["--check", "Run security audit (default)"],
       ["--json", "Emit JSON audit report for CI"],
@@ -181,7 +187,8 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   test: {
     usage: "hyper test [entry] [options]",
-    summary: "Run .example() route contracts, bun:test, plus optional typecheck and attack-corpus fuzzing.",
+    summary:
+      "Run .example() route contracts, bun:test, plus optional typecheck and attack-corpus fuzzing.",
     options: [
       ["--aot", "Run bun:test under AOT mode"],
       ["--fuzz", "Run per-route attack corpus (requires @hyper/testing)"],
@@ -423,10 +430,18 @@ export async function runHelp(args?: ParsedArgs, targetCommand?: string): Promis
   ])
 
   console.log(s.bold("Examples:"))
-  console.log(`  ${s.dim("$")} ${s.cyan("hyper init")}                  ${s.dim("# interactive setup wizard")}`)
-  console.log(`  ${s.dim("$")} ${s.cyan("hyper add")}                   ${s.dim("# searchable component picker")}`)
-  console.log(`  ${s.dim("$")} ${s.cyan("hyper add cors auth-jwt")}     ${s.dim("# install components directly")}`)
-  console.log(`  ${s.dim("$")} ${s.cyan("hyper doctor --fix")}          ${s.dim("# check & repair project setup")}`)
+  console.log(
+    `  ${s.dim("$")} ${s.cyan("hyper init")}                  ${s.dim("# interactive setup wizard")}`,
+  )
+  console.log(
+    `  ${s.dim("$")} ${s.cyan("hyper add")}                   ${s.dim("# searchable component picker")}`,
+  )
+  console.log(
+    `  ${s.dim("$")} ${s.cyan("hyper add cors auth-jwt")}     ${s.dim("# install components directly")}`,
+  )
+  console.log(
+    `  ${s.dim("$")} ${s.cyan("hyper doctor --fix")}          ${s.dim("# check & repair project setup")}`,
+  )
   console.log(`\n${s.dim("Docs:")} ${s.underline("https://hyperjs.ai/docs")}`)
   return 0
 }

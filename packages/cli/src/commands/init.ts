@@ -18,22 +18,10 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "node:path"
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { printBanner } from "../banner.ts"
-import {
-  defaultConfig,
-  patchTsConfig,
-  readLock,
-  writeConfig,
-  writeLock,
-} from "../config/index.ts"
+import { defaultConfig, patchTsConfig, readLock, writeConfig, writeLock } from "../config/index.ts"
 import { applyComponents, createRegistryClient } from "../registry/index.ts"
 import { TEMPLATES } from "../templates.ts"
-import {
-  INIT_ADDON_PICKS,
-  createUI,
-  isCancel,
-  resolveMode,
-  suggest,
-} from "../ui/index.ts"
+import { INIT_ADDON_PICKS, createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 async function readOwnVersion(): Promise<string> {
   try {
@@ -69,8 +57,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   const ui = createUI(mode)
   const cliVersion = await readOwnVersion()
 
-  const explicitTemplate =
-    stringFlag(args.flags, "template", "t") ?? args.positional[0]
+  const explicitTemplate = stringFlag(args.flags, "template", "t") ?? args.positional[0]
   const explicitDir = stringFlag(args.flags, "dir", "d")
   const explicitAlias = stringFlag(args.flags, "alias")
   const explicitBaseDir = stringFlag(args.flags, "base-dir", "baseDir")
@@ -176,8 +163,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   }
 
   // 4. AI agent rules
-  let includeAgentRules =
-    boolFlag(args.flags, "agent-rules", "with-agent-rules")
+  let includeAgentRules = boolFlag(args.flags, "agent-rules", "with-agent-rules")
   const explicitNoAgentRules = boolFlag(args.flags, "no-agent-rules")
   if (
     canPrompt &&
@@ -344,16 +330,24 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   if (!installRan) {
     nextLines.push(`${ui.err.cyan("bun install")}`)
   }
-  nextLines.push(`${ui.err.cyan("bun run dev")}          ${ui.err.dim("# start dev server with hot reload + typecheck")}`)
-  nextLines.push(`${ui.err.cyan("bunx hyper add")}       ${ui.err.dim("# interactive picker for 37 components")}`)
+  nextLines.push(
+    `${ui.err.cyan("bun run dev")}          ${ui.err.dim("# start dev server with hot reload + typecheck")}`,
+  )
+  nextLines.push(
+    `${ui.err.cyan("bunx hyper add")}       ${ui.err.dim("# interactive picker for 37 components")}`,
+  )
   if (!includeAgentRules) {
-    nextLines.push(`${ui.err.cyan("bunx hyper add agent-rules")}  ${ui.err.dim("# AI agent rules")}`)
+    nextLines.push(
+      `${ui.err.cyan("bunx hyper add agent-rules")}  ${ui.err.dim("# AI agent rules")}`,
+    )
   }
   if (template.name === "ai" || template.name === "production") {
     nextLines.push("")
     nextLines.push(`${ui.err.dim("API docs:")}   ${ui.err.underline("http://localhost:3000/docs")}`)
   }
-  nextLines.push(`${ui.err.dim("Docs & MCP:")} ${ui.err.underline("https://hyperjs.ai/docs")}  ${ui.err.dim(ui.err.sym.dot)}  ${ui.err.dim(`${config.registryUrl}/mcp`)}`)
+  nextLines.push(
+    `${ui.err.dim("Docs & MCP:")} ${ui.err.underline("https://hyperjs.ai/docs")}  ${ui.err.dim(ui.err.sym.dot)}  ${ui.err.dim(`${config.registryUrl}/mcp`)}`,
+  )
 
   ui.note(nextLines, "Next steps")
   ui.outro(`Ready to build ${ui.err.bold(appName)}.`)

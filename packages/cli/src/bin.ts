@@ -23,14 +23,7 @@ import { runUpdate } from "./commands/update.ts"
 import { runVersion } from "./commands/version.ts"
 import { createUI, resolveMode, suggest } from "./ui/index.ts"
 
-const ALL_COMMANDS = [
-  ...Object.keys(COMMAND_HELP),
-  "create",
-  "rm",
-  "search",
-  "ls",
-  "help",
-]
+const ALL_COMMANDS = [...Object.keys(COMMAND_HELP), "create", "rm", "search", "ls", "help"]
 
 async function main(): Promise<number> {
   const args = parseArgs(process.argv.slice(2))
@@ -130,7 +123,11 @@ main()
     if (process.stderr.isTTY) process.stderr.write("\x1b[?25h")
     const msg = err instanceof Error ? err.message : String(err)
     console.error(`error: ${msg}`)
-    if ((process.env.DEBUG || process.argv.includes("--verbose")) && err instanceof Error && err.stack) {
+    if (
+      (process.env.DEBUG || process.argv.includes("--verbose")) &&
+      err instanceof Error &&
+      err.stack
+    ) {
       console.error(err.stack)
     }
     process.exit(1)
