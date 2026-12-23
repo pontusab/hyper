@@ -8,6 +8,7 @@ import { DocsToc } from "@/components/docs-toc"
 import { JsonLd } from "@/components/json-ld"
 import { compileDoc, FLAT_DOCS } from "@/lib/docs"
 import { docMarkdownHref, readDocMarkdown } from "@/lib/docs-raw"
+import { getOfficialIntegration } from "@/lib/integrations"
 import { pageMetadata } from "@/lib/site"
 import { docJsonLd } from "@/lib/structured-data"
 
@@ -28,11 +29,19 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const { slug } = await params
   const doc = await compileDoc(slug)
   if (!doc) return { title: "Docs" }
+  const pkgName = doc.slug.startsWith("packages/") ? doc.slug.slice("packages/".length) : null
+  const integration = pkgName ? getOfficialIntegration(pkgName) : undefined
   return pageMetadata({
     title: doc.frontmatter.seoTitle,
     description: doc.frontmatter.description,
     path: doc.href,
     markdownPath: docMarkdownHref(doc.slug),
+    ...(integration && {
+      ogImage: {
+        url: `/og/${integration.slug}`,
+        alt: `Hyper × ${integration.name} — ${integration.tagline}`,
+      },
+    }),
   })
 }
 

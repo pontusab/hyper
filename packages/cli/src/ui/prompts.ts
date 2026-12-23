@@ -7,14 +7,16 @@
  *     for piping / machine consumption.
  *   - Always restores terminal cursor visibility (`\x1b[?25h`) and raw mode on
  *     completion, cancel (Esc / Ctrl-C), or process exit.
- *   - Supports searchable grouped multiselect for browsing all 37 components.
+ *   - Supports searchable grouped multiselect for browsing all 46 components.
  */
 
 import {
   type Styler,
   createStyler,
   padEndAnsi,
+  stripAnsi,
   terminalWidth,
+  truncateAnsi,
   truncatePlain,
   visibleWidth,
 } from "./ansi.ts"
@@ -52,6 +54,15 @@ function showCursor(stream: NodeJS.WriteStream): void {
   if (!stream.isTTY) return
   cursorHidden = false
   stream.write("\x1b[?25h")
+}
+
+/** Columns available for a single redrawable line, leaving the last cell empty so the terminal does not wrap. */
+function lineBudget(stream: NodeJS.WriteStream): number {
+  return Math.max(8, terminalWidth(stream) - 1)
+}
+
+function fitLine(line: string, stream: NodeJS.WriteStream): string {
+  return truncateAnsi(line, lineBudget(stream))
 }
 
 /** Erase `lines` previously rendered lines (starting from current cursor line). */
@@ -111,7 +122,7 @@ async function runRawPrompt<T>(
   let prevLineCount = 0
   const draw = (lines: string[]): void => {
     clearRendered(stream, prevLineCount)
-    stream.write(lines.join("\n"))
+    stream.write(lines.map((line) => fitLine(line, stream)).join("\n"))
     prevLineCount = lines.length
   }
 
@@ -220,6 +231,7 @@ export interface MultiSelectPromptOptions<T extends string> {
 }
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"] as const
+const SPINNER_FRAMES_ASCII = ["|", "/", "-", "\\"] as const
 
 export function createUI(mode: CliMode): UI {
   const out = createStyler(mode.colorStdout, mode.unicode)
@@ -360,12 +372,17 @@ export function createUI(mode: CliMode): UI {
     let timer: ReturnType<typeof setInterval> | null = null
     let frame = 0
     let active = false
-    const animate = mode.interactive && mode.colorStderr
+    // Animate on a TTY even when color is off: the spinner uses cursor motion, not color.
+    const animate = mode.interactive && Boolean(process.stderr.isTTY)
+    const frames = mode.unicode ? SPINNER_FRAMES : SPINNER_FRAMES_ASCII
 
     const renderFrame = (): void => {
-      const glyph = err.cyan(SPINNER_FRAMES[frame % SPINNER_FRAMES.length]!)
+      const glyph = err.cyan(frames[frame % frames.length]!)
       frame++
-      process.stderr.write(`\r\x1b[2K${glyph}  ${msg}`)
+      const budget = lineBudget(process.stderr)
+      const prefix = `${glyph}  `
+      const text = truncatePlain(stripAnsi(msg), Math.max(1, budget - visibleWidth(prefix)))
+      process.stderr.write(`\r\x1b[2K${prefix}${text}`)
     }
 
     const stopTimer = (): void => {

@@ -1,0 +1,46 @@
+{
+  "name": "@hyper/posthog",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "PostHog events and error tracking, tied to the signed-in user.",
+  "hyper": {
+    "title": "PostHog",
+    "envVars": {
+      "POSTHOG_API_KEY": "",
+      "POSTHOG_HOST": "https://us.i.posthog.com"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "posthog-node": "^6.13.4"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@types/bun": "1.5.0",
+    "posthog-node": "6.13.4"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

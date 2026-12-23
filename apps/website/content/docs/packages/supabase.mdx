@@ -1,0 +1,64 @@
+---
+title: "@hyper/supabase"
+seoTitle: Supabase Auth and Webhooks for Bun APIs
+description: Verify Supabase JWTs on ctx.auth with getClaims() and handle signed Supabase Database Webhooks or Auth Hooks.
+---
+
+`@hyper/supabase` verifies [Supabase](https://supabase.com) access tokens via `supabase.auth.getClaims()` and puts the verified claims on `ctx.auth`, plus mounts signed Standard Webhooks endpoints for Supabase Database Webhooks and Auth Hooks.
+
+## Install
+
+```bash title="Terminal"
+hyper add supabase
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { requireSession, supabaseAuth, supabaseWebhook } from "@hyper/supabase"
+import { createClient } from "@supabase/supabase-js"
+
+const supabase = createClient(process.env.SUPABASE_URL!, process.env.SUPABASE_PUBLISHABLE_KEY!, {
+  auth: { persistSession: false, autoRefreshToken: false },
+})
+
+export default new Hyper()
+  .use(supabaseAuth(supabase))
+  .use(
+    supabaseWebhook({
+      secret: process.env.SUPABASE_WEBHOOK_SECRET!,
+      on: {
+        INSERT(event) {
+          console.log(event.table, event.record)
+        },
+      },
+    }),
+  )
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => {
+    const { userId, email, role } = await ctx.auth.require()
+    return { userId, email, role }
+  })
+```
+
+For asymmetric signing keys (ES256/RS256), `getClaims()` verifies tokens locally against Supabase's cached JWKS (`/.well-known/jwks.json`) without a per-request Auth round-trip.
+
+## Options
+
+### `supabaseAuth(client, config?)`
+
+| Option     | Default                         | Description                                                           |
+| ---------- | ------------------------------- | --------------------------------------------------------------------- |
+| `getToken` | `Authorization: Bearer <token>` | Custom token extractor. Return `null` when no token is present.       |
+| `jwks`     | Fetched & cached by Supabase    | Static JSON Web Key Set to verify tokens without any network request. |
+
+### `supabaseWebhook(config)`
+
+| Option         | Default                | Description                                                                           |
+| -------------- | ---------------------- | ------------------------------------------------------------------------------------- |
+| `secret`       | Required               | Supabase signing secret (`v1,whsec_…` or `whsec_…`), or an array while rotating keys. |
+| `path`         | `"/webhooks/supabase"` | Route path mounted as `POST`.                                                         |
+| `on`           | Required               | Typed handlers keyed by event `type` (`INSERT`, `UPDATE`, `DELETE`, or custom hooks). |
+| `toleranceSec` | `300`                  | Maximum delivery age in seconds before rejecting replay attempts.                     |
+| `maxBytes`     | `1048576`              | Largest body read before checking the signature.                                      |

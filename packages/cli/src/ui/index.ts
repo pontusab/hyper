@@ -6,8 +6,10 @@ export {
   formatNumber,
   padEndAnsi,
   padStartAnsi,
+  shortHint,
   stripAnsi,
   terminalWidth,
+  truncateAnsi,
   truncatePlain,
   visibleWidth,
 } from "./ansi.ts"

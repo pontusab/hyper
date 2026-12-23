@@ -384,3 +384,10 @@ export interface SecurityDefaults {
    */
   readonly hstsEnv: string | false
 }
+
+/** What a component passes to callbacks that read the request, such as "who is this user?". */
+export interface RequestArgs {
+  readonly req: Request
+  // Fields the app and other components add to `ctx` aren't known here, so they're untyped.
+  readonly ctx: AppContext & Record<string, any>
+}

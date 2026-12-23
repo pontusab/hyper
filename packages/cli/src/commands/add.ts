@@ -33,6 +33,7 @@ import {
   formatDiffHunks,
   isCancel,
   resolveMode,
+  shortHint,
   suggest,
 } from "../ui/index.ts"
 
@@ -67,7 +68,7 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
     }
 
     const sp = ui.spinner()
-    sp.start(`Fetching catalog from ${config.registryUrl}…`)
+    sp.start("Loading components…")
     let index: Awaited<ReturnType<typeof client.getIndex>>
     try {
       index = await client.getIndex()
@@ -88,16 +89,16 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       return a.name.localeCompare(b.name)
     })
 
-    ui.intro("hyper add", `${index.components.length} components`)
+    ui.intro("hyper add")
     const picked = await ui.multiselect({
-      message: "Which components would you like to add?",
+      message: "Add components",
       searchable: true,
       required: true,
-      pageSize: 12,
+      pageSize: 8,
       options: sorted.map((c) => ({
         value: c.name,
         label: `${c.title ?? c.name}${installedSet.has(c.name) ? " (installed)" : ""}`,
-        hint: `${c.name} · ${c.description}`,
+        hint: shortHint(c.description),
         group: categoryOf(c.name),
       })),
     })
@@ -126,7 +127,7 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
 
   const sp = ui.spinner()
   if (mode.format === "human" && !mode.quiet) {
-    sp.start(`Resolving ${requested.join(", ")}…`)
+    sp.start(requested.length === 1 ? `Adding ${requested[0]}…` : "Adding components…")
   }
 
   let outcome: Awaited<ReturnType<typeof applyComponents>>
@@ -214,17 +215,17 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
     let shouldInstall = boolFlag(args.flags, "install")
     if (!shouldInstall && mode.interactive) {
       const ans = await ui.confirm({
-        message: `Install required peer dependencies now? (${specs.join(", ")})`,
+        message: `Install ${specs.join(", ")}?`,
         initialValue: true,
       })
       if (!isCancel(ans)) shouldInstall = ans
     }
     if (shouldInstall) {
       const isp = ui.spinner()
-      isp.start(`Running bun add ${specs.join(" ")}…`)
+      isp.start("Installing peer dependencies…")
       const ok = await runBunAdd(process.cwd(), specs)
-      if (ok) isp.stop(`Installed peer dependencies: ${ui.err.dim(specs.join(", "))}`)
-      else isp.warn(`Failed to install peers — run manually: bun add ${specs.join(" ")}`)
+      if (ok) isp.stop("Installed peer dependencies")
+      else isp.warn(`Install failed — run: bun add ${specs.join(" ")}`)
     }
   }
 
@@ -457,17 +458,18 @@ function printOutcome(
     return
   }
 
-  console.log(`${tag}${s.green(s.sym.ok)} ${s.bold("installed:")} ${s.cyan(componentNames)}`)
-  console.log(
-    `  ${s.green(`${newCount} new`)}, ${s.yellow(`${updatedCount} updated`)}, ${s.dim(`${upToDateCount} up-to-date`)}  ${s.dim(`(alias: ${alias})`)}`,
-  )
-
-  for (const w of outcome.written.slice(0, 30)) {
-    const glyph = w.reason === "new" ? s.green("+") : s.yellow("~")
-    console.log(`  ${glyph} ${w.path}`)
-  }
-  if (outcome.written.length > 30) {
-    console.log(`  ${s.dim(`… (${outcome.written.length - 30} more)`)}`)
+  console.log(`${tag}${s.green(s.sym.ok)} Added ${s.cyan(componentNames)}`)
+  if (dryRun) {
+    console.log(
+      `  ${s.green(`${newCount} new`)}, ${s.yellow(`${updatedCount} updated`)}, ${s.dim(`${upToDateCount} up-to-date`)}  ${s.dim(`(alias: ${alias})`)}`,
+    )
+    for (const w of outcome.written.slice(0, 30)) {
+      const glyph = w.reason === "new" ? s.green("+") : s.yellow("~")
+      console.log(`  ${glyph} ${w.path}`)
+    }
+    if (outcome.written.length > 30) {
+      console.log(`  ${s.dim(`… (${outcome.written.length - 30} more)`)}`)
+    }
   }
 
   const peers = Object.entries(outcome.peerDeps)
@@ -497,16 +499,6 @@ function printOutcome(
   if (outcome.warnings.length > 0) {
     console.log()
     for (const w of outcome.warnings) ui.warn(w)
-  }
-
-  // Per-component setup notes — only for newly-written components.
-  const touched = new Set(outcome.written.map((w) => w.component))
-  for (const c of outcome.components) {
-    if (!c.docs || !touched.has(c.name)) continue
-    console.log(`\n${s.gray(s.sym.hline.repeat(60))}`)
-    console.log(s.bold(`# ${c.title ?? c.name}`))
-    console.log()
-    console.log(c.docs)
   }
 }
 

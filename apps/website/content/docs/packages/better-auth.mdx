@@ -1,0 +1,56 @@
+---
+title: "@hyper/better-auth"
+seoTitle: Better Auth with Bun and TypeScript
+description: Serve Better Auth from a Bun API, read its typed session on ctx.auth, and guard private routes.
+---
+
+`@hyper/better-auth` serves [Better Auth](https://better-auth.com)'s sign-in routes and puts its session on `ctx.auth`, typed with the fields from your config and plugins.
+
+## Install
+
+```bash title="Terminal"
+hyper add better-auth
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { betterAuth, requireSession, withAuth } from "@hyper/better-auth"
+import { Hyper } from "@hyper/core"
+import { auth } from "./auth"
+
+const account = new Hyper()
+  .use(withAuth(auth))
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => ({ user: (await ctx.auth.require()).user }))
+
+export default new Hyper().use(betterAuth(auth)).use(account)
+```
+
+```ts title="src/auth.ts"
+import { Database } from "bun:sqlite"
+import { betterAuth } from "better-auth"
+
+export const auth = betterAuth({
+  database: new Database("auth.sqlite"),
+  emailAndPassword: { enabled: true },
+})
+```
+
+Set `BETTER_AUTH_SECRET` and `BETTER_AUTH_URL`, then create the tables with `bunx --bun auth@latest migrate`.
+
+The routes are at `/api/auth/*`, or wherever `basePath` in Better Auth says. If the app has a prefix that doesn't match, it fails at startup.
+
+A sub-app doesn't know what the root app adds to `ctx`. `withAuth(auth)` gives it a typed `ctx.auth`, and shares the lookup with the root app.
+
+## `ctx.auth`
+
+`session()` returns `{ user, session }` or `null`, and `require()` responds with `401` when signed out. See [`@hyper/auth`](/docs/packages/auth).
+
+## Options
+
+| Option     | Default            | Description                                                                                                  |
+| ---------- | ------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `clientIp` | The socket address | How to find the caller's address [behind a proxy](/docs/auth#behind-a-proxy). Better Auth rate limits by it. |
+
+Behind a proxy, set `clientIp`. Otherwise all visitors share the proxy's rate limit. `X-Forwarded-For` from the client is dropped, because anyone can send it.

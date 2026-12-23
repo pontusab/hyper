@@ -29,13 +29,18 @@ export function pageMetadata({
   description,
   path,
   markdownPath,
+  ogImage,
 }: {
   readonly title: string
   readonly description: string
   readonly path: string
   readonly markdownPath?: string
+  readonly ogImage?: { readonly url: string; readonly alt: string }
 }): Metadata {
   const socialTitle = `${title} · ${SITE_NAME}`
+  const image = ogImage
+    ? { url: ogImage.url, width: 1200, height: 630, alt: ogImage.alt }
+    : OG_IMAGE
   return {
     title,
     description,
@@ -49,14 +54,14 @@ export function pageMetadata({
       type: "article",
       url: absoluteUrl(path),
       siteName: SITE_NAME,
-      images: [OG_IMAGE],
+      images: [image],
     },
     twitter: {
       card: "summary_large_image",
       title: socialTitle,
       description,
       creator: "@pontusab",
-      images: [OG_IMAGE],
+      images: [image],
     },
   }
 }

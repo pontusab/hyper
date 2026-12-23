@@ -1,0 +1,64 @@
+---
+title: "@hyper/flags"
+seoTitle: Feature Flags for Bun APIs with OpenFeature
+description: Read feature flags in a Bun API from LaunchDarkly, PostHog, or any other OpenFeature provider.
+---
+
+`@hyper/flags` puts feature flags on `ctx.flags`. It uses [OpenFeature](https://openfeature.dev), the open standard, so it works with LaunchDarkly, PostHog, Datadog, and others, and you can switch without changing your routes.
+
+## Install
+
+```bash title="Terminal"
+hyper add flags
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { flags } from "@hyper/flags"
+import { OpenFeature } from "@openfeature/server-sdk"
+import { provider } from "./flags"
+
+await OpenFeature.setProviderAndWait(provider)
+
+export default new Hyper()
+  .use(flags(OpenFeature, { context: ({ ctx }) => ({ targetingKey: ctx.auth?.current?.user.id }) }))
+  .get("/search", async ({ ctx }) => {
+    const beta = await ctx.flags!.boolean("new-search", false)
+    return { engine: beta ? "new" : "old" }
+  })
+```
+
+The second argument is the default. You get it when the flag doesn't exist, has another type, or the service can't be reached. `string()`, `number()`, and `object()` work the same way.
+
+## Providers
+
+Install one with `bun add` and export it from `src/flags.ts`:
+
+### PostHog
+
+```ts title="src/flags.ts"
+import { PostHogServerProvider } from "@posthog/openfeature-node-provider"
+import { PostHog } from "posthog-node"
+
+export const provider = new PostHogServerProvider(
+  new PostHog(process.env.POSTHOG_API_KEY!, { host: process.env.POSTHOG_HOST }),
+)
+```
+
+### LaunchDarkly
+
+```ts title="src/flags.ts"
+import { LaunchDarklyProvider } from "@launchdarkly/openfeature-node-server"
+
+export const provider = new LaunchDarklyProvider(process.env.LAUNCHDARKLY_SDK_KEY!)
+```
+
+OpenFeature lists [the other providers](https://openfeature.dev/ecosystem).
+
+## Options
+
+| Option    | Default | Description                                                                                                   |
+| --------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `context` | None    | Who the flags are for. `targetingKey` is the user's ID. Read once per request, when the first flag is needed. |

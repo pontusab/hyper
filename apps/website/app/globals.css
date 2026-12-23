@@ -974,3 +974,45 @@ body {
     opacity: 0;
   }
 }
+
+/* Full-width official integration logo marquee under the homepage hero */
+.integration-marquee {
+  mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0%,
+    black 8%,
+    black 92%,
+    transparent 100%
+  );
+}
+
+.integration-marquee-track {
+  will-change: transform;
+  animation: integration-marquee 38s linear infinite;
+}
+
+.integration-marquee:is(:hover, :focus-within) .integration-marquee-track {
+  animation-play-state: paused;
+}
+
+@keyframes integration-marquee {
+  from {
+    transform: translate3d(0, 0, 0);
+  }
+  to {
+    transform: translate3d(-50%, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .integration-marquee-track {
+    animation: none;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+  }
+  .integration-marquee-track > [aria-hidden="true"] {
+    display: none;
+  }
+}

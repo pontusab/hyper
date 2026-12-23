@@ -101,11 +101,13 @@ function checkTimestamp(ts: number, toleranceSec: number, nowSec: number): boole
 }
 
 function normalizeStandardSecret(secret: string): Buffer {
-  const raw = secret.startsWith("whsec_") ? secret.slice(6) : secret
+  // Supabase shows its secrets as `v1,whsec_…`.
+  const raw = secret.replace(/^(v1,)?whsec_/, "")
   return Buffer.from(raw, "base64")
 }
 
-function assertValidSecrets({ secret, provider }: WebhookConfig): void {
+/** Throws at boot for a missing or empty secret. */
+export function assertValidSecrets({ secret, provider }: WebhookConfig): void {
   const secrets = typeof secret === "string" ? [secret] : secret
   const isEmpty = (s: string): boolean =>
     !s || (provider === "standard" && normalizeStandardSecret(s).byteLength === 0)
@@ -409,3 +411,13 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
     return next()
   }
 }
+
+export { webhookEvents } from "./events.ts"
+export type {
+  SignedWebhookEventsConfig,
+  VerifiedDelivery,
+  WebhookEvent,
+  WebhookEventArgs,
+  WebhookEventsConfig,
+  WebhookHandlers,
+} from "./events.ts"

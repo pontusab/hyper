@@ -1,0 +1,45 @@
+---
+title: "@hyper/arcjet"
+seoTitle: Arcjet Bot Detection and Shield WAF for Bun APIs
+description: Protect Hyper routes with Arcjet bot detection, shield WAF, email validation, and rate limiting wired safely to clientIp().
+---
+
+`@hyper/arcjet` runs [Arcjet](https://arcjet.com) rules (`shield`, `detectBot`, `tokenBucket`, `fixedWindow`, `validateEmail`, and more) as Hyper middleware. It resolves the caller's address through Hyper's `clientIp()` and forwards it via `ipSrc` — stripping untrusted forwarding headers whenever no verified IP is present — so clients cannot spoof `X-Forwarded-For`.
+
+## Install
+
+```bash title="Terminal"
+hyper add arcjet
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import arcjetBun, { detectBot, shield, tokenBucket } from "@arcjet/bun"
+import { arcjet } from "@hyper/arcjet"
+import { Hyper } from "@hyper/core"
+
+const aj = arcjetBun({
+  key: process.env.ARCJET_KEY!,
+  rules: [
+    shield({ mode: "LIVE" }),
+    detectBot({ mode: "LIVE", allow: ["CATEGORY:SEARCH_ENGINE"] }),
+    tokenBucket({ mode: "LIVE", refillRate: 5, interval: 10, capacity: 10 }),
+  ],
+})
+
+export default new Hyper()
+  .use(arcjet(aj, { props: () => ({ requested: 1 }) }))
+  .get("/api/data", () => ({ ok: true }))
+```
+
+Rate-limit denials return `429` with `Retry-After`; bot, shield, and email denials return `403`. Requests are inspected using a bodyless copy so downstream JSON/form handlers keep reading the body normally.
+
+## Options
+
+| Option       | Default        | Description                                                                  |
+| ------------ | -------------- | ---------------------------------------------------------------------------- |
+| `clientIp`   | Socket address | Proxy trust options forwarded to Hyper's `clientIp()`.                       |
+| `props`      | —              | Per-request properties passed to `aj.protect()`, such as `{ requested: 1 }`. |
+| `failClosed` | `false`        | Return `503` instead of allowing traffic when Arcjet's decision API errors.  |
+| `onDenied`   | `429` / `403`  | Custom handler returning a `Response` when `decision.isDenied()` is `true`.  |

@@ -20,21 +20,20 @@ interface CommandHelp {
 export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   init: {
     usage: "hyper init [template] [options]",
-    summary:
-      "Scaffold a new Hyper app (interactive wizard in a TTY, or flag-driven in CI/agents). Templates: minimal, api, ai, production.",
+    summary: "Scaffold a new app. Templates: minimal, api, ai, production.",
     options: [
-      ["-t, --template <name>", "Template: minimal, api, ai, production"],
-      ["-d, --dir <path>", "Target directory (default: current directory or prompt)"],
-      ["--add <a,b,...>", "Extra registry components to install immediately"],
-      ["--alias <alias>", "Import alias written to tsconfig.json (default: @hyper)"],
-      ["--base-dir <dir>", "Vendored source directory (default: src/hyper)"],
+      ["-t, --template <name>", "Template name"],
+      ["-d, --dir <path>", "Target directory"],
+      ["--add <a,b,...>", "Extra components to install"],
+      ["--alias <alias>", "Import alias (default: @hyper)"],
+      ["--base-dir <dir>", "Source directory (default: src/hyper)"],
       ["--agent-rules", "Install AGENTS.md"],
-      ["--git / --no-git", "Initialize a git repository"],
-      ["--no-components", "Skip installing registry components"],
-      ["--no-install", "Skip running bun install"],
-      ["-y, --yes", "Accept defaults without prompting"],
-      ["-f, --force", "Overwrite existing files in target directory"],
-      ["--json", "Emit JSON summary"],
+      ["--git / --no-git", "Initialize git"],
+      ["--no-components", "Skip registry components"],
+      ["--no-install", "Skip bun install"],
+      ["-y, --yes", "Accept defaults"],
+      ["-f, --force", "Overwrite existing files"],
+      ["--json", "JSON summary"],
     ],
     examples: [
       "hyper init",
@@ -46,18 +45,17 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   add: {
     usage: "hyper add [component...] [options]",
-    summary:
-      "Copy component source into your repo, resolve transitive registry deps, and rewrite imports. Opens an interactive searchable picker when called with no arguments in a TTY.",
+    summary: "Copy components into your repo. No args opens the picker.",
     options: [
-      ["-a, --all", "Install every component in the registry"],
-      ["--info", "Print component metadata, files, and README without installing"],
-      ["--view", "Print rewritten file contents without writing (dry-run)"],
-      ["--diff", "Preview unified diff against local files without writing"],
-      ["-n, --dry-run", "Preview changes without modifying disk"],
-      ["-f, --force, -o, --overwrite", "Overwrite locally modified files"],
-      ["--install", "Automatically run `bun add` for required peer deps"],
-      ["--offline", "Use bundled offline snapshot instead of network"],
-      ["--json", "Emit JSON outcome"],
+      ["-a, --all", "Install every component"],
+      ["--info", "Show metadata without installing"],
+      ["--view", "Print files without writing"],
+      ["--diff", "Preview local diff"],
+      ["-n, --dry-run", "Preview changes"],
+      ["-f, --force", "Overwrite local edits"],
+      ["--install", "Install required peer deps"],
+      ["--offline", "Use the bundled snapshot"],
+      ["--json", "JSON outcome"],
     ],
     examples: [
       "hyper add",
@@ -70,26 +68,24 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   remove: {
     usage: "hyper remove [component...] [options]",
-    summary:
-      "Remove installed registry components from your repo and update hyper.lock.json. Alias: `hyper rm`.",
+    summary: "Remove installed components. Alias: rm.",
     options: [
-      ["-n, --dry-run", "Preview files that would be removed"],
-      ["-f, --force", "Remove even if files were edited or another component needs it"],
-      ["-y, --yes", "Skip confirmation prompt"],
-      ["--json", "Emit JSON outcome"],
+      ["-n, --dry-run", "Preview files to remove"],
+      ["-f, --force", "Remove edited or required files"],
+      ["-y, --yes", "Skip confirmation"],
+      ["--json", "JSON outcome"],
     ],
     examples: ["hyper remove", "hyper remove cors", "hyper rm rate-limit --yes"],
   },
   list: {
     usage: "hyper list [query] [options]",
-    summary:
-      "Browse or search the Hyper component registry, grouped by category with installed indicators. Aliases: `search`, `ls`.",
+    summary: "Browse or search the registry. Aliases: search, ls.",
     options: [
-      ["--installed", "Only show components installed in this project"],
-      ["--category <name>", "Filter by category (e.g. auth, api, observability)"],
-      ["--offline", "Read from the bundled offline snapshot"],
-      ["-q, --quiet", "Print component names only (one per line)"],
-      ["--json", "Emit JSON array"],
+      ["--installed", "Only installed components"],
+      ["--category <name>", "Filter by category"],
+      ["--offline", "Use the bundled snapshot"],
+      ["-q, --quiet", "Names only"],
+      ["--json", "JSON array"],
     ],
     examples: [
       "hyper list",
@@ -100,72 +96,69 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   diff: {
     usage: "hyper diff [component...] [options]",
-    summary:
-      "Show unified diffs between your local component files and the registry. Diffs all installed components when called with no arguments.",
+    summary: "Diff local component files against the registry.",
     options: [
-      ["--stat", "Show file statuses and +/- counts without hunk lines"],
-      ["--full", "Show all diff lines without truncation"],
-      ["--offline", "Diff against the bundled offline snapshot"],
-      ["--json", "Emit JSON diff report"],
+      ["--stat", "Counts only, no hunks"],
+      ["--full", "Show the full diff"],
+      ["--offline", "Use the bundled snapshot"],
+      ["--json", "JSON report"],
     ],
     examples: ["hyper diff", "hyper diff core", "hyper diff cors --stat"],
   },
   update: {
     usage: "hyper update [component...] [options]",
-    summary:
-      "Update installed components to the latest registry versions while preserving local drift protection.",
+    summary: "Update installed components to the latest registry versions.",
     options: [
-      ["--check", "Check for outdated components without writing (exits 1 if outdated)"],
-      ["-n, --dry-run", "Preview updates without writing"],
-      ["-f, --force", "Overwrite locally modified files"],
-      ["-y, --yes", "Apply updates without confirmation prompt"],
-      ["--json", "Emit JSON summary"],
+      ["--check", "Report outdated components"],
+      ["-n, --dry-run", "Preview updates"],
+      ["-f, --force", "Overwrite local edits"],
+      ["-y, --yes", "Skip confirmation"],
+      ["--json", "JSON summary"],
     ],
     examples: ["hyper update", "hyper update --check", "hyper update core --yes"],
   },
   doctor: {
     usage: "hyper doctor [options]",
-    summary:
-      "Diagnose Bun version, hyper.config.json, tsconfig.json alias & DOM libs, @types/bun, entry discovery, local drift, missing peer deps, and registry reachability.",
+    summary: "Diagnose toolchain, tsconfig, drift, and peer deps.",
     options: [
-      ["--fix", "Automatically repair fixable issues (tsconfig paths & DOM libs)"],
-      ["--offline", "Skip remote registry reachability check"],
-      ["--json", "Emit JSON report"],
+      ["--fix", "Repair tsconfig paths and DOM libs"],
+      ["--offline", "Skip the registry check"],
+      ["--json", "JSON report"],
     ],
     examples: ["hyper doctor", "hyper doctor --fix", "hyper doctor --json"],
   },
   dev: {
     usage: "hyper dev [entry] [options]",
-    summary: "Run your app with Bun 1.5 native hot reload and built-in TypeScript checking.",
+    summary: "Run the app with hot reload and typechecking.",
     options: [
-      ["--test", "Also run `bun test --watch` alongside the dev server"],
-      ["--no-types", "Skip `--check` typechecking on reload"],
+      ["--test", "Also run bun test --watch"],
+      ["--no-types", "Skip typechecking on reload"],
     ],
     examples: ["hyper dev", "hyper dev src/app.ts --test"],
   },
   build: {
     usage: "hyper build [entry] [options]",
-    summary: "Compile a trimmed native AOT binary via `bun compile`, or emit a JS bundle.",
+    summary: "Compile a native binary, or emit a JS bundle.",
     options: [
       ["--outDir <dir>", "Output directory (default: dist)"],
-      ["--outfile <path>", "Explicit output binary path"],
-      ["--bundle", "Emit a JS bundle via Bun.build instead of a native binary"],
-      ["--minify", "Minify the JS bundle (implies --bundle)"],
-      ["--dts", "Emit .d.ts declarations (implies --bundle)"],
-      ["--no-trim", "Keep the full Bun runtime in the compiled binary"],
-      ["--smol", "Bake in a smaller GC heap: less RSS, slower for allocation-heavy apps"],
-      ["--no-compile-runtime", "Emit compact AOT artifact without embedding Bun runtime"],
-      ["--strict", "Disallow runtime code generation from strings"],
-      ["--explain[=<mode>]", "Print Bun AOT diagnostics (text, json, allocations, guards, trim)"],
-      ["--aot-order <file>", "Profile-guided AOT layout order file"],
-      ["--aot-record-order", "Build instrumented binary that records layout order"],
-      ["--json", "Emit JSON build summary"],
+      ["--outfile <path>", "Output binary path"],
+      ["--bundle", "Emit a JS bundle"],
+      ["--minify", "Minify the JS bundle"],
+      ["--dts", "Emit .d.ts files"],
+      ["--no-trim", "Keep the full Bun runtime"],
+      ["--smol", "Smaller GC heap, less RSS"],
+      ["--no-compile-runtime", "AOT artifact without the runtime"],
+      ["--strict", "Disallow runtime code generation"],
+      ["--explain[=<mode>]", "Print AOT diagnostics"],
+      ["--aot-order <file>", "Profile-guided layout order"],
+      ["--aot-record-order", "Record layout order"],
+      ["--json", "JSON summary"],
     ],
     examples: ["hyper build", "hyper build src/app.ts --strict", "hyper build --bundle --minify"],
   },
   routes: {
     usage: "hyper routes [entry] [options]",
-    summary: "Inspect the compiled route graph with colorized methods, path params, and badges.",
+    summary: "Print the route graph.",
     options: [
       ["-m, --method <METHOD>", "Filter by HTTP method (GET, POST, etc.)"],
       ["--filter <query>", "Filter by path, name, or tag substring"],
@@ -177,8 +170,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   security: {
     usage: "hyper security [entry] [options]",
-    summary:
-      "Audit your app's secure-by-default posture (headers, body limit, proto guard, CSRF, auth rate limits, timeouts).",
+    summary: "Audit secure-by-default settings.",
     options: [
       ["--check", "Run security audit (default)"],
       ["--json", "Emit JSON audit report for CI"],
@@ -187,8 +179,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   test: {
     usage: "hyper test [entry] [options]",
-    summary:
-      "Run .example() route contracts, bun:test, plus optional typecheck and attack-corpus fuzzing.",
+    summary: "Run route contracts and bun:test.",
     options: [
       ["--aot", "Run bun:test under AOT mode"],
       ["--fuzz", "Run per-route attack corpus (requires @hyper/testing)"],
@@ -201,7 +192,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   typecheck: {
     usage: "hyper typecheck [files...] [options]",
-    summary: "Run Bun's built-in TypeScript checker against your project.",
+    summary: "Run bun check.",
     options: [
       ["-p <tsconfig>", "Path to tsconfig.json (default: tsconfig.json)"],
       ["--aot", "Enable AOT typecheck mode"],
@@ -211,7 +202,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   openapi: {
     usage: "hyper openapi [out] [options]",
-    summary: "Emit an OpenAPI 3.1 / 3.2 specification JSON document to stdout or a file.",
+    summary: "Emit an OpenAPI spec.",
     options: [
       ["--title <name>", "Override OpenAPI info.title"],
       ["--version <ver>", "Override OpenAPI info.version"],
@@ -222,7 +213,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   client: {
     usage: "hyper client <outDir> [entry] [options]",
-    summary: "Generate a typed RPC client (client.js + client.d.ts) from your app's routes.",
+    summary: "Generate a typed RPC client.",
     options: [
       ["--baseUrl <url>", "Default base URL baked into the client"],
       ["--name <ident>", "Root export name (default: api)"],
@@ -233,7 +224,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   mcp: {
     usage: "hyper mcp [entry] [options]",
-    summary: "Serve your app over Model Context Protocol (MCP) or audit its exposed tool surface.",
+    summary: "Serve or audit the MCP tool surface.",
     options: [
       ["--audit", "Print the exposed MCP tool surface without serving"],
       ["--manifest", "Write the raw MCP manifest JSON to stdout"],
@@ -244,7 +235,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   env: {
     usage: "hyper env [entry] [options]",
-    summary: "Validate environment variables against your app's declared schema.",
+    summary: "Validate declared environment variables.",
     options: [
       ["--check", "Validate env and print variable names only (default)"],
       ["--unsafe-print", "Print resolved schema values without redaction"],
@@ -254,7 +245,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   bench: {
     usage: "hyper bench [entry] [options]",
-    summary: "Run a reproducible in-process latency and throughput benchmark against your app.",
+    summary: "Benchmark latency and throughput.",
     options: [
       ["--path <path>", "Route path to benchmark (default: first route or /)"],
       ["-m, --method <M>", "HTTP method (default: GET)"],
@@ -269,15 +260,14 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   },
   compress: {
     usage: "hyper compress <dir> [--json]",
-    summary:
-      "Write .zst, .br, and .gz files next to static assets, for `staticFiles({ precompressed: true })`. Files that are up to date are skipped.",
+    summary: "Precompress static assets.",
     options: [["--json", "Emit JSON summary"]],
     examples: ["hyper compress public"],
     docs: "https://hyperjs.ai/docs/packages/static",
   },
   version: {
     usage: "hyper version [--json]",
-    summary: "Print Hyper CLI version, Bun version, and host platform.",
+    summary: "Print CLI, Bun, and platform versions.",
     options: [["--json", "Emit JSON version info"]],
     examples: ["hyper version", "hyper -v"],
   },
@@ -290,50 +280,50 @@ const ALIAS_TO_CANONICAL: Readonly<Record<string, string>> = {
   ls: "list",
 }
 
-export const HELP_TEXT = `hyper — API framework for Bun, distributed as source
+export const HELP_TEXT = `hyper — API framework for Bun
 
 Usage:
   hyper <command> [options]
 
 Getting Started:
-  init [template]       Scaffold a new app (interactive wizard, or minimal/api/ai/production)
-  doctor [--fix]        Diagnose toolchain, tsconfig, peer deps, drift & registry health
+  init [template]       Scaffold a new app
+  doctor [--fix]        Diagnose project setup
 
 Registry:
-  add [component...]    Copy components into your repo (interactive picker if no args)
-  remove [component...] Remove installed components and update hyper.lock.json (alias: rm)
-  list [query]          Browse / search the registry catalog (aliases: search, ls)
-  diff [component...]   Show unified diffs between local files and the registry
-  update [component...] Update installed components to latest registry versions
+  add [component...]    Copy components into your repo
+  remove [component...] Remove installed components
+  list [query]          Browse or search the registry
+  diff [component...]   Diff local files against the registry
+  update [component...] Update installed components
 
 Development & Build:
-  dev [entry]           Run app with Bun hot reload + built-in typecheck (--test)
-  build [entry]         Compile a trimmed native AOT binary (--bundle, --strict, --explain)
-  test [entry]          Run .example() contracts + bun:test (--types, --fuzz, --aot)
-  typecheck             Run bun check against the project
+  dev [entry]           Run with hot reload
+  build [entry]         Compile a native binary
+  test [entry]          Run tests
+  typecheck             Run bun check
 
 Inspect & Generate:
-  routes [entry]        Print the route graph (--method, --filter, --mcp)
-  security [entry]      Audit secure-by-default posture
-  openapi [out]         Emit OpenAPI 3.1 / 3.2 spec
-  client <out> [entry]  Generate a typed RPC client
-  mcp [entry]           Serve or audit MCP tool surface (--audit, --manifest)
-  env [entry]           Validate environment against declared schema
-  bench [entry]         Run in-process latency & throughput benchmark
+  routes [entry]        Print the route graph
+  security [entry]      Audit security defaults
+  openapi [out]         Emit an OpenAPI spec
+  client <out> [entry]  Generate a typed client
+  mcp [entry]           Serve or audit MCP tools
+  env [entry]           Validate environment variables
+  bench [entry]         Benchmark the app
   compress <dir>        Precompress static assets
-  version               Print Hyper + Bun versions
+  version               Print versions
 
 Global Options:
-  -C, --cwd <dir>       Run as if started in <dir>
-  -y, --yes             Accept defaults without prompting
+  -C, --cwd <dir>       Run in <dir>
+  -y, --yes             Accept defaults
   -q, --quiet           Minimal output
-  --json                Machine-readable JSON output
-  --no-color            Disable ANSI colors (also respects NO_COLOR)
-  -h, --help            Show help (works on any subcommand: hyper add --help)
+  --json                JSON output
+  --no-color            Disable colors
+  -h, --help            Show help
 
 Examples:
   hyper init
-  hyper add             # interactive searchable component picker
+  hyper add
   hyper add cors auth-jwt
   hyper doctor --fix
 
@@ -387,9 +377,7 @@ export async function runHelp(args?: ParsedArgs, targetCommand?: string): Promis
     const version = await readCliVersion()
     process.stdout.write(renderBanner(version, { color: s.enabled, unicode: s.unicode }))
   } else {
-    console.log(
-      `${s.bold(s.cyan("hyper"))}  ${s.gray(s.sym.dot)}  API framework for Bun, distributed as source\n`,
-    )
+    console.log(`${s.bold(s.cyan("hyper"))}  ${s.gray(s.sym.dot)}  API framework for Bun\n`)
   }
 
   const section = (title: string, items: ReadonlyArray<readonly [string, string]>): void => {
@@ -403,55 +391,47 @@ export async function runHelp(args?: ParsedArgs, targetCommand?: string): Promis
   console.log(`${s.bold("Usage:")}\n  ${s.cyan("hyper <command> [options]")}\n`)
 
   section("Getting Started", [
-    ["init [template]", "Scaffold a new app (interactive wizard, or minimal/api/ai/production)"],
-    ["doctor [--fix]", "Diagnose toolchain, tsconfig, peer deps, drift & registry health"],
+    ["init [template]", "Scaffold a new app"],
+    ["doctor [--fix]", "Diagnose project setup"],
   ])
   section("Registry", [
-    ["add [component...]", "Copy components into your repo (interactive picker if no args)"],
-    ["remove [component...]", "Remove installed components & update lockfile (alias: rm)"],
-    ["list [query]", "Browse / search the registry catalog (aliases: search, ls)"],
-    ["diff [component...]", "Show unified diffs between local files and the registry"],
-    ["update [component...]", "Update installed components to latest registry versions"],
+    ["add [component...]", "Copy components into your repo"],
+    ["remove [component...]", "Remove installed components"],
+    ["list [query]", "Browse or search the registry"],
+    ["diff [component...]", "Diff local files against the registry"],
+    ["update [component...]", "Update installed components"],
   ])
   section("Development & Build", [
-    ["dev [entry]", "Run app with Bun hot reload + built-in typecheck (--test)"],
-    ["build [entry]", "Compile a trimmed native AOT binary (--bundle, --strict, --explain)"],
-    ["test [entry]", "Run .example() contracts + bun:test (--types, --fuzz, --aot)"],
-    ["typecheck", "Run bun check against the project"],
+    ["dev [entry]", "Run with hot reload"],
+    ["build [entry]", "Compile a native binary"],
+    ["test [entry]", "Run tests"],
+    ["typecheck", "Run bun check"],
   ])
   section("Inspect & Generate", [
-    ["routes [entry]", "Print the route graph (--method, --filter, --mcp)"],
-    ["security [entry]", "Audit secure-by-default posture"],
-    ["openapi [out]", "Emit OpenAPI 3.1 / 3.2 spec"],
-    ["client <out> [entry]", "Generate a typed RPC client"],
-    ["mcp [entry]", "Serve or audit MCP tool surface (--audit, --manifest)"],
-    ["env [entry]", "Validate environment against declared schema"],
-    ["bench [entry]", "Run in-process latency & throughput benchmark"],
+    ["routes [entry]", "Print the route graph"],
+    ["security [entry]", "Audit security defaults"],
+    ["openapi [out]", "Emit an OpenAPI spec"],
+    ["client <out> [entry]", "Generate a typed client"],
+    ["mcp [entry]", "Serve or audit MCP tools"],
+    ["env [entry]", "Validate environment variables"],
+    ["bench [entry]", "Benchmark the app"],
     ["compress <dir>", "Precompress static assets"],
-    ["version", "Print Hyper + Bun versions"],
+    ["version", "Print versions"],
   ])
   section("Global Options", [
-    ["-C, --cwd <dir>", "Run as if started in <dir>"],
-    ["-y, --yes", "Accept defaults without prompting"],
+    ["-C, --cwd <dir>", "Run in <dir>"],
+    ["-y, --yes", "Accept defaults"],
     ["-q, --quiet", "Minimal output"],
-    ["--json", "Machine-readable JSON output"],
-    ["--no-color", "Disable ANSI colors (also respects NO_COLOR)"],
-    ["-h, --help", "Show help (works per command: hyper add --help)"],
+    ["--json", "JSON output"],
+    ["--no-color", "Disable colors"],
+    ["-h, --help", "Show help"],
   ])
 
   console.log(s.bold("Examples:"))
-  console.log(
-    `  ${s.dim("$")} ${s.cyan("hyper init")}                  ${s.dim("# interactive setup wizard")}`,
-  )
-  console.log(
-    `  ${s.dim("$")} ${s.cyan("hyper add")}                   ${s.dim("# searchable component picker")}`,
-  )
-  console.log(
-    `  ${s.dim("$")} ${s.cyan("hyper add cors auth-jwt")}     ${s.dim("# install components directly")}`,
-  )
-  console.log(
-    `  ${s.dim("$")} ${s.cyan("hyper doctor --fix")}          ${s.dim("# check & repair project setup")}`,
-  )
+  console.log(`  ${s.dim("$")} ${s.cyan("hyper init")}`)
+  console.log(`  ${s.dim("$")} ${s.cyan("hyper add")}`)
+  console.log(`  ${s.dim("$")} ${s.cyan("hyper add cors auth-jwt")}`)
+  console.log(`  ${s.dim("$")} ${s.cyan("hyper doctor --fix")}`)
   console.log(`\n${s.dim("Docs:")} ${s.underline("https://hyperjs.ai/docs")}`)
   return 0
 }

@@ -1,0 +1,57 @@
+---
+title: Webhooks
+seoTitle: Typed, Verified Webhooks in Bun
+description: Receive signed webhooks from Resend, Clerk, Supabase, Svix, and others in a Bun API, with a typed handler per event.
+---
+
+`webhookEvents()` from [`@hyper/webhook`](/docs/packages/webhook) adds a route that verifies each delivery and calls the handler for its type:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { webhookEvents } from "@hyper/webhook"
+
+type MailEvent =
+  | { type: "email.delivered"; data: { email_id: string } }
+  | { type: "email.bounced"; data: { email_id: string; to: string[] } }
+
+export default new Hyper().use(
+  webhookEvents<MailEvent>({
+    path: "/webhooks/resend",
+    secret: process.env.RESEND_WEBHOOK_SECRET!,
+    on: {
+      "email.bounced": async (event) => {
+        await stopMailing(event.data.to)
+      },
+    },
+  }),
+)
+```
+
+## Services
+
+| Service                                                                                                 | How                                                                  |
+| ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| Resend, Clerk, OpenAI, Svix, and any other [Standard Webhooks](https://www.standardwebhooks.com) sender | `webhookEvents({ secret })`                                          |
+| Supabase                                                                                                | [`@hyper/supabase`](/docs/packages/supabase)                         |
+| WorkOS                                                                                                  | [`@hyper/workos`](/docs/packages/workos)                             |
+| Stripe                                                                                                  | [`@hyper/stripe`](/docs/packages/stripe)                             |
+| Polar                                                                                                   | [`@hyper/polar`](/docs/packages/polar)                               |
+| GitHub, Slack, and custom HMAC signatures                                                               | [`webhook({ provider })`](/docs/packages/webhook#built-in-providers) |
+| A service whose SDK verifies its events                                                                 | `webhookEvents({ verify })`                                          |
+
+## Verify with an SDK
+
+`verify` gets the exact bytes. Return the event and an ID the signature covers, or throw if the signature is wrong:
+
+```ts
+webhookEvents<AcmeEvent>({
+  path: "/webhooks/acme",
+  verify: async (body, headers) => {
+    const event = await acme.webhooks.verify(body, headers.get("acme-signature"))
+    return { event, id: event.id }
+  },
+  on: {},
+})
+```
+
+Every handler also gets `{ id, req, ctx }`. The `id` stays the same when a delivery is sent again, so use it to [skip duplicates](/docs/integrations/billing#duplicates-and-order).

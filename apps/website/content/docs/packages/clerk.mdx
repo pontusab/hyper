@@ -1,0 +1,58 @@
+---
+title: "@hyper/clerk"
+seoTitle: Clerk Authentication for Bun APIs
+description: Verify Clerk sessions in a Bun API, read the user and organization on ctx.auth, and guard private routes.
+---
+
+`@hyper/clerk` verifies [Clerk](https://clerk.com) sessions and puts them on `ctx.auth`.
+
+## Install
+
+```bash title="Terminal"
+hyper add clerk
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { createClerkClient } from "@clerk/backend"
+import { clerk, requireSession } from "@hyper/clerk"
+import { Hyper } from "@hyper/core"
+
+const client = createClerkClient({
+  secretKey: process.env.CLERK_SECRET_KEY!,
+  publishableKey: process.env.CLERK_PUBLISHABLE_KEY!,
+})
+
+export default new Hyper()
+  .use(clerk(client, { authorizedParties: ["https://example.com"] }))
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => {
+    const { userId, orgId } = await ctx.auth.require()
+    return { userId, orgId }
+  })
+```
+
+From your frontend, send the token from Clerk's `getToken()` as `Authorization: Bearer <token>`. On the same domain, Clerk's cookie works too.
+
+## Roles
+
+The session has Clerk's `has()`:
+
+```ts
+app.delete("/projects/:id", async ({ ctx, params }) => {
+  const session = await ctx.auth.require()
+  if (!session.has({ role: "org:admin" })) return forbidden()
+  await deleteProject(params.id, session.orgId)
+  return noContent()
+})
+```
+
+Only session tokens are accepted, not OAuth or machine tokens. A session that still has a required step left, such as setting up two-factor authentication, counts as signed out. A page opened directly in the browser with an expired cookie gets a `401` rather than Clerk's redirect, so load pages from your frontend.
+
+## Options
+
+| Option              | Default                  | Description                                                                                                    |
+| ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `authorizedParties` | Required                 | Origins of the frontends that may call this API. Without it, tokens for other sites on your domain would work. |
+| `jwtKey`            | Fetched from Clerk's API | Clerk's public key in PEM format, to verify tokens without a network request.                                  |

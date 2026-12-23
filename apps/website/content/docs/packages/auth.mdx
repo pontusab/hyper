@@ -1,0 +1,51 @@
+---
+title: "@hyper/auth"
+seoTitle: Session Context and Route Guards for Bun APIs
+description: The shared session on ctx.auth and the route guard that Better Auth and Clerk support build on.
+---
+
+`@hyper/auth` puts the session on `ctx.auth` and guards private routes. [`@hyper/better-auth`](/docs/packages/better-auth) and [`@hyper/clerk`](/docs/packages/clerk) build on it and install it for you. Add it yourself only to connect another provider.
+
+## Install
+
+```bash title="Terminal"
+hyper add auth
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { authContext, requireSession } from "@hyper/auth"
+import { Hyper } from "@hyper/core"
+
+const sessions = {}
+
+const auth = authContext<{ userId: string }>({
+  key: sessions,
+  lookup: async (req) => findSession(req.headers.get("cookie")), // null when signed out
+})
+
+export default new Hyper()
+  .use(auth)
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => ({ id: (await ctx.auth.require()).userId }))
+```
+
+The session is looked up the first time a request asks for it, and once at most. A lookup that throws is a `500`, never a signed-in user.
+
+## `ctx.auth`
+
+| Member      | Description                                                                              |
+| ----------- | ---------------------------------------------------------------------------------------- |
+| `session()` | The session, or `null` when signed out.                                                  |
+| `require()` | The session. Responds with `401` when signed out.                                        |
+| `current`   | The session if it was already looked up. It never triggers a lookup, so it fits in logs. |
+
+`requireSession()` is middleware that responds with `401` unless the caller is signed in. It guards the routes added after it. The MCP audit and `hyper security --check` recognize it.
+
+## Options
+
+| Option   | Default  | Description                                                                                      |
+| -------- | -------- | ------------------------------------------------------------------------------------------------ |
+| `key`    | Required | An object that identifies the provider, so mounted sub-apps share one lookup.                    |
+| `lookup` | Required | Finds the session for a request. Verify whatever the client sent. Return `null` when signed out. |

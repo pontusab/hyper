@@ -6,6 +6,8 @@ description: Command reference for scaffolding, development, AOT builds, code ge
 
 Run commands via `bunx hyper <command>` or add `@usehyper/cli` to your project scripts.
 
+In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a short name, and only the highlighted row shows a hint. Status lines stay on one row while work is in progress.
+
 ## Core commands
 
 | Command                  | Description                                                                                               |
@@ -35,7 +37,7 @@ Run commands via `bunx hyper <command>` or add `@usehyper/cli` to your project s
 | Command                    | Description                                                |
 | -------------------------- | ---------------------------------------------------------- |
 | `hyper add <component...>` | Copy source-owned components into `src/hyper/`.            |
-| `hyper list`               | List all available registry components.                    |
+| `hyper list`               | List registry components.                                  |
 | `hyper search <query>`     | Search registry components by name or tag.                 |
 | `hyper diff <component>`   | Show local edits against the upstream registry version.    |
 | `hyper update <component>` | Update a local component while preserving diff visibility. |

@@ -1,0 +1,45 @@
+{
+  "name": "@hyper/sentry",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Reports unexpected errors to Sentry, named after the route.",
+  "hyper": {
+    "title": "Sentry",
+    "envVars": {
+      "SENTRY_DSN": ""
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@sentry/bun": "^11.29.0"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@types/bun": "1.5.0",
+    "@sentry/bun": "11.29.0"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

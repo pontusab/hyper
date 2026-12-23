@@ -9,7 +9,15 @@ import { runDoctor } from "../commands/doctor.ts"
 import { runRemove } from "../commands/remove.ts"
 import { readLock, writeConfig } from "../config/index.ts"
 import { TEMPLATES } from "../templates.ts"
-import { computeDiff, resolveMode, stripAnsi, suggest, visibleWidth } from "../ui/index.ts"
+import {
+  computeDiff,
+  resolveMode,
+  shortHint,
+  stripAnsi,
+  suggest,
+  truncateAnsi,
+  visibleWidth,
+} from "../ui/index.ts"
 
 async function withCwd<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   const prev = process.cwd()
@@ -91,6 +99,21 @@ describe("UI helpers (ANSI, fuzzy suggest, LCS diff)", () => {
     const colored = "\x1b[1m\x1b[36mhyper\x1b[39m\x1b[22m"
     expect(stripAnsi(colored)).toBe("hyper")
     expect(visibleWidth(colored)).toBe(5)
+  })
+
+  test("truncateAnsi keeps styles and fits the visible width", () => {
+    const colored = "\x1b[36mInstalling core, log, cors, rate-limit\x1b[39m"
+    const cut = truncateAnsi(colored, 16)
+    expect(visibleWidth(cut)).toBe(16)
+    expect(stripAnsi(cut).endsWith("…")).toBe(true)
+    expect(cut).toContain("\x1b[36m")
+  })
+
+  test("shortHint keeps the first clause of a description", () => {
+    expect(shortHint("JWT verification. Also supports JWKS.")).toBe("JWT verification")
+    expect(shortHint("OpenAPI spec and docs at /docs — Scalar UI included", 24)).toBe(
+      "OpenAPI spec and docs a…",
+    )
   })
 
   test("suggest finds close typos for commands and components", () => {
@@ -220,5 +243,40 @@ describe("hyper remove", () => {
       expect(lock.components.cors).toBeUndefined()
       expect(lock.components.core).toBeDefined()
     })
+  })
+})
+
+describe("spinner", () => {
+  test("redraws a long status on one line instead of wrapping", async () => {
+    const cols = 40
+    const fixture = join(import.meta.dir, "spinner-fixture.ts")
+    const chunks: Uint8Array[] = []
+    const proc = Bun.spawn([process.execPath, fixture], {
+      cwd: tmpdir(),
+      env: {
+        PATH: process.env.PATH,
+        TERM: "xterm-256color",
+        COLORTERM: "truecolor",
+        FORCE_COLOR: "1",
+      },
+      terminal: {
+        cols,
+        rows: 12,
+        data(_terminal, data) {
+          chunks.push(data)
+        },
+      },
+    })
+    const code = await proc.exited
+    const raw = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8")
+    expect(code).toBe(0)
+    expect(raw).toContain("\x1b[2K")
+    expect(raw).toMatch(/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/)
+
+    for (const part of raw.split("\x1b[2K").slice(1)) {
+      const line = stripAnsi(part.split("\n")[0] ?? "").replace(/\r/g, "")
+      if (!/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(line) && !line.includes("Installing")) continue
+      expect(visibleWidth(line)).toBeLessThanOrEqual(cols - 1)
+    }
   })
 })

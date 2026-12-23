@@ -1,0 +1,42 @@
+---
+title: Billing
+seoTitle: Sell Subscriptions from a Bun API
+description: Sell plans with Stripe or Polar from a Bun API, tie purchases to your users, and handle webhook retries safely.
+---
+
+| Use                             | When                                                                 |
+| ------------------------------- | -------------------------------------------------------------------- |
+| [Stripe](/docs/packages/stripe) | You want the most payment options, and to be the seller yourself.    |
+| [Polar](/docs/packages/polar)   | You want the provider to be the seller and handle sales tax and VAT. |
+
+Both add the same three routes:
+
+| Route                       | Description                                     |
+| --------------------------- | ----------------------------------------------- |
+| `GET /checkout/:product`    | Redirects to the payment page.                  |
+| `GET /portal`               | Redirects to where customers manage their plan. |
+| `POST /webhooks/<provider>` | Verifies events and calls your handlers.        |
+
+## Give access
+
+Give access when the webhook arrives, not on the success page. Anyone can open that page, and someone who pays may close the tab before it loads.
+
+## Duplicates and order
+
+Providers send an event again when your handler fails or is slow, so the same one can arrive twice. Store the delivery's `id` in the same transaction as the change:
+
+```ts nocheck
+"checkout.session.completed": (event, { id }) =>
+  db.transaction(async (tx) => {
+    const isNew = await tx.insertIgnore("webhook_events", { id })
+    if (isNew) await tx.addCredits(event.data.object.client_reference_id, 100)
+  }),
+```
+
+Events can also arrive out of order. When the order matters, fetch the current subscription from the provider instead of trusting the event.
+
+If a handler throws, the provider gets a `500` and tries again. Move slow work to a queue: Polar waits about 10 seconds, and Stripe about 20.
+
+## Limit checkouts
+
+Each visit to `/checkout/:product` creates a checkout with the provider. Add [`rateLimit()`](/docs/packages/rate-limit) before the billing routes so a script can't create thousands.

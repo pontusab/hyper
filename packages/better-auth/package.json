@@ -1,0 +1,49 @@
+{
+  "name": "@hyper/better-auth",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Better Auth sign-in routes with a typed session on ctx and a guard for private routes.",
+  "hyper": {
+    "title": "Better Auth",
+    "envVars": {
+      "BETTER_AUTH_SECRET": "",
+      "BETTER_AUTH_URL": "http://localhost:3000"
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/auth": "workspace:*",
+    "better-auth": "^1.7.31"
+  },
+  "devDependencies": {
+    "@hyper/auth": "workspace:*",
+    "@hyper/billing": "workspace:*",
+    "@hyper/core": "workspace:*",
+    "@types/bun": "1.5.0",
+    "better-auth": "1.7.31"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

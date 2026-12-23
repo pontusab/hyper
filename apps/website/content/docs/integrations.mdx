@@ -1,0 +1,59 @@
+---
+title: Integrations
+seoTitle: Stripe, Clerk, Sentry and More for Bun APIs
+description: Connect a Bun API to Better Auth, Clerk, Stripe, Polar, Sentry, PostHog, LaunchDarkly, and any service with webhooks.
+---
+
+Each integration is its own component. Add only the ones you use:
+
+```bash title="Terminal"
+hyper add better-auth stripe sentry
+```
+
+The CLI copies the source into `src/hyper/` and offers to install the service's SDK. You create the SDK's client, so its version and settings are yours.
+
+## Components
+
+| For                                       | Service                                                           | Component                                   |
+| ----------------------------------------- | ----------------------------------------------------------------- | ------------------------------------------- |
+| [Auth](/docs/integrations/auth-providers) | Better Auth                                                       | [`better-auth`](/docs/packages/better-auth) |
+|                                           | Clerk                                                             | [`clerk`](/docs/packages/clerk)             |
+|                                           | Supabase                                                          | [`supabase`](/docs/packages/supabase)       |
+|                                           | WorkOS                                                            | [`workos`](/docs/packages/workos)           |
+| [Billing](/docs/integrations/billing)     | Stripe                                                            | [`stripe`](/docs/packages/stripe)           |
+|                                           | Polar                                                             | [`polar`](/docs/packages/polar)             |
+| Errors & analytics                        | Sentry                                                            | [`sentry`](/docs/packages/sentry)           |
+|                                           | PostHog                                                           | [`posthog`](/docs/packages/posthog)         |
+| Background jobs & Redis                   | Inngest                                                           | [`inngest`](/docs/packages/inngest)         |
+|                                           | Upstash (QStash + Redis stores)                                   | [`upstash`](/docs/packages/upstash)         |
+| Edge security & WAF                       | Arcjet                                                            | [`arcjet`](/docs/packages/arcjet)           |
+| Feature flags                             | LaunchDarkly, PostHog, Datadog, and other OpenFeature providers   | [`flags`](/docs/packages/flags)             |
+| [Webhooks](/docs/integrations/webhooks)   | Resend, Supabase, Svix, GitHub, Slack, and others                 | [`webhook`](/docs/packages/webhook)         |
+| Tracing                                   | Any OpenTelemetry backend, such as Grafana, Honeycomb, or Datadog | [`otel`](/docs/packages/otel)               |
+| Tokens                                    | Auth0, Cognito, Entra ID, and others with a JWKS address          | [`auth-jwt`](/docs/packages/auth-jwt)       |
+
+## One way per job
+
+Components for the same job work the same way. The session is on `ctx.auth` with both auth providers, and checkout is at `/checkout/:product` with both billing providers. Where there's an open standard, one component covers every service that follows it.
+
+## Services without a component
+
+A service you only call, such as Resend for email or OpenAI, needs no component. Create its client and use it in a route:
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { Resend } from "resend"
+
+const resend = new Resend(process.env.RESEND_API_KEY!)
+
+export default new Hyper().post("/invites", async () => {
+  const { error } = await resend.emails.send({
+    from: "Acme <hi@example.com>",
+    to: "ada@example.com",
+    subject: "You're invited",
+    text: "Welcome!",
+  })
+  if (error) throw new Error(error.message)
+  return { sent: true }
+})
+```

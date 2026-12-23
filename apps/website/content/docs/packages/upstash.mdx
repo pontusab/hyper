@@ -1,0 +1,73 @@
+---
+title: "@hyper/upstash"
+seoTitle: Upstash QStash and Redis Stores for Bun APIs
+description: Verify signed Upstash QStash HTTP jobs and back Hyper rate limiting, caching, and idempotency with Upstash Redis.
+---
+
+`@hyper/upstash` provides signed [Upstash QStash](https://upstash.com/docs/qstash) HTTP job endpoints and drop-in Upstash Redis / Ratelimit store adapters for `@hyper/rate-limit`, `@hyper/cache`, and `@hyper/idempotency`.
+
+## Install
+
+```bash title="Terminal"
+hyper add upstash
+```
+
+## Signed QStash job endpoints
+
+`qstash()` verifies `Upstash-Signature` over the exact raw bytes and your configured public `origin` (never trusting `Host` headers), supports zero-downtime key rotation via `nextSigningKey`, and defaults `devMode` to `false` so a stray `QSTASH_DEV` environment variable cannot bypass production signature checks.
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { qstash } from "@hyper/upstash"
+
+export default new Hyper().use(
+  qstash<{ readonly userId: string }>({
+    path: "/jobs/welcome",
+    origin: "https://api.example.com",
+    currentSigningKey: process.env.QSTASH_CURRENT_SIGNING_KEY!,
+    nextSigningKey: process.env.QSTASH_NEXT_SIGNING_KEY,
+    async handle({ body, messageId }) {
+      console.log("processing", messageId, body.userId)
+    },
+  }),
+)
+```
+
+## Distributed Redis stores
+
+Plug Upstash directly into Hyper's built-in middleware so rate limits, cached responses, and idempotency keys share state across instances:
+
+```ts title="src/stores.ts"
+import { cache } from "@hyper/cache"
+import { Hyper } from "@hyper/core"
+import { idempotency } from "@hyper/idempotency"
+import { rateLimit } from "@hyper/rate-limit"
+import { upstashCacheStore, upstashIdempotencyStore, upstashRateLimitStore } from "@hyper/upstash"
+import { Ratelimit } from "@upstash/ratelimit"
+import { Redis } from "@upstash/redis"
+
+const redis = Redis.fromEnv()
+const limiter = new Ratelimit({
+  redis,
+  limiter: Ratelimit.slidingWindow(60, "1 m"),
+})
+
+export default new Hyper()
+  .use(rateLimit({ limit: 60, window: "1m", store: upstashRateLimitStore(limiter) }))
+  .use(cache({ maxAge: 30, store: upstashCacheStore(redis) }))
+  .use(idempotency({ store: upstashIdempotencyStore(redis) }))
+  .post("/orders", () => ({ ok: true }))
+```
+
+## Options
+
+### `qstash(config)`
+
+| Option              | Default   | Description                                                                                   |
+| ------------------- | --------- | --------------------------------------------------------------------------------------------- |
+| `path`              | Required  | Route path mounted as `POST`.                                                                 |
+| `origin`            | Required  | Public origin QStash publishes to (e.g. `"https://api.example.com"`), verified against `sub`. |
+| `currentSigningKey` | Required  | `QSTASH_CURRENT_SIGNING_KEY` from the Upstash Console.                                        |
+| `nextSigningKey`    | —         | `QSTASH_NEXT_SIGNING_KEY`, checked automatically during key rotation.                         |
+| `devMode`           | `false`   | Explicitly opt in to local QStash dev-server keys. Never enable in production.                |
+| `maxBytes`          | `1048576` | Largest request payload read before signature verification.                                   |

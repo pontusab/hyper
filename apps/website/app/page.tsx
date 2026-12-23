@@ -3,6 +3,7 @@ import { Benchmark } from "@/components/benchmark"
 import { StarterExamples } from "@/components/feature-sections"
 import { Footer } from "@/components/footer"
 import { Hero } from "@/components/hero"
+import { IntegrationStrip } from "@/components/integration-strip"
 import { JsonLd } from "@/components/json-ld"
 import { Letterhead } from "@/components/letterhead"
 import { ModuleGrid } from "@/components/module-grid"
@@ -22,6 +23,7 @@ export default function HomePage() {
       <JsonLd data={homeJsonLd()} />
       <Letterhead />
       <Hero />
+      <IntegrationStrip />
       <div className="home-sections">
         <Benchmark />
         <StarterExamples />

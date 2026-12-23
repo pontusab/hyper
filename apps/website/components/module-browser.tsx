@@ -8,7 +8,7 @@ interface Item {
   readonly card: ReactNode
 }
 
-const CATEGORIES = ["All", "API", "Security", "Performance", "Tools", "AI"] as const
+const CATEGORIES = ["All", "API", "Security", "Integrations", "Performance", "Tools", "AI"] as const
 
 export function ModuleBrowser({ items }: { readonly items: readonly Item[] }) {
   const [filter, setFilter] = useState<(typeof CATEGORIES)[number]>("All")

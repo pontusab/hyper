@@ -6,6 +6,7 @@
 export type ComponentCategory =
   | "Core"
   | "Auth & Security"
+  | "Integrations"
   | "Protocols & API"
   | "Observability"
   | "Data & Caching"
@@ -15,6 +16,7 @@ export type ComponentCategory =
 export const CATEGORY_ORDER: readonly ComponentCategory[] = [
   "Core",
   "Auth & Security",
+  "Integrations",
   "Protocols & API",
   "Observability",
   "Data & Caching",
@@ -34,6 +36,21 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   "ip-filter": "Auth & Security",
   session: "Auth & Security",
   webhook: "Auth & Security",
+
+  auth: "Integrations",
+  "better-auth": "Integrations",
+  clerk: "Integrations",
+  supabase: "Integrations",
+  workos: "Integrations",
+  billing: "Integrations",
+  stripe: "Integrations",
+  polar: "Integrations",
+  sentry: "Integrations",
+  posthog: "Integrations",
+  flags: "Integrations",
+  inngest: "Integrations",
+  upstash: "Integrations",
+  arcjet: "Integrations",
 
   openapi: "Protocols & API",
   "openapi-zod": "Protocols & API",

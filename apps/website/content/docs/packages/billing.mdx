@@ -1,0 +1,56 @@
+---
+title: "@hyper/billing"
+seoTitle: Checkout and Customer Portal Routes for Bun
+description: The shared checkout and customer portal routes that Stripe and Polar support build on.
+---
+
+`@hyper/billing` has the checkout and customer portal routes that [`@hyper/stripe`](/docs/packages/stripe) and [`@hyper/polar`](/docs/packages/polar) share. They install it for you. Add it yourself only to connect another provider.
+
+## Install
+
+```bash title="Terminal"
+hyper add billing
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { billing } from "@hyper/billing"
+import { Hyper } from "@hyper/core"
+
+export default new Hyper().use(
+  billing(
+    {
+      checkout: async (priceId: string, customer) => createCheckout(priceId, customer?.id),
+      portal: async (customer) => findPortalUrl(customer.id), // null without an account
+    },
+    {
+      products: { pro: "price_1" },
+      customer: async ({ ctx }) => {
+        const session = await ctx.auth.session()
+        return session && { id: session.user.id, email: session.user.email }
+      },
+    },
+  ),
+)
+```
+
+## Routes
+
+| Route                    | Added when        | Description                                                                             |
+| ------------------------ | ----------------- | --------------------------------------------------------------------------------------- |
+| `GET /checkout/:product` | `products` is set | Redirects to checkout. A product you didn't list is a `404`.                            |
+| `GET /portal`            | `customer` is set | Redirects to the user's portal. `401` when signed out, `404` without a billing account. |
+
+## Options
+
+| Option     | Default                | Description                                                         |
+| ---------- | ---------------------- | ------------------------------------------------------------------- |
+| `products` | None                   | What can be bought, by the name used in the URL.                    |
+| `customer` | None                   | The signed-in user, as `{ id, email? }`. Return `null` for a guest. |
+| `paths`    | `/checkout`, `/portal` | Change where the routes are.                                        |
+
+<Callout title="Take the customer from the session" tone="warn">
+  `customer` decides whose billing the portal opens. Never read it from the URL, the body, or a
+  header, which anyone can change.
+</Callout>

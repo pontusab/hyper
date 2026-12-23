@@ -1,0 +1,71 @@
+---
+title: "@hyper/workos"
+seoTitle: WorkOS AuthKit and Webhooks for Bun APIs
+description: Verify WorkOS AuthKit sealed sessions on ctx.auth with optional token refresh, plus signed WorkOS webhooks.
+---
+
+`@hyper/workos` verifies [WorkOS](https://workos.com) AuthKit sealed session cookies on `ctx.auth` using Bun's native `Bun.CookieMap`, and mounts signed `POST` endpoints for WorkOS events (`workos-signature`).
+
+## Install
+
+```bash title="Terminal"
+hyper add workos
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { requireSession, workosAuth, workosWebhook } from "@hyper/workos"
+import { WorkOS } from "@workos-inc/node"
+
+const workos = new WorkOS(process.env.WORKOS_API_KEY!, {
+  clientId: process.env.WORKOS_CLIENT_ID!,
+})
+
+export default new Hyper()
+  .use(
+    workosAuth(workos, {
+      cookiePassword: process.env.WORKOS_COOKIE_PASSWORD!,
+      autoRefresh: true,
+    }),
+  )
+  .use(
+    workosWebhook(workos, {
+      secret: process.env.WORKOS_WEBHOOK_SECRET!,
+      on: {
+        "user.created"(event) {
+          console.log(event.data.id, event.data.email)
+        },
+      },
+    }),
+  )
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => {
+    const { user, organizationId, role } = await ctx.auth.require()
+    return { id: user.id, organizationId, role }
+  })
+```
+
+When `autoRefresh: true` is enabled, expired access tokens are refreshed automatically and the updated `HttpOnly; Secure; SameSite=Lax` cookie is appended via `Set-Cookie` without overwriting other cookies on the response.
+
+## Options
+
+### `workosAuth(client, config)`
+
+| Option           | Default         | Description                                                              |
+| ---------------- | --------------- | ------------------------------------------------------------------------ |
+| `cookiePassword` | Required        | 32+ character secret (`WORKOS_COOKIE_PASSWORD`) used to unseal sessions. |
+| `cookieName`     | `"wos-session"` | Cookie name holding the sealed AuthKit session.                          |
+| `autoRefresh`    | `false`         | Automatically refresh expired access tokens and persist the new cookie.  |
+| `cookie`         | Secure defaults | Override `path`, `domain`, `secure`, `sameSite`, or `maxAge` on refresh. |
+
+### `workosWebhook(client, config)`
+
+| Option      | Default              | Description                                                                |
+| ----------- | -------------------- | -------------------------------------------------------------------------- |
+| `secret`    | Required             | WorkOS webhook signing secret, or an array of secrets while rotating keys. |
+| `path`      | `"/webhooks/workos"` | Route path mounted as `POST`.                                              |
+| `on`        | Required             | Typed handlers keyed by WorkOS event name (e.g. `"user.created"`).         |
+| `tolerance` | WorkOS default       | Timestamp tolerance in milliseconds.                                       |
+| `maxBytes`  | `1048576`            | Largest payload read before signature verification.                        |

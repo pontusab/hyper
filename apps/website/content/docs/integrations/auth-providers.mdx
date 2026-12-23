@@ -1,0 +1,47 @@
+---
+title: Auth Providers
+seoTitle: Better Auth or Clerk for a Bun API
+description: Choose between Better Auth, Clerk, and plain JWTs for a Bun API, and guard routes the same way with each.
+---
+
+| Use                                       | When                                                          |
+| ----------------------------------------- | ------------------------------------------------------------- |
+| [Better Auth](/docs/packages/better-auth) | Users and sessions stay in your own database.                 |
+| [Clerk](/docs/packages/clerk)             | You want hosted sign-in pages and user management.            |
+| [Supabase](/docs/packages/supabase)       | Users authenticate with Supabase Auth JWTs.                   |
+| [WorkOS](/docs/packages/workos)           | You use WorkOS AuthKit for enterprise SSO and sealed cookies. |
+| [`auth-jwt`](/docs/packages/auth-jwt)     | Another service signs the tokens, such as Auth0 or Cognito.   |
+| [`session`](/docs/packages/session)       | You handle sign-in yourself and only need a signed cookie.    |
+
+## Guard routes
+
+Better Auth, Clerk, Supabase, and WorkOS share `ctx.auth` and `requireSession()`. Put public routes on the root app and private ones in a sub-app:
+
+```ts title="src/app.ts"
+import { betterAuth, requireSession, withAuth } from "@hyper/better-auth"
+import { Hyper } from "@hyper/core"
+import { auth } from "./auth"
+
+const account = new Hyper()
+  .use(withAuth(auth))
+  .use(requireSession())
+  .get("/projects", async ({ ctx }) => {
+    const { user } = await ctx.auth.require()
+    return db.projects.findMany({ ownerId: user.id })
+  })
+
+export default new Hyper()
+  .use(betterAuth(auth))
+  .get("/health", () => ({ ok: true }))
+  .use(account)
+```
+
+`withAuth(auth)` types `ctx.auth` in the sub-app. With Clerk, add the same `clerk(client, config)` to both. The session is still looked up once.
+
+A route that works both ways reads `await ctx.auth.session()`, which is `null` when signed out. Public routes that never ask don't cost a lookup.
+
+What the session holds depends on the provider: `{ user, session }` with Better Auth, `{ userId, orgId, has() }` with Clerk, `{ userId, email, role, claims }` with Supabase, and `{ user, sessionId, organizationId, role, permissions }` with WorkOS.
+
+## Another provider
+
+[`@hyper/auth`](/docs/packages/auth) turns any function that finds a session into the same `ctx.auth` and guard.

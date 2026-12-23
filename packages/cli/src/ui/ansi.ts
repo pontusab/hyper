@@ -7,6 +7,7 @@
 
 const ESC = String.fromCharCode(27)
 const ANSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g")
+const ANSI_AT = new RegExp(`^${ESC}\\[[0-9;?]*[ -/]*[@-~]`)
 
 export function stripAnsi(s: string): string {
   return s.replace(ANSI_RE, "")
@@ -30,6 +31,38 @@ export function truncatePlain(s: string, maxWidth: number): string {
   if (maxWidth <= 1) return s.slice(0, Math.max(0, maxWidth))
   if (s.length <= maxWidth) return s
   return `${s.slice(0, maxWidth - 1)}…`
+}
+
+/** Truncate a string to `maxWidth` visible columns, keeping ANSI styles intact. */
+export function truncateAnsi(s: string, maxWidth: number): string {
+  if (maxWidth <= 0) return ""
+  if (visibleWidth(s) <= maxWidth) return s
+  const budget = Math.max(0, maxWidth - 1)
+  let out = ""
+  let width = 0
+  let i = 0
+  let sawAnsi = false
+  while (i < s.length && width < budget) {
+    if (s.charCodeAt(i) === 27 && s[i + 1] === "[") {
+      const match = s.slice(i).match(ANSI_AT)
+      if (match) {
+        out += match[0]
+        i += match[0].length
+        sawAnsi = true
+        continue
+      }
+    }
+    out += s[i]
+    width++
+    i++
+  }
+  return `${out}…${sawAnsi ? "\x1b[0m" : ""}`
+}
+
+/** First clause of a description, shortened for picker hints. */
+export function shortHint(text: string, maxWidth = 42): string {
+  const first = (text.split(/[.—]/)[0] ?? text).trim()
+  return truncatePlain(first, maxWidth)
 }
 
 export interface Styler {
@@ -219,7 +252,7 @@ export function formatNumber(n: number): string {
   return n.toLocaleString("en-US")
 }
 
-export function terminalWidth(): number {
-  const cols = process.stdout?.columns
-  return typeof cols === "number" && cols >= 40 ? cols : 100
+export function terminalWidth(stream?: NodeJS.WriteStream): number {
+  const cols = stream?.columns ?? process.stderr?.columns ?? process.stdout?.columns
+  return typeof cols === "number" && cols >= 20 ? cols : 80
 }

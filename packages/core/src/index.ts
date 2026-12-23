@@ -27,6 +27,7 @@ export type {
   RouteGroup,
   RouteHandler,
   RouteMeta,
+  RequestArgs,
   SecurityDefaults,
   TestOverrides,
 } from "./types.ts"
@@ -95,6 +96,7 @@ export { requestPathname } from "./url.ts"
 // Errors
 export { asHyperError, createError, HyperError } from "./error.ts"
 export type { HyperErrorInit } from "./error.ts"
+export { isClientError } from "./client-error.ts"
 
 // Response helpers
 export {

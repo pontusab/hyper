@@ -1,0 +1,66 @@
+{
+  "name": "@hyper/upstash",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Upstash QStash signed job endpoints and Redis stores for rate limiting, caching, and idempotency.",
+  "hyper": {
+    "title": "Upstash",
+    "envVars": {
+      "UPSTASH_REDIS_REST_URL": "",
+      "UPSTASH_REDIS_REST_TOKEN": "",
+      "QSTASH_CURRENT_SIGNING_KEY": "",
+      "QSTASH_NEXT_SIGNING_KEY": ""
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@upstash/qstash": "^2.13.0",
+    "@upstash/redis": "^1.41.1",
+    "@upstash/ratelimit": "^2.2.4"
+  },
+  "peerDependenciesMeta": {
+    "@upstash/qstash": {
+      "optional": true
+    },
+    "@upstash/redis": {
+      "optional": true
+    },
+    "@upstash/ratelimit": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/rate-limit": "workspace:*",
+    "@hyper/cache": "workspace:*",
+    "@hyper/idempotency": "workspace:*",
+    "@types/bun": "1.5.0",
+    "@upstash/qstash": "2.13.0",
+    "@upstash/redis": "1.41.1",
+    "@upstash/ratelimit": "2.2.4"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

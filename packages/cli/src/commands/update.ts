@@ -44,7 +44,7 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
 
   const sp = ui.spinner()
   if (mode.format === "human" && !mode.quiet) {
-    sp.start(`Checking ${targets.length} component(s) against ${config.registryUrl}…`)
+    sp.start("Checking for updates…")
   }
 
   const candidates: { name: string; from: string; to: string }[] = []

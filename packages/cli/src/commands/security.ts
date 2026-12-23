@@ -193,7 +193,7 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
     }
   }
 
-  const AUTH = ["@hyper/auth-jwt", "@hyper/api-key", "@hyper/basic-auth"]
+  const AUTH = ["@hyper/auth", "@hyper/auth-jwt", "@hyper/api-key", "@hyper/basic-auth"]
   const openTools = app.routeList.filter(
     (r) =>
       r.meta.mcp !== undefined &&

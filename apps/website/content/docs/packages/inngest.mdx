@@ -1,0 +1,44 @@
+---
+title: "@hyper/inngest"
+seoTitle: Inngest Durable Functions for Bun APIs
+description: Serve durable Inngest background jobs, retries, and multi-step workflows from a Hyper API on Bun.
+---
+
+`@hyper/inngest` serves durable [Inngest](https://inngest.com) functions from your Hyper app on `GET`, `POST`, and `PUT`, keeping raw request bodies intact for Inngest's signature verification while running inside Hyper's middleware and security-header chain.
+
+## Install
+
+```bash title="Terminal"
+hyper add inngest
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { inngest } from "@hyper/inngest"
+import { Inngest } from "inngest"
+
+const client = new Inngest({ id: "my-app" })
+
+const sendWelcome = client.createFunction(
+  { id: "send-welcome", triggers: [{ event: "app/user.created" }] },
+  async ({ event, step }) => {
+    await step.sleep("wait-a-bit", "5m")
+    return { sentTo: event.data.email }
+  },
+)
+
+export default new Hyper().use(inngest({ client, functions: [sendWelcome] }))
+```
+
+In production, configure `INNGEST_SIGNING_KEY` (or pass `signingKey` to `new Inngest(...)`) so Inngest rejects unsigned invocations.
+
+## Options
+
+| Option      | Default          | Description                                                   |
+| ----------- | ---------------- | ------------------------------------------------------------- |
+| `client`    | Required         | Your `Inngest` instance from `new Inngest(...)`.              |
+| `functions` | Required         | Array of functions created with `client.createFunction(...)`. |
+| `path`      | `"/api/inngest"` | Route path registered for `GET`, `POST`, and `PUT`.           |
+| `maxBytes`  | `4194304`        | Maximum step payload size in bytes (default 4 MiB).           |

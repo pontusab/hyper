@@ -1,0 +1,63 @@
+---
+title: "@hyper/polar"
+seoTitle: Polar Checkout and Webhooks for Bun
+description: Add Polar checkout, the customer portal, and verified, typed webhooks to a Bun API.
+---
+
+`@hyper/polar` adds [Polar](https://polar.sh) checkout, the customer portal, and webhooks with one typed handler per event. Polar is the merchant of record, so it handles sales tax and VAT.
+
+## Install
+
+```bash title="Terminal"
+hyper add polar
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { polar } from "@hyper/polar"
+import { createPolar, webhooks } from "@polar-sh/sdk/2026-10"
+
+const client = createPolar({ accessToken: process.env.POLAR_ACCESS_TOKEN! })
+
+export default new Hyper()
+  // .use(betterAuth(auth)) or another provider goes first, so `ctx.auth` is there.
+  .use(
+    polar(client, {
+      products: { pro: "<product id>" },
+      successUrl: "https://example.com/welcome",
+      customer: async ({ ctx }) => {
+        const session = await ctx.auth.session()
+        return session && { id: session.user.id, email: session.user.email }
+      },
+      webhook: {
+        secret: process.env.POLAR_WEBHOOK_SECRET!,
+        validateEvent: webhooks.validateEvent,
+        on: {
+          "customer.state_changed": async (event) => {
+            const { external_id: userId, active_subscriptions } = event.data
+            await setPlan(userId, active_subscriptions.length > 0)
+          },
+        },
+      },
+    }),
+  )
+```
+
+Link to `/checkout/pro` to sell the plan and to `/portal` to manage it. In Polar, add a webhook endpoint at `/webhooks/polar`.
+
+The date in the import is Polar's API version. Polar removes old versions, so check its changelog now and then. To move to a newer one, change the import: this component works with any of them.
+
+Grant access from the webhook, not the success page, which anyone can open. See [Billing](/docs/integrations/billing) for retries and duplicates.
+
+## Options
+
+| Option       | Default   | Description                                                                                                                    |
+| ------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| `products`   | None      | Product IDs by the name used in the URL.                                                                                       |
+| `customer`   | None      | The signed-in user, as `{ id, email?, name? }`. Take it from the session.                                                      |
+| `successUrl` | Polar's   | Where to go after paying. `{CHECKOUT_ID}` is replaced.                                                                         |
+| `returnUrl`  | None      | Where the back buttons lead.                                                                                                   |
+| `webhook`    | None      | `secret` (or an array while rotating), `validateEvent` from the same version as the client, and `on` with a handler per event. |
+| `paths`      | See above | `checkout`, `portal`, and `webhook` paths.                                                                                     |

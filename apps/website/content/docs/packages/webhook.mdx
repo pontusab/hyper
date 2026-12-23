@@ -33,6 +33,8 @@ export default new Hyper()
   })
 ```
 
+For one typed handler per event type, use `webhookEvents()`. It accepts any Standard Webhooks sender, such as Resend, Clerk, or Supabase. See [Webhooks](/docs/integrations/webhooks).
+
 Without `path`, `webhook()` is middleware for a single route. JSON bodies are already parsed by then, so it checks a re-serialized copy, which can reject a valid signature.
 
 `path` is an exact path, not a route pattern. One with `:` or `*` throws at startup; for several, pass a list or a function.

@@ -18,7 +18,12 @@ export interface AuditReport {
   readonly unauthenticatedMutations: readonly string[]
 }
 
-const AUTH_MIDDLEWARE = new Set(["@hyper/auth-jwt", "@hyper/api-key", "@hyper/basic-auth"])
+const AUTH_MIDDLEWARE = new Set([
+  "@hyper/auth",
+  "@hyper/auth-jwt",
+  "@hyper/api-key",
+  "@hyper/basic-auth",
+])
 const READ_ONLY = new Set(["GET", "HEAD", "OPTIONS"])
 
 /** Custom auth middleware can't be recognised, so its routes declare `meta: { auth: true }`. */

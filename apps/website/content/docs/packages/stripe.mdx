@@ -1,0 +1,74 @@
+---
+title: "@hyper/stripe"
+seoTitle: Stripe Checkout and Webhooks for Bun
+description: Add Stripe checkout, the customer portal, and verified, typed webhooks to a Bun API.
+---
+
+`@hyper/stripe` adds [Stripe](https://stripe.com) checkout, the customer portal, and webhooks with one typed handler per event.
+
+## Install
+
+```bash title="Terminal"
+hyper add stripe
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { stripe } from "@hyper/stripe"
+import Stripe from "stripe"
+
+const client = new Stripe(process.env.STRIPE_SECRET_KEY!)
+
+export default new Hyper()
+  // .use(betterAuth(auth)) or another provider goes first, so `ctx.auth` is there.
+  .use(
+    stripe(client, {
+      products: { pro: { price: "price_123", mode: "subscription" } },
+      successUrl: "https://example.com/welcome",
+      returnUrl: "https://example.com/settings",
+      customer: async ({ ctx }) => {
+        const session = await ctx.auth.session()
+        return session && { id: session.user.id, stripeId: session.user.stripeId }
+      },
+      webhook: {
+        secret: process.env.STRIPE_WEBHOOK_SECRET!,
+        on: {
+          "checkout.session.completed": async (event) => {
+            const { client_reference_id: userId, customer } = event.data.object
+            await saveStripeId(userId, customer)
+          },
+          "customer.subscription.updated": async (event) => {
+            const { metadata, status } = event.data.object
+            await setPlan(metadata.user_id, status)
+          },
+        },
+      },
+    }),
+  )
+```
+
+Link to `/checkout/pro` to sell the plan and to `/portal` to manage it. In Stripe, add a webhook endpoint at `/webhooks/stripe`, or forward events while you develop:
+
+```bash title="Terminal"
+stripe listen --forward-to localhost:3000/webhooks/stripe
+```
+
+Your user's ID is in `client_reference_id` on the checkout, and in `metadata.user_id` on the checkout and its subscription. Save the Stripe customer ID from `checkout.session.completed` and return it as `stripeId`. Without it there's no portal, and buying again creates a second customer.
+
+Grant access from the webhook, not the success page, which anyone can open. See [Billing](/docs/integrations/billing) for retries and duplicates.
+
+## Options
+
+| Option       | Default          | Description                                                                                          |
+| ------------ | ---------------- | ---------------------------------------------------------------------------------------------------- |
+| `products`   | None             | `{ price, mode, quantity? }` by the name used in the URL. `mode` is `"subscription"` or `"payment"`. |
+| `customer`   | None             | The signed-in user, as `{ id, email?, stripeId? }`. Take it from the session.                        |
+| `successUrl` | Required to sell | Where to go after paying. `{CHECKOUT_SESSION_ID}` is replaced.                                       |
+| `returnUrl`  | None             | Where the back buttons lead.                                                                         |
+| `checkout`   | None             | More Stripe options for every checkout, such as `{ automatic_tax: { enabled: true } }`.              |
+| `webhook`    | None             | `secret` starts with `whsec_` (or an array while rotating). `on` has a handler per event type.       |
+| `paths`      | See above        | `checkout`, `portal`, and `webhook` paths.                                                           |
+
+The webhook expects snapshot events, which are Stripe's default. Thin events aren't supported.

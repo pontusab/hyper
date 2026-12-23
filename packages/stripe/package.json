@@ -1,0 +1,50 @@
+{
+  "name": "@hyper/stripe",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Stripe checkout, customer portal, and typed webhooks.",
+  "hyper": {
+    "title": "Stripe",
+    "envVars": {
+      "STRIPE_SECRET_KEY": "",
+      "STRIPE_WEBHOOK_SECRET": ""
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/billing": "workspace:*",
+    "@hyper/webhook": "workspace:*",
+    "stripe": "^23.4.0"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/billing": "workspace:*",
+    "@hyper/webhook": "workspace:*",
+    "@types/bun": "1.5.0",
+    "stripe": "23.4.0"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

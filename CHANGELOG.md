@@ -4,6 +4,25 @@ All notable changes to this project are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and this project
 adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Integrations, each installed on its own:** `@hyper/better-auth`, `@hyper/clerk`, `@hyper/supabase`, `@hyper/workos`, `@hyper/stripe`, `@hyper/polar`, `@hyper/sentry`, `@hyper/posthog`, `@hyper/flags` (LaunchDarkly, PostHog, and other OpenFeature providers), `@hyper/inngest`, `@hyper/upstash`, and `@hyper/arcjet`.
+- **Shared bases:** `@hyper/auth` (`ctx.auth`, `requireSession()`) and `@hyper/billing` (checkout and customer portal routes). The integrations install them when needed.
+- **`webhookEvents()` in `@hyper/webhook`:** a route with one typed handler per event type, for any Standard Webhooks sender or a service's own SDK.
+- **`isClientError()` in `@hyper/core`** tells the caller's mistakes from the app's, for error reporters.
+- The MCP audit and `hyper security --check` recognize `requireSession()`.
+
+### Fixed
+
+- `@hyper/webhook` rejected every delivery signed with a Supabase secret in the `v1,whsec_…` form.
+- The CLI spinner stayed on one line. Long status text no longer wraps and reprints every frame.
+
+### Changed
+
+- Interactive CLI prompts, help, `hyper add`, and `hyper list` use shorter labels and quieter output.
+
 ## [1.3.1] - 2026-12-22
 
 Broad security hardening across core and 11 first-party components: JSON nesting depth limits, strict `Content-Length`/query/`file()`/`redirect()` boundary guards, static symlink sandboxing, path-scoped proxy SSRF protection, dual-stack rate-limit isolation, RFC 7515 JWT hardening, bounded in-memory stores, and uniform MCP JSON-RPC input validation.

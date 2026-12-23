@@ -9,7 +9,7 @@
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { readConfig, readLock } from "../config/index.ts"
 import { createRegistryClient } from "../registry/index.ts"
-import { CATEGORY_ORDER, categoryOf, createUI, resolveMode } from "../ui/index.ts"
+import { CATEGORY_ORDER, categoryOf, createUI, resolveMode, shortHint } from "../ui/index.ts"
 
 export async function runList(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
@@ -22,7 +22,7 @@ export async function runList(args: ParsedArgs): Promise<number> {
 
   const sp = ui.spinner()
   if (mode.format === "human" && !mode.quiet) {
-    sp.start(`Fetching catalog from ${config.registryUrl}…`)
+    sp.start("Loading components…")
   }
   let index: Awaited<ReturnType<typeof client.getIndex>>
   try {
@@ -86,18 +86,17 @@ export async function runList(args: ParsedArgs): Promise<number> {
 
   const s = ui.out
   console.log(
-    `${s.dim("registry:")} ${s.cyan(client.url)}  ${s.dim("·")}  ${s.bold(String(filtered.length))} component(s)${installedSet.size > 0 ? s.dim(` (${installedSet.size} installed)`) : ""}\n`,
+    `${s.bold(String(filtered.length))} components${installedSet.size > 0 ? s.dim(` · ${installedSet.size} installed`) : ""}\n`,
   )
 
   if (q || onlyInstalled || catFilter) {
     const rows = filtered.map((c) => [
       installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
       c.title ?? "",
-      s.dim(c.version),
       s.dim(categoryOf(c.name)),
-      c.description,
+      s.dim(shortHint(c.description)),
     ])
-    ui.table(["name", "title", "version", "category", "description"], rows)
+    ui.table(["name", "title", "category", "about"], rows)
   } else {
     const byCat = new Map<string, typeof filtered>()
     for (const c of filtered) {
@@ -113,16 +112,13 @@ export async function runList(args: ParsedArgs): Promise<number> {
       const rows = items.map((c) => [
         installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
         c.title ?? "",
-        s.dim(c.version),
-        c.description,
+        s.dim(shortHint(c.description)),
       ])
-      ui.table(["name", "title", "version", "description"], rows, { indent: "  " })
+      ui.table(["name", "title", "about"], rows, { indent: "  " })
       console.log()
     }
   }
 
-  console.log(
-    `${s.dim("Add with:")} ${s.cmd("hyper add <name>")}  ${s.dim("or")}  ${s.cmd("hyper add")} ${s.dim("(interactive picker)")}`,
-  )
+  console.log(`${s.dim("Add with")} ${s.cmd("hyper add")}`)
   return 0
 }

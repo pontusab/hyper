@@ -43,15 +43,16 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
       return 2
     }
 
-    ui.intro("hyper remove", `${installed.length} installed`)
+    ui.intro("hyper remove")
     const picked = await ui.multiselect({
-      message: "Which installed components would you like to remove?",
+      message: "Remove components",
       searchable: true,
       required: true,
+      pageSize: 8,
       options: installed.map((name) => ({
         value: name,
         label: name,
-        hint: `${lock.components[name]!.files.length} file(s) · v${lock.components[name]!.version}`,
+        hint: `v${lock.components[name]!.version}`,
       })),
     })
     if (isCancel(picked)) {

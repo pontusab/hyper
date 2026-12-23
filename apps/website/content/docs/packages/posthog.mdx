@@ -1,0 +1,45 @@
+---
+title: "@hyper/posthog"
+seoTitle: PostHog Analytics for Bun APIs
+description: Capture PostHog events from a Bun API tied to the signed-in user, and report unexpected errors.
+---
+
+`@hyper/posthog` captures [PostHog](https://posthog.com) events tied to the signed-in user, and reports unexpected errors to its error tracking.
+
+## Install
+
+```bash title="Terminal"
+hyper add posthog
+```
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { posthog } from "@hyper/posthog"
+import { PostHog } from "posthog-node"
+
+const client = new PostHog(process.env.POSTHOG_API_KEY!, { host: process.env.POSTHOG_HOST })
+
+export default new Hyper()
+  .use(posthog(client, { distinctId: ({ ctx }) => ctx.auth?.current?.user.id }))
+  .post("/projects", ({ ctx }) => {
+    ctx.posthog?.capture("project created", { plan: "pro" })
+    return { ok: true }
+  })
+```
+
+Use the same ID your frontend passes to `posthog.identify()`. Without one, events are anonymous. `ctx.auth.current` is set once something in the request has read the session, such as `requireSession()`.
+
+`capture()` returns right away. Events are sent in the background, and the rest on shutdown.
+
+For feature flags, use [`@hyper/flags`](/docs/packages/flags) with PostHog's provider.
+
+## Options
+
+| Option          | Default | Description                                                                        |
+| --------------- | ------- | ---------------------------------------------------------------------------------- |
+| `distinctId`    | None    | The user's ID.                                                                     |
+| `captureErrors` | `true`  | Report unexpected errors. Turn it off if another service, such as Sentry, does it. |
+
+`capture(event, properties, { distinctId, groups })` can also record an event for another user or for a group.

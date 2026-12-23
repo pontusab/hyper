@@ -1,0 +1,46 @@
+{
+  "name": "@hyper/inngest",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Serve durable Inngest functions and background workflows on Hyper.",
+  "hyper": {
+    "title": "Inngest",
+    "envVars": {
+      "INNGEST_EVENT_KEY": "",
+      "INNGEST_SIGNING_KEY": ""
+    }
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "inngest": "^4.28.1"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@types/bun": "1.5.0",
+    "inngest": "4.28.1"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}
