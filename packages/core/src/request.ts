@@ -87,15 +87,17 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
       const declared = Number(trimmed)
       if (Number.isSafeInteger(declared)) {
         if (declared > max) throw payloadTooLarge(declared, max)
-        if (declared === 0) return ""
-        // Valid content-length within limit: use native req.text() fast path.
-        const text = await req.text()
-        // UTF-8 uses at most 3 bytes per UTF-16 code unit (surrogates checked by byteLength).
-        if (text.length * 3 > max) {
-          const actual = Buffer.byteLength(text)
-          if (actual > max) throw payloadTooLarge(actual, max)
+        // Valid positive content-length within limit: use native req.text() fast path.
+        // (`declared === 0` with a non-null `req.body` falls through to the bounded stream reader.)
+        if (declared > 0) {
+          const text = await req.text()
+          // UTF-8 uses at most 3 bytes per UTF-16 code unit (surrogates checked by byteLength).
+          if (text.length * 3 > max) {
+            const actual = Buffer.byteLength(text)
+            if (actual > max) throw payloadTooLarge(actual, max)
+          }
+          return text
         }
-        return text
       }
     }
   }

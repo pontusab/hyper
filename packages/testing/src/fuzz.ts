@@ -22,20 +22,40 @@ export interface FuzzCase {
 }
 
 const OVERSIZED_BODY = "x".repeat(2 * 1024 * 1024) // 2 MB (> 1 MB default)
+const DEEPLY_NESTED_JSON = `${'{"a":'.repeat(80)}1${"}".repeat(80)}`
 
 const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "proto-pollution via __proto__",
     needsBody: true,
+    expectStatus: (s) => s === 400,
     build: (m, p) =>
-      fakeRequest(m, p, { json: JSON.parse('{"__proto__": {"polluted": true}, "ok": 1}') }),
+      new Request(new URL(`http://local${p}`), {
+        method: m,
+        headers: { "content-type": "application/json" },
+        body: '{"__proto__":{"polluted":true},"ok":1}',
+      }),
   },
   {
     name: "proto-pollution via constructor.prototype",
     needsBody: true,
+    expectStatus: (s) => s === 400,
     build: (m, p) =>
-      fakeRequest(m, p, {
-        json: JSON.parse('{"constructor": {"prototype": {"p": 1}}}'),
+      new Request(new URL(`http://local${p}`), {
+        method: m,
+        headers: { "content-type": "application/json" },
+        body: '{"constructor":{"prototype":{"p":1}}}',
+      }),
+  },
+  {
+    name: "deeply nested JSON (>64 levels)",
+    needsBody: true,
+    expectStatus: (s) => s === 400,
+    build: (m, p) =>
+      new Request(new URL(`http://local${p}`), {
+        method: m,
+        headers: { "content-type": "application/json" },
+        body: DEEPLY_NESTED_JSON,
       }),
   },
   {
@@ -63,8 +83,8 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "smuggled method via X-HTTP-Method-Override",
     build: (m, p) => fakeRequest(m, p, { headers: { "x-http-method-override": "DELETE" } }),
-    // Ensure the framework never coerces the verb via method-override headers.
-    expectStatus: (s) => s < 500,
+    // Default security must reject method-override headers with 400.
+    expectStatus: (s) => s === 400,
   },
   {
     name: "overlong header",
@@ -90,15 +110,15 @@ const ATTACK_CASES: readonly FuzzCase[] = [
     expectStatus: (s) => s < 500,
   },
   {
-    name: "duplicate content-length",
+    name: "oversized body with spoofed content-length: 0",
     needsBody: true,
+    expectStatus: (s) => s === 413,
     build: (m, p) =>
       new Request(new URL(`http://local${p}`), {
         method: m,
-        headers: { "content-type": "application/json", "content-length": "100" },
-        body: "{}",
+        headers: { "content-type": "text/plain", "content-length": "0" },
+        body: OVERSIZED_BODY,
       }),
-    expectStatus: (s) => s < 500,
   },
 ]
 

@@ -273,7 +273,7 @@
     },
     "packages/core": {
       "name": "@hyper/core",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "devDependencies": {
         "@types/bun": "1.5.0",
         "expect-type": "1.2.2",
@@ -691,7 +691,7 @@
     },
     "packages/testing": {
       "name": "@hyper/testing",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/log": "workspace:*",

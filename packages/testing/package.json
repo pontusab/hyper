@@ -1,6 +1,6 @@
 {
   "name": "@hyper/testing",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Testing helpers for Hyper apps \u2014 app.test, fakeRequest, matchers, memory stores, fuzz.",
   "hyper": {

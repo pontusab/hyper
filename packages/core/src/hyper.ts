@@ -63,8 +63,8 @@ import type {
   TestOverrides,
 } from "./types.ts"
 
-/** Version string for the banner line. Stays in sync with `@hyper/core`. */
-const HYPER_VERSION = "1.4.0"
+/** Single source of truth for `@hyper/core` version (re-exported from `index.ts`). */
+export const VERSION: string = "1.4.1"
 
 /** Constructor-time options. */
 export interface HyperOptions {
@@ -854,7 +854,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       const scheme = tls ? "https" : "http"
       const proto = `${http2 ? " [h2]" : ""}${http3 ? " [h3]" : ""}`
       console.log(
-        `${this.name} ${HYPER_VERSION} listening on ${scheme}://${this.#server.hostname}:${this.#server.port}${proto} (${n} ${plural})`,
+        `${this.name} ${VERSION} listening on ${scheme}://${this.#server.hostname}:${this.#server.port}${proto} (${n} ${plural})`,
       )
     }
 

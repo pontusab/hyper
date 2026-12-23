@@ -54,28 +54,28 @@ export default new Hyper()
 
 ## Performance
 
-Hyper compiles routes directly onto native `Bun.serve` static route tables with zero-allocation hot paths, HTTP/3 support, and single-binary AOT builds (`hyper build`).
+Hyper compiles routes onto native `Bun.serve({ routes })` tables, supports HTTP/3, and compiles to standalone binaries via `bun compile` (`hyper build`).
 
-Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Hyper runs in minimal mode (response headers, method-override check, HSTS, and timeout disabled to match frameworks without built-in security headers):
+Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Hyper runs in `MINIMAL_SECURITY` mode in this table (response security headers, method-override check, HSTS, and request timeouts disabled to match frameworks that don't enable them by default; run `bun run bench:tfb` locally to also measure `hyper-default`):
 
-| Framework    | Runtime |         Plaintext |              JSON |         JSON POST | Params + POST avg |   Memory |
-| ------------ | ------- | ----------------: | ----------------: | ----------------: | ----------------: | -------: |
-| **Hyper**    | Bun AOT | **511,875 req/s** | **310,063 req/s** | **215,484 req/s** | **249,492 req/s** |    32 MB |
-| Hono         | Bun AOT |     406,430 req/s |     246,826 req/s |     186,647 req/s |     206,116 req/s |  30.7 MB |
-| Elysia v2 RC | Bun AOT |     402,964 req/s |     265,057 req/s |     163,083 req/s |     196,350 req/s |  34.8 MB |
-| Elysia       | Bun AOT |     385,145 req/s |     253,445 req/s |     175,366 req/s |     206,331 req/s |  38.5 MB |
-| h3           | Bun AOT |     386,745 req/s |     233,551 req/s |     180,500 req/s |     199,811 req/s |  30.1 MB |
-| Fastify      | Node 26 |     234,200 req/s |     163,987 req/s |     119,629 req/s |     141,790 req/s | 131.7 MB |
-| Gin          | Go      |     214,747 req/s |     155,839 req/s |     124,978 req/s |     134,931 req/s |  21.4 MB |
-| Express      | Node 26 |     171,007 req/s |     107,302 req/s |      73,374 req/s |      86,055 req/s | 129.1 MB |
+| Framework           | Runtime |         Plaintext |              JSON |         JSON POST | Params + POST avg |   Memory |
+| ------------------- | ------- | ----------------: | ----------------: | ----------------: | ----------------: | -------: |
+| **Hyper (minimal)** | Bun AOT | **511,875 req/s** | **310,063 req/s** | **215,484 req/s** | **249,492 req/s** |    32 MB |
+| Hono                | Bun AOT |     406,430 req/s |     246,826 req/s |     186,647 req/s |     206,116 req/s |  30.7 MB |
+| Elysia v2 RC        | Bun AOT |     402,964 req/s |     265,057 req/s |     163,083 req/s |     196,350 req/s |  34.8 MB |
+| Elysia              | Bun AOT |     385,145 req/s |     253,445 req/s |     175,366 req/s |     206,331 req/s |  38.5 MB |
+| h3                  | Bun AOT |     386,745 req/s |     233,551 req/s |     180,500 req/s |     199,811 req/s |  30.1 MB |
+| Fastify             | Node 26 |     234,200 req/s |     163,987 req/s |     119,629 req/s |     141,790 req/s | 131.7 MB |
+| Gin                 | Go      |     214,747 req/s |     155,839 req/s |     124,978 req/s |     134,931 req/s |  21.4 MB |
+| Express             | Node 26 |     171,007 req/s |     107,302 req/s |      73,374 req/s |      86,055 req/s | 129.1 MB |
 
-## Why Hyper?
+## What it includes
 
-- **Built for Bun speed** — Native `Bun.serve` route dispatch, zero-alloc hot paths, precompressed static assets (`.zst`/`.br`/`.gz`), built-in Redis/SQLite stores, and single-binary AOT builds.
-- **Type-safe APIs with Standard Schema** — Validate params, query, headers, JSON bodies, and responses with **Valibot**, **Zod**, **ArkType**, or any Standard Schema v1 library.
-- **OpenAPI, typed RPC, and MCP from one route table** — Generate OpenAPI 3.1/3.2 specs, end-to-end typed RPC clients, OpenTelemetry traces, and MCP servers directly from your routes.
-- **Own the code** — Install any of the 46 components as editable TypeScript source in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and update cleanly with `hyper update`.
-- **Secure by default** — Production HSTS & security headers, JSON nesting depth caps, strict body limits, prototype-pollution guards, and automated checks via `hyper security --check`.
+- **Bun-native HTTP & WebSockets:** compiles routes onto `Bun.serve({ routes })` and `Bun.serve({ websocket })` with precompressed static assets (`.zst`/`.br`/`.gz`) and Redis/SQLite stores.
+- **Standard Schema validation:** validate `params`, `query`, `headers`, JSON `body`, WebSocket messages, and responses with Valibot, Zod, ArkType, or any Standard Schema v1 library.
+- **One route table, multiple outputs:** generate OpenAPI 3.1/3.2 specs, typed RPC clients, OpenTelemetry spans, and MCP servers from the same route definitions.
+- **Copy-in components:** install any of the 53 registry components as editable TypeScript in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and pull updates with `hyper update`.
+- **Safe defaults:** security headers, HSTS in production, JSON nesting depth caps, body size limits, prototype-pollution guards, CSWSH `Origin` checks on WebSockets, and static audits via `hyper security --check`.
 
 ## Packages
 

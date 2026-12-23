@@ -6,6 +6,17 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`@hyper/core`:** `readTextBody()` no longer skips reading `req.body` when `Content-Length: 0` is spoofed on a request carrying a body, closing a `bodyLimitBytes` bypass on `app.fetch()`.
+- **`@hyper/core`:** unified `VERSION` export with `package.json` (`1.4.1`) instead of stale `"1.0.0"`.
+- **`@hyper/testing`:** tightened `fuzzRoute()` attack corpus so `X-HTTP-Method-Override`, prototype-pollution payloads, deeply nested JSON (`>64` levels), and spoofed `Content-Length: 0` oversized bodies require strict `400`/`413` rejections rather than accepting any `< 500` response.
+
+### Changed
+
+- **`@hyper/core`:** collapsed duplicated minimal/secure/JSON-POST handler branches in `packages/core/src/bun-routes.ts` (~180 LOC removed) with no regression on CI perf budgets.
+- **`README.md`:** labeled the minimal-mode benchmark row explicitly (`Hyper (minimal)`), updated the component count (`53`), and tightened copy.
+
 ## [1.4.0] - 2026-12-23
 
 First-class WebSockets, RFC 9457 Problem Details, OAuth 2.1 / OIDC client & MCP resource server, type-safe `@hyper/env`, 11 third-party integrations, and per-package performance telemetry.

@@ -424,7 +424,7 @@ describe("boundary hardening", () => {
     const a = new Hyper({ security: { bodyLimitBytes: 16 } }).post("/echo", ({ body }) => ({
       got: body,
     }))
-    for (const cl of ["", "-1", "1e2"]) {
+    for (const cl of ["", "-1", "1e2", "0"]) {
       const small = await a.fetch(
         new Request("http://local/echo", {
           method: "POST",

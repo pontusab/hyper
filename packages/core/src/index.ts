@@ -2,7 +2,7 @@
  * @hyper/core — public entry.
  */
 
-export const VERSION: string = "1.0.0"
+export { VERSION } from "./hyper.ts"
 
 // Core types
 export type {

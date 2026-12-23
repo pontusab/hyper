@@ -266,26 +266,13 @@ function compileMinimalHandler(
   timeoutMs: number,
   isParameterized: boolean,
 ): BunRouteHandler {
-  if (isParameterized) {
-    return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== currentIpServer && server !== undefined) trackServer(server)
-      try {
-        const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
-        const out = fn(new RequestContext(req, params, staticCtx))
-        if (typeof out === "string") return new Response(out)
-        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-          return Response.json(out)
-        }
-        return finishMinimalNonString(out, timeoutMs)
-      } catch (e) {
-        return handleErrorSync(e, false, false, false)
-      }
-    }
-  }
   return (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
     try {
-      const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
+      const params = isParameterized
+        ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+        : EMPTY_PARAMS
+      const out = fn(new RequestContext(req, params, staticCtx))
       if (typeof out === "string") return new Response(out)
       if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
         return Response.json(out)
@@ -399,107 +386,11 @@ function compileJsonPostHandler(
   dispatchWithEnv: DispatchWithEnvFn,
 ): BunRouteHandler {
   const checkUrl = rejectMethodOverride || hstsEnv !== false
+  const hasParamsOrQuery = paramsStandard !== null || queryStandard !== null
   const onInvalidJsonHttp = (err: unknown): Response =>
     handleErrorSync(invalidJsonError(err), false, useHeaders, hstsEnv)
-
-  if (
-    !checkUrl &&
-    !useHeaders &&
-    paramsStandard === null &&
-    queryStandard === null &&
-    bodyStandard === null &&
-    !isParameterized
-  ) {
-    return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== currentIpServer && server !== undefined) trackServer(server)
-      const h = req.headers
-      const ct = h.get("content-type")
-      const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
-      if (clHeader === null) return dispatchWithEnv(cr, EMPTY_PARAMS, req, false, warmBooted)
-      const cl = +clHeader
-      if (cl > bodyLimitBytes) {
-        return handleErrorSync(payloadTooLarge(cl, bodyLimitBytes), false, false, false)
-      }
-      if (!(cl > 0)) return dispatchWithEnv(cr, EMPTY_PARAMS, req, false, warmBooted)
-      return req.json().then((parsed: unknown): Response | Promise<Response> => {
-        try {
-          if (maxJsonDepth > 0 && cl > maxJsonDepth * 2) assertJsonDepth(parsed, maxJsonDepth)
-          if (rejectProtoKeys) assertNoProtoKeys(parsed)
-          const out = handlerFn(new RequestContext(req, EMPTY_PARAMS, staticCtx, parsed))
-          if (typeof out === "string") return new Response(out)
-          if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-            return Response.json(out)
-          }
-          return finishMinimalNonString(out, timeoutMs)
-        } catch (e) {
-          return handleErrorSync(e, false, false, false)
-        }
-      }, onInvalidJsonHttp)
-    }
-  }
-
   const onInvalidJsonHttps = (err: unknown): Response =>
     handleErrorSync(invalidJsonError(err), true, useHeaders, hstsEnv)
-
-  if (
-    useHeaders &&
-    routeOverrides === null &&
-    paramsStandard === null &&
-    queryStandard === null &&
-    bodyStandard === null &&
-    !isParameterized
-  ) {
-    return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== currentIpServer && server !== undefined) trackServer(server)
-      const h = req.headers
-      let https = false
-      if (checkUrl) {
-        const rawUrl = req.url
-        https = hstsEnv !== false && isHttpsUrl(rawUrl)
-        if (rejectMethodOverride) {
-          const qIdx = rawUrl.indexOf("?")
-          const badHeader = findMethodOverrideHeader(h)
-          const bad =
-            badHeader !== null
-              ? badHeader
-              : qIdx >= 0 && urlHasQueryKey(rawUrl, qIdx, "_method")
-                ? "_method"
-                : null
-          if (bad !== null) {
-            return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-          }
-        }
-      }
-      const ct = h.get("content-type")
-      const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
-      if (clHeader === null) return dispatchWithEnv(cr, EMPTY_PARAMS, req, https, warmBooted)
-      const cl = +clHeader
-      if (cl > bodyLimitBytes) {
-        return handleErrorSync(payloadTooLarge(cl, bodyLimitBytes), https, true, hstsEnv)
-      }
-      if (!(cl > 0)) return dispatchWithEnv(cr, EMPTY_PARAMS, req, https, warmBooted)
-      return req.json().then(
-        (parsed: unknown): Response | Promise<Response> => {
-          try {
-            if (maxJsonDepth > 0 && cl > maxJsonDepth * 2) assertJsonDepth(parsed, maxJsonDepth)
-            if (rejectProtoKeys) assertNoProtoKeys(parsed)
-            const out = handlerFn(new RequestContext(req, EMPTY_PARAMS, staticCtx, parsed))
-            if (!https) {
-              if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-              if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-                return Response.json(out, INIT_JSON_200)
-              }
-              return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-            }
-            return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
-          } catch (e) {
-            return handleErrorSync(e, https, true, hstsEnv)
-          }
-        },
-        https ? onInvalidJsonHttps : onInvalidJsonHttp,
-      )
-    }
-  }
 
   return (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
@@ -530,11 +421,14 @@ function compileJsonPostHandler(
     const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
     if (clHeader === null) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
     const cl = +clHeader
+    if (cl > bodyLimitBytes) {
+      return handleErrorSync(payloadTooLarge(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
+    }
     if (!(cl > 0)) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
 
     let validatedParams = rawParams
     let validatedQuery: unknown = QUERY_UNSET
-    if (paramsStandard !== null || queryStandard !== null) {
+    if (hasParamsOrQuery) {
       try {
         if (paramsStandard !== null) {
           const v = validateSyncOrAsync(paramsStandard, rawParams)
@@ -552,10 +446,6 @@ function compileJsonPostHandler(
       } catch (e) {
         return handleErrorSync(e, https, useHeaders, hstsEnv)
       }
-    }
-
-    if (cl > bodyLimitBytes) {
-      return handleErrorSync(payloadTooLarge(cl, bodyLimitBytes), https, useHeaders, hstsEnv)
     }
 
     return req.json().then(
@@ -596,62 +486,48 @@ function compileJsonPostHandler(
   }
 }
 
-/** Flat top-level closure for secure-by-default Bun native routes. */
+/** Flat top-level closure for secure-by-default no-input Bun native routes. */
 function compileSecureHandler(
   fn: RouteHandler,
   staticCtx: AppContext,
   timeoutMs: number,
+  useHeaders: boolean,
+  rejectMethodOverride: boolean,
   hstsEnv: string | false,
+  routeOverrides: Record<string, string> | null,
   mayMutateHeaders: boolean,
   isParameterized: boolean,
 ): BunRouteHandler {
-  if (isParameterized) {
-    return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== currentIpServer && server !== undefined) trackServer(server)
-      const rawUrl = req.url
-      const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-      const qIdx = rawUrl.indexOf("?")
-      const bad = checkMethodOverride(req, rawUrl, qIdx)
-      if (bad !== null) {
-        return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-      }
-      try {
-        const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
-        const out = fn(new RequestContext(req, params, staticCtx))
-        if (!https) {
-          if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-          if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-            return Response.json(out, INIT_JSON_200)
-          }
-          return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-        }
-        return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
-      } catch (e) {
-        return handleErrorSync(e, https, true, hstsEnv)
-      }
-    }
-  }
+  const checkUrl = rejectMethodOverride || hstsEnv !== false
   return (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
-    const rawUrl = req.url
-    const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-    const qIdx = rawUrl.indexOf("?")
-    const bad = checkMethodOverride(req, rawUrl, qIdx)
-    if (bad !== null) {
-      return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
+    let https = false
+    if (checkUrl) {
+      const rawUrl = req.url
+      https = hstsEnv !== false && isHttpsUrl(rawUrl)
+      if (rejectMethodOverride) {
+        const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+        if (bad !== null) {
+          return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+        }
+      }
     }
     try {
-      const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
-      if (!https) {
-        if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-          return Response.json(out, INIT_JSON_200)
-        }
-        return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-      }
-      return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
+      const params = isParameterized
+        ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+        : EMPTY_PARAMS
+      const out = fn(new RequestContext(req, params, staticCtx))
+      return finishSecureOutput(
+        out,
+        https,
+        useHeaders,
+        hstsEnv,
+        routeOverrides,
+        mayMutateHeaders,
+        timeoutMs,
+      )
     } catch (e) {
-      return handleErrorSync(e, https, true, hstsEnv)
+      return handleErrorSync(e, https, useHeaders, hstsEnv)
     }
   }
 }
@@ -719,56 +595,17 @@ export function buildBunRoutes(
         return compileMinimalHandler(fn, staticCtx, timeoutMs, isParameterized)
       }
 
-      const checkUrl = rejectMethodOverride || hstsEnv !== false
-      const canDirectPrebake = useHeaders && routeOverrides === null
-
-      if (canDirectPrebake && rejectMethodOverride) {
-        return compileSecureHandler(
-          fn,
-          staticCtx,
-          timeoutMs,
-          hstsEnv,
-          mayMutateHeaders,
-          isParameterized,
-        )
-      }
-
-      return (req: Request, server?: unknown): Response | Promise<Response> => {
-        if (server !== currentIpServer && server !== undefined) trackServer(server)
-        let https = false
-        if (checkUrl) {
-          const rawUrl = req.url
-          https = hstsEnv !== false && isHttpsUrl(rawUrl)
-          if (rejectMethodOverride) {
-            const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
-            if (bad !== null) {
-              return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
-            }
-          }
-        }
-        try {
-          const out = fn(
-            new RequestContext(
-              req,
-              isParameterized
-                ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-                : EMPTY_PARAMS,
-              staticCtx,
-            ),
-          )
-          return finishSecureOutput(
-            out,
-            https,
-            useHeaders,
-            hstsEnv,
-            routeOverrides,
-            mayMutateHeaders,
-            timeoutMs,
-          )
-        } catch (e) {
-          return handleErrorSync(e, https, useHeaders, hstsEnv)
-        }
-      }
+      return compileSecureHandler(
+        fn,
+        staticCtx,
+        timeoutMs,
+        useHeaders,
+        rejectMethodOverride,
+        hstsEnv,
+        routeOverrides,
+        mayMutateHeaders,
+        isParameterized,
+      )
     }
 
     // Fast path 2: sync-validated non-body routes (GET/HEAD/OPTIONS with params/query/headers schemas).
