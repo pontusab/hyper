@@ -30,7 +30,7 @@ export const LOGO_SPONSORS: readonly LogoSponsor[] = [
   {
     slug: "trycomp",
     name: "Comp AI",
-    tier: "silver",
+    tier: "gold",
     url: "https://trycomp.ai?ref=hyper",
     tagline: "AI compliance automation for SOC 2, ISO 27001 & HIPAA",
   },

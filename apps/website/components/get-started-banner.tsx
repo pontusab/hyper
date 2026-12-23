@@ -1,8 +1,10 @@
 "use client"
 
-import { X } from "lucide-react"
+import { ArrowUpRight, X } from "lucide-react"
 import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
+import { SPONSOR_WORDMARKS } from "@/lib/sponsor-wordmarks"
+import { GOLD_SPONSORS } from "@/lib/sponsors"
 import { CREATE_CMD, trackCommandCopied } from "./create-command"
 
 const DISMISS_KEY = "hyper:get-started-banner:dismissed"
@@ -14,6 +16,8 @@ export function GetStartedBanner() {
   const [copied, setCopied] = useState(false)
 
   const isHome = pathname === "/"
+  const featuredSponsor = GOLD_SPONSORS[0]
+  const featuredWordmark = featuredSponsor ? SPONSOR_WORDMARKS[featuredSponsor.slug] : undefined
 
   useEffect(() => {
     if (isHome) return
@@ -86,6 +90,45 @@ export function GetStartedBanner() {
         >
           {copied ? <span className="text-white">Copied</span> : CREATE_CMD}
         </button>
+
+        {featuredSponsor ? (
+          <a
+            href={featuredSponsor.url}
+            target="_blank"
+            rel="noreferrer"
+            title={
+              featuredSponsor.tagline
+                ? `${featuredSponsor.name} — ${featuredSponsor.tagline}`
+                : featuredSponsor.name
+            }
+            aria-label={`Sponsored by ${featuredSponsor.name}`}
+            className="group mt-3.5 flex items-center justify-between gap-2 border-t border-white/6 pt-3 text-zinc-400 transition-colors hover:text-white focus-visible:text-white focus-visible:outline-none"
+          >
+            <span className="font-mono text-[10px] tracking-[0.12em] text-zinc-500 uppercase transition-colors group-hover:text-zinc-400">
+              Sponsored by
+            </span>
+            <span className="inline-flex items-center gap-1.5">
+              {featuredWordmark ? (
+                <svg
+                  viewBox={featuredWordmark.viewBox}
+                  aria-hidden="true"
+                  fill="currentColor"
+                  style={{ height: 14 }}
+                  className="w-auto text-zinc-200 transition-colors group-hover:text-white"
+                >
+                  {featuredWordmark.paths.map((path, idx) => (
+                    <path key={idx} d={path.d} fillRule={path.fillRule} />
+                  ))}
+                </svg>
+              ) : (
+                <span className="text-xs font-medium text-zinc-200 group-hover:text-white">
+                  {featuredSponsor.name}
+                </span>
+              )}
+              <ArrowUpRight className="link-arrow size-3 text-zinc-600 transition-colors group-hover:text-white" />
+            </span>
+          </a>
+        ) : null}
       </div>
     </aside>
   )
