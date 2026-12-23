@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1214.2,
-        "gzipKb": 327,
+        "minKb": 1233.4,
+        "gzipKb": 332.4,
         "externalDeps": 0
       },
       "runtime": {
@@ -356,6 +356,21 @@
         "rpsDeltaPct": -56.1
       },
       "tags": ["0 deps", "Bun.hash.xxHash3", "304"]
+    },
+    "evlog": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 5.1,
+        "gzipKb": 2.3,
+        "externalDeps": 1,
+        "peerSdks": ["evlog"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: evlog", "wide-event", "ALS"]
     },
     "flags": {
       "tier": "io",

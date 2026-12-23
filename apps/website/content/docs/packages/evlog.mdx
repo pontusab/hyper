@@ -1,0 +1,120 @@
+---
+title: "@hyper/evlog"
+seoTitle: evlog Wide-Event Observability for Hyper APIs
+description: Native evlog integration for Hyper with one-line config, typed ctx.log, AsyncLocalStorage useLogger(), structured errors, streaming deferral, and drains.
+---
+
+`@hyper/evlog` wires [evlog](https://www.evlog.dev) wide-event observability into Hyper in one line. Every request emits a single structured event with your route context, audit trail, error `why`/`fix` fields, duration, and status, routed to any evlog drain (Axiom, OTLP, Sentry, Datadog, PostHog, Better Stack, HyperDX, Loki, ClickHouse, or local `.evlog/logs`).
+
+## Install
+
+```bash title="Terminal"
+hyper add evlog
+```
+
+## Quick start
+
+Define your configuration once in `evlog.config.ts` and pass it directly to `evlog()`. No `initLogger()`, `toLoggerConfig()`, `toMiddlewareOptions()`, or context generic boilerplate is required:
+
+```ts title="evlog.config.ts"
+import { defineEvlog } from "evlog"
+import { createAxiomDrain } from "evlog/axiom"
+
+export default defineEvlog({
+  service: "orders-api",
+  drain: createAxiomDrain(),
+  sampling: {
+    rates: { info: 10 },
+    keep: [{ status: 400 }, { duration: 1000 }],
+  },
+})
+```
+
+```ts title="src/app.ts"
+import { hyper } from "@hyper/core"
+import { evlog, useLogger } from "@hyper/evlog"
+import config from "./evlog.config.ts"
+
+async function loadOrder(id: string) {
+  useLogger().set({ order: { id, status: "paid" } })
+  return { id, status: "paid" }
+}
+
+export default hyper()
+  .use(evlog(config))
+  .get("/orders/:id", async ({ params, ctx }) => {
+    ctx.log.set({ actor: { role: "member" } })
+    return loadOrder(params.id)
+  })
+```
+
+You can also configure inline without a config file:
+
+```ts title="src/app.ts"
+import { hyper } from "@hyper/core"
+import { evlog } from "@hyper/evlog"
+import { createFsDrain } from "evlog/fs"
+
+export default hyper()
+  .use(evlog({ service: "orders-api", drain: createFsDrain() }))
+  .get("/health", "ok")
+```
+
+## Accessing the logger
+
+- **`ctx.log`** — typed as `ForkableLogger` automatically on every route handler after `.use(evlog(...))`, with no `declare module` augmentation needed.
+- **`useLogger()`** — returns the same request-scoped logger from services, repositories, and middleware via `AsyncLocalStorage` (throws outside a request).
+- **`getLogger()`** — non-throwing twin that returns `undefined` outside a request.
+- **`ctx.log.fork(label, fn)`** — runs background work under a correlated child logger (`operation` and `_parentRequestId`) that emits its own wide event when finished.
+
+## Structured errors
+
+Both `@hyper/core`'s `createError()` (`HyperError`) and `evlog`'s `createError()` (`EvlogError`) work seamlessly. Both share `status`, `code`, `message`, `why`, and `fix`:
+
+```ts title="src/routes/tickets.ts"
+import { hyper } from "@hyper/core"
+import { evlog } from "@hyper/evlog"
+import { createError } from "evlog"
+
+export default hyper()
+  .use(evlog({ service: "tickets" }))
+  .post("/tickets", ({ ctx }) => {
+    ctx.log.set({ actor: { id: "bot_7", role: "viewer" } })
+    throw createError({
+      status: 403,
+      code: "TICKET_DENIED",
+      message: "Ticket creation denied",
+      why: "Viewers cannot open tickets",
+      fix: "Ask a workspace admin to review the role",
+      internal: { policyVersion: "2026-q4" },
+    })
+  })
+```
+
+`EvlogError` is bridged to a `HyperError` wire response (compatible with `formatError: problemJson()` for RFC 9457), while `internal` is stripped from the HTTP response and kept only in the emitted wide event. Non-`EvlogError`, non-`HyperError` exceptions remain masked as `500 Internal Server Error` on the wire.
+
+## Streaming responses
+
+SSE (`sse()`), NDJSON (`application/x-ndjson`), and Vercel AI SDK UI message streams automatically defer wide-event emission until the stream finishes, errors, or is cancelled. Any `ctx.log.set()` calls made mid-stream (for example inside an AI tool callback or generator) are included on the request's wide event.
+
+## Security defaults
+
+- **PII and secret redaction is on by default** (`redact: true`), and any keys declared in Hyper's `env.secrets` are automatically added to `redact.paths`. Pass `redact: false` only if you explicitly accept logging unredacted fields.
+- **Incoming `X-Request-Id` headers are sanitized** (printable ASCII, no quotes, whitespace, or control characters, max 128 chars) before entering logs; invalid values are replaced with a fresh UUIDv7.
+- **Sensitive HTTP headers** (`authorization`, `cookie`, `set-cookie`, `x-api-key`) are stripped from drain and enricher contexts.
+- **Graceful shutdown** flushes buffered `createDrainPipeline` batches when `app.dispose()` or `SIGTERM`/`SIGINT` fires.
+
+## Options
+
+All options from evlog's `EvlogConfig` (`service`, `environment`, `drain`, `enrich`, `keep`, `include`, `exclude`, `routes`, `sampling`, `redact`, `plugins`, `pretty`, `silent`, `waitUntil`) are supported, plus:
+
+| Option                | Default | Description                                                                                              |
+| --------------------- | ------- | -------------------------------------------------------------------------------------------------------- |
+| `includeRoutePattern` | `true`  | Attach the matched route pattern (e.g. `"/orders/:id"`) as `route` alongside the concrete `path`.        |
+| `bridgeEvlogErrors`   | `true`  | Convert thrown `EvlogError`s to `HyperError` wire responses (stripping `internal`). Set `false` to mask. |
+| `logUnmatched`        | `true`  | Emit wide events for unmatched `404`, `405`, and `preRoute` responses (respects `include`/`exclude`).    |
+| `honorRequestId`      | `true`  | Honor sanitized incoming `X-Request-Id` headers; otherwise generate a UUIDv7.                            |
+| `setRequestIdHeader`  | `false` | Echo the resolved request ID on the response `X-Request-Id` header when absent.                          |
+| `flushTimeoutMs`      | `5000`  | Deadline in milliseconds for `flushPendingDrains()` on `app.dispose()`.                                  |
+
+For low-level `app({ plugins: [...] })` usage, import `evlogPlugin` instead of `evlog`.

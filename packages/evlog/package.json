@@ -1,0 +1,43 @@
+{
+  "name": "@hyper/evlog",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Native evlog wide-event observability for Hyper — typed ctx.log, useLogger(), structured errors, audit trails, streaming deferral, and drains.",
+  "hyper": {
+    "title": "evlog",
+    "docs": "https://hyperjs.ai/docs/packages/evlog"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "evlog": "^2.40.0 || ^3.0.0-beta.0 || ^3.0.0"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@types/bun": "1.5.0",
+    "evlog": "^2.41.0"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

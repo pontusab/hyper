@@ -110,6 +110,7 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
   arcjet: { scope: "io", tier: "io", tags: ["peer: @arcjet/bun", "network I/O", "clientIp()"] },
   "better-auth": { scope: "io", tier: "io", tags: ["peer: better-auth", "auth routes", "I/O"] },
   clerk: { scope: "io", tier: "io", tags: ["peer: @clerk/backend", "JWKS verify", "I/O"] },
+  evlog: { scope: "io", tier: "io", tags: ["peer: evlog", "wide-event", "ALS"] },
   flags: { scope: "io", tier: "io", tags: ["OpenFeature", "provider I/O"] },
   inngest: { scope: "io", tier: "io", tags: ["peer: inngest", "webhook route", "I/O"] },
   polar: { scope: "io", tier: "io", tags: ["peer: @polar-sh/sdk", "billing routes", "I/O"] },

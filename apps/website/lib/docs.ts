@@ -49,6 +49,7 @@ const PACKAGES = [
   "effect",
   "env",
   "etag",
+  "evlog",
   "flags",
   "health",
   "idempotency",

@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`@hyper/evlog`:** native [evlog](https://www.evlog.dev) wide-event observability integration with one-line `evlog(config)` setup (accepts `evlog.config.ts` directly without manual `initLogger`/`toLoggerConfig`/`toMiddlewareOptions` boilerplate), automatic `ctx.log` typing (`ForkableLogger`), `useLogger()`/`getLogger()` via `AsyncLocalStorage`, `log.fork()` and `log.audit()`, `EvlogError` & `HyperError` bridging (compatible with RFC 9457 `formatError`, keeping `EvlogError.internal` strictly in server logs), safe-by-default PII + `env.secrets` redaction, sanitized `X-Request-Id`, deferred streaming emission for SSE/NDJSON/AI SDK responses, graceful `dispose()` drain flushing, and full `app.fetch()` / `Bun.serve` / `app.invoke()` parity.
+
 ### Fixed
 
 - **`@hyper/core`:** `readTextBody()` no longer skips reading `req.body` when `Content-Length: 0` is spoofed on a request carrying a body, closing a `bodyLimitBytes` bypass on `app.fetch()`.

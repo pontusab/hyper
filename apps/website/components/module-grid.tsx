@@ -321,6 +321,12 @@ const modules = [
     summary: "Bot detection, shield WAF, and rate limiting wired to clientIp().",
     path: "M14 2L17 11L26 14L17 17L14 26L11 17L2 14L11 11Z",
   },
+  {
+    name: "evlog",
+    category: "Integrations",
+    summary: "Wide-event observability with typed ctx.log, useLogger(), and drains.",
+    path: "M4 5H24V19H4ZM8 9H16M8 12H20M8 15H13M4 23H18M22 23H24",
+  },
   ...["ArkType", "Valibot", "Zod"].map((library) => ({
     name: `openapi-${library.toLowerCase()}`,
     category: "API",

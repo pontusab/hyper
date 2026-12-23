@@ -47,6 +47,7 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   stripe: "Integrations",
   polar: "Integrations",
   sentry: "Integrations",
+  evlog: "Integrations",
   posthog: "Integrations",
   flags: "Integrations",
   inngest: "Integrations",

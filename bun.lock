@@ -375,6 +375,19 @@
         "@hyper/core": "workspace:*",
       },
     },
+    "packages/evlog": {
+      "name": "@hyper/evlog",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@hyper/core": "workspace:*",
+        "@types/bun": "1.5.0",
+        "evlog": "^2.41.0",
+      },
+      "peerDependencies": {
+        "@hyper/core": "workspace:*",
+        "evlog": "^2.40.0 || ^3.0.0-beta.0 || ^3.0.0",
+      },
+    },
     "packages/flags": {
       "name": "@hyper/flags",
       "version": "1.0.0",
@@ -908,6 +921,8 @@
     "@hyper/env": ["@hyper/env@workspace:packages/env"],
 
     "@hyper/etag": ["@hyper/etag@workspace:packages/etag"],
+
+    "@hyper/evlog": ["@hyper/evlog@workspace:packages/evlog"],
 
     "@hyper/flags": ["@hyper/flags@workspace:packages/flags"],
 
@@ -1616,6 +1631,8 @@
     "estree-util-visit": ["estree-util-visit@2.0.0", "", { "dependencies": { "@types/estree-jsx": "^1.0.0", "@types/unist": "^3.0.0" } }, "sha512-m5KgiH85xAhhW8Wta0vShLcUvOsh3LLPI2YVwcbio1l7E09NTLL1EyMZFM1OyWowoH0skScNbhOPl4kcBgzTww=="],
 
     "estree-walker": ["estree-walker@3.0.3", "", { "dependencies": { "@types/estree": "^1.0.0" } }, "sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g=="],
+
+    "evlog": ["evlog@2.41.0", "", { "peerDependencies": { "@nestjs/common": ">=11.0.0", "@nestjs/core": ">=11.0.0", "@nuxt/kit": "^4.0.0 || ^5.0.0-0", "@orpc/server": ">=1.0.0", "@tanstack/start-client-core": "^1.170.39", "ai": ">=6.0.0 <8.0.0", "effect": "^4.0.0", "elysia": ">=1.2.0 || ^2.0.0-0", "eve": ">=0.30.0", "express": ">=4.18.0 || >=5.0.0", "fastify": ">=5.0.0", "h3": "^1.15.11 || ^2.0.0", "hono": ">=4.0.0", "next": ">=15.0.0", "nitro": ">=3.0.0-0 <4.0.0-0 || >=3.0.260311-beta <4.0.0-0 || >=3.0.261029-rc <4.0.0-0 || >=3.0.261103-rc <4.0.0-0", "nitropack": "^2.13.6", "react": ">=18.0.0 || >=19.0.0", "react-router": ">=7.9.0", "vite": "^6.0.0 || ^7.0.0 || ^8.0.0" }, "optionalPeers": ["@nestjs/common", "@nestjs/core", "@nuxt/kit", "@orpc/server", "@tanstack/start-client-core", "ai", "effect", "elysia", "eve", "express", "fastify", "h3", "hono", "next", "nitro", "nitropack", "react", "react-router", "vite"], "bin": { "evlog": "./bin/evlog.mjs" } }, "sha512-gCx+CFfDTQRYVamseLOSQyWWRGZ01p9nI7Lrh9BF2CcsCZINaX6BGN/vIsCUM94ojKLO/qT+JrAKQRUZkHPq1w=="],
 
     "example-ai": ["example-ai@workspace:apps/examples/ai"],
 
