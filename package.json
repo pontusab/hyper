@@ -23,6 +23,7 @@
     "bench": "bun run ./tools/bench.ts",
     "bench:full": "bun run ./tools/bench-suite.ts",
     "bench:tfb": "bun run ./tools/bench-techempower.ts",
+    "bench:packages": "bun run ./tools/bench-packages.ts",
     "bench:pkg": "bun run --filter='packages/*' bench 2>/dev/null || true",
     "native-only": "bun run ./tools/native-only-check.ts",
     "registry:check": "bun run ./tools/build-registry.ts",

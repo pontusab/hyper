@@ -1669,3 +1669,57 @@ html[data-theme="light"] .docs-nav-icon-active {
   color: #181715;
   filter: none;
 }
+
+/* Package perf impact trigger & popover */
+.perf-tier-zero {
+  color: #6ee7b7;
+}
+.perf-tier-sub {
+  color: #8ce0ff;
+}
+.perf-tier-us {
+  color: #f6c478;
+}
+.perf-tier-route {
+  color: #a1a1aa;
+}
+.perf-tier-io {
+  color: #a1a1aa;
+}
+
+html[data-theme="light"] .perf-tier-zero {
+  color: #047857;
+}
+html[data-theme="light"] .perf-tier-sub {
+  color: #0f5c78;
+}
+html[data-theme="light"] .perf-tier-us {
+  color: #9a5b13;
+}
+html[data-theme="light"] .perf-tier-route,
+html[data-theme="light"] .perf-tier-io {
+  color: #5c5851;
+}
+
+html[data-theme="light"] .perf-trigger {
+  background: #ece7dc;
+  border-color: rgba(24, 23, 21, 0.14);
+  color: #181715;
+}
+html[data-theme="light"] .perf-trigger:hover,
+html[data-theme="light"] .perf-trigger:focus-visible {
+  border-color: rgba(24, 23, 21, 0.35);
+  background: #e5dfd2;
+}
+
+html[data-theme="light"] .perf-popover {
+  background: #f3efe7;
+  border-color: rgba(24, 23, 21, 0.18);
+  box-shadow: 0 14px 36px rgba(24, 23, 21, 0.14);
+}
+html[data-theme="light"] .perf-popover dt {
+  color: #6b655c;
+}
+html[data-theme="light"] .perf-popover dd {
+  color: #181715;
+}

@@ -18,11 +18,17 @@
 
 import { readFile, readdir, stat } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
-import type { RegistryComponent, RegistryFile, RegistryIndex } from "../registry-types.ts"
+import type {
+  PackagePerf,
+  RegistryComponent,
+  RegistryFile,
+  RegistryIndex,
+} from "../registry-types.ts"
 
 const ROOT = resolve(import.meta.dir, "../..")
 const PACKAGES_DIR = join(ROOT, "packages")
 const HAND_AUTHORED_DIR = join(ROOT, "packages/cli/registry-sources")
+const PERF_SNAPSHOT_PATH = join(ROOT, "apps/website/lib/package-perf.json")
 
 const SKIP_PACKAGES = new Set(["cli", "create-hyper"])
 const NPM_SCOPE = "@hyper"
@@ -185,6 +191,15 @@ function metaFields(meta: MetaFields): MetaFields {
 
 interface BuildContext {
   readonly subpathsByComponent: Map<string, Record<string, string>>
+  readonly perfByComponent: Readonly<Record<string, PackagePerf>>
+}
+
+async function loadPerfSnapshot(): Promise<Readonly<Record<string, PackagePerf>>> {
+  if (!(await exists(PERF_SNAPSHOT_PATH))) return {}
+  const data = await readJson<{ readonly packages?: Record<string, PackagePerf> }>(
+    PERF_SNAPSHOT_PATH,
+  )
+  return data.packages ?? {}
 }
 
 async function buildPackageComponent(
@@ -234,6 +249,7 @@ async function buildPackageComponent(
     }
   }
 
+  const perf = ctx.perfByComponent[componentName]
   return {
     name: componentName,
     version: pkg.version,
@@ -245,6 +261,7 @@ async function buildPackageComponent(
     files,
     subpaths: buildSubpathMap(pkg),
     ...metaFields(pkg.hyper ?? {}),
+    ...(perf !== undefined && { perf }),
   }
 }
 
@@ -313,6 +330,7 @@ async function buildHandAuthoredComponent(
     ? rewriteImports(await readText(readmePath), ctx.subpathsByComponent)
     : ""
 
+  const perf = ctx.perfByComponent[manifest.name]
   return {
     name: manifest.name,
     version: manifest.version,
@@ -324,6 +342,7 @@ async function buildHandAuthoredComponent(
     files,
     subpaths: manifest.subpaths ?? {},
     ...metaFields(manifest),
+    ...(perf !== undefined && { perf }),
   }
 }
 
@@ -351,8 +370,11 @@ async function loadSubpathMaps(): Promise<Map<string, Record<string, string>>> {
  * cache strategy on top.
  */
 export async function buildAll(): Promise<RegistryComponent[]> {
-  const subpathsByComponent = await loadSubpathMaps()
-  const ctx: BuildContext = { subpathsByComponent }
+  const [subpathsByComponent, perfByComponent] = await Promise.all([
+    loadSubpathMaps(),
+    loadPerfSnapshot(),
+  ])
+  const ctx: BuildContext = { subpathsByComponent, perfByComponent }
   const components: RegistryComponent[] = []
 
   const pkgDirs = await readdir(PACKAGES_DIR, { withFileTypes: true })
@@ -387,6 +409,7 @@ export function buildIndex(components: readonly RegistryComponent[]): RegistryIn
       registryDeps: c.registryDeps,
       fileCount: c.files.length,
       ...(c.title !== undefined && { title: c.title }),
+      ...(c.perf !== undefined && { perf: c.perf }),
     })),
   }
 }

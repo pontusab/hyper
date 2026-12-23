@@ -47,4 +47,17 @@ TFB_SERVER_WORKERS=1 TFB_LOAD_WORKERS=2 TFB_CONNS=64 TFB_DURATION_MS=2000 bun ru
 
 Results are written to `bench-reports/techempower.json`.
 
+## Package impact
+
+Every package doc page, registry manifest (`/r/<name>.json`, `/r/index.json`), `/mcp` response, and `hyper add <pkg> --info` output includes measured bundle delta and runtime impact from [`tools/bench-packages.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-packages.ts):
+
+- **Bundle delta** — minified (`Bun.build({ minify: true, target: "bun" })`) and level-9 gzipped KB added on top of `@hyper/core`, with required npm peer SDKs marked external and counted separately (`core`, `client`, `cli`, and `create-hyper` report standalone totals; `agent-rules` ships `0 B` runtime JS).
+- **Hot-path latency** — median per-request overhead (`+µs/req`) across 7 interleaved rounds of 50,000 in-process `app.fetch()` calls against bare `@hyper/core`, with preflight assertions verifying each middleware actually ran.
+- **Execution scope** — packages that only run at boot, build, or dev time report `0 µs/req`; route-scoped handlers report `route`; external SDK wrappers report `Network I/O` instead of synthetic req/s figures.
+
+```bash title="Terminal"
+bun run bench:packages               # full bundle + hot-path latency snapshot
+bun run bench:packages --bundle-only # deterministic bundle sizes only
+```
+
 See [Comparison](/docs/comparison) for differences beyond speed.

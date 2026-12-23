@@ -1,0 +1,790 @@
+{
+  "date": "2026-12-23",
+  "bunVersion": "1.5.0",
+  "platform": "darwin/arm64",
+  "cpuModel": "Apple M4",
+  "iterations": 50000,
+  "rounds": 7,
+  "coreBaseline": {
+    "p50Us": 0.36,
+    "rps": 2756460,
+    "minKb": 75.1,
+    "gzipKb": 24.7
+  },
+  "packages": {
+    "agent-rules": {
+      "tier": "zero",
+      "scope": "dev",
+      "standalone": true,
+      "bundle": {
+        "minKb": 0,
+        "gzipKb": 0,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 B runtime", "AGENTS.md"]
+    },
+    "api-key": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3.3,
+        "gzipKb": 1.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.35,
+        "rpsDeltaPct": -40.6
+      },
+      "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
+    },
+    "arcjet": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 1.3,
+        "gzipKb": 0.7,
+        "externalDeps": 1,
+        "peerSdks": ["@arcjet/bun"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @arcjet/bun", "network I/O", "clientIp()"]
+    },
+    "auth": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 1,
+        "gzipKb": 0.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "route-scoped", "ctx.auth"]
+    },
+    "auth-jwt": {
+      "tier": "us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 8.3,
+        "gzipKb": 3.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 1.09,
+        "rpsDeltaPct": -67.4
+      },
+      "tags": ["0 deps", "HMAC/JWKS", "AOT"]
+    },
+    "basic-auth": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 2,
+        "gzipKb": 1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.46,
+        "rpsDeltaPct": -46.2
+      },
+      "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
+    },
+    "better-auth": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 1.9,
+        "gzipKb": 1.1,
+        "externalDeps": 1,
+        "peerSdks": ["better-auth"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: better-auth", "auth routes", "I/O"]
+    },
+    "billing": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 0.9,
+        "gzipKb": 0.5,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "checkout/portal", "route-scoped"]
+    },
+    "cache": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3.2,
+        "gzipKb": 1.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.48,
+        "rpsDeltaPct": -47.6
+      },
+      "tags": ["0 deps", "LRU + SWR", "xxHash3"]
+    },
+    "circuit-breaker": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 2.2,
+        "gzipKb": 1.1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "O(1) state", "AOT"]
+    },
+    "clerk": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 1.5,
+        "gzipKb": 0.8,
+        "externalDeps": 1,
+        "peerSdks": ["@clerk/backend"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @clerk/backend", "JWKS verify", "I/O"]
+    },
+    "cli": {
+      "tier": "zero",
+      "scope": "dev",
+      "standalone": true,
+      "bundle": {
+        "minKb": 1105.1,
+        "gzipKb": 299.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["dev/build CLI", "0 server cost"]
+    },
+    "client": {
+      "tier": "zero",
+      "scope": "dev",
+      "standalone": true,
+      "bundle": {
+        "minKb": 10.7,
+        "gzipKb": 4.3,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "client SDK", "typed RPC"]
+    },
+    "compress": {
+      "tier": "us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 4,
+        "gzipKb": 1.7,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 5.09,
+        "rpsDeltaPct": -82.3
+      },
+      "tags": ["0 deps", "Bun.zstd/gzip", "streaming"]
+    },
+    "context-storage": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 1.7,
+        "gzipKb": 0.8,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.19,
+        "rpsDeltaPct": -24.3
+      },
+      "tags": ["0 deps", "AsyncLocalStorage", "UUIDv7"]
+    },
+    "core": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "standalone": true,
+      "bundle": {
+        "minKb": 75.1,
+        "gzipKb": 24.7,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.36,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "Bun.serve", "AOT"]
+    },
+    "cors": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 2.3,
+        "gzipKb": 1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.34,
+        "rpsDeltaPct": -34.5
+      },
+      "tags": ["0 deps", "pre-compiled", "AOT"]
+    },
+    "create-hyper": {
+      "tier": "zero",
+      "scope": "dev",
+      "standalone": true,
+      "bundle": {
+        "minKb": 0,
+        "gzipKb": 0.1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["scaffolder", "0 server cost"]
+    },
+    "cron": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 6.3,
+        "gzipKb": 2.8,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "bitmask match", "background"]
+    },
+    "csp": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 2,
+        "gzipKb": 1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "pre-baked headers", "AOT"]
+    },
+    "dev-mcp": {
+      "tier": "zero",
+      "scope": "dev",
+      "bundle": {
+        "minKb": 8.5,
+        "gzipKb": 3.2,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["dev only", "local MCP"]
+    },
+    "effect": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 21.3,
+        "gzipKb": 7,
+        "externalDeps": 1,
+        "peerSdks": ["effect"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: effect", "route-scoped", "Layers"]
+    },
+    "env": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 18.3,
+        "gzipKb": 5.4,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "boot-time only", "secret redact"]
+    },
+    "etag": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 1.7,
+        "gzipKb": 0.8,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.85,
+        "rpsDeltaPct": -56.1
+      },
+      "tags": ["0 deps", "Bun.hash.xxHash3", "304"]
+    },
+    "flags": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 0.6,
+        "gzipKb": 0.3,
+        "externalDeps": 2,
+        "peerSdks": ["@openfeature/core", "@openfeature/server-sdk"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["OpenFeature", "provider I/O"]
+    },
+    "health": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 2.5,
+        "gzipKb": 1.2,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "probe routes", "drain mode"]
+    },
+    "idempotency": {
+      "tier": "us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3.4,
+        "gzipKb": 1.7,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 1.95,
+        "rpsDeltaPct": -63.5
+      },
+      "tags": ["0 deps", "caller-scoped", "AOT"]
+    },
+    "inngest": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 0.6,
+        "gzipKb": 0.4,
+        "externalDeps": 1,
+        "peerSdks": ["inngest"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: inngest", "webhook route", "I/O"]
+    },
+    "ip-filter": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3.5,
+        "gzipKb": 1.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "pre-compiled CIDR", "AOT"]
+    },
+    "llms-txt": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 3.4,
+        "gzipKb": 1.5,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "pre-rendered", "0 µs/req"]
+    },
+    "log": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 6,
+        "gzipKb": 2.8,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.2,
+        "rpsDeltaPct": -23.1
+      },
+      "tags": ["0 deps", "wide-event", "auto-redact"]
+    },
+    "mcp": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 5.8,
+        "gzipKb": 2.5,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["route-scoped", "JSON-RPC 2.0", "AOT"]
+    },
+    "msgpack": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 6.9,
+        "gzipKb": 2.4,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.91,
+        "rpsDeltaPct": -57.6
+      },
+      "tags": ["0 deps", "binary codec", "AOT"]
+    },
+    "openapi": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 9.3,
+        "gzipKb": 3.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "boot-compiled", "OpenAPI 3.1"]
+    },
+    "openapi-arktype": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 1.1,
+        "gzipKb": 0.5,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["boot-time", "ArkType"]
+    },
+    "openapi-valibot": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 4.2,
+        "gzipKb": 1.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["boot-time", "Valibot"]
+    },
+    "openapi-zod": {
+      "tier": "zero",
+      "scope": "boot",
+      "bundle": {
+        "minKb": 2.3,
+        "gzipKb": 1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["boot-time", "Zod"]
+    },
+    "otel": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3,
+        "gzipKb": 1.5,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "W3C traceparent", "OTLP"]
+    },
+    "polar": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 6.8,
+        "gzipKb": 2.7,
+        "externalDeps": 1,
+        "peerSdks": ["@polar-sh/sdk"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @polar-sh/sdk", "billing routes", "I/O"]
+    },
+    "posthog": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 0.7,
+        "gzipKb": 0.4,
+        "externalDeps": 1,
+        "peerSdks": ["posthog-node"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: posthog-node", "async flush", "I/O"]
+    },
+    "proxy": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 3.7,
+        "gzipKb": 1.8,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "zero-copy stream", "upstream I/O"]
+    },
+    "rate-limit": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 3.9,
+        "gzipKb": 1.9,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.1,
+        "rpsDeltaPct": -12.6
+      },
+      "tags": ["0 deps", "bounded LRU", "IPv6 /64"]
+    },
+    "sentry": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 0.8,
+        "gzipKb": 0.5,
+        "externalDeps": 1,
+        "peerSdks": ["@sentry/bun"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @sentry/bun", "error hook", "I/O"]
+    },
+    "session": {
+      "tier": "us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 6.2,
+        "gzipKb": 2.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 1.02,
+        "rpsDeltaPct": -57.2
+      },
+      "tags": ["0 deps", "HMAC cookie", "CSRF-bound"]
+    },
+    "static": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 5.5,
+        "gzipKb": 2.4,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "Bun.file()", "Range + 304"]
+    },
+    "stripe": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 7.3,
+        "gzipKb": 2.9,
+        "externalDeps": 1,
+        "peerSdks": ["stripe"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: stripe", "billing routes", "I/O"]
+    },
+    "subscribe": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 1.1,
+        "gzipKb": 0.6,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "SSE stream", "route-scoped"]
+    },
+    "supabase": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 6.6,
+        "gzipKb": 2.7,
+        "externalDeps": 1,
+        "peerSdks": ["@supabase/supabase-js"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "JWKS/HMAC", "webhook"]
+    },
+    "testing": {
+      "tier": "zero",
+      "scope": "dev",
+      "bundle": {
+        "minKb": 6.1,
+        "gzipKb": 2.6,
+        "externalDeps": 1,
+        "peerSdks": ["expect-type"]
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["0 deps", "in-process", "test only"]
+    },
+    "timing": {
+      "tier": "sub-us",
+      "scope": "hot-path",
+      "bundle": {
+        "minKb": 2.5,
+        "gzipKb": 1.1,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": 0.18,
+        "rpsDeltaPct": -20.1
+      },
+      "tags": ["0 deps", "Bun.nanoseconds", "Server-Timing"]
+    },
+    "trpc": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 2.1,
+        "gzipKb": 1.2,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["route-scoped", "tRPC adapter"]
+    },
+    "upstash": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 3,
+        "gzipKb": 1.4,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["QStash/Redis", "network I/O"]
+    },
+    "webhook": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 6.9,
+        "gzipKb": 2.7,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "HMAC-SHA256", "route-scoped"]
+    },
+    "workos": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 8.1,
+        "gzipKb": 3.3,
+        "externalDeps": 1,
+        "peerSdks": ["@workos-inc/node"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @workos-inc/node", "JWKS verify", "I/O"]
+    }
+  }
+}

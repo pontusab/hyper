@@ -20,6 +20,27 @@ export interface RegistryFile {
   readonly target?: string
 }
 
+export type PackagePerfTier = "zero" | "sub-us" | "us" | "route" | "io"
+export type PackagePerfScope = "hot-path" | "route" | "boot" | "dev" | "io"
+
+export interface PackagePerf {
+  readonly tier: PackagePerfTier
+  readonly scope: PackagePerfScope
+  /** True when `bundle` is standalone total rather than delta over `@hyper/core`. */
+  readonly standalone?: boolean
+  readonly bundle: {
+    readonly minKb: number
+    readonly gzipKb: number
+    readonly externalDeps: number
+    readonly peerSdks?: readonly string[]
+  }
+  readonly runtime: {
+    readonly overheadUs: number | null
+    readonly rpsDeltaPct: number | null
+  }
+  readonly tags: readonly string[]
+}
+
 export interface RegistryComponent {
   /** JSON Schema URL emitted by the registry — present in HTTP responses. */
   readonly $schema?: string
@@ -41,6 +62,8 @@ export interface RegistryComponent {
   readonly envVars?: Readonly<Record<string, string>>
   /** Markdown blurb printed after `hyper add`. */
   readonly docs?: string
+  /** Measured bundle delta and hot-path runtime impact. */
+  readonly perf?: PackagePerf
 }
 
 export interface RegistryIndexEntry {
@@ -50,6 +73,7 @@ export interface RegistryIndexEntry {
   readonly description: string
   readonly registryDeps: readonly string[]
   readonly fileCount: number
+  readonly perf?: PackagePerf
 }
 
 export interface RegistryIndex {

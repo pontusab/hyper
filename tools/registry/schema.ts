@@ -45,6 +45,38 @@ export const HYPER_CONFIG_SCHEMA = {
   additionalProperties: false,
 } as const
 
+const PACKAGE_PERF_SCHEMA = {
+  type: "object",
+  properties: {
+    tier: { type: "string", enum: ["zero", "sub-us", "us", "route", "io"] },
+    scope: { type: "string", enum: ["hot-path", "route", "boot", "dev", "io"] },
+    standalone: { type: "boolean" },
+    bundle: {
+      type: "object",
+      properties: {
+        minKb: { type: "number", minimum: 0 },
+        gzipKb: { type: "number", minimum: 0 },
+        externalDeps: { type: "integer", minimum: 0 },
+        peerSdks: { type: "array", items: { type: "string" } },
+      },
+      required: ["minKb", "gzipKb", "externalDeps"],
+      additionalProperties: false,
+    },
+    runtime: {
+      type: "object",
+      properties: {
+        overheadUs: { type: ["number", "null"] },
+        rpsDeltaPct: { type: ["number", "null"] },
+      },
+      required: ["overheadUs", "rpsDeltaPct"],
+      additionalProperties: false,
+    },
+    tags: { type: "array", items: { type: "string" } },
+  },
+  required: ["tier", "scope", "bundle", "runtime", "tags"],
+  additionalProperties: false,
+} as const
+
 export const REGISTRY_ITEM_SCHEMA = {
   $schema: "http://json-schema.org/draft-07/schema#",
   $id: REGISTRY_ITEM_SCHEMA_URL,
@@ -106,6 +138,7 @@ export const REGISTRY_ITEM_SCHEMA = {
       type: "string",
       description: "Markdown blurb printed by the CLI after install.",
     },
+    perf: PACKAGE_PERF_SCHEMA,
   },
   required: [
     "name",
@@ -143,6 +176,7 @@ export const REGISTRY_INDEX_SCHEMA = {
           description: { type: "string" },
           registryDeps: { type: "array", items: { type: "string" } },
           fileCount: { type: "integer", minimum: 0 },
+          perf: PACKAGE_PERF_SCHEMA,
         },
         required: ["name", "version", "description", "registryDeps", "fileCount"],
         additionalProperties: false,

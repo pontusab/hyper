@@ -9,6 +9,7 @@
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { readConfig, readLock } from "../config/index.ts"
 import { createRegistryClient } from "../registry/index.ts"
+import { formatPerfImpact } from "../registry/perf.ts"
 import { CATEGORY_ORDER, categoryOf, createUI, resolveMode, shortHint } from "../ui/index.ts"
 
 export async function runList(args: ParsedArgs): Promise<number> {
@@ -93,10 +94,11 @@ export async function runList(args: ParsedArgs): Promise<number> {
     const rows = filtered.map((c) => [
       installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
       c.title ?? "",
+      s.dim(formatPerfImpact(c.perf)),
       s.dim(categoryOf(c.name)),
       s.dim(shortHint(c.description)),
     ])
-    ui.table(["name", "title", "category", "about"], rows)
+    ui.table(["name", "title", "impact", "category", "about"], rows)
   } else {
     const byCat = new Map<string, typeof filtered>()
     for (const c of filtered) {
@@ -112,9 +114,10 @@ export async function runList(args: ParsedArgs): Promise<number> {
       const rows = items.map((c) => [
         installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
         c.title ?? "",
+        s.dim(formatPerfImpact(c.perf)),
         s.dim(shortHint(c.description)),
       ])
-      ui.table(["name", "title", "about"], rows, { indent: "  " })
+      ui.table(["name", "title", "impact", "about"], rows, { indent: "  " })
       console.log()
     }
   }

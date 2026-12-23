@@ -14,6 +14,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`webhookEvents()` in `@hyper/webhook`:** a route with one typed handler per event type, for any Standard Webhooks sender or a service's own SDK.
 - **`isClientError()` in `@hyper/core`** tells the caller's mistakes from the app's, for error reporters.
 - The MCP audit and `hyper security --check` recognize `requireSession()`.
+- **Per-package performance & bundle telemetry (`tools/bench-packages.ts`):** reproducible `Bun.build` bundle delta and interleaved hot-path `app.fetch()` overhead measurements for all 54 packages, exposed via a compact impact icon + popover on every package doc page, `/r/index.json`, `/r/<name>.json`, `/mcp`, `hyper add <pkg> --info`, and `hyper list`.
 
 ### Fixed
 

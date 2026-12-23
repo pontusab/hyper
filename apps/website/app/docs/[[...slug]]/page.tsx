@@ -6,9 +6,11 @@ import { PackageSetupCard } from "@/components/audience-blocks"
 import { DocActions } from "@/components/doc-actions"
 import { DocsToc } from "@/components/docs-toc"
 import { JsonLd } from "@/components/json-ld"
+import { PackagePerfPopover } from "@/components/package-perf-popover"
 import { compileDoc, FLAT_DOCS } from "@/lib/docs"
 import { docMarkdownHref, readDocMarkdown } from "@/lib/docs-raw"
 import { getOfficialIntegration } from "@/lib/integrations"
+import { getPackagePerf, PACKAGE_PERF_META } from "@/lib/package-perf"
 import { pageMetadata } from "@/lib/site"
 import { docJsonLd } from "@/lib/structured-data"
 
@@ -51,6 +53,7 @@ export default async function DocPage({ params }: PageProps) {
   if (!doc) notFound()
 
   const pkgName = doc.slug.startsWith("packages/") ? doc.slug.slice("packages/".length) : null
+  const pkgPerf = pkgName ? getPackagePerf(pkgName) : null
   const mdHref = docMarkdownHref(doc.slug)
 
   return (
@@ -70,8 +73,13 @@ export default async function DocPage({ params }: PageProps) {
           <h1 className="font-display text-3xl font-medium tracking-[-0.035em] text-white sm:text-4xl">
             {doc.frontmatter.title}
           </h1>
-          {doc.packageId ? (
-            <code className="mt-2 block font-mono text-[13px] text-zinc-500">{doc.packageId}</code>
+          {doc.packageId || pkgPerf ? (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2.5">
+              {doc.packageId ? (
+                <code className="font-mono text-[13px] text-zinc-500">{doc.packageId}</code>
+              ) : null}
+              {pkgPerf ? <PackagePerfPopover perf={pkgPerf} meta={PACKAGE_PERF_META} /> : null}
+            </div>
           ) : null}
           {doc.frontmatter.description ? (
             <p className="mt-3 text-[15px] leading-relaxed text-zinc-400">

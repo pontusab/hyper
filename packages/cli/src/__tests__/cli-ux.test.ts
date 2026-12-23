@@ -6,6 +6,7 @@ import { parseArgs } from "../args.ts"
 import { detectColorDepth, renderBanner } from "../banner.ts"
 import { runAdd } from "../commands/add.ts"
 import { runDoctor } from "../commands/doctor.ts"
+import { runList } from "../commands/list.ts"
 import { runRemove } from "../commands/remove.ts"
 import { readLock, writeConfig } from "../config/index.ts"
 import { TEMPLATES } from "../templates.ts"
@@ -277,6 +278,41 @@ describe("spinner", () => {
       const line = stripAnsi(part.split("\n")[0] ?? "").replace(/\r/g, "")
       if (!/[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]/.test(line) && !line.includes("Installing")) continue
       expect(visibleWidth(line)).toBeLessThanOrEqual(cols - 1)
+    }
+  })
+})
+
+describe("CLI perf telemetry output", () => {
+  test("hyper add --info prints perf line and hyper list --json includes perf", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-perf-cli-"))
+    const logs: string[] = []
+    const origLog = console.log
+    console.log = (...args: unknown[]) => {
+      logs.push(args.map(String).join(" "))
+    }
+    try {
+      await withCwd(dir, async () => {
+        const infoCode = await runAdd(parseArgs(["add", "cors", "--info", "--offline"]))
+        expect(infoCode).toBe(0)
+        const infoOut = stripAnsi(logs.join("\n"))
+        expect(infoOut).toContain("perf:")
+        expect(infoOut).toContain("µs/req")
+        expect(infoOut).toContain("KB min")
+
+        logs.length = 0
+        const listCode = await runList(parseArgs(["list", "cors", "--json", "--offline"]))
+        expect(listCode).toBe(0)
+        const items = JSON.parse(logs.join("\n")) as {
+          name: string
+          perf?: { tier: string; bundle: { minKb: number }; runtime: { overheadUs: number | null } }
+        }[]
+        const cors = items.find((i) => i.name === "cors")
+        expect(cors?.perf?.tier).toBe("sub-us")
+        expect(cors?.perf?.bundle.minKb).toBeGreaterThan(0)
+        expect(typeof cors?.perf?.runtime.overheadUs).toBe("number")
+      })
+    } finally {
+      console.log = origLog
     }
   })
 })

@@ -14,6 +14,8 @@ import { GET as schemaAliasGET } from "../app/schema.json/route"
 import { GET as schemaGET } from "../app/schema/[file]/route"
 import { GET as mcpGET, POST as mcpPOST } from "../app/mcp/route"
 import { loadManifests } from "../lib/manifests"
+import { FLAT_DOCS } from "../lib/docs"
+import { getPackagePerf } from "../lib/package-perf"
 import { REGISTRY_INDEX } from "../lib/registry-data"
 
 const dummyReq = new Request("http://localhost/")
@@ -171,5 +173,64 @@ describe("/mcp", () => {
     expect(m.name).toBe("core")
     expect(Array.isArray(m.files)).toBe(true)
     expect(m.files.length).toBeGreaterThan(0)
+  })
+
+  test("POST tools/call previewComponent includes perf metadata", async () => {
+    const req = new Request("http://localhost/mcp", {
+      method: "POST",
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 4,
+        method: "tools/call",
+        params: { name: "previewComponent", arguments: { name: "cors" } },
+      }),
+    })
+    const res = await mcpPOST(req)
+    const body = (await res.json()) as { result: { content: { text: string }[] } }
+    const preview = JSON.parse(body.result.content[0]!.text) as {
+      name: string
+      perf?: { tier: string; scope: string; bundle: { minKb: number; gzipKb: number } }
+    }
+    expect(preview.name).toBe("cors")
+    expect(preview.perf?.scope).toBe("hot-path")
+    expect(preview.perf?.bundle.minKb).toBeGreaterThan(0)
+  })
+})
+
+describe("package perf telemetry", () => {
+  test("every documented package has a valid perf entry", () => {
+    const packageDocs = FLAT_DOCS.filter((d) => d.slug.startsWith("packages/"))
+    expect(packageDocs.length).toBeGreaterThan(50)
+    const missing: string[] = []
+    for (const doc of packageDocs) {
+      const name = doc.slug.slice("packages/".length)
+      const perf = getPackagePerf(name)
+      if (!perf) {
+        missing.push(name)
+        continue
+      }
+      expect(["zero", "sub-us", "us", "route", "io"]).toContain(perf.tier)
+      expect(["hot-path", "route", "boot", "dev", "io"]).toContain(perf.scope)
+      expect(perf.bundle.minKb).toBeGreaterThanOrEqual(0)
+      expect(perf.bundle.gzipKb).toBeGreaterThanOrEqual(0)
+      expect(perf.bundle.externalDeps).toBeGreaterThanOrEqual(0)
+      expect(Array.isArray(perf.tags)).toBe(true)
+    }
+    expect(missing).toEqual([])
+  })
+
+  test("registry index and component manifests expose perf metadata", async () => {
+    const idx = (await (await indexGET()).json()) as {
+      components: { name: string; perf?: { tier: string; bundle: { minKb: number } } }[]
+    }
+    const corsIdx = idx.components.find((c) => c.name === "cors")
+    expect(corsIdx?.perf?.tier).toBe("sub-us")
+    expect(corsIdx?.perf?.bundle.minKb).toBeGreaterThan(0)
+
+    const comp = (await (await componentGET(dummyReq, ctx("cors.json"))).json()) as {
+      perf?: { tier: string; runtime: { overheadUs: number | null } }
+    }
+    expect(comp.perf?.tier).toBe("sub-us")
+    expect(typeof comp.perf?.runtime.overheadUs).toBe("number")
   })
 })

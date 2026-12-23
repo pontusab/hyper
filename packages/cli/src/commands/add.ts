@@ -24,6 +24,7 @@ import {
   resolveTarget,
   rewriteFile,
 } from "../registry/index.ts"
+import { formatPerfLine } from "../registry/perf.ts"
 import {
   CATEGORY_ORDER,
   type UI,
@@ -310,8 +311,11 @@ async function infoComponent(
       `${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`,
     )
     console.log(c.title ? `${c.title}: ${c.description}` : c.description)
+    if (c.perf) {
+      console.log(`\n${s.dim("perf:")}           ${formatPerfLine(c.perf)}`)
+    }
     if (c.registryDeps.length > 0) {
-      console.log(`\n${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)
+      console.log(`${c.perf ? "" : "\n"}${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)
     }
     if (Object.keys(c.peerDeps).length > 0) {
       console.log(

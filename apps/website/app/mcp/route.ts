@@ -109,6 +109,7 @@ async function buildTools(): Promise<readonly Tool[]> {
           optionalPeerDeps: m.optionalPeerDeps,
           fileList: m.files.map((f) => f.path),
           subpaths: m.subpaths,
+          ...(m.perf !== undefined && { perf: m.perf }),
         }
       },
     },
