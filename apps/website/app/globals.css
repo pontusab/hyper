@@ -1343,15 +1343,9 @@ html[data-theme="light"] [data-keep-dark] {
   box-shadow: 0 22px 48px -24px rgba(24, 23, 21, 0.28);
 }
 
-/* Hero WebGPU + lightning + fallback SVG on warm muted paper */
-html[data-theme="light"] [data-hero-gpu] {
-  filter: invert(1) hue-rotate(180deg) contrast(1.06);
-  mix-blend-mode: multiply;
-}
-
+/* Hero lightning blend mode + fallback SVG on warm muted paper (GPU renders natively) */
 html[data-theme="light"] [data-hero-electric] {
-  mix-blend-mode: multiply;
-  filter: invert(0.95) hue-rotate(180deg) saturate(1.15);
+  mix-blend-mode: normal;
 }
 
 html[data-theme="light"] [data-hero-wordmark] path {

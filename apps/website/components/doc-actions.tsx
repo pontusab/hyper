@@ -1,5 +1,6 @@
 "use client"
 
+import { track } from "@vercel/analytics"
 import { ArrowUpRight, Check, Copy } from "lucide-react"
 import { useState } from "react"
 import { AudienceToggle } from "./audience-context"
@@ -16,6 +17,10 @@ export function DocActions({
   const copyMarkdown = async () => {
     try {
       await navigator.clipboard.writeText(markdown)
+      track("copy_markdown", {
+        mdHref,
+        path: window.location.pathname,
+      })
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {

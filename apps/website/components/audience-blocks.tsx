@@ -1,5 +1,6 @@
 "use client"
 
+import { track } from "@vercel/analytics"
 import { Check, Copy, Terminal } from "lucide-react"
 import { type ReactNode, useState } from "react"
 import { AudienceToggle, useAudience } from "./audience-context"
@@ -20,16 +21,19 @@ function CopyButton({
   text,
   label = "Copy",
   copiedLabel = "Copied",
+  onCopied,
 }: {
   readonly text: string
   readonly label?: string
   readonly copiedLabel?: string
+  readonly onCopied?: () => void
 }) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(text)
+      onCopied?.()
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {
@@ -114,7 +118,16 @@ export function AgentToolSetup() {
             </button>
           ))}
         </div>
-        <CopyButton text={active.snippet} label="Copy" />
+        <CopyButton
+          text={active.snippet}
+          label="Copy"
+          onCopied={() =>
+            track("copy_agent_setup", {
+              tool: active.id,
+              path: window.location.pathname,
+            })
+          }
+        />
       </div>
       <div className="space-y-3 px-4 py-4">
         <p className="m-0 text-xs leading-relaxed text-zinc-400">{active.note}</p>
@@ -211,7 +224,17 @@ export function PackageSetupCard({
         <div className="p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs text-zinc-400">For any coding agent.</span>
-            <CopyButton text={agentPrompt} label="Copy prompt" copiedLabel="Copied prompt" />
+            <CopyButton
+              text={agentPrompt}
+              label="Copy prompt"
+              copiedLabel="Copied prompt"
+              onCopied={() =>
+                track("copy_agent_prompt", {
+                  package: pkgName,
+                  path: window.location.pathname,
+                })
+              }
+            />
           </div>
           <pre className="overflow-x-auto border border-white/6 bg-black px-3.5 py-3 font-mono text-[12px] leading-[1.65] whitespace-pre-wrap text-zinc-200">
             {agentPrompt}
@@ -249,7 +272,17 @@ export function PackageSetupCard({
             <span className="mr-2 text-zinc-500">$</span>
             {installCmd}
           </code>
-          <CopyButton text={installCmd} label="Copy command" />
+          <CopyButton
+            text={installCmd}
+            label="Copy command"
+            onCopied={() =>
+              track("copy_package_install", {
+                package: pkgName,
+                command: installCmd,
+                path: window.location.pathname,
+              })
+            }
+          />
         </div>
       )}
     </section>

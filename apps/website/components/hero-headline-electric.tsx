@@ -31,13 +31,14 @@ interface Point {
   readonly y: number
 }
 
-/** Layer a narrow white filament over a soft blue corona, with thinner forks. */
+/** Layer a narrow filament over a soft blue corona, with thinner forks. */
 function sideBolt(
   ctx: CanvasRenderingContext2D,
   mark: DOMRect,
   side: -1 | 1,
   primary: boolean,
   time: number,
+  isLight: boolean,
 ) {
   const h = mark.height
   const reach = mark.left
@@ -46,7 +47,7 @@ function sideBolt(
   const phase = time * 1.4 + seed
   const pulse = 0.5 + 0.5 * Math.sin(phase * 3.1)
   const power = (primary ? 0.82 : 0.46) + 0.12 * pulse + 0.06 * jag(time * 15, seed)
-  const tint = primary ? "#1f5fff" : "#97bbff"
+  const tint = isLight ? (primary ? "#2563eb" : "#60a5fa") : primary ? "#1f5fff" : "#97bbff"
   const extent = primary ? reach + h * 0.4 : Math.min(reach * 0.86, h * 1.65)
   const slope = (primary ? -1 : 1) * side
   const contact = side === -1 ? (primary ? 0.06 : 0.16) : primary ? 0.015 : 0.14
@@ -56,7 +57,7 @@ function sideBolt(
   ctx.save()
   ctx.translate(x, y)
   ctx.scale(side, slope)
-  ctx.globalCompositeOperation = "lighter"
+  ctx.globalCompositeOperation = isLight ? "source-over" : "lighter"
   ctx.lineCap = "round"
   ctx.lineJoin = "round"
 
@@ -98,19 +99,26 @@ function sideBolt(
   fade.addColorStop(0.63, tint)
   fade.addColorStop(1, primary ? tint : "transparent")
   ctx.strokeStyle = fade
-  ctx.globalAlpha = power * 0.78
+  ctx.globalAlpha = power * (isLight ? 0.5 : 0.78)
   ctx.lineWidth = 0.85 * scale
   ctx.stroke(forks)
   // Reuse the path for each layer instead of blurring the full canvas.
+  const coronaGain = isLight ? 0.65 : 1.95
   for (const width of [30, 16, 8, 4, 2]) {
-    ctx.globalAlpha = power * (1.95 / width)
+    ctx.globalAlpha = power * (coronaGain / width)
     ctx.lineWidth = width * scale
     ctx.stroke(path)
   }
-  ctx.globalAlpha = power
+  ctx.globalAlpha = power * (isLight ? 0.92 : 1)
   ctx.lineWidth = 1.25 * scale
-  if (primary) ctx.strokeStyle = "#effaff"
+  if (primary) ctx.strokeStyle = isLight ? "#1d4ed8" : "#effaff"
   ctx.stroke(path)
+  if (isLight && primary) {
+    ctx.globalAlpha = power * 0.55
+    ctx.lineWidth = 0.65 * scale
+    ctx.strokeStyle = "#e0f2fe"
+    ctx.stroke(path)
+  }
 
   // A short charge arrives at the H and leaves through the R.
   const travel = ((time % SURGE_PERIOD) - (side === -1 ? 0.65 : 1.45)) / 0.42
@@ -119,7 +127,7 @@ function sideBolt(
     const radius = Math.min(reach * 0.6, 70 * scale)
     const charge = ctx.createLinearGradient(center - radius, 0, center + radius, 0)
     charge.addColorStop(0, "transparent")
-    charge.addColorStop(0.5, "#90ceff")
+    charge.addColorStop(0.5, isLight ? "#1e40af" : "#90ceff")
     charge.addColorStop(1, "transparent")
     ctx.strokeStyle = charge
     ctx.globalAlpha = Math.sin(travel * Math.PI) * 0.75
@@ -131,10 +139,17 @@ function sideBolt(
   }
 
   const flare = ctx.createRadialGradient(0, 0, 0, 0, 0, 62)
-  flare.addColorStop(0, "#ffffff")
-  flare.addColorStop(0.08, "#c8ecff")
-  flare.addColorStop(0.24, primary ? "#357dffbb" : "#a3caff88")
-  flare.addColorStop(1, "transparent")
+  if (isLight) {
+    flare.addColorStop(0, "rgba(29, 78, 216, 0.55)")
+    flare.addColorStop(0.16, "rgba(59, 130, 246, 0.28)")
+    flare.addColorStop(0.45, primary ? "rgba(59, 130, 246, 0.08)" : "rgba(96, 165, 250, 0.05)")
+    flare.addColorStop(1, "transparent")
+  } else {
+    flare.addColorStop(0, "#ffffff")
+    flare.addColorStop(0.08, "#c8ecff")
+    flare.addColorStop(0.24, primary ? "#357dffbb" : "#a3caff88")
+    flare.addColorStop(1, "transparent")
+  }
   ctx.fillStyle = flare
   ctx.scale(scale * (1 + pulse * 0.25), scale * 0.6)
   ctx.fillRect(-62, -62, 124, 124)
@@ -281,6 +296,7 @@ export function HeroHeadlineElectric() {
     }
 
     const start = performance.now()
+    let isLight = document.documentElement.dataset.theme === "light"
     let nextBlueAt = 4 + Math.random() * 4
     let blueKey = -1
     const draw = (now: number) => {
@@ -288,8 +304,8 @@ export function HeroHeadlineElectric() {
       const t = reduced.matches ? 0 : (now - start) / 1000
       ctx.clearRect(0, 0, width, height)
       for (const side of [-1, 1] as const) {
-        sideBolt(ctx, mark, side, false, t)
-        sideBolt(ctx, mark, side, true, t)
+        sideBolt(ctx, mark, side, false, t, isLight)
+        sideBolt(ctx, mark, side, true, t, isLight)
       }
       if (reduced.matches) return
 
@@ -360,24 +376,36 @@ export function HeroHeadlineElectric() {
           trace()
           if (blue) {
             ctx.save()
-            ctx.shadowColor = "#1f5fff"
-            ctx.shadowBlur = 8 * ctx.getTransform().a
+            ctx.shadowColor = isLight ? "#2563eb" : "#1f5fff"
+            ctx.shadowBlur = (isLight ? 5 : 8) * ctx.getTransform().a
           }
-          ctx.strokeStyle = blue
-            ? `rgba(31, 95, 255, ${0.95 * alpha})`
-            : `rgba(186, 214, 255, ${0.16 * alpha})`
+          ctx.strokeStyle = isLight
+            ? blue
+              ? `rgba(37, 99, 235, ${0.5 * alpha})`
+              : `rgba(24, 23, 21, ${0.14 * alpha})`
+            : blue
+              ? `rgba(31, 95, 255, ${0.95 * alpha})`
+              : `rgba(186, 214, 255, ${0.16 * alpha})`
           ctx.lineWidth = blue ? 3 : 2.2
           ctx.stroke()
-          ctx.strokeStyle = `rgba(255, 255, 255, ${0.9 * alpha})`
+          ctx.strokeStyle = isLight
+            ? blue
+              ? `rgba(29, 78, 216, ${0.92 * alpha})`
+              : `rgba(24, 23, 21, ${0.42 * alpha})`
+            : `rgba(255, 255, 255, ${0.9 * alpha})`
           ctx.lineWidth = blue ? 1 : 0.7
           ctx.stroke()
 
           // A brief spark where the bolt hits the first row.
           if (slotFrac < 0.35) {
             const spark = (1 - slotFrac / 0.35) * alpha
-            ctx.fillStyle = blue
-              ? `rgba(110, 175, 255, ${spark})`
-              : `rgba(255, 255, 255, ${0.85 * spark})`
+            ctx.fillStyle = isLight
+              ? blue
+                ? `rgba(29, 78, 216, ${0.85 * spark})`
+                : `rgba(24, 23, 21, ${0.55 * spark})`
+              : blue
+                ? `rgba(110, 175, 255, ${spark})`
+                : `rgba(255, 255, 255, ${0.85 * spark})`
             ctx.beginPath()
             ctx.arc(target.x, target.y, blue ? 2.2 : 1.1, 0, TAU)
             ctx.fill()
@@ -400,6 +428,14 @@ export function HeroHeadlineElectric() {
     if (!reduced.matches) {
       canvas.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: "ease-out" })
     }
+    const themeObserver = new MutationObserver(() => {
+      isLight = document.documentElement.dataset.theme === "light"
+      if (reduced.matches) refresh()
+    })
+    themeObserver.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ["data-theme"],
+    })
     const io = new IntersectionObserver(([entry]) => {
       visible = Boolean(entry?.isIntersecting)
       refresh()
@@ -414,6 +450,7 @@ export function HeroHeadlineElectric() {
     return () => {
       disposed = true
       cancelAnimationFrame(raf)
+      themeObserver.disconnect()
       reduced.removeEventListener("change", refresh)
       io.disconnect()
       ro.disconnect()

@@ -1,14 +1,27 @@
 "use client"
 
+import { track } from "@vercel/analytics"
 import { Check, Copy } from "lucide-react"
 import { useState } from "react"
 
-export function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
+export function CopyButton({
+  text,
+  label,
+  filename,
+}: {
+  readonly text: string
+  readonly label: string
+  readonly filename?: string
+}) {
   const [copied, setCopied] = useState(false)
 
   const handleCopy = async () => {
     try {
       await navigator.clipboard.writeText(text)
+      track("copy_code", {
+        filename: filename ?? "code",
+        path: window.location.pathname,
+      })
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {

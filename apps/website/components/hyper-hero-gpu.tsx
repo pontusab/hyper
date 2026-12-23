@@ -302,11 +302,29 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
 
         const simPass = compute(gpu, hyperSimShader)
         const backdropEffect = effect(gpu, hyperBackdropShader)
-        const particleDraw = draw(gpu, {
+        const particleDrawDark = draw(gpu, {
           shader: hyperRenderShader,
           vertices: 6,
           instances: PARTICLE_COUNT,
           blend: "additive",
+        })
+        const particleDrawLight = draw(gpu, {
+          shader: hyperRenderShader,
+          vertices: 6,
+          instances: PARTICLE_COUNT,
+          blend: {
+            color: { src: "one", dst: "one", op: "reverse-subtract" },
+            alpha: { src: "zero", dst: "one", op: "add" },
+          },
+        })
+
+        let isLight = document.documentElement.dataset.theme === "light"
+        const themeObserver = new MutationObserver(() => {
+          isLight = document.documentElement.dataset.theme === "light"
+        })
+        themeObserver.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["data-theme"],
         })
 
         let stage = measureStage(target, mark.aspect)
@@ -359,6 +377,9 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
           const surgeAge = ((now - start) / 1000 + SURGE_PERIOD - 0.97) % SURGE_PERIOD
           const flash = Math.exp(-surgeAge * 4)
 
+          const lightMode = isLight ? 1 : 0
+          const activeParticleDraw = isLight ? particleDrawLight : particleDrawDark
+
           backdropEffect.set({
             u: {
               time: simTime,
@@ -368,11 +389,11 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
               pointerActive: pointer.active,
               centerY: stage.centerY / stage.height,
               flash,
-              _pad2: 0,
+              lightMode,
             },
           })
 
-          particleDraw.set({
+          activeParticleDraw.set({
             u: {
               time: simTime,
               aspect,
@@ -384,7 +405,7 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
               yOffset,
               sizeScale,
               markHalf,
-              _pad1: 0,
+              lightMode,
               _pad2: 0,
             },
             particles: particleBuffer,
@@ -408,7 +429,7 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
           })
           f.pass(canvasSurface, (p) => {
             p.draw(backdropEffect)
-            p.draw(particleDraw)
+            p.draw(activeParticleDraw)
           })
         })
 
@@ -424,6 +445,7 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
         observer.observe(target)
 
         disposeGpu = () => {
+          themeObserver.disconnect()
           observer.disconnect()
           resize.disconnect()
           loop.stop()

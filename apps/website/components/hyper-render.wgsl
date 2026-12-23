@@ -1,6 +1,7 @@
 // Perspective particle renderer for the electric HYPER wordmark: dense letter
 // sprites, velocity-stretched speed lines, and sharp lightning arcs with glow.
-// Additive blending; reads the compute buffer directly.
+// Dark mode uses additive light on obsidian; light mode subtracts warm carbon
+// & cobalt ink from archival paper.
 
 struct RenderUniforms {
   time: f32,
@@ -13,7 +14,7 @@ struct RenderUniforms {
   yOffset: f32,
   sizeScale: f32,
   markHalf: f32, // half height of the wordmark in NDC
-  _pad1: f32,
+  lightMode: f32,
   _pad2: f32,
 }
 
@@ -174,6 +175,16 @@ fn fs_main(in: VsOut) -> @location(0) vec4f {
   let profile = mix(sharpCore, softBokeh, in.softness);
 
   let alpha = in.intensity * profile;
+
+  if (u.lightMode > 0.5) {
+    // Subtractive ink absorption on warm paper (#f4f2ed): rich carbon ink for the
+    // letter body, shifting subtly toward electric cobalt on the hottest sparks.
+    let charcoalAbsorb = vec3f(0.95, 0.94, 0.92);
+    let cobaltAbsorb = vec3f(0.94, 0.72, 0.24);
+    let absorb = mix(charcoalAbsorb, cobaltAbsorb, in.coolTint * 0.7) * (alpha * 1.25);
+    return vec4f(absorb, 0.0);
+  }
+
   // Neutral silver with a slightly cold white on the brightest sparks.
   let col = mix(vec3f(0.92, 0.93, 0.95), vec3f(0.94, 0.97, 1.0), in.coolTint) * alpha;
   return vec4f(col, alpha);
