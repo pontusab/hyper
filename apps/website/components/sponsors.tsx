@@ -1,4 +1,4 @@
-import { ArrowUpRight, Heart } from "lucide-react"
+import { ArrowUpRight, Heart, Plus } from "lucide-react"
 import { SPONSOR_WORDMARKS } from "@/lib/sponsor-wordmarks"
 import {
   BACKER_SPONSORS,
@@ -25,21 +25,18 @@ function TierDivider({ label }: { readonly label: string }) {
 function SponsorLogoTile({
   sponsor,
   scale = 1,
-  featured = false,
 }: {
   readonly sponsor: LogoSponsor
   readonly scale?: number
-  readonly featured?: boolean
 }) {
   const wordmark = SPONSOR_WORDMARKS[sponsor.slug]
+  const isSilver = sponsor.tier === "silver"
   const padding =
     sponsor.tier === "platinum"
-      ? "min-h-40 py-12 px-10"
+      ? "min-h-40 gap-3.5 py-12 px-10"
       : sponsor.tier === "gold"
-        ? "min-h-36 py-11 px-10"
-        : featured
-          ? "min-h-32 py-10 px-8"
-          : "min-h-28 py-8 px-7"
+        ? "min-h-32 gap-3 py-9 px-8"
+        : "min-h-28 gap-2.5 py-7 px-5"
 
   return (
     <a
@@ -48,7 +45,7 @@ function SponsorLogoTile({
       rel="noreferrer"
       title={sponsor.tagline ? `${sponsor.name} — ${sponsor.tagline}` : sponsor.name}
       aria-label={sponsor.tagline ? `${sponsor.name} — ${sponsor.tagline}` : sponsor.name}
-      className={`group relative flex ${padding} flex-col items-center justify-center gap-3.5 overflow-hidden bg-black text-center text-zinc-200 transition-colors duration-200 hover:bg-surface hover:text-white focus-visible:bg-surface focus-visible:text-white focus-visible:outline-none`}
+      className={`group relative flex ${padding} flex-col items-center justify-center overflow-hidden bg-black text-center text-zinc-200 transition-colors duration-200 hover:bg-surface hover:text-white focus-visible:bg-surface focus-visible:text-white focus-visible:outline-none`}
     >
       <span
         aria-hidden="true"
@@ -61,7 +58,7 @@ function SponsorLogoTile({
           aria-hidden="true"
           fill="currentColor"
           style={{ height: Math.round(wordmark.height * scale) }}
-          className="w-auto transition-[color,filter] duration-200 group-hover:drop-shadow-[0_0_16px_rgba(79,143,255,0.3)]"
+          className="max-w-full w-auto transition-[color,filter] duration-200 group-hover:drop-shadow-[0_0_16px_rgba(79,143,255,0.3)]"
         >
           {wordmark.paths.map((path, idx) => (
             <path key={idx} d={path.d} fillRule={path.fillRule} />
@@ -73,21 +70,58 @@ function SponsorLogoTile({
           alt={sponsor.name}
           loading="lazy"
           decoding="async"
-          className="max-h-8 w-auto object-contain opacity-85 transition-opacity duration-200 group-hover:opacity-100"
+          className={`${isSilver ? "max-h-5" : "max-h-8"} w-auto object-contain opacity-85 transition-opacity duration-200 group-hover:opacity-100`}
         />
       ) : (
-        <span className="font-display text-xl font-medium tracking-[-0.025em]">{sponsor.name}</span>
+        <span
+          className={`font-display font-medium tracking-[-0.025em] ${isSilver ? "text-base" : "text-xl"}`}
+        >
+          {sponsor.name}
+        </span>
       )}
 
       {sponsor.tagline ? (
-        <span className="max-w-md text-xs leading-relaxed text-zinc-500 transition-colors duration-200 group-hover:text-zinc-400">
+        <span
+          className={`${isSilver ? "max-w-[22ch] text-[11.5px]" : "max-w-md text-xs"} leading-relaxed text-zinc-500 transition-colors duration-200 group-hover:text-zinc-400`}
+        >
           {sponsor.tagline}
         </span>
       ) : null}
 
-      <ArrowUpRight className="link-arrow absolute top-4 right-4 size-3.5 text-zinc-600 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100" />
+      <ArrowUpRight className="link-arrow absolute top-3.5 right-3.5 size-3.5 text-zinc-600 transition-opacity duration-200 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100" />
     </a>
   )
+}
+
+function SponsorOpenSlot({
+  tier,
+  hideOnMobile = false,
+}: {
+  readonly tier: "gold" | "silver"
+  readonly hideOnMobile?: boolean
+}) {
+  const padding = tier === "gold" ? "min-h-32 py-9 px-8" : "min-h-28 py-7 px-5"
+  const label = tier === "gold" ? "Gold slot" : "Your logo"
+
+  return (
+    <a
+      href={SPONSOR_URL}
+      target="_blank"
+      rel="noreferrer"
+      aria-label={`Become a ${tier} sponsor`}
+      className={`group relative ${hideOnMobile ? "hidden sm:flex" : "flex"} ${padding} flex-col items-center justify-center gap-2 bg-black text-center text-zinc-600 transition-colors duration-200 hover:bg-surface hover:text-zinc-300 focus-visible:bg-surface focus-visible:text-zinc-300 focus-visible:outline-none`}
+    >
+      <Plus
+        aria-hidden="true"
+        className="size-3.5 text-zinc-700 transition-colors duration-200 group-hover:text-zinc-400"
+      />
+      <span className="font-mono text-[11px] tracking-[0.12em] uppercase">{label}</span>
+    </a>
+  )
+}
+
+function openSlotCount(count: number, cols: 2 | 3): number {
+  return (cols - (count % cols)) % cols
 }
 
 function gridColsFor(count: number, maxCols: 2 | 3): string {
@@ -97,6 +131,9 @@ function gridColsFor(count: number, maxCols: 2 | 3): string {
 }
 
 export function Sponsors() {
+  const goldOpenSlots = openSlotCount(GOLD_SPONSORS.length, 2)
+  const silverOpenSlots = openSlotCount(SILVER_SPONSORS.length, 3)
+
   return (
     <section id="sponsors" className="home-section">
       <div className="home-heading">
@@ -114,12 +151,7 @@ export function Sponsors() {
               className={`grid ${gridColsFor(PLATINUM_SPONSORS.length, 2)} gap-px border border-white/6 bg-white/6`}
             >
               {PLATINUM_SPONSORS.map((sponsor) => (
-                <SponsorLogoTile
-                  key={sponsor.slug}
-                  sponsor={sponsor}
-                  scale={1.45}
-                  featured={PLATINUM_SPONSORS.length === 1}
-                />
+                <SponsorLogoTile key={sponsor.slug} sponsor={sponsor} scale={1.45} />
               ))}
             </div>
           </div>
@@ -128,16 +160,12 @@ export function Sponsors() {
         {GOLD_SPONSORS.length > 0 ? (
           <div>
             <TierDivider label="Gold Sponsors" />
-            <div
-              className={`grid ${gridColsFor(GOLD_SPONSORS.length, 2)} gap-px border border-white/6 bg-white/6`}
-            >
+            <div className="grid grid-cols-1 gap-px border border-white/6 bg-white/6 sm:grid-cols-2">
               {GOLD_SPONSORS.map((sponsor) => (
-                <SponsorLogoTile
-                  key={sponsor.slug}
-                  sponsor={sponsor}
-                  scale={1.3}
-                  featured={GOLD_SPONSORS.length === 1}
-                />
+                <SponsorLogoTile key={sponsor.slug} sponsor={sponsor} scale={1.15} />
+              ))}
+              {Array.from({ length: goldOpenSlots }, (_, idx) => (
+                <SponsorOpenSlot key={`gold-slot-${idx}`} tier="gold" hideOnMobile={idx > 0} />
               ))}
             </div>
           </div>
@@ -146,16 +174,12 @@ export function Sponsors() {
         {SILVER_SPONSORS.length > 0 ? (
           <div>
             <TierDivider label="Silver Sponsors" />
-            <div
-              className={`grid ${gridColsFor(SILVER_SPONSORS.length, 3)} gap-px border border-white/6 bg-white/6`}
-            >
+            <div className="grid grid-cols-1 gap-px border border-white/6 bg-white/6 sm:grid-cols-3">
               {SILVER_SPONSORS.map((sponsor) => (
-                <SponsorLogoTile
-                  key={sponsor.slug}
-                  sponsor={sponsor}
-                  scale={SILVER_SPONSORS.length === 1 ? 1.15 : 1}
-                  featured={SILVER_SPONSORS.length === 1}
-                />
+                <SponsorLogoTile key={sponsor.slug} sponsor={sponsor} scale={0.82} />
+              ))}
+              {Array.from({ length: silverOpenSlots }, (_, idx) => (
+                <SponsorOpenSlot key={`silver-slot-${idx}`} tier="silver" hideOnMobile={idx > 0} />
               ))}
             </div>
           </div>

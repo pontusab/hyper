@@ -35,6 +35,13 @@ export const LOGO_SPONSORS: readonly LogoSponsor[] = [
     url: "https://trycomp.ai?ref=hyper",
     tagline: "AI compliance automation for SOC 2, ISO 27001 & HIPAA",
   },
+  {
+    slug: "context-dev",
+    name: "Context.dev",
+    tier: "silver",
+    url: "https://www.context.dev?ref=hyper",
+    tagline: "Search & scrape infrastructure for AI products and agents",
+  },
 ]
 
 export const BACKER_SPONSORS: readonly IndividualSponsor[] = [

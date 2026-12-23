@@ -116,6 +116,18 @@ Hyper is MIT-licensed and made possible by the people and companies supporting i
   </a>
 </p>
 
+<h3 align="center">Silver Sponsors</h3>
+
+<p align="center">
+  <a href="https://www.context.dev?ref=hyper">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/sponsors/context-dev-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./.github/sponsors/context-dev-light.svg" />
+      <img src="./.github/sponsors/context-dev-light.svg" alt="Context.dev — Search & scrape infrastructure for AI products and agents" height="28" />
+    </picture>
+  </a>
+</p>
+
 ## Security
 
 See [`SECURITY.md`](./SECURITY.md) for supported versions and private vulnerability reporting.
