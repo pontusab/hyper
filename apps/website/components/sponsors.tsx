@@ -3,6 +3,7 @@ import { SPONSOR_WORDMARKS } from "@/lib/sponsor-wordmarks"
 import {
   BACKER_SPONSORS,
   GOLD_SPONSORS,
+  PLATINUM_SPONSORS,
   SILVER_SPONSORS,
   SPONSOR_URL,
   type LogoSponsor,
@@ -31,12 +32,14 @@ function SponsorLogoTile({
   readonly featured?: boolean
 }) {
   const wordmark = SPONSOR_WORDMARKS[sponsor.slug]
-  const isGold = sponsor.tier === "gold"
-  const padding = isGold
-    ? "min-h-36 py-11 px-10"
-    : featured
-      ? "min-h-32 py-10 px-8"
-      : "min-h-28 py-8 px-7"
+  const padding =
+    sponsor.tier === "platinum"
+      ? "min-h-40 py-12 px-10"
+      : sponsor.tier === "gold"
+        ? "min-h-36 py-11 px-10"
+        : featured
+          ? "min-h-32 py-10 px-8"
+          : "min-h-28 py-8 px-7"
 
   return (
     <a
@@ -104,6 +107,24 @@ export function Sponsors() {
       </div>
 
       <div className="mx-auto max-w-3xl space-y-10">
+        {PLATINUM_SPONSORS.length > 0 ? (
+          <div>
+            <TierDivider label="Platinum Sponsors" />
+            <div
+              className={`grid ${gridColsFor(PLATINUM_SPONSORS.length, 2)} gap-px border border-white/6 bg-white/6`}
+            >
+              {PLATINUM_SPONSORS.map((sponsor) => (
+                <SponsorLogoTile
+                  key={sponsor.slug}
+                  sponsor={sponsor}
+                  scale={1.45}
+                  featured={PLATINUM_SPONSORS.length === 1}
+                />
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         {GOLD_SPONSORS.length > 0 ? (
           <div>
             <TierDivider label="Gold Sponsors" />

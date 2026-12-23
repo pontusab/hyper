@@ -2,16 +2,17 @@ export const SPONSOR_URL = "https://github.com/sponsors/pontusab"
 
 /**
  * Sponsor tiers (prices are managed on GitHub Sponsors):
- * - `gold`: $250+/mo — largest featured wordmark row
- * - `silver`: $100+/mo — featured wordmark row
+ * - `platinum`: $500+/mo — top featured wordmark row + docs banner
+ * - `gold`: $250+/mo — featured wordmark row + docs banner
+ * - `silver`: $100+/mo — wordmark row
  * - `backer`: $5+/mo — individual supporter grid
  */
-export type SponsorTier = "gold" | "silver" | "backer"
+export type SponsorTier = "platinum" | "gold" | "silver" | "backer"
 
 export interface LogoSponsor {
   readonly slug: string
   readonly name: string
-  readonly tier: "gold" | "silver"
+  readonly tier: "platinum" | "gold" | "silver"
   readonly url: string
   readonly tagline?: string
   /** Optional fallback image URL when no inline SVG exists in `SPONSOR_WORDMARKS`. */
@@ -30,7 +31,7 @@ export const LOGO_SPONSORS: readonly LogoSponsor[] = [
   {
     slug: "trycomp",
     name: "Comp AI",
-    tier: "gold",
+    tier: "platinum",
     url: "https://trycomp.ai?ref=hyper",
     tagline: "AI compliance automation for SOC 2, ISO 27001 & HIPAA",
   },
@@ -55,5 +56,7 @@ export const BACKER_SPONSORS: readonly IndividualSponsor[] = [
   },
 ]
 
+export const PLATINUM_SPONSORS = LOGO_SPONSORS.filter((sponsor) => sponsor.tier === "platinum")
 export const GOLD_SPONSORS = LOGO_SPONSORS.filter((sponsor) => sponsor.tier === "gold")
 export const SILVER_SPONSORS = LOGO_SPONSORS.filter((sponsor) => sponsor.tier === "silver")
+export const FEATURED_SPONSORS: readonly LogoSponsor[] = [...PLATINUM_SPONSORS, ...GOLD_SPONSORS]

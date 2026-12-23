@@ -8,7 +8,7 @@ export interface SponsorWordmark {
 }
 
 /**
- * Official monochrome horizontal brand wordmarks for Gold & Silver sponsors.
+ * Official monochrome horizontal brand wordmarks for Platinum, Gold & Silver sponsors.
  * Keys match `LogoSponsor["slug"]`.
  */
 export const SPONSOR_WORDMARKS: Readonly<Record<string, SponsorWordmark>> = {

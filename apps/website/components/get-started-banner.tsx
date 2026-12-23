@@ -4,7 +4,7 @@ import { ArrowUpRight, X } from "lucide-react"
 import { usePathname } from "next/navigation"
 import { useEffect, useState } from "react"
 import { SPONSOR_WORDMARKS } from "@/lib/sponsor-wordmarks"
-import { GOLD_SPONSORS } from "@/lib/sponsors"
+import { FEATURED_SPONSORS } from "@/lib/sponsors"
 import { CREATE_CMD, trackCommandCopied } from "./create-command"
 
 const DISMISS_KEY = "hyper:get-started-banner:dismissed"
@@ -16,7 +16,7 @@ export function GetStartedBanner() {
   const [copied, setCopied] = useState(false)
 
   const isHome = pathname === "/"
-  const featuredSponsor = GOLD_SPONSORS[0]
+  const featuredSponsor = FEATURED_SPONSORS[0]
   const featuredWordmark = featuredSponsor ? SPONSOR_WORDMARKS[featuredSponsor.slug] : undefined
 
   useEffect(() => {

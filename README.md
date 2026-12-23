@@ -100,6 +100,22 @@ Read the full guides, benchmarks, and CLI reference at **[hyperjs.ai/docs](https
 
 Explore runnable apps in [`apps/examples/`](./apps/examples) — [`workspace-api`](./apps/examples/workspace-api) (full production API), [`todo`](./apps/examples/todo), [`effect`](./apps/examples/effect), and [`ai`](./apps/examples/ai).
 
+## Sponsors
+
+Hyper is MIT-licensed and made possible by the people and companies supporting it. [Become a sponsor →](https://github.com/sponsors/pontusab)
+
+<h3 align="center">Platinum Sponsors</h3>
+
+<p align="center">
+  <a href="https://trycomp.ai?ref=hyper">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="./.github/sponsors/trycomp-dark.svg" />
+      <source media="(prefers-color-scheme: light)" srcset="./.github/sponsors/trycomp-light.svg" />
+      <img src="./.github/sponsors/trycomp-light.svg" alt="Comp AI — AI compliance automation for SOC 2, ISO 27001 & HIPAA" height="40" />
+    </picture>
+  </a>
+</p>
+
 ## Security
 
 See [`SECURITY.md`](./SECURITY.md) for supported versions and private vulnerability reporting.
