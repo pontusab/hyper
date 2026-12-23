@@ -53,6 +53,20 @@ export function mountSubApp(
         "Fix: configure `security` on the root app instead.",
     )
   }
+  if (subCfg.formatError !== undefined) {
+    throw new Error(
+      "Hyper.use: mounted sub-app sets `formatError`, which only applies to the root app. " +
+        "Why: error formatting is app-wide and silently dropping it would change wire responses without warning. " +
+        "Fix: configure `formatError` on the root app instead.",
+    )
+  }
+  if (subCfg.websocket !== undefined) {
+    throw new Error(
+      "Hyper.use: mounted sub-app sets `websocket` server limits, which only apply to the root app. " +
+        "Why: `Bun.serve({ websocket })` options are server-wide. " +
+        "Fix: configure `websocket` options on the root app (`.ws()` routes themselves mount normally on sub-apps).",
+    )
+  }
 
   const scopedPlugins: HyperPlugin[] = []
   const disposePlugins: HyperPlugin[] = []

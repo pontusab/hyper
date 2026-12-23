@@ -70,6 +70,7 @@ import type {
   TestOverrides,
 } from "./types.ts"
 import { extractPathname, isHttpsUrl } from "./url.ts"
+import { WS_ROUTE_META_KEY, bindUpgradeServer, createBunWebSocketHandler } from "./ws.ts"
 
 export function app(config: AppConfig = {}): HyperApp {
   const security: SecurityDefaults = {
@@ -218,6 +219,13 @@ export function app(config: AppConfig = {}): HyperApp {
   const hstsEnv = security.hstsEnv
   const rejectProtoKeys = security.rejectProtoKeys
   const maxJsonDepth = security.maxJsonDepth
+  const formatError = config.formatError
+  const hasWs = allRoutes.some(
+    (r) => (r.meta as Record<string, unknown>)[WS_ROUTE_META_KEY] === true,
+  )
+  const websocket = hasWs
+    ? createBunWebSocketHandler(config.websocket, security.bodyLimitBytes)
+    : undefined
   const hasLifecycleHooks = hooks.hasBefore || hooks.hasAfter || hooks.hasOnError
 
   const dispatchMatched = (
@@ -245,7 +253,7 @@ export function app(config: AppConfig = {}): HyperApp {
                 cr.routeOverrides,
                 cr.hasMiddleware,
               ),
-            (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
+            (e) => handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req),
           )
         }
         return finalizeFast(
@@ -257,7 +265,7 @@ export function app(config: AppConfig = {}): HyperApp {
           cr.hasMiddleware,
         )
       } catch (e) {
-        return handleErrorSync(e, https, useHeaders, hstsEnv)
+        return handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req)
       }
     }
 
@@ -273,6 +281,7 @@ export function app(config: AppConfig = {}): HyperApp {
       hstsEnv,
       rejectProtoKeys,
       maxJsonDepth,
+      formatError,
     )
   }
 
@@ -288,14 +297,17 @@ export function app(config: AppConfig = {}): HyperApp {
   }
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {
-    if (server !== undefined) trackServer(server)
+    if (server !== undefined) {
+      trackServer(server)
+      if (hasWs) bindUpgradeServer(req, server)
+    }
     const rawUrl = req.url
     const https = isHttpsUrl(rawUrl)
 
     if (bootedCache === null) {
       return ensureBootedAsync().then(
         (b) => fetchWarm(req, rawUrl, https, b),
-        (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
+        (e) => handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req),
       )
     }
     return fetchWarm(req, rawUrl, https, bootedCache)
@@ -314,7 +326,13 @@ export function app(config: AppConfig = {}): HyperApp {
     if (rejectMethodOverride) {
       const bad = checkMethodOverride(req, rawUrl, qIdx)
       if (bad !== null) {
-        return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+        return finalizeSlow(
+          methodOverrideRejected(bad, formatError, req),
+          https,
+          useHeaders,
+          hstsEnv,
+          null,
+        )
       }
     }
 
@@ -340,7 +358,7 @@ export function app(config: AppConfig = {}): HyperApp {
         }
       }
     } catch (e) {
-      return handleErrorSync(e, https, useHeaders, hstsEnv)
+      return handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req)
     }
     return matchAndDispatch(req, rawUrl, qIdx, https, booted)
   }
@@ -365,17 +383,17 @@ export function app(config: AppConfig = {}): HyperApp {
     if (match === null) {
       return hooks.hasOnNotFound
         ? runNotFound(req, method, pathname, https)
-        : noRoute(method, pathname, https)
+        : noRoute(req, method, pathname, https)
     }
     return dispatchWithEnv(match.route, match.params, req, https, booted)
   }
 
-  const noRoute = (method: string, pathname: string, https: boolean): Response => {
+  const noRoute = (req: Request, method: string, pathname: string, https: boolean): Response => {
     const allow = getRouter().allow(pathname)
     const res =
       allow === null
-        ? notFoundRouteResponse(method, pathname)
-        : methodNotAllowedResponse(method, pathname, allow)
+        ? notFoundRouteResponse(method, pathname, formatError, req)
+        : methodNotAllowedResponse(method, pathname, allow, formatError, req)
     return finalizeSlow(res, https, useHeaders, hstsEnv, null)
   }
 
@@ -391,9 +409,9 @@ export function app(config: AppConfig = {}): HyperApp {
         if (r instanceof Response) return finalizeSlow(r, https, useHeaders, hstsEnv, null)
       }
     } catch (e) {
-      return handleErrorSync(e, https, useHeaders, hstsEnv)
+      return handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req)
     }
-    return noRoute(method, pathname, https)
+    return noRoute(req, method, pathname, https)
   }
 
   const routes = buildBunRoutes(
@@ -414,6 +432,7 @@ export function app(config: AppConfig = {}): HyperApp {
     hstsEnv,
     rejectProtoKeys,
     maxJsonDepth,
+    formatError,
   )
 
   const fetchWithCtx = async (req: Request, extra: AppContext): Promise<Response> => {
@@ -424,7 +443,7 @@ export function app(config: AppConfig = {}): HyperApp {
         const last = { decorators, derives: [...derives, () => extra] }
         return await fetchWarm(req, req.url, false, new BootedState(b.env, ctx, b.dispose, last))
       } catch (e) {
-        return handleErrorSync(e, false, useHeaders, hstsEnv)
+        return handleErrorSync(e, false, useHeaders, hstsEnv, false, formatError, req)
       }
     }
     return hooks.hasOnResponse ? applyOnResponse(hooks, req, run()) : run()
@@ -497,6 +516,7 @@ export function app(config: AppConfig = {}): HyperApp {
   const instance: HyperApp = {
     fetch,
     routes,
+    ...(websocket !== undefined && { websocket }),
     routeList: Object.freeze([...allRoutes]),
     invoke,
     toOpenAPI: toOpenAPIFn,

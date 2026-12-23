@@ -75,6 +75,29 @@ export const getUser = route
 
 A path no route matches is a `404` with `code: "not_found"`. A path that exists with other methods is a `405` with `code: "method_not_allowed"`, and an `Allow` header lists them. An `OPTIONS` request to such a path gets an empty `204` with the same header, unless you have a route or a plugin like `cors()` that answers it.
 
+## RFC 9457 Problem Details & `formatError`
+
+Pass `formatError: problemJson()` to `new Hyper({ ... })` (or `app({ ... })`) to emit [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` responses for every error path — thrown `HyperError`s, validation failures, `404`, `405` (preserving `Allow`), body limits, and unhandled `500`s:
+
+```ts title="src/app.ts"
+import { Hyper, problem, problemJson } from "@hyper/core"
+
+export default new Hyper({
+  formatError: problemJson({ typeBase: "https://api.example.com/errors/" }),
+}).get("/orders/:id", ({ params }) => {
+  if (params.id === "missing") {
+    return problem(404, {
+      code: "order_not_found",
+      title: "Order not found",
+      detail: "No order matches that ID.",
+    })
+  }
+  return { id: params.id }
+})
+```
+
+`problemJson()` sets `Content-Type: application/problem+json; charset=utf-8`, strips query strings from `instance` so tokens never leak into error bodies, and keeps Hyper's `code`, `fix`, `links`, and `details` extension members. You can also pass any `(error: HyperError, req?: Request) => Response` function to `formatError` for custom wire envelopes — if your formatter throws, Hyper logs the error and falls back to a safe `500` response.
+
 ## Observing errors
 
 Use the `onError` middleware helper or a plugin's `request.onError` hook to report errors to logs, Sentry, or OpenTelemetry without changing wire serialization:

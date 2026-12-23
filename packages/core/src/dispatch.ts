@@ -6,6 +6,7 @@
 import { RequestContext } from "./context.ts"
 import { type ContextBlueprint, applyDeriveSync } from "./decorate.ts"
 import { HyperError, asHyperError } from "./error.ts"
+import type { ErrorFormatter } from "./problem.ts"
 import { clientIp, setClientIp } from "./client-ip.ts"
 import { limitBody, parseBodyAuto, payloadTooLarge } from "./request.ts"
 import { coerce, consumePrebakedFlag, errorResponse } from "./response.ts"
@@ -182,6 +183,7 @@ export async function dispatchFullAsync(
   hstsEnv: string | false,
   rejectProtoKeys: boolean,
   maxJsonDepth: number,
+  formatError?: ErrorFormatter,
 ): Promise<Response> {
   // Hooks, middleware, and the handler share this object, so it must belong to this request.
   let ctx: AppContext | undefined
@@ -254,7 +256,7 @@ export async function dispatchFullAsync(
         }
       }
     }
-    return handleErrorSync(e, https, useHeaders, hstsEnv, hooks.reportsErrors)
+    return handleErrorSync(e, https, useHeaders, hstsEnv, hooks.reportsErrors, formatError, req)
   }
 }
 
@@ -388,12 +390,28 @@ export function finalizeSlow(
 /** What reading a body throws once it passes Bun's `maxRequestBodySize`. */
 const BUN_BODY_LIMIT = "Request body exceeded maxRequestBodySize"
 
+function formatHyperError(
+  err: HyperError,
+  formatError: ErrorFormatter | undefined,
+  req: Request | undefined,
+): Response {
+  if (formatError === undefined) return errorResponse(err)
+  try {
+    return formatError(err, req)
+  } catch (fmtErr) {
+    console.error("hyper: formatError failed", fmtErr)
+    return errorResponse(asHyperError(fmtErr))
+  }
+}
+
 export function handleErrorSync(
   e: unknown,
   https: boolean,
   useHeaders: boolean,
   hstsEnv: string | false,
   alreadyReported = false,
+  formatError?: ErrorFormatter,
+  req?: Request,
 ): Response {
   let err: HyperError
   if (e instanceof HyperError) {
@@ -420,7 +438,14 @@ export function handleErrorSync(
     // The client only sees a generic 500, so this is the one place the cause shows up.
     if (!alreadyReported) console.error("hyper: unhandled error", e)
   }
-  return finalizeFast(errorResponse(err), https, useHeaders, hstsEnv, null, false)
+  return finalizeFast(
+    formatHyperError(err, formatError, req),
+    https,
+    useHeaders,
+    hstsEnv,
+    null,
+    formatError !== undefined,
+  )
 }
 
 function schemaToHyperError(e: SchemaValidationError): HyperError {
@@ -448,7 +473,24 @@ export function checkMethodOverride(req: Request, rawUrl: string, qIdx: number):
   return null
 }
 
-export function methodOverrideRejected(which: string): Response {
+export function methodOverrideRejected(
+  which: string,
+  formatError?: ErrorFormatter,
+  req?: Request,
+): Response {
+  if (formatError !== undefined) {
+    return formatHyperError(
+      new HyperError({
+        status: 400,
+        code: "method_override_rejected",
+        message: `Hyper refuses to honor method override via '${which}'.`,
+        why: "Method overrides are a CSRF/verb-smuggling vector and are disabled by default.",
+        fix: "Call the endpoint with the real HTTP verb. If you really need overrides, set `app({ security: { rejectMethodOverride: false } })`.",
+      }),
+      formatError,
+      req,
+    )
+  }
   return new Response(
     JSON.stringify({
       error: {
@@ -492,8 +534,23 @@ export function methodNotAllowedResponse(
   method: string,
   pathname: string,
   allow: string,
+  formatError?: ErrorFormatter,
+  req?: Request,
 ): Response {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers: { allow } })
+  if (formatError !== undefined) {
+    const res = formatHyperError(
+      new HyperError({
+        status: 405,
+        code: "method_not_allowed",
+        message: `${method} is not supported for ${pathname}. Allowed: ${allow}.`,
+      }),
+      formatError,
+      req,
+    )
+    if (!res.headers.has("allow")) res.headers.set("allow", allow)
+    return res
+  }
   return new Response(
     JSON.stringify({
       error: {
@@ -506,7 +563,23 @@ export function methodNotAllowedResponse(
   )
 }
 
-export function notFoundRouteResponse(method: string, pathname: string): Response {
+export function notFoundRouteResponse(
+  method: string,
+  pathname: string,
+  formatError?: ErrorFormatter,
+  req?: Request,
+): Response {
+  if (formatError !== undefined) {
+    return formatHyperError(
+      new HyperError({
+        status: 404,
+        code: "not_found",
+        message: `No route for ${method} ${pathname}`,
+      }),
+      formatError,
+      req,
+    )
+  }
   return new Response(
     JSON.stringify({
       error: { status: 404, message: `No route for ${method} ${pathname}` },

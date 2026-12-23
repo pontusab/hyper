@@ -202,6 +202,13 @@ export interface AppConfig {
   readonly derive?: readonly DeriveFactory[]
   /** Plugins installed in priority order. */
   readonly plugins?: readonly HyperPlugin[]
+  /**
+   * Custom wire formatter for every error response (thrown `HyperError`, validation,
+   * 404, 405, body limits, and 500s). Pass `problemJson()` for RFC 9457 `application/problem+json`.
+   */
+  readonly formatError?: import("./problem.ts").ErrorFormatter
+  /** Server-level WebSocket resource limits (when `.ws()` routes are registered). */
+  readonly websocket?: import("./ws.ts").WsServerOptions
 }
 
 /** Plugin surface for extending `app()` with lifecycle hooks and ctx decoration. */
@@ -294,6 +301,8 @@ export interface HyperApp {
   readonly fetch: (req: Request, server?: unknown) => Response | Promise<Response>
   /** Bun.serve({ routes }) shape — static + dynamic routes mounted natively. */
   readonly routes: BunRoutes
+  /** Bun.serve({ websocket }) handler — populated when `.ws()` routes are registered. */
+  readonly websocket?: import("bun").WebSocketHandler<import("./ws.ts").WsSocketData>
   /** Raw route list for introspection. */
   readonly routeList: readonly Route[]
   /** Shared invoke path — HTTP/MCP/RPC/actions all funnel here. */

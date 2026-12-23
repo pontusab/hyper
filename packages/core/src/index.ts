@@ -96,6 +96,8 @@ export { requestPathname } from "./url.ts"
 // Errors
 export { asHyperError, createError, HyperError } from "./error.ts"
 export type { HyperErrorInit } from "./error.ts"
+export { problem, problemJson } from "./problem.ts"
+export type { ErrorFormatter, ProblemInit, ProblemJsonOptions } from "./problem.ts"
 export { isClientError } from "./client-error.ts"
 
 // Response helpers
@@ -125,6 +127,18 @@ export type { SseEvent, SseInit, TypedResponse } from "./response.ts"
 // File
 export { file } from "./file.ts"
 export type { FileOptions } from "./file.ts"
+
+// WebSockets
+export type {
+  WsCloseCtx,
+  WsErrorCtx,
+  WsEventCtx,
+  WsMessageCtx,
+  WsRouteOpts,
+  WsServerOptions,
+  WsSocket,
+  WsSocketData,
+} from "./ws.ts"
 
 // Hash / timing-safe
 export { etag, timingSafeEqualStr, xxh3 } from "./hash.ts"

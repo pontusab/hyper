@@ -25,6 +25,7 @@ import {
   coerce,
   consumePrebakedFlag,
 } from "./response.ts"
+import type { ErrorFormatter } from "./problem.ts"
 import { isJsonType, payloadTooLarge } from "./request.ts"
 import {
   EMPTY_PARAMS,
@@ -55,6 +56,7 @@ import type {
   RouteHandler,
 } from "./types.ts"
 import { isHttpsUrl, parseQueryFromRawUrl, urlHasQueryKey } from "./url.ts"
+import { WS_ROUTE_META_KEY, bindUpgradeServer } from "./ws.ts"
 
 type BunRequestWithParams = Request & { readonly params?: Record<string, string> }
 
@@ -673,6 +675,7 @@ export function buildBunRoutes(
   hstsEnv: string | false,
   rejectProtoKeys: boolean,
   maxJsonDepth: number,
+  formatError?: ErrorFormatter,
 ): BunRoutes {
   const map: BunRoutes = {}
   const groups: PathGroup[] = []
@@ -697,8 +700,9 @@ export function buildBunRoutes(
   const warmBooted = getBooted()
 
   const compileVerbHandler = (cr: CompiledRoute, isParameterized: boolean): BunRouteHandler => {
-    // Fast path 1: warm boot, no hooks/derives/env, no schemas/body.
+    // Fast path 1: warm boot, no hooks/derives/env, no schemas/body, default error format.
     if (
+      formatError === undefined &&
       warmBooted !== null &&
       !hasLifecycleHooks &&
       !hasDerives &&
@@ -769,6 +773,7 @@ export function buildBunRoutes(
 
     // Fast path 2: sync-validated non-body routes (GET/HEAD/OPTIONS with params/query/headers schemas).
     if (
+      formatError === undefined &&
       warmBooted !== null &&
       !hasLifecycleHooks &&
       !hasDerives &&
@@ -797,6 +802,7 @@ export function buildBunRoutes(
     // Fast path 3: single-Promise JSON POST/PUT/PATCH via native req.json().then()
     // (supports sync params, query, and body schemas).
     if (
+      formatError === undefined &&
       warmBooted !== null &&
       !hasLifecycleHooks &&
       !hasDerives &&
@@ -838,7 +844,13 @@ export function buildBunRoutes(
         if (rejectMethodOverride) {
           const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
           if (bad !== null) {
-            return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+            return finalizeSlow(
+              methodOverrideRejected(bad, formatError, req),
+              https,
+              useHeaders,
+              hstsEnv,
+              null,
+            )
           }
         }
       }
@@ -849,7 +861,7 @@ export function buildBunRoutes(
       if (booted === null) {
         return ensureBootedAsync().then(
           (b) => dispatchWithEnv(cr, params, req, https, b),
-          (e) => handleErrorSync(e, https, useHeaders, hstsEnv),
+          (e) => handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req),
         )
       }
       return dispatchWithEnv(cr, params, req, https, booted)
@@ -869,15 +881,29 @@ export function buildBunRoutes(
 
     if (hooks.hasPreRoute) {
       const slots = new MethodSlots<CompiledRoute>()
-      for (let i = 0; i < list.length; i++) slots.set(list[i]!.method, list[i]!)
+      let groupHasWs = false
+      for (let i = 0; i < list.length; i++) {
+        const cr = list[i]!
+        slots.set(cr.method, cr)
+        if ((cr.route.meta as Record<string, unknown>)[WS_ROUTE_META_KEY] === true) {
+          groupHasWs = true
+        }
+      }
       map[path] = async (req: Request, server?: unknown): Promise<Response> => {
         if (server !== currentIpServer && server !== undefined) trackServer(server)
+        if (groupHasWs && server !== undefined) bindUpgradeServer(req, server)
         const rawUrl = req.url
         const https = isHttpsUrl(rawUrl)
         if (rejectMethodOverride) {
           const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
           if (bad !== null) {
-            return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
+            return finalizeSlow(
+              methodOverrideRejected(bad, formatError, req),
+              https,
+              useHeaders,
+              hstsEnv,
+              null,
+            )
           }
         }
         let booted: BootedState
@@ -890,7 +916,7 @@ export function buildBunRoutes(
             }
           }
         } catch (e) {
-          return handleErrorSync(e, https, useHeaders, hstsEnv)
+          return handleErrorSync(e, https, useHeaders, hstsEnv, false, formatError, req)
         }
         const cr = slots.lookup(req.method)
         // Bun picks this handler by path alone, so a less specific route may have the method.
@@ -914,12 +940,20 @@ export function buildBunRoutes(
     }
     for (let i = 0; i < list.length; i++) {
       const cr = list[i]!
-      const entry: Response | BunRouteHandler =
+      const isWsRoute = (cr.route.meta as Record<string, unknown>)[WS_ROUTE_META_KEY] === true
+      let entry: Response | BunRouteHandler =
         nativeStatic && cr.isStatic && cr.staticResponse !== null
           ? prepareStaticResponse(cr.staticResponse, useHeaders, cr.routeOverrides)
           : compileVerbHandler(cr, isParameterized)
+      if (isWsRoute && typeof entry === "function") {
+        const inner = entry
+        entry = (req: Request, server?: unknown) => {
+          if (server !== undefined) bindUpgradeServer(req, server)
+          return inner(req, server)
+        }
+      }
       methodMap[cr.method] = entry
-      if (cr.method === "GET" && !hasExplicitHead) {
+      if (cr.method === "GET" && !hasExplicitHead && !isWsRoute) {
         methodMap.HEAD = entry
       }
     }

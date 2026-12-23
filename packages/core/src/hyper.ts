@@ -20,16 +20,28 @@
  * testing, and CLI tooling keep working unchanged.
  */
 
-import type { Server } from "bun"
+import type { Server, WebSocketHandler } from "bun"
 import { largestBodyLimit } from "./adapters/bun.ts"
 import { app } from "./app.ts"
+import { HyperError } from "./error.ts"
 import { GroupBuilder, fromPlainRouter } from "./group.ts"
 import { type Middleware, applyMiddleware } from "./middleware.ts"
 import { PREBAKED_TEXT_HEADERS } from "./response.ts"
 import { RouteBuilder } from "./route.ts"
 import type { HandlerCtx } from "./route.ts"
+import { DEFAULT_SECURITY } from "./security.ts"
 import type { StandardSchemaV1 } from "./standard-schema.ts"
 import { mountSubApp } from "./sub-app.ts"
+import {
+  WS_ROUTE_META_KEY,
+  type WsRouteOpts,
+  type WsServerOptions,
+  type WsSocketData,
+  checkWsOrigin,
+  createBunWebSocketHandler,
+  getUpgradeServer,
+  negotiateSubprotocol,
+} from "./ws.ts"
 import type {
   AppConfig,
   AppContext,
@@ -84,6 +96,13 @@ export interface HyperOptions {
   readonly reusePort?: boolean
   /** Native Bun.serve maxRequestBodySize in bytes. Defaults to security.bodyLimitBytes. */
   readonly maxRequestBodySize?: number
+  /**
+   * Custom wire formatter for every error response (thrown `HyperError`, validation,
+   * 404, 405, body limits, and 500s). Pass `problemJson()` for RFC 9457 `application/problem+json`.
+   */
+  readonly formatError?: import("./problem.ts").ErrorFormatter
+  /** Server-level WebSocket resource limits (when `.ws()` routes are registered). */
+  readonly websocket?: WsServerOptions
 }
 
 /** Options for `.listen()`. */
@@ -106,6 +125,8 @@ export interface ListenOptions {
   readonly reusePort?: boolean
   /** Native Bun.serve maxRequestBodySize in bytes. Defaults to security.bodyLimitBytes. */
   readonly maxRequestBodySize?: number
+  /** Server-level WebSocket resource limits (overrides `new Hyper({ websocket })`). */
+  readonly websocket?: WsServerOptions
   /** Print the startup banner. Default: true outside of production. */
   readonly banner?: boolean
   /** Wire SIGTERM/SIGINT → drain. Default: true. */
@@ -405,6 +426,11 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.build().routes
   }
 
+  /** `Bun.serve({ websocket })` handler — populated when `.ws()` routes are registered. */
+  get websocket(): WebSocketHandler<WsSocketData> | undefined {
+    return this.build().websocket
+  }
+
   /**
    * Own function property (not a prototype getter) so `export default new Hyper()`
    * is natively auto-served by Bun (`bun src/app.ts`, `bun --hot src/app.ts`)
@@ -535,6 +561,105 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     return this.#addRoute("OPTIONS", path, a, b)
   }
 
+  /**
+   * Register a WebSocket route. Runs Hyper middleware, `.derive()`, schema validation,
+   * and default CSWSH `Origin` checks BEFORE upgrading the connection via `Bun.serve`.
+   */
+  ws<
+    Path extends string,
+    P extends StandardSchemaV1 | undefined = undefined,
+    Q extends StandardSchemaV1 | undefined = undefined,
+    H extends StandardSchemaV1 | undefined = undefined,
+    M extends StandardSchemaV1 | undefined = undefined,
+  >(
+    path: Path,
+    opts: WsRouteOpts<
+      P,
+      Q,
+      H,
+      M,
+      InferSchema<P, PathParams<Path>>,
+      InferSchema<Q, unknown>,
+      InferSchema<H, unknown>,
+      InferSchema<M, string | Buffer>,
+      Ctx
+    >,
+  ): this {
+    this.#invalidate()
+    const fullPath = joinPaths(this.#prefix, path)
+    let builder: RouteBuilder = this.#verbBuilder("GET", fullPath)
+
+    if (opts.params) builder = builder.params(opts.params) as unknown as RouteBuilder
+    if (opts.query) builder = builder.query(opts.query) as unknown as RouteBuilder
+    if (opts.headers) builder = builder.headers(opts.headers) as unknown as RouteBuilder
+    if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
+
+    const mergedMeta: RouteMeta & Record<string, unknown> = {
+      internal: true,
+      ...opts.meta,
+      [WS_ROUTE_META_KEY]: true,
+    }
+    builder = builder.meta(mergedMeta)
+
+    const allowedOrigins = opts.allowedOrigins ? new Set(opts.allowedOrigins) : null
+    const allowAnyOrigin = opts.allowAnyOrigin === true
+    const messageSchema = opts.message ?? null
+    const subprotocols = opts.subprotocols
+
+    const handler = ({ req, params, query, headers, ctx }: HandlerCtx): Response => {
+      checkWsOrigin(req, allowedOrigins, allowAnyOrigin)
+
+      const upgradeServer = getUpgradeServer(req)
+      if (!upgradeServer) {
+        throw new HyperError({
+          status: 426,
+          code: "ws_upgrade_required",
+          message: "WebSocket upgrade required.",
+          why: "This endpoint requires a WebSocket upgrade via Bun.serve.",
+          fix: "Connect with a WebSocket client to a live server started via `.listen()` or `Bun.serve`.",
+        })
+      }
+
+      const protocol = negotiateSubprotocol(req, subprotocols)
+      const data: WsSocketData = {
+        req,
+        params: params as Record<string, string>,
+        query,
+        headers,
+        ctx,
+        messageSchema,
+        maxJsonDepth: this.#securityOverrides.maxJsonDepth ?? DEFAULT_SECURITY.maxJsonDepth,
+        rejectProtoKeys:
+          this.#securityOverrides.rejectProtoKeys ?? DEFAULT_SECURITY.rejectProtoKeys,
+        ...(opts.open && { open: opts.open }),
+        ...(opts.onMessage && { onMessage: opts.onMessage }),
+        ...(opts.drain && { drain: opts.drain }),
+        ...(opts.close && { close: opts.close }),
+        ...(opts.error && { error: opts.error }),
+      }
+
+      const upgraded = upgradeServer.upgrade(req, {
+        data,
+        ...(protocol !== undefined && { headers: { "sec-websocket-protocol": protocol } }),
+      })
+      if (!upgraded) {
+        throw new HyperError({
+          status: 426,
+          code: "ws_upgrade_required",
+          message: "WebSocket upgrade failed.",
+          why: "The request did not include valid WebSocket upgrade headers.",
+          fix: "Connect using a standard WebSocket client (`new WebSocket(...)`).",
+        })
+      }
+      return new Response(null, { status: 204 })
+    }
+
+    this.#routes.push(
+      applyMiddleware(builder.handle(handler) as Route, this.#middleware.slice(), fullPath),
+    )
+    return this
+  }
+
   // Composition
 
   /** Register a plain-object router. Nested keys become a group tree. */
@@ -650,6 +775,8 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       decorate: this.#decorators,
       derive: this.#derives,
       ...(this.#envConfig && { env: this.#envConfig }),
+      ...(this.#options.formatError && { formatError: this.#options.formatError }),
+      ...(this.#options.websocket && { websocket: this.#options.websocket }),
       security: this.#securityOverrides,
     }
     this.#built = app(config)
@@ -695,6 +822,15 @@ export class Hyper<Ctx extends AppContext = AppContext> {
     const bannerOn = opts.banner ?? !isProd
     const drainOn = opts.drain !== false
 
+    const wsHandler = built.websocket
+      ? opts.websocket
+        ? createBunWebSocketHandler(
+            { ...this.#options.websocket, ...opts.websocket },
+            this.#securityOverrides.bodyLimitBytes ?? DEFAULT_SECURITY.bodyLimitBytes,
+          )
+        : built.websocket
+      : undefined
+
     this.#server = Bun.serve({
       port,
       hostname,
@@ -702,6 +838,7 @@ export class Hyper<Ctx extends AppContext = AppContext> {
       fetch: built.fetch,
       idleTimeout,
       maxRequestBodySize,
+      ...(wsHandler !== undefined ? { websocket: wsHandler } : {}),
       ...(development !== undefined ? { development } : {}),
       ...(http2 !== undefined ? { http2 } : {}),
       ...(http3 !== undefined ? { http3 } : {}),

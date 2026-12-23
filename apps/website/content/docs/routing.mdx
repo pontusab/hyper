@@ -104,6 +104,37 @@ export default new Hyper().use(posts)
 | `Middleware` function         | Appends route middleware to routes registered on this instance.                    |
 | ESM namespace object          | Recursively collects all exported `Route` values.                                  |
 
+## WebSockets (`.ws()`)
+
+Register Bun-native WebSocket routes with `.ws(path, opts)`. Hyper runs middleware, `.derive()`, and schema validation **before** calling `server.upgrade()`, and automatically exposes `app.websocket` for `.listen()` and Bun's default-export server:
+
+```ts title="src/routes/chat.ts"
+import { Hyper } from "@hyper/core"
+import * as v from "valibot"
+
+const ChatMessage = v.object({ text: v.pipe(v.string(), v.minLength(1)) })
+
+export default new Hyper().ws("/chat/:room", {
+  message: ChatMessage,
+  open({ ws, params }) {
+    ws.subscribe(params.room)
+  },
+  onMessage({ ws, params, message }) {
+    ws.publish(params.room, JSON.stringify({ text: message.text }))
+    return { ack: true }
+  },
+  close({ ws, params }) {
+    ws.unsubscribe(params.room)
+  },
+})
+```
+
+Security defaults built into `.ws()`:
+
+- **Cross-Site WebSocket Hijacking (CSWSH) protection:** requests carrying a browser `Origin` header must match the request origin, `allowedOrigins`, or loopback when both client and server are loopback (local dev). Pass `allowAnyOrigin: true` only for intentionally public cross-origin sockets.
+- **Bounded frames & backpressure:** `maxPayloadLength` inherits `security.bodyLimitBytes` (`1 MB`), `idleTimeout` defaults to `120s`, `backpressureLimit` defaults to `1 MB` with `closeOnBackpressureLimit: true`, and `sendPings: true`. Override server-wide via `new Hyper({ websocket: { ... } })`.
+- **Validated & crash-isolated callbacks:** JSON messages validated by `message` run through core's depth and prototype-pollution guards, and sync throws or async rejections inside `open`, `onMessage`, `drain`, or `close` route to `error()` instead of crashing Bun.
+
 ## Server options
 
 Bun natively serves `export default new Hyper(...)` on `process.env.PORT ?? 3000` with zero `.listen()` call. Pass server options directly to `new Hyper({ ... })` (or call `.listen(...)` when starting programmatically):
