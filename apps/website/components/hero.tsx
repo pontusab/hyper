@@ -17,6 +17,7 @@ function HyperWordmark({ hidden }: { readonly hidden: boolean }) {
       viewBox={`0 0 ${MARK_WIDTH} ${MARK_HEIGHT}`}
       role="img"
       aria-label="Hyper"
+      data-hero-wordmark=""
       className={`block h-full w-full motion-safe:transition-opacity motion-safe:duration-300 ${
         hidden ? "opacity-0 motion-safe:delay-150" : "opacity-100"
       }`}

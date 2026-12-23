@@ -449,6 +449,7 @@ export function HyperHeroGpu({ ready, onReadyChange }: HyperHeroGpuProps) {
       ref={canvasRef}
       aria-hidden="true"
       tabIndex={-1}
+      data-hero-gpu=""
       className={`pointer-events-none absolute inset-0 h-full w-full motion-safe:transition-opacity motion-safe:duration-300 ${ready ? "opacity-100" : "opacity-0"}`}
     />
   )

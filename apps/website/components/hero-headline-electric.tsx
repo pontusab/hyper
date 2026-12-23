@@ -425,6 +425,7 @@ export function HeroHeadlineElectric() {
       ref={canvasRef}
       aria-hidden="true"
       tabIndex={-1}
+      data-hero-electric=""
       className="pointer-events-none absolute left-0 z-20 mix-blend-screen"
     />
   )

@@ -237,7 +237,7 @@ export function Terminal() {
   const cursor = recording?.frames[index]?.cursor
 
   return (
-    <div ref={root} className="overflow-hidden border border-white/10 bg-bg-deep">
+    <div ref={root} data-keep-dark="" className="overflow-hidden border border-white/10 bg-bg-deep">
       <div className="grid grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-white/6 bg-white/[0.03] px-4 py-2.5">
         <div className="flex gap-2" aria-hidden>
           {["#ff5f57", "#febc2e", "#28c840"].map((background) => (

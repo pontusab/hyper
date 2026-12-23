@@ -1,6 +1,7 @@
 import { ArrowUpRight } from "lucide-react"
 import Link from "next/link"
 import { CreateCommand } from "./create-command"
+import { ThemeToggle } from "./theme-toggle"
 
 const groups = [
   {
@@ -68,8 +69,9 @@ export function Footer() {
           ))}
         </nav>
       </div>
-      <div className="wide-shell pb-10 text-left font-mono text-xs text-zinc-400 sm:pb-14 sm:text-sm">
-        © {new Date().getFullYear()} Hyper · MIT
+      <div className="wide-shell flex flex-wrap items-center justify-between gap-4 pb-10 text-left font-mono text-xs text-zinc-400 sm:pb-14 sm:text-sm">
+        <span>© {new Date().getFullYear()} Hyper · MIT</span>
+        <ThemeToggle />
       </div>
     </footer>
   )

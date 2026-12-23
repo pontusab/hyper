@@ -46,9 +46,28 @@ export const metadata: Metadata = {
   },
 }
 
+const THEME_INIT_SCRIPT = `(() => {
+  try {
+    const t = localStorage.getItem("hyper:theme") === "light" ? "light" : "dark";
+    const r = document.documentElement;
+    r.dataset.theme = t;
+    r.classList.toggle("dark", t === "dark");
+    r.classList.toggle("light", t === "light");
+  } catch {}
+})();`
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}>
+    <html
+      lang="en"
+      data-theme="dark"
+      suppressHydrationWarning
+      className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}
+    >
+      <head>
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: static inline script prevents theme flash */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen bg-black text-white antialiased">
         {children}
         <GetStartedBanner />
