@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1191.7,
-        "gzipKb": 320.5,
+        "minKb": 1191.6,
+        "gzipKb": 320.4,
         "externalDeps": 0
       },
       "runtime": {
@@ -461,7 +461,7 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 10.7,
+        "minKb": 10.2,
         "gzipKb": 3.9,
         "externalDeps": 0
       },

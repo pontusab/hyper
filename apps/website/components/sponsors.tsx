@@ -22,7 +22,6 @@ export function Sponsors() {
             rel="noreferrer"
             className="group flex items-center gap-3.5 bg-black px-5 py-4 text-left transition-colors hover:bg-surface focus-visible:bg-surface"
           >
-            {/* biome-ignore lint/performance/noImgElement: static GitHub avatar */}
             <img
               src={sponsor.avatarUrl}
               alt={sponsor.name}

@@ -164,53 +164,19 @@ function extractBearerToken(req: Request): string | null {
   return match?.[1] ?? null
 }
 
-/**
- * Build an RFC 9728 `/.well-known/oauth-protected-resource` JSON `Response`.
- * Useful when mounting `mcp.handle` under a sub-path (e.g. `/mcp`) while serving
- * the well-known document at the origin root.
- */
-export function protectedResourceMetadata(
-  config: Pick<
-    McpOAuthConfig,
-    | "resource"
-    | "authorizationServers"
-    | "scopesSupported"
-    | "resourceDocumentation"
-    | "allowInsecureHttp"
-  >,
-): Response {
-  const allowInsecure = config.allowInsecureHttp === true
-  assertOAuthUrl(config.resource, "oauth.resource", allowInsecure)
-  if (!Array.isArray(config.authorizationServers) || config.authorizationServers.length === 0) {
-    throw new Error("@hyper/mcp: oauth.authorizationServers must contain at least one issuer URL.")
-  }
-  for (const issuer of config.authorizationServers) {
-    assertOAuthUrl(issuer, "oauth.authorizationServers", allowInsecure)
-  }
-  if (config.resourceDocumentation) {
-    assertOAuthUrl(config.resourceDocumentation, "oauth.resourceDocumentation", allowInsecure)
-  }
+type MetadataConfig = Pick<
+  McpOAuthConfig,
+  | "resource"
+  | "authorizationServers"
+  | "scopesSupported"
+  | "resourceDocumentation"
+  | "allowInsecureHttp"
+>
 
-  const doc: ProtectedResourceMetadataDocument = {
-    resource: config.resource,
-    authorization_servers: [...config.authorizationServers],
-    bearer_methods_supported: ["header"],
-    ...(config.scopesSupported &&
-      config.scopesSupported.length > 0 && {
-        scopes_supported: [...config.scopesSupported],
-      }),
-    ...(config.resourceDocumentation && {
-      resource_documentation: config.resourceDocumentation,
-    }),
-  }
-
-  return Response.json(doc, {
-    status: 200,
-    headers: { "cache-control": "public, max-age=300" },
-  })
-}
-
-export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
+function buildMetadataDoc(config: MetadataConfig): {
+  readonly resourceUrl: URL
+  readonly doc: ProtectedResourceMetadataDocument
+} {
   const allowInsecure = config.allowInsecureHttp === true
   const resourceUrl = assertOAuthUrl(config.resource, "oauth.resource", allowInsecure)
   if (!Array.isArray(config.authorizationServers) || config.authorizationServers.length === 0) {
@@ -222,6 +188,40 @@ export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
   if (config.resourceDocumentation) {
     assertOAuthUrl(config.resourceDocumentation, "oauth.resourceDocumentation", allowInsecure)
   }
+
+  return {
+    resourceUrl,
+    doc: {
+      resource: config.resource,
+      authorization_servers: [...config.authorizationServers],
+      bearer_methods_supported: ["header"],
+      ...(config.scopesSupported &&
+        config.scopesSupported.length > 0 && {
+          scopes_supported: [...config.scopesSupported],
+        }),
+      ...(config.resourceDocumentation && {
+        resource_documentation: config.resourceDocumentation,
+      }),
+    },
+  }
+}
+
+/**
+ * Build an RFC 9728 `/.well-known/oauth-protected-resource` JSON `Response`.
+ * Useful when mounting `mcp.handle` under a sub-path (e.g. `/mcp`) while serving
+ * the well-known document at the origin root.
+ */
+export function protectedResourceMetadata(config: MetadataConfig): Response {
+  const { doc } = buildMetadataDoc(config)
+  return Response.json(doc, {
+    status: 200,
+    headers: { "cache-control": "public, max-age=300" },
+  })
+}
+
+export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
+  const allowInsecure = config.allowInsecureHttp === true
+  const { resourceUrl, doc } = buildMetadataDoc(config)
   if (typeof config.verifyToken !== "function") {
     throw new Error("@hyper/mcp: oauth.verifyToken must be a function.")
   }
@@ -237,18 +237,6 @@ export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
     metadataPaths.add(`${WELL_KNOWN_PREFIX}${resourcePath}`)
   }
 
-  const doc: ProtectedResourceMetadataDocument = {
-    resource: config.resource,
-    authorization_servers: [...config.authorizationServers],
-    bearer_methods_supported: ["header"],
-    ...(config.scopesSupported &&
-      config.scopesSupported.length > 0 && {
-        scopes_supported: [...config.scopesSupported],
-      }),
-    ...(config.resourceDocumentation && {
-      resource_documentation: config.resourceDocumentation,
-    }),
-  }
   const metadataJson = JSON.stringify(doc)
 
   const metadataResponse = () =>

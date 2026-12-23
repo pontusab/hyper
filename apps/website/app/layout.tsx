@@ -65,7 +65,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       className={`dark ${sans.variable} ${mono.variable} ${display.variable}`}
     >
       <head>
-        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: static inline script prevents theme flash */}
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-black text-white antialiased">
