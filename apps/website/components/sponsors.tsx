@@ -97,9 +97,9 @@ export function Sponsors() {
   return (
     <section id="sponsors" className="home-section">
       <div className="home-heading">
-        <h2>Independent, open source.</h2>
-        <p className="max-w-md text-sm leading-relaxed text-zinc-400 sm:text-base">
-          MIT-licensed and made possible by sponsors.
+        <h2>Backed by our sponsors.</h2>
+        <p className="max-w-lg text-sm leading-relaxed text-zinc-400 sm:text-base">
+          Hyper is MIT-licensed and made possible by the people and companies supporting it.
         </p>
       </div>
 
