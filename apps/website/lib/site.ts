@@ -9,11 +9,19 @@ export const HOME_TITLE = "Hyper — The fastest way to build APIs for humans an
 export const DESCRIPTION =
   "A Bun-native TypeScript framework with source code you own. Define routes once. Generate typed clients, OpenAPI specs, and MCP tools."
 
-const OG_IMAGE = {
+export const OG_IMAGE = {
   url: "/opengraph-image.png",
   width: 1200,
   height: 630,
   alt: HOME_TITLE,
+}
+
+export const OG_HERO_VIDEO = {
+  url: `${SITE_URL}/og-hero.mp4`,
+  secureUrl: `${SITE_URL}/og-hero.mp4`,
+  type: "video/mp4",
+  width: 1200,
+  height: 630,
 }
 
 export function absoluteUrl(path: string): string {

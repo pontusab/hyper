@@ -24,6 +24,12 @@ const nextConfig = {
           { key: "cache-control", value: "public, max-age=604800, stale-while-revalidate=86400" },
         ],
       },
+      {
+        source: "/og-hero.mp4",
+        headers: [
+          { key: "cache-control", value: "public, max-age=604800, stale-while-revalidate=86400" },
+        ],
+      },
     ]
   },
   async redirects() {
