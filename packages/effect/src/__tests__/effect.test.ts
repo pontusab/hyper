@@ -1292,4 +1292,32 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     expect(authed.status).toBe(200)
     expect(await authed.text()).toBe("sub-pong")
   })
+
+  test("handlers with rest or default params still receive context when provideRequestContext and trace are false (#49)", async () => {
+    const wrap =
+      <T extends (...args: never[]) => unknown>(fn: T) =>
+      (...args: Parameters<T>): ReturnType<T> =>
+        fn(...args) as ReturnType<T>
+
+    const built = hyperEffect({ provideRequestContext: false, trace: false })
+      .get(
+        "/wrapped",
+        wrap((c) => Effect.succeed({ path: new URL(c.req.url).pathname })),
+      )
+      .get("/default", (c = {} as never) =>
+        Effect.succeed({
+          path: (c as { req?: Request }).req
+            ? new URL((c as { req: Request }).req.url).pathname
+            : null,
+        }),
+      )
+      .build()
+
+    expect(await (await built.fetch(new Request("http://local/wrapped"))).json()).toEqual({
+      path: "/wrapped",
+    })
+    expect(await (await built.fetch(new Request("http://local/default"))).json()).toEqual({
+      path: "/default",
+    })
+  })
 })

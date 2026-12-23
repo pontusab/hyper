@@ -268,7 +268,7 @@ export class RouteBuilder<
     const path = this.#path
     const hasMiddleware = state.middleware.length > 0
 
-    // Bind directly when middleware is empty so `fn.length === 0` stays visible to the compiler.
+    // Bind directly when middleware is empty to avoid an extra wrapper call per request.
     let handler: RouteHandler
     if (!hasMiddleware) {
       handler = fn as unknown as RouteHandler

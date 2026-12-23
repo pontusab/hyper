@@ -130,7 +130,6 @@ export class CompiledRoute {
   readonly headersSchema: StandardSchemaV1 | null
   readonly hasBodyMethod: boolean
   readonly hasAnyInput: boolean
-  readonly zeroArg: boolean
   readonly timeoutMs: number
   readonly bodyLimitBytes: number
   /** The handler reads `req.body` itself. */
@@ -157,7 +156,6 @@ export class CompiledRoute {
       this.headersSchema !== null ||
       this.hasBodyMethod
     this.hasMiddleware = (route.middlewareTags?.length ?? 0) > 0
-    this.zeroArg = !this.hasAnyInput && !this.hasMiddleware && route.handler.length === 0
     const metaTimeout = route.meta.timeoutMs
     this.timeoutMs = typeof metaTimeout === "number" ? metaTimeout : security.requestTimeoutMs
     this.bodyLimitBytes = route.meta.bodyLimitBytes ?? security.bodyLimitBytes
@@ -204,9 +202,7 @@ export async function dispatchFullAsync(
 
     let res: Response
     if (!cr.hasAnyInput) {
-      const out = cr.zeroArg
-        ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
-        : cr.handler(ownedContext(req, params, ctx))
+      const out = cr.handler(ownedContext(req, params, ctx))
       const resolved = isThenable<HandlerReturn>(out)
         ? cr.timeoutMs > 0
           ? await withTimeout(out, cr.timeoutMs)

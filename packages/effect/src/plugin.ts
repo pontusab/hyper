@@ -225,32 +225,6 @@ function transformRouteForEffect<R>(
   const targetHandler = rawFn ?? (r.handler as unknown as (ictx: InternalHandlerCtx) => unknown)
   const opts = makeRunOpts(cfg, r.path)
 
-  if (
-    rawFn !== undefined &&
-    targetHandler.length === 0 &&
-    !cfg.provideRequestContext &&
-    !cfg.trace
-  ) {
-    const zeroArg = targetHandler as unknown as () => unknown
-    const wrappedZero = (): HandlerReturn | Promise<HandlerReturn> => {
-      const out = zeroArg()
-      if (Effect.isEffect(out)) {
-        return runEffectFast(
-          out as Effect.Effect<HandlerReturn, unknown, unknown>,
-          holder,
-          EMPTY_INTERNAL_CTX,
-          opts,
-        )
-      }
-      return out as HandlerReturn | Promise<HandlerReturn>
-    }
-    Object.defineProperty(wrappedZero, RAW_EFFECT_HANDLER, {
-      value: targetHandler,
-      configurable: true,
-    })
-    return { ...r, handler: wrappedZero as unknown as Route["handler"] }
-  }
-
   if (rawFn !== undefined) {
     const wrapped = (ictx: InternalHandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
       const out = targetHandler(ictx)
@@ -287,18 +261,6 @@ function transformRouteForEffect<R>(
   }
 
   return { ...r, handler: wrappedPlain }
-}
-
-const EMPTY_INTERNAL_CTX: InternalHandlerCtx = {
-  req: new Request("http://local/"),
-  url: new URL("http://local/"),
-  params: Object.freeze({}) as Record<string, string>,
-  query: undefined,
-  headers: undefined,
-  body: undefined,
-  ctx: {} as AppContext,
-  cookies: () => new Bun.CookieMap(""),
-  responseHeaders: new Headers(),
 }
 
 function buildCoreEffectPlugin<R>(

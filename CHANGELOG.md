@@ -17,6 +17,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Handlers using rest parameters (`(...args) => ...`), default parameters (`(c = {}) => ...`), or `arguments` now always receive the request context across `app.fetch()`, `.listen()`, middleware chains calling `next(value)`, and `@hyper/effect` ([#49](https://github.com/pontusab/hyper/issues/49)). Also inlined `trackServer()` and non-parameterized JSON fast paths in Bun native route compilation.
 - `@hyper/webhook` rejected every delivery signed with a Supabase secret in the `v1,whsec_…` form.
 - The CLI spinner stayed on one line. Long status text no longer wraps and reprints every frame.
 

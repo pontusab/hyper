@@ -8,8 +8,6 @@
  *   stack-allocate non-escaping contexts.
  * - Zero-Promise synchronous fast path when boot is warm and the handler
  *   returns synchronously (returns `Response` directly to `Bun.serve`).
- * - Zero-context-allocation fast path when a route has no schemas/middleware
- *   and `handler.length === 0`.
  * - Every Bun-compatible route (static + pure `:param`) is mounted directly
  *   onto `Bun.serve({ routes })`, consuming Bun's native Rust HTTP router and
  *   `req.params` with zero JS URL parsing or trie walk.
@@ -231,9 +229,9 @@ export function app(config: AppConfig = {}): HyperApp {
   ): Response | Promise<Response> => {
     if (!hasLifecycleHooks && !hasDerives && !cr.hasAnyInput) {
       try {
-        const out = cr.zeroArg
-          ? (cr.handler as unknown as () => HandlerReturn | Promise<HandlerReturn>)()
-          : cr.handler(new RequestContext(req, params, booted.staticCtx as unknown as AppContext))
+        const out = cr.handler(
+          new RequestContext(req, params, booted.staticCtx as unknown as AppContext),
+        )
         if (isThenable<HandlerReturn>(out)) {
           return settle(
             out,

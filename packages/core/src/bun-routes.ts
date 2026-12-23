@@ -252,26 +252,7 @@ function finishCompiledOutput(
   return finishSecureOutput(out, https, true, hstsEnv, routeOverrides, mayMutateHeaders, timeoutMs)
 }
 
-/** Flat top-level closure for zero-arg minimal-security Bun native routes (no outer scope Box). */
-function compileZeroArgMinimalHandler(
-  fn: () => HandlerReturn | Promise<HandlerReturn>,
-  timeoutMs: number,
-): BunRouteHandler {
-  return (): Response | Promise<Response> => {
-    try {
-      const out = fn()
-      if (typeof out === "string") return new Response(out)
-      if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-        return Response.json(out)
-      }
-      return finishMinimalNonString(out, timeoutMs)
-    } catch (e) {
-      return handleErrorSync(e, false, false, false)
-    }
-  }
-}
-
-/** Flat top-level closure for 1-arg / parameterized minimal-security Bun native routes. */
+/** Flat top-level closure for minimal-security Bun native routes (no outer scope Box). */
 function compileMinimalHandler(
   fn: RouteHandler,
   staticCtx: AppContext,
@@ -279,7 +260,8 @@ function compileMinimalHandler(
   isParameterized: boolean,
 ): BunRouteHandler {
   if (isParameterized) {
-    return (req: Request): Response | Promise<Response> => {
+    return (req: Request, server?: unknown): Response | Promise<Response> => {
+      if (server !== undefined) trackServer(server)
       try {
         const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
         const out = fn(new RequestContext(req, params, staticCtx))
@@ -293,7 +275,8 @@ function compileMinimalHandler(
       }
     }
   }
-  return (req: Request): Response | Promise<Response> => {
+  return (req: Request, server?: unknown): Response | Promise<Response> => {
+    if (server !== undefined) trackServer(server)
     try {
       const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
       if (typeof out === "string") return new Response(out)
@@ -326,7 +309,8 @@ function compileValidatedNoBodyHandler(
   dispatchWithEnv: DispatchWithEnvFn,
 ): BunRouteHandler {
   const checkUrl = rejectMethodOverride || hstsEnv !== false
-  return (req: Request): Response | Promise<Response> => {
+  return (req: Request, server?: unknown): Response | Promise<Response> => {
+    if (server !== undefined) trackServer(server)
     let https = false
     const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
     if (checkUrl) {
@@ -419,7 +403,8 @@ function compileJsonPostHandler(
     bodyStandard === null &&
     !isParameterized
   ) {
-    return (req: Request): Response | Promise<Response> => {
+    return (req: Request, server?: unknown): Response | Promise<Response> => {
+      if (server !== undefined) trackServer(server)
       const h = req.headers
       const ct = h.get("content-type")
       const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
@@ -449,7 +434,8 @@ function compileJsonPostHandler(
   const onInvalidJsonHttps = (err: unknown): Response =>
     handleErrorSync(invalidJsonError(err), true, useHeaders, hstsEnv)
 
-  return (req: Request): Response | Promise<Response> => {
+  return (req: Request, server?: unknown): Response | Promise<Response> => {
+    if (server !== undefined) trackServer(server)
     let https = false
     const h = req.headers
     const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
@@ -532,37 +518,7 @@ function compileJsonPostHandler(
   }
 }
 
-/** Flat top-level closure for zero-arg secure-by-default Bun native routes. */
-function compileZeroArgSecureHandler(
-  fn: () => HandlerReturn | Promise<HandlerReturn>,
-  timeoutMs: number,
-  hstsEnv: string | false,
-  mayMutateHeaders: boolean,
-): BunRouteHandler {
-  return (req: Request): Response | Promise<Response> => {
-    const rawUrl = req.url
-    const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-    const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
-    if (bad !== null) {
-      return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
-    }
-    try {
-      const out = fn()
-      if (!https) {
-        if (typeof out === "string") return new Response(out, INIT_TEXT_200)
-        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-          return Response.json(out, INIT_JSON_200)
-        }
-        return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
-      }
-      return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
-    } catch (e) {
-      return handleErrorSync(e, https, true, hstsEnv)
-    }
-  }
-}
-
-/** Flat top-level closure for 1-arg / parameterized secure-by-default Bun native routes. */
+/** Flat top-level closure for secure-by-default Bun native routes. */
 function compileSecureHandler(
   fn: RouteHandler,
   staticCtx: AppContext,
@@ -572,7 +528,8 @@ function compileSecureHandler(
   isParameterized: boolean,
 ): BunRouteHandler {
   if (isParameterized) {
-    return (req: Request): Response | Promise<Response> => {
+    return (req: Request, server?: unknown): Response | Promise<Response> => {
+      if (server !== undefined) trackServer(server)
       const rawUrl = req.url
       const https = hstsEnv !== false && isHttpsUrl(rawUrl)
       const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
@@ -595,7 +552,8 @@ function compileSecureHandler(
       }
     }
   }
-  return (req: Request): Response | Promise<Response> => {
+  return (req: Request, server?: unknown): Response | Promise<Response> => {
+    if (server !== undefined) trackServer(server)
     const rawUrl = req.url
     const https = hstsEnv !== false && isHttpsUrl(rawUrl)
     const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
@@ -606,20 +564,15 @@ function compileSecureHandler(
       const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
       if (!https) {
         if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+          return Response.json(out, INIT_JSON_200)
+        }
         return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
       }
       return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
     } catch (e) {
       return handleErrorSync(e, https, true, hstsEnv)
     }
-  }
-}
-
-/** Let `clientIp()` see the server. Handlers that never look at the request skip this. */
-function tracked(handler: (req: Request) => Response | Promise<Response>): BunRouteHandler {
-  return (req, server) => {
-    trackServer(server)
-    return handler(req)
   }
 }
 
@@ -676,26 +629,18 @@ export function buildBunRoutes(
     ) {
       const staticCtx = warmBooted.staticCtx as unknown as AppContext
       const fn = cr.handler
-      const zeroArgFn = fn as unknown as () => HandlerReturn | Promise<HandlerReturn>
       const routeOverrides = cr.routeOverrides
       const mayMutateHeaders = cr.hasMiddleware
       const timeoutMs = cr.timeoutMs
 
-      if (!rejectMethodOverride && !useHeaders && hstsEnv === false && cr.zeroArg) {
-        return compileZeroArgMinimalHandler(zeroArgFn, timeoutMs)
-      }
       if (!rejectMethodOverride && !useHeaders && hstsEnv === false) {
         return compileMinimalHandler(fn, staticCtx, timeoutMs, isParameterized)
       }
 
-      const isZeroArg = cr.zeroArg
       const checkUrl = rejectMethodOverride || hstsEnv !== false
       const canDirectPrebake = useHeaders && routeOverrides === null
 
-      if (isZeroArg && canDirectPrebake && rejectMethodOverride) {
-        return compileZeroArgSecureHandler(zeroArgFn, timeoutMs, hstsEnv, mayMutateHeaders)
-      }
-      if (!isZeroArg && canDirectPrebake && rejectMethodOverride) {
+      if (canDirectPrebake && rejectMethodOverride) {
         return compileSecureHandler(
           fn,
           staticCtx,
@@ -706,7 +651,8 @@ export function buildBunRoutes(
         )
       }
 
-      return (req: Request): Response | Promise<Response> => {
+      return (req: Request, server?: unknown): Response | Promise<Response> => {
+        if (server !== undefined) trackServer(server)
         let https = false
         if (checkUrl) {
           const rawUrl = req.url
@@ -719,17 +665,15 @@ export function buildBunRoutes(
           }
         }
         try {
-          const out = isZeroArg
-            ? zeroArgFn()
-            : fn(
-                new RequestContext(
-                  req,
-                  isParameterized
-                    ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
-                    : EMPTY_PARAMS,
-                  staticCtx,
-                ),
-              )
+          const out = fn(
+            new RequestContext(
+              req,
+              isParameterized
+                ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+                : EMPTY_PARAMS,
+              staticCtx,
+            ),
+          )
           return finishSecureOutput(
             out,
             https,
@@ -807,7 +751,8 @@ export function buildBunRoutes(
 
     // General single-verb compiled path.
     const checkUrl = rejectMethodOverride || hstsEnv !== false
-    return (req: Request): Response | Promise<Response> => {
+    return (req: Request, server?: unknown): Response | Promise<Response> => {
+      if (server !== undefined) trackServer(server)
       let https = false
       if (checkUrl) {
         const rawUrl = req.url
@@ -847,7 +792,8 @@ export function buildBunRoutes(
     if (hooks.hasPreRoute) {
       const slots = new MethodSlots<CompiledRoute>()
       for (let i = 0; i < list.length; i++) slots.set(list[i]!.method, list[i]!)
-      map[path] = tracked(async (req: Request): Promise<Response> => {
+      map[path] = async (req: Request, server?: unknown): Promise<Response> => {
+        if (server !== undefined) trackServer(server)
         const rawUrl = req.url
         const https = isHttpsUrl(rawUrl)
         if (rejectMethodOverride) {
@@ -875,7 +821,7 @@ export function buildBunRoutes(
           ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
           : EMPTY_PARAMS
         return dispatchWithEnv(cr, params, req, https, booted)
-      })
+      }
       continue
     }
 
@@ -893,9 +839,7 @@ export function buildBunRoutes(
       const entry: Response | BunRouteHandler =
         nativeStatic && cr.isStatic && cr.staticResponse !== null
           ? prepareStaticResponse(cr.staticResponse, useHeaders, cr.routeOverrides)
-          : cr.zeroArg && !hasLifecycleHooks && !hasDerives
-            ? compileVerbHandler(cr, isParameterized)
-            : tracked(compileVerbHandler(cr, isParameterized))
+          : compileVerbHandler(cr, isParameterized)
       methodMap[cr.method] = entry
       if (cr.method === "GET" && !hasExplicitHead) {
         methodMap.HEAD = entry

@@ -157,22 +157,9 @@ export function compileRouteChain(
 ): (ictx: import("./types.ts").InternalHandlerCtx) => Promise<HandlerReturn> | HandlerReturn {
   const len = middleware.length
   if (len === 0) return fn
-  const zeroArgBase = fn.length === 0
-  const zeroArgFn = fn as unknown as () => Promise<HandlerReturn> | HandlerReturn
 
   if (len === 1) {
     const mw0 = middleware[0]!
-    if (zeroArgBase) {
-      return (ictx) =>
-        mw0({
-          ctx: ictx.ctx,
-          input: ictx,
-          req: ictx.req,
-          path,
-          params: ictx.params,
-          next: zeroArgFn,
-        })
-    }
     return (ictx) =>
       mw0({
         ctx: ictx.ctx,
@@ -187,29 +174,6 @@ export function compileRouteChain(
   if (len === 2) {
     const mw0 = middleware[0]!
     const mw1 = middleware[1]!
-    if (zeroArgBase) {
-      return (ictx) => {
-        const ctx = ictx.ctx
-        const req = ictx.req
-        const params = ictx.params
-        return mw0({
-          ctx,
-          input: ictx,
-          req,
-          path,
-          params,
-          next: (mapped?: unknown) =>
-            mw1({
-              ctx,
-              input: mapped !== undefined ? mapped : ictx,
-              req,
-              path,
-              params,
-              next: zeroArgFn,
-            }),
-        })
-      }
-    }
     return (ictx) => {
       const ctx = ictx.ctx
       const req = ictx.req
@@ -241,7 +205,7 @@ export function compileRouteChain(
     mapped: unknown,
   ) => Promise<HandlerReturn> | HandlerReturn
 
-  let step: RouteStep = zeroArgBase ? () => zeroArgFn() : (ictx) => fn(ictx)
+  let step: RouteStep = (ictx) => fn(ictx)
   for (let i = len - 1; i >= 0; i--) {
     const mw = middleware[i]!
     const nextStep = step
