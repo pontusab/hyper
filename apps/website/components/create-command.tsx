@@ -1,7 +1,6 @@
 "use client"
 
-import { Check, Copy } from "lucide-react"
-import { useState } from "react"
+import { type PointerEvent, useRef, useState } from "react"
 
 export const CREATE_CMD = "bun create hyper app"
 
@@ -13,30 +12,49 @@ export function CreateCommand({
   readonly className?: string
 }) {
   const [copied, setCopied] = useState(false)
+  const buttonRef = useRef<HTMLButtonElement>(null)
 
   const copyCommand = async () => {
     try {
       await navigator.clipboard.writeText(command)
       setCopied(true)
-      window.setTimeout(() => setCopied(false), 1800)
+      window.setTimeout(() => setCopied(false), 1600)
     } catch {
       // Clipboard unavailable in restricted contexts
     }
   }
 
+  const handlePointerMove = (event: PointerEvent<HTMLButtonElement>) => {
+    if (event.pointerType === "touch") return
+    const el = buttonRef.current
+    if (!el) return
+    const rect = el.getBoundingClientRect()
+    const x = ((event.clientX - rect.left) / rect.width) * 100
+    const y = ((event.clientY - rect.top) / rect.height) * 100
+    el.style.setProperty("--cmd-x", `${x.toFixed(1)}%`)
+    el.style.setProperty("--cmd-y", `${y.toFixed(1)}%`)
+  }
+
+  const handlePointerLeave = () => {
+    const el = buttonRef.current
+    if (!el) return
+    el.style.setProperty("--cmd-x", "50%")
+    el.style.setProperty("--cmd-y", "50%")
+  }
+
   return (
     <button
+      ref={buttonRef}
       type="button"
       onClick={copyCommand}
+      onPointerMove={handlePointerMove}
+      onPointerLeave={handlePointerLeave}
+      data-copied={copied ? "true" : undefined}
       aria-label={copied ? "Command copied" : `Copy command: ${command}`}
-      className={`group flex min-h-11 w-full cursor-pointer items-center justify-between gap-4 border border-white/6 bg-black/75 px-4 py-2 text-left font-mono text-[13px] text-zinc-200 backdrop-blur-md transition-colors hover:border-white/12 hover:text-white ${className}`}
+      className={`create-cmd group flex min-h-11 w-full cursor-pointer items-center justify-center px-5 py-2.5 text-center font-mono text-[13px] ${className}`}
     >
-      <span className="flex items-center gap-2">
-        <span className="text-zinc-500">$</span>
-        <span>{command}</span>
-      </span>
-      <span className="text-zinc-500 transition-colors group-hover:text-white">
-        {copied ? <Check className="size-3.5 text-white" /> : <Copy className="size-3.5" />}
+      <span className="relative z-10 truncate tracking-[0.02em] text-zinc-200 transition-colors duration-150 group-hover:text-white">
+        {copied ? <span className="text-white">Copied</span> : command}
       </span>
     </button>
   )

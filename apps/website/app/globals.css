@@ -975,6 +975,96 @@ body {
   }
 }
 
+@property --cmd-angle {
+  syntax: "<angle>";
+  initial-value: 115deg;
+  inherits: false;
+}
+
+/* Primary install command CTA: muted monochrome 0.5px border with orbiting metallic sheen */
+.create-cmd {
+  --cmd-x: 50%;
+  --cmd-y: 50%;
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: conic-gradient(
+    from var(--cmd-angle) at 50% 50%,
+    rgba(255, 255, 255, 0.09) 0deg,
+    rgba(255, 255, 255, 0.09) 34deg,
+    rgba(255, 255, 255, 0.56) 52deg,
+    rgba(255, 255, 255, 0.14) 74deg,
+    rgba(255, 255, 255, 0.08) 180deg,
+    rgba(255, 255, 255, 0.24) 230deg,
+    rgba(255, 255, 255, 0.09) 270deg,
+    rgba(255, 255, 255, 0.09) 360deg
+  );
+  transition: transform 90ms ease-out;
+}
+
+.create-cmd::before {
+  content: "";
+  position: absolute;
+  inset: 0.5px;
+  pointer-events: none;
+  background:
+    radial-gradient(
+      180px circle at var(--cmd-x) var(--cmd-y),
+      rgba(255, 255, 255, 0.045),
+      transparent 70%
+    ),
+    #060607;
+  transition: background 180ms ease-out;
+}
+
+.create-cmd:is(:hover, :focus-visible) {
+  background: conic-gradient(
+    from var(--cmd-angle) at 50% 50%,
+    rgba(255, 255, 255, 0.16) 0deg,
+    rgba(255, 255, 255, 0.16) 30deg,
+    rgba(255, 255, 255, 0.82) 52deg,
+    rgba(255, 255, 255, 0.22) 78deg,
+    rgba(255, 255, 255, 0.14) 180deg,
+    rgba(255, 255, 255, 0.36) 230deg,
+    rgba(255, 255, 255, 0.16) 270deg,
+    rgba(255, 255, 255, 0.16) 360deg
+  );
+}
+
+.create-cmd:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 4px;
+}
+
+.create-cmd:active {
+  transform: translateY(1px);
+}
+
+.create-cmd[data-copied="true"] {
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, 0.58) 0%,
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0.52) 100%
+  );
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .create-cmd {
+    animation: create-cmd-orbit 7.5s linear infinite;
+  }
+
+  .create-cmd:is(:hover, :focus-visible) {
+    animation-duration: 3.4s;
+  }
+}
+
+@keyframes create-cmd-orbit {
+  to {
+    --cmd-angle: 475deg;
+  }
+}
+
 /* Full-width official integration logo marquee under the homepage hero */
 .integration-marquee {
   mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);

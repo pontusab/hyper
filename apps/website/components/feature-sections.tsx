@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { CodePanel } from "./code-panel"
+import { CreateCommand } from "./create-command"
 import { Terminal } from "./terminal"
 
 const EXAMPLES = {
@@ -134,6 +135,9 @@ export function StarterExamples() {
       </div>
       <div role="tabpanel" aria-label={tab}>
         {tab === "Setup" ? <Terminal /> : <CodePanel key={tab} {...EXAMPLES[tab]} />}
+      </div>
+      <div className="mt-8 flex justify-center">
+        <CreateCommand className="max-w-sm sm:text-sm" />
       </div>
     </section>
   )
