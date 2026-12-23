@@ -348,6 +348,22 @@
         "effect": ">=4.0.0",
       },
     },
+    "packages/env": {
+      "name": "@hyper/env",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@hyper/core": "workspace:*",
+        "@hyper/log": "workspace:*",
+        "@types/bun": "1.5.0",
+        "valibot": "^1.3.1",
+      },
+      "peerDependencies": {
+        "@hyper/core": "workspace:*",
+      },
+      "optionalPeers": [
+        "@hyper/core",
+      ],
+    },
     "packages/etag": {
       "name": "@hyper/etag",
       "version": "1.1.0",
@@ -871,6 +887,8 @@
     "@hyper/dev-mcp": ["@hyper/dev-mcp@workspace:packages/dev-mcp"],
 
     "@hyper/effect": ["@hyper/effect@workspace:packages/effect"],
+
+    "@hyper/env": ["@hyper/env@workspace:packages/env"],
 
     "@hyper/etag": ["@hyper/etag@workspace:packages/etag"],
 

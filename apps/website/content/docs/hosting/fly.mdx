@@ -1,0 +1,105 @@
+---
+title: Fly.io
+seoTitle: Deploy a Hyper API to Fly.io
+description: Run Hyper on Fly.io Machines with oven/bun:1.5-alpine, /readyz health checks, Fly-Client-IP trust, multi-core reusePort, and the fly() env preset.
+---
+
+Fly.io runs long-lived Firecracker MicroVMs close to your users — ideal for Hyper APIs that use `bun:sqlite` on volumes, WebSockets, `@hyper/cron`, and multi-core `reusePort`.
+
+## 1. Validate env with `fly()`
+
+```ts title="src/env.ts"
+import { createEnv, e, fly, secret } from "@hyper/env"
+
+export const env = createEnv({
+  extends: [fly()],
+  server: {
+    PORT: e.port({ default: 3000 }),
+    DATABASE_URL: secret(e.url({ protocols: ["postgres", "postgresql"] })),
+  },
+})
+```
+
+All `FLY_*` variables (`FLY_APP_NAME`, `FLY_REGION`, `FLY_MACHINE_ID`, `FLY_ALLOC_ID`, `FLY_PUBLIC_IP`, `FLY_IMAGE_REF`) are optional locally so `bun dev` works without stubbing them.
+
+## 2. Configure `Fly-Client-IP` and `/readyz`
+
+Fly Proxy always overwrites the `Fly-Client-IP` header on external requests. Pass `trustedHeader: "fly-client-ip"` to `@hyper/rate-limit`, `@hyper/ip-filter`, or `clientIp()` when your app is only reachable through Fly Proxy:
+
+```ts title="src/app.ts"
+import { Hyper, clientIp, ok } from "@hyper/core"
+import { hyperEnv } from "@hyper/env"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+import { env } from "./env"
+
+export default new Hyper({
+  port: env.PORT,
+  hostname: "0.0.0.0",
+  reusePort: process.env.HYPER_REUSE_PORT === "1",
+})
+  .env(hyperEnv(env))
+  .use(log())
+  .use(health({ cacheMs: 2_000 }))
+  .use(rateLimit({ limit: 120, window: "1m", trustedHeader: "fly-client-ip" }))
+  .get("/whoami", ({ req }) =>
+    ok({
+      ip: clientIp(req, { trustedHeader: "fly-client-ip" }),
+      region: env.FLY_REGION ?? "local",
+    }),
+  )
+```
+
+## 3. Add `Dockerfile` and `fly.toml`
+
+```dockerfile title="Dockerfile"
+FROM oven/bun:1.5-alpine AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bunx hyper build src/app.ts --bundle --minify
+
+FROM oven/bun:1.5-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+COPY --from=build /app/dist ./dist
+EXPOSE 3000
+USER bun
+CMD ["bun", "run", "dist/app.js"]
+```
+
+```toml title="fly.toml"
+app = "my-hyper-api"
+primary_region = "iad"
+
+[http_service]
+  internal_port = 3000
+  force_https = true
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 1
+
+[[http_service.checks]]
+  interval = "15s"
+  timeout = "3s"
+  grace_period = "5s"
+  method = "GET"
+  path = "/readyz"
+```
+
+## 4. Deploy
+
+```bash title="Terminal"
+fly launch --no-deploy
+fly secrets set DATABASE_URL="postgres://..."
+fly deploy
+```
+
+<Callout title="Graceful shutdown">
+  Fly sends `SIGINT` by default (`kill_signal = "SIGINT"`). Hyper's `.listen()` and `hyper build`
+  automatically drain in-flight requests and run plugin/resource disposal on both `SIGINT` and
+  `SIGTERM`.
+</Callout>

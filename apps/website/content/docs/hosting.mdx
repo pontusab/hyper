@@ -1,0 +1,58 @@
+---
+title: Hosting
+seoTitle: Bun-Native Hosting for Hyper APIs
+description: Deploy Hyper on Bun-native platforms — Fly.io, Railway, Render, Vercel Functions, or Docker and VPS — with zero runtime adapters.
+---
+
+Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.password`, and AOT builds). Deploy anywhere that runs Bun directly — no Node compatibility layers or runtime adapters required.
+
+## Bun-native platforms
+
+| Platform                             | Runtime model           | Bun 1.5+                                        | `reusePort` / WebSockets / Cron | `@hyper/env` preset |
+| ------------------------------------ | ----------------------- | ----------------------------------------------- | ------------------------------- | ------------------- |
+| [Fly.io](/docs/hosting/fly)          | Long-lived MicroVMs     | Yes (`oven/bun:1.5-alpine`)                     | Full support                    | `fly()`             |
+| [Railway](/docs/hosting/railway)     | Long-lived containers   | Yes (Railpack auto-detects `bun.lock`)          | Full support                    | `railway()`         |
+| [Render](/docs/hosting/render)       | Long-lived web services | Yes (native Bun 1.5 default)                    | Full support                    | `render()`          |
+| [Vercel](/docs/hosting/vercel)       | Vercel Functions (Beta) | Beta (`bunVersion: "1.4.x"` in `vercel.json`)\* | Stateless Fluid compute         | `vercel()`          |
+| [Docker & VPS](/docs/hosting/docker) | Self-hosted containers  | Yes (`oven/bun:1.5-alpine`)                     | Full support                    | —                   |
+
+\*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
+
+## Production checklist (every host)
+
+Regardless of where you deploy, verify four things before shipping:
+
+1. **Bind `0.0.0.0` and `PORT`.** Container hosts assign `PORT` dynamically and route external traffic over the container interface, not `127.0.0.1`.
+2. **Validate env & secrets at boot.** Use [`@hyper/env`](/docs/packages/env) with your host's preset (`fly()`, `railway()`, `render()`, `vercel()`) and run `hyper env --check` in CI.
+3. **Expose `/readyz` and `/livez`.** Add [`@hyper/health`](/docs/packages/health) so rolling deploys only cut over once dependencies are reachable, and drain cleanly on `SIGTERM`.
+4. **Configure proxy trust explicitly.** Hyper's `clientIp()` ignores `X-Forwarded-For` by default so callers can't spoof rate limits or IP filters. Set `trustedProxies` or `trustedHeader` to match your host's edge proxy.
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { createEnv, e, fly, hyperEnv, secret } from "@hyper/env"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+
+const env = createEnv({
+  extends: [fly()],
+  server: {
+    PORT: e.port({ default: 3000 }),
+    DATABASE_URL: secret(e.url({ protocols: ["postgres", "postgresql"] })),
+  },
+})
+
+export default new Hyper({
+  port: env.PORT,
+  hostname: "0.0.0.0",
+})
+  .env(hyperEnv(env))
+  .use(log())
+  .use(health())
+  .use(rateLimit({ limit: 120, window: "1m", trustedProxies: 1 }))
+  .get("/hello", () => ok({ ok: true, region: env.FLY_REGION ?? "local" }))
+```
+
+<Callout title="CI gate">
+  Run `hyper env --check` and `hyper security --check` before building your deployment artifact.
+</Callout>

@@ -1,0 +1,93 @@
+---
+title: Docker & VPS
+seoTitle: Self-Host a Hyper API with Docker or a VPS
+description: Ship Hyper in minimal oven/bun:1.5-alpine containers or on any Linux VPS with multi-core reusePort, graceful SIGTERM draining, and Caddy or Nginx proxy trust.
+---
+
+Hyper builds into a compact bundle (`hyper build`) that runs on `oven/bun:1.5-alpine` or directly on any Linux VPS (Hetzner, DigitalOcean, AWS EC2, Bare Metal) with zero external runtime dependencies.
+
+## 1. Multi-stage Dockerfile
+
+```dockerfile title="Dockerfile"
+FROM oven/bun:1.5-alpine AS build
+WORKDIR /app
+COPY package.json bun.lock ./
+RUN bun install --frozen-lockfile
+COPY . .
+RUN bunx hyper build src/app.ts --bundle --minify
+
+FROM oven/bun:1.5-alpine
+WORKDIR /app
+ENV NODE_ENV=production
+ENV PORT=3000
+COPY --from=build /app/dist ./dist
+EXPOSE 3000
+USER bun
+HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
+  CMD bun -e "const r = await fetch('http://127.0.0.1:3000/readyz'); if (!r.ok) process.exit(1)"
+CMD ["bun", "run", "dist/app.js"]
+```
+
+## 2. Multi-core clustering with `reusePort`
+
+On multi-core Linux hosts, spawn one Bun worker per CPU core sharing the same socket via `SO_REUSEPORT`:
+
+```ts title="src/cluster.ts"
+import { availableParallelism } from "node:os"
+
+const workers = Math.max(1, availableParallelism())
+
+for (let i = 0; i < workers; i++) {
+  Bun.spawn(["bun", "run", "dist/app.js"], {
+    env: { ...process.env, HYPER_REUSE_PORT: "1" },
+    stdout: "inherit",
+    stderr: "inherit",
+  })
+}
+```
+
+Enable `reusePort` on your app:
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+
+export default new Hyper({
+  port: Number(process.env.PORT ?? 3000),
+  hostname: "0.0.0.0",
+  reusePort: process.env.HYPER_REUSE_PORT === "1",
+})
+  .use(log())
+  .use(health({ cacheMs: 2_000 }))
+  .use(rateLimit({ limit: 120, window: "1m", trustedProxies: 1 }))
+  .get("/hello", () => ok({ ok: true }))
+```
+
+## 3. Reverse proxy trust (Caddy / Nginx)
+
+When running behind **one** reverse proxy on the same host (Caddy or Nginx) that appends the caller's socket IP to `X-Forwarded-For`, set `trustedProxies: 1`. If you also sit behind Cloudflare in front of Caddy, either set `trustedProxies: 2` or lock the origin firewall to Cloudflare IPs and set `trustedHeader: "cf-connecting-ip"`.
+
+```caddy title="Caddyfile"
+api.example.com {
+  reverse_proxy 127.0.0.1:3000 {
+    health_uri /readyz
+    health_interval 10s
+  }
+}
+```
+
+## 4. Graceful draining (`SIGTERM`)
+
+Docker gives containers 10 seconds before `SIGKILL` (Kubernetes gives 30 seconds). Hyper drains open connections for 9 seconds by default and then disposes plugins and decorated resources (`[Symbol.asyncDispose]()`). For longer streaming endpoints, raise both your orchestrator's stop grace period and Hyper's drain window:
+
+```ts title="src/server.ts"
+import app from "./app"
+
+await app.listen({
+  port: Number(process.env.PORT ?? 3000),
+  hostname: "0.0.0.0",
+  drainTimeoutMs: 25_000,
+})
+```

@@ -1,0 +1,96 @@
+---
+title: Railway
+seoTitle: Deploy a Hyper API to Railway
+description: Deploy Hyper to Railway with zero-config Railpack Bun detection, railway.json /readyz health checks, trustedProxies, and the railway() env preset.
+---
+
+Railway's Railpack builder detects `bun.lock` automatically and runs your Hyper service in a long-lived container — supporting WebSockets, `@hyper/cron`, and persistent volumes with zero Dockerfile required.
+
+## 1. Validate env with `railway()`
+
+```ts title="src/env.ts"
+import { createEnv, e, railway, secret } from "@hyper/env"
+
+export const env = createEnv({
+  extends: [railway()],
+  server: {
+    PORT: e.port({ default: 3000 }),
+    DATABASE_URL: secret(e.url({ protocols: ["postgres", "postgresql"] })),
+  },
+})
+```
+
+The `railway()` preset types `RAILWAY_ENVIRONMENT`, `RAILWAY_ENVIRONMENT_NAME`, `RAILWAY_SERVICE_NAME`, `RAILWAY_PROJECT_ID`, `RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, and `RAILWAY_GIT_COMMIT_SHA`.
+
+## 2. Bind `0.0.0.0`, add `/readyz`, and trust Railway's proxy
+
+Railway injects `PORT` at runtime and forwards traffic through its edge proxy (1 hop):
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { hyperEnv } from "@hyper/env"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+import { env } from "./env"
+
+export default new Hyper({
+  port: env.PORT,
+  hostname: "0.0.0.0",
+})
+  .env(hyperEnv(env))
+  .use(log())
+  .use(health({ cacheMs: 2_000 }))
+  .use(rateLimit({ limit: 120, window: "1m", trustedProxies: 1 }))
+  .get("/hello", () =>
+    ok({
+      ok: true,
+      service: env.RAILWAY_SERVICE_NAME ?? "local",
+    }),
+  )
+```
+
+## 3. Configure `railway.json` and `package.json`
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "hyper build src/app.ts --bundle --minify",
+    "start": "bun run dist/app.js"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  }
+}
+```
+
+```json title="railway.json"
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "RAILPACK",
+    "buildCommand": "bun run build"
+  },
+  "deploy": {
+    "startCommand": "bun run start",
+    "healthcheckPath": "/readyz",
+    "healthcheckTimeout": 30,
+    "restartPolicyType": "ON_FAILURE"
+  }
+}
+```
+
+## 4. Deploy
+
+Connect your Git repository in the Railway dashboard or deploy directly from the CLI:
+
+```bash title="Terminal"
+railway init
+railway variables set DATABASE_URL="postgres://..."
+railway up
+```
+
+<Callout title="Private networking">
+  When connecting to a Railway Postgres or Redis service over private networking, bind your app to
+  `::` (dual-stack) or `0.0.0.0` and use the private `.railway.internal` URL in `DATABASE_URL`.
+</Callout>

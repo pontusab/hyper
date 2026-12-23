@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/env`:** zero-dependency type-safe environment variables and secrets for Bun with Standard Schema v1 builders (`e.*`), `secret()` auto-redaction in `console.log`/`Bun.inspect`/`JSON.stringify`/`@hyper/log`, Bun-native hosting presets (`fly()`, `railway()`, `render()`, `vercel()`), integration presets, and `toEnvExample()`.
 - **Integrations, each installed on its own:** `@hyper/better-auth`, `@hyper/clerk`, `@hyper/supabase`, `@hyper/workos`, `@hyper/stripe`, `@hyper/polar`, `@hyper/sentry`, `@hyper/posthog`, `@hyper/flags` (LaunchDarkly, PostHog, and other OpenFeature providers), `@hyper/inngest`, `@hyper/upstash`, and `@hyper/arcjet`.
 - **Shared bases:** `@hyper/auth` (`ctx.auth`, `requireSession()`) and `@hyper/billing` (checkout and customer portal routes). The integrations install them when needed.
 - **`webhookEvents()` in `@hyper/webhook`:** a route with one typed handler per event type, for any Standard Webhooks sender or a service's own SDK.

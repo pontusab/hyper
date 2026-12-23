@@ -1,0 +1,76 @@
+---
+title: Render
+seoTitle: Deploy a Hyper API to Render
+description: Deploy Hyper natively on Render with Bun 1.5, render.yaml Blueprints, /readyz health checks, and the render() env preset.
+---
+
+Render provides native Bun support with **Bun 1.5** as the default runtime — no Dockerfile required unless you want custom OS packages.
+
+## 1. Validate env with `render()`
+
+```ts title="src/env.ts"
+import { createEnv, e, render, secret } from "@hyper/env"
+
+export const env = createEnv({
+  extends: [render()],
+  server: {
+    PORT: e.port({ default: 10000 }),
+    DATABASE_URL: secret(e.url({ protocols: ["postgres", "postgresql"] })),
+  },
+})
+```
+
+The `render()` preset types `RENDER`, `RENDER_EXTERNAL_URL`, `RENDER_EXTERNAL_HOSTNAME`, `RENDER_SERVICE_ID`, `RENDER_SERVICE_NAME`, `RENDER_GIT_COMMIT`, and `RENDER_INSTANCE_ID`.
+
+## 2. Bind `0.0.0.0` and expose `/readyz`
+
+Render binds web services to `PORT` (default `10000` on Render) and terminates TLS at its edge proxy (`trustedProxies: 1`):
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { hyperEnv } from "@hyper/env"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+import { env } from "./env"
+
+export default new Hyper({
+  port: env.PORT,
+  hostname: "0.0.0.0",
+})
+  .env(hyperEnv(env))
+  .use(log())
+  .use(health({ cacheMs: 2_000 }))
+  .use(rateLimit({ limit: 120, window: "1m", trustedProxies: 1 }))
+  .get("/hello", () =>
+    ok({
+      ok: true,
+      service: env.RENDER_SERVICE_NAME ?? "local",
+    }),
+  )
+```
+
+## 3. Add a `render.yaml` Blueprint
+
+```yaml title="render.yaml"
+services:
+  - type: web
+    name: my-hyper-api
+    runtime: node
+    buildCommand: bun install --frozen-lockfile && bunx hyper build src/app.ts --bundle --minify
+    startCommand: bun run dist/app.js
+    healthCheckPath: /readyz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        sync: false
+```
+
+Render ships Bun 1.5 pre-installed inside the default native runtime, so `bun install`, `hyper build`, and `bun run` execute natively without a custom container.
+
+If you prefer an explicit Alpine container, switch `runtime: docker` and use the [minimal Dockerfile](/docs/hosting/docker).
+
+## 4. Deploy
+
+Push `render.yaml` to GitHub/GitLab and create a **Blueprint** in Render — or create a Web Service pointing at the same `buildCommand`, `startCommand`, and `/readyz` health check path.

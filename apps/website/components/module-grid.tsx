@@ -178,6 +178,12 @@ const modules = [
     path: "M4 8L14 3L24 8L14 13ZM4 14L14 19L24 14M4 20L14 25L24 20M14 13V25",
   },
   {
+    name: "env",
+    category: "Tools",
+    summary: "Validate typed environment variables and secrets with automatic redaction.",
+    path: "M4 4H24V24H4ZM8 10H14M18 10H20M14 8V12M8 18H10M14 18H20M10 16V20",
+  },
+  {
     name: "etag",
     category: "Performance",
     summary: "Generate xxHash3 ETags and serve 304 Not Modified.",

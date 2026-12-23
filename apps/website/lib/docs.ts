@@ -47,6 +47,7 @@ const PACKAGES = [
   "csp",
   "dev-mcp",
   "effect",
+  "env",
   "etag",
   "flags",
   "health",
@@ -123,6 +124,17 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
       { slug: "security", title: "Security Defaults", href: "/docs/security" },
       { slug: "testing", title: "Testing", href: "/docs/testing" },
       { slug: "deploy", title: "Build & Deploy", href: "/docs/deploy" },
+    ],
+  },
+  {
+    title: "Hosting",
+    items: [
+      { slug: "hosting", title: "Overview", href: "/docs/hosting" },
+      { slug: "hosting/fly", title: "Fly.io", href: "/docs/hosting/fly" },
+      { slug: "hosting/railway", title: "Railway", href: "/docs/hosting/railway" },
+      { slug: "hosting/render", title: "Render", href: "/docs/hosting/render" },
+      { slug: "hosting/vercel", title: "Vercel", href: "/docs/hosting/vercel" },
+      { slug: "hosting/docker", title: "Docker & VPS", href: "/docs/hosting/docker" },
     ],
   },
   {
