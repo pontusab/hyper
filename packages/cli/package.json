@@ -1,6 +1,6 @@
 {
   "name": "@usehyper/cli",
-  "version": "1.3.2",
+  "version": "1.4.0",
   "type": "module",
   "description": "Hyper CLI — registry-driven scaffolding (init/add/diff/update) plus dev/build/test/openapi/mcp.",
   "keywords": [

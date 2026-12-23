@@ -6,8 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.4.0] - 2026-12-23
+
+First-class WebSockets, RFC 9457 Problem Details, OAuth 2.1 / OIDC client & MCP resource server, type-safe `@hyper/env`, 11 third-party integrations, and per-package performance telemetry.
+
 ### Added
 
+- **First-class WebSocket routes (`app.ws()`) in `@hyper/core`:** Bun-native `Bun.serve({ websocket })` pub/sub (`ws.subscribe`/`ws.publish`), typed path params and Standard Schema message validation, middleware and `.derive()` running before HTTP upgrade, default cross-site WebSocket hijacking (`Origin`) protection (`allowedOrigins` / `allowAnyOrigin`), prototype-pollution and JSON depth guards, bounded frame/idle/backpressure defaults, subprotocol negotiation, sub-app composition, and crash-proof sync/async callback isolation ([#22](https://github.com/pontusab/hyper/issues/22)).
+- **Pluggable `formatError` and RFC 9457 Problem Details (`problemJson()`, `problem()`) in `@hyper/core`:** opt-in `formatError` hook on `new Hyper({ formatError })` / `app({ formatError })` covering thrown `HyperError`s, validation failures, `404`, `405` (preserving `Allow`), method-override rejections, and unhandled `500`s with full `app.fetch()` / `.listen()` parity and fail-closed fallback ([#27](https://github.com/pontusab/hyper/issues/27)).
 - **`@hyper/oauth`:** zero-dependency OAuth 2.1 and OpenID Connect login client with mandatory PKCE `S256`, HMAC-SHA256 signed `HttpOnly` transaction cookies, JWKS ID-token verification (`iss`, `aud`, `exp`, `nonce`), RFC 9207 issuer checks, automatic session ID rotation, open-redirect sanitization, `ctx.auth` / `requireSession()` integration, generic `oidc()` discovery, and presets for Google, GitHub, Microsoft, Discord, and Linear ([#18](https://github.com/pontusab/hyper/issues/18)).
 - **OAuth 2.1 Resource Server support in `@hyper/mcp`:** optional `oauth` configuration and `protectedResourceMetadata()` helper implementing RFC 9728 `/.well-known/oauth-protected-resource` discovery, RFC 8707 audience binding, and RFC 6750 Bearer `WWW-Authenticate` challenges including per-tool `insufficient_scope` (`403`) incremental consent ([#19](https://github.com/pontusab/hyper/issues/19)).
 - **`@hyper/env`:** zero-dependency type-safe environment variables and secrets for Bun with Standard Schema v1 builders (`e.*`), `secret()` auto-redaction in `console.log`/`Bun.inspect`/`JSON.stringify`/`@hyper/log`, Bun-native hosting presets (`fly()`, `railway()`, `render()`, `vercel()`), integration presets, and `toEnvExample()`.
