@@ -1065,6 +1065,76 @@ body {
   }
 }
 
+@property --banner-angle {
+  syntax: "<angle>";
+  initial-value: 120deg;
+  inherits: false;
+}
+
+/* Floating bottom-right Get Started banner on non-home pages */
+.get-started-banner {
+  isolation: isolate;
+  overflow: hidden;
+  background: conic-gradient(
+    from var(--banner-angle) at 50% 50%,
+    rgba(255, 255, 255, 0.08) 0deg,
+    rgba(255, 255, 255, 0.08) 38deg,
+    rgba(255, 255, 255, 0.28) 46deg,
+    rgba(255, 255, 255, 0.78) 51deg,
+    rgba(255, 255, 255, 0.2) 57deg,
+    rgba(255, 255, 255, 0.07) 72deg,
+    rgba(255, 255, 255, 0.07) 216deg,
+    rgba(255, 255, 255, 0.34) 229deg,
+    rgba(255, 255, 255, 0.1) 242deg,
+    rgba(255, 255, 255, 0.08) 360deg
+  );
+  box-shadow: 0 20px 44px -16px rgba(0, 0, 0, 0.92);
+  opacity: 0;
+  transform: translate3d(0, 14px, 0);
+  pointer-events: none;
+  transition:
+    opacity 360ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.get-started-banner::before {
+  content: "";
+  position: absolute;
+  inset: 0.5px;
+  pointer-events: none;
+  background:
+    radial-gradient(240px circle at 10% 0%, rgba(255, 255, 255, 0.035), transparent 68%), #070708;
+}
+
+.get-started-banner[data-visible="true"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .get-started-banner {
+    animation: banner-electric-orbit 6.4s linear infinite;
+  }
+
+  .get-started-banner:hover {
+    animation-duration: 3.6s;
+  }
+}
+
+@keyframes banner-electric-orbit {
+  to {
+    --banner-angle: 480deg;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .get-started-banner {
+    transform: none;
+    transition: opacity 150ms ease-out;
+  }
+}
+
 /* Full-width official integration logo marquee under the homepage hero */
 .integration-marquee {
   mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);

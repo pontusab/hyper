@@ -137,7 +137,7 @@ export function StarterExamples() {
         {tab === "Setup" ? <Terminal /> : <CodePanel key={tab} {...EXAMPLES[tab]} />}
       </div>
       <div className="mt-8 flex justify-center">
-        <CreateCommand className="max-w-sm sm:text-sm" />
+        <CreateCommand location="terminal" className="max-w-sm sm:text-sm" />
       </div>
     </section>
   )

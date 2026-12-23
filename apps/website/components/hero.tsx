@@ -60,7 +60,7 @@ export function Hero() {
           typed clients, OpenAPI specs, and MCP tools.
         </p>
 
-        <CreateCommand className="mt-8 max-w-sm sm:text-sm" />
+        <CreateCommand location="hero" className="mt-8 max-w-sm sm:text-sm" />
 
         <div className="mt-3 grid w-full max-w-sm grid-cols-2 gap-2.5">
           <MetallicButton

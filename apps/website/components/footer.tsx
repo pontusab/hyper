@@ -41,7 +41,7 @@ export function Footer() {
           <h2 className="font-display text-4xl leading-none font-medium tracking-[-0.045em] sm:text-5xl">
             Get started.
           </h2>
-          <CreateCommand className="mt-7 h-14 max-w-sm sm:text-sm" />
+          <CreateCommand location="footer" className="mt-7 h-14 max-w-sm sm:text-sm" />
         </div>
         <nav
           aria-label="Footer"

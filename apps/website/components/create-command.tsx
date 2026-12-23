@@ -1,14 +1,25 @@
 "use client"
 
+import { track } from "@vercel/analytics"
 import { type PointerEvent, useRef, useState } from "react"
 
 export const CREATE_CMD = "bun create hyper app"
 
+export function trackCommandCopied(command: string, location: string) {
+  track("copy_create_command", {
+    command,
+    location,
+    path: window.location.pathname,
+  })
+}
+
 export function CreateCommand({
   command = CREATE_CMD,
+  location = "docs",
   className = "",
 }: {
   readonly command?: string
+  readonly location?: string
   readonly className?: string
 }) {
   const [copied, setCopied] = useState(false)
@@ -17,6 +28,7 @@ export function CreateCommand({
   const copyCommand = async () => {
     try {
       await navigator.clipboard.writeText(command)
+      trackCommandCopied(command, location)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1600)
     } catch {
