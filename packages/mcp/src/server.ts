@@ -25,6 +25,7 @@ import {
   parseJsonBody,
   trackServer,
 } from "@hyper/core"
+import { type McpOAuthConfig, type McpOAuthPrincipal, compileMcpOAuth } from "./oauth.ts"
 
 export const LATEST_MCP_PROTOCOL_VERSION = "2025-11-25" as const
 
@@ -75,7 +76,11 @@ export interface McpServerConfig {
   /** Override the manifest (usually omitted; taken from app). */
   readonly manifest?: MCPManifest
   /** Require auth check on every tool call. Defaults to always-allow. */
-  readonly authorize?: (args: { toolName: string; req: Request }) => boolean | Promise<boolean>
+  readonly authorize?: (args: {
+    toolName: string
+    req: Request
+    principal?: McpOAuthPrincipal
+  }) => boolean | Promise<boolean>
   /** Server identity (surfaced on initialize). */
   readonly info?: { name: string; version: string }
   /**
@@ -89,6 +94,11 @@ export interface McpServerConfig {
    * Loopback origins and clients that send no `Origin` are always allowed.
    */
   readonly allowedOrigins?: readonly string[]
+  /**
+   * OAuth 2.1 Resource Server protection (RFC 9728 Protected Resource Metadata,
+   * RFC 8707 audience binding, and RFC 6750 Bearer `WWW-Authenticate` challenges).
+   */
+  readonly oauth?: McpOAuthConfig
 }
 
 /** Describe the MCP request itself, not the call it carries. */
@@ -140,6 +150,7 @@ function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
 }
 
 export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
+  const oauth = cfg.oauth ? compileMcpOAuth(cfg.oauth) : null
   const manifest =
     cfg.manifest ?? app.toMCPManifest(cfg.converters ? { converters: cfg.converters } : {})
   const allowedOrigins = new Set(cfg.allowedOrigins ?? [])
@@ -185,11 +196,26 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     if (origin !== null && !allowedOrigins.has(origin) && !isLoopbackOrigin(origin)) {
       return refuse(403, `origin ${origin} is not in allowedOrigins`)
     }
+    if (oauth && req.method === "GET") {
+      const pathname = new URL(req.url).pathname.replace(/\/+$/, "")
+      if (oauth.metadataPaths.has(pathname)) {
+        return oauth.metadataResponse()
+      }
+    }
     if (req.method !== "POST") {
       return json(
         { jsonrpc: "2.0", id: null, error: { code: -32600, message: "expected POST" } },
         405,
       )
+    }
+
+    let grantedScopes: ReadonlySet<string> | null = null
+    let principal: McpOAuthPrincipal | undefined
+    if (oauth) {
+      const authResult = await oauth.authenticate(req)
+      if (!authResult.ok) return authResult.response
+      grantedScopes = authResult.scopes
+      principal = authResult.principal
     }
 
     // Browsers can send other types cross-origin without a preflight.
@@ -282,8 +308,16 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
           if (typeof params?.name !== "string" || params.name.length === 0) {
             return rpcErr(msg.id ?? null, -32602, "missing tool name")
           }
+          if (oauth && grantedScopes) {
+            const scopeErr = oauth.requireToolScopes(params.name, grantedScopes)
+            if (scopeErr) return scopeErr
+          }
           if (cfg.authorize) {
-            const ok = await cfg.authorize({ toolName: params.name, req })
+            const ok = await cfg.authorize({
+              toolName: params.name,
+              req,
+              ...(principal !== undefined && { principal }),
+            })
             if (!ok) {
               return rpcErr(msg.id ?? null, -32001, `unauthorized: ${params.name}`)
             }

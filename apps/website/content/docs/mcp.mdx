@@ -61,6 +61,8 @@ The audit recognises `@hyper/auth-jwt`, `@hyper/api-key` and `@hyper/basic-auth`
 
 Tool calls carry the caller's `Authorization` and `Cookie` headers and IP address, so the route's own auth middleware decides who may call it. Web pages are refused unless their origin is in `mcpServer(app, { allowedOrigins })` or on localhost.
 
+For remote MCP clients using OAuth 2.1, pass `oauth` to `mcpServer()` to serve RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata, verify Bearer tokens with RFC 8707 audience binding, and return `401` / `403 insufficient_scope` `WWW-Authenticate` challenges per tool. See [`@hyper/mcp`](/docs/packages/mcp#oauth-21-resource-server-rfc-9728).
+
 <Callout title="Actionable tool errors">
   When an MCP-exposed route throws a `HyperError`, its `code`, `why`, and `fix` fields are forwarded
   in the MCP error payload so calling agents can self-correct without guessing.

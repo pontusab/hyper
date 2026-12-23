@@ -1,0 +1,126 @@
+---
+title: "@hyper/oauth"
+seoTitle: OAuth 2.1 & OIDC Login Flows for Hyper APIs
+description: Zero-dependency OAuth 2.1 and OpenID Connect login flows with mandatory PKCE S256, signed transaction cookies, JWKS ID-token verification, and ctx.auth integration.
+---
+
+`@hyper/oauth` provides a standard, zero-dependency OAuth 2.1 and OpenID Connect client for Hyper. It ships presets for Google, GitHub, Microsoft, Discord, and Linear, plus a generic `oidc()` helper for any OpenID Connect Discovery 1.0 provider (Auth0, Okta, Keycloak, Cognito, Authentik).
+
+Every flow wires directly into `@hyper/session` and `@hyper/auth` so `ctx.auth.session()`, `ctx.auth.require()`, and `requireSession()` work the same way as Better Auth, Clerk, Supabase, and WorkOS.
+
+## Install
+
+```bash title="Terminal"
+hyper add oauth
+```
+
+This also installs its peers (`@hyper/auth`, `@hyper/auth-jwt`, `@hyper/session`).
+
+## Usage
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { github, google, oauth, oidc, requireSession } from "@hyper/oauth"
+import { memorySessions, session } from "@hyper/session"
+
+const auth = oauth({
+  providers: [
+    google({
+      clientId: process.env.GOOGLE_CLIENT_ID!,
+      clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
+    }),
+    github({
+      clientId: process.env.GITHUB_CLIENT_ID!,
+      clientSecret: process.env.GITHUB_CLIENT_SECRET!,
+    }),
+    oidc({
+      id: "okta",
+      issuer: "https://acme.okta.com/oauth2/default",
+      clientId: process.env.OKTA_CLIENT_ID!,
+      clientSecret: process.env.OKTA_CLIENT_SECRET!,
+    }),
+  ],
+  redirectBase: "https://api.example.com",
+  cookieSecret: process.env.OAUTH_COOKIE_SECRET!, // >= 32 bytes
+  onSignIn: ({ provider, profile }) => ({
+    id: `${provider}:${profile.sub}`,
+    email: profile.email ?? null,
+    name: profile.name ?? null,
+  }),
+})
+
+export default new Hyper()
+  .use(session({ secret: process.env.SESSION_SECRET!, store: memorySessions() }))
+  .use(auth)
+  .get("/me", { use: [requireSession()] }, async ({ ctx }) => ({
+    user: await ctx.auth.require(),
+  }))
+```
+
+This mounts three routes under `basePath` (default `/auth`):
+
+- `GET /auth/:provider` — redirects the browser to the provider's authorization URL with a signed `HttpOnly; SameSite=Lax` transaction cookie.
+- `GET /auth/:provider/callback` — verifies `state`, `iss` (RFC 9207), PKCE `code_verifier`, and OIDC `id_token` (JWKS + `nonce`), calls `onSignIn`, rotates the session ID, and redirects to `successRedirect`.
+- `POST /auth/logout` — destroys the active session and returns `204`.
+
+## Sub-apps and custom paths
+
+Use `auth.withAuth` on mounted sub-apps to type `ctx.auth` without re-mounting the login routes, or `auth.handlers(providerId)` to mount a provider at custom paths:
+
+```ts title="src/routes.ts"
+import { Hyper } from "@hyper/core"
+import { github, oauth, requireSession } from "@hyper/oauth"
+import { memorySessions, session } from "@hyper/session"
+
+const auth = oauth({
+  providers: [github({ clientId: "id", clientSecret: "secret" })],
+  redirectBase: "https://api.example.com",
+  cookieSecret: "replace-with-at-least-32-bytes-of-secret-material",
+  onSignIn: ({ profile }) => ({ id: profile.sub }),
+})
+
+const custom = auth.handlers("github", {
+  redirectUri: "https://api.example.com/login/github/cb",
+})
+
+const account = new Hyper()
+  .use(auth.withAuth)
+  .use(requireSession())
+  .get("/profile", async ({ ctx }) => ({ user: await ctx.auth.require() }))
+
+export default new Hyper()
+  .use(
+    session({
+      secret: "replace-with-at-least-32-bytes-of-secret-material",
+      store: memorySessions(),
+    }),
+  )
+  .get("/login/github", custom.login)
+  .get("/login/github/cb", custom.callback)
+  .use("/account", account)
+```
+
+## Security defaults
+
+- **Mandatory PKCE `S256`:** every authorization request generates a 256-bit `code_verifier` and `S256` challenge.
+- **Signed, short-lived transaction cookie:** `state`, `nonce`, `code_verifier`, provider ID, and expiry are HMAC-SHA256 signed with `cookieSecret` (`>= 32` bytes enforced at boot) and cleared on every callback whether it succeeds or fails.
+- **Cryptographic ID-token verification:** OIDC providers verify `id_token` signatures against the issuer's JWKS via `@hyper/auth-jwt`, checking `iss`, `aud`, `exp`, `alg`, and constant-time `nonce`.
+- **Session fixation & CSRF defense:** callbacks call `ctx.session.regenerate()` before storing the user, rotating both the session ID and any session-bound CSRF token.
+- **Open-redirect protection:** `?returnTo=` query parameters are restricted to same-origin relative paths (`//`, `/\`, absolute URLs, and control characters fall back to `successRedirect`). Developer-configured `successRedirect`, `errorRedirect`, and `logoutRedirect` accept safe relative paths or explicit HTTPS frontend URLs (e.g. `https://app.example.com/dashboard`).
+- **Auth rate-limiting integration:** mounted OAuth routes carry `meta: { internal: true, auth: false, authEndpoint: true }`, so `authRateLimit()` from `@hyper/rate-limit` and `hyper security --check` protect them automatically.
+- **HTTPS required:** `redirectBase`, `issuer`, and discovered endpoints must use `https://` outside loopback (`localhost` / `127.0.0.1` / `[::1]`) unless `allowInsecureHttp: true` is explicitly set.
+
+## Exports
+
+| Export              | Purpose                                                                                  |
+| ------------------- | ---------------------------------------------------------------------------------------- |
+| `oauth(config)`     | Creates the OAuth extension (`ctx.auth`, login/callback/logout routes, `withAuth`).      |
+| `oidc(config)`      | Generic OpenID Connect Discovery 1.0 provider with JWKS ID-token verification.           |
+| `oauthProvider(c)`  | Helper for custom non-OIDC OAuth 2.0 providers.                                          |
+| `google(config)`    | Google OIDC preset.                                                                      |
+| `github(config)`    | GitHub OAuth 2.0 preset (fetches primary verified email from `/user/emails` if private). |
+| `microsoft(config)` | Microsoft Entra ID OIDC preset (`common`, `organizations`, `consumers`, or tenant ID).   |
+| `discord(config)`   | Discord OAuth 2.0 preset.                                                                |
+| `linear(config)`    | Linear OAuth 2.0 preset.                                                                 |
+| `requireSession()`  | Re-exported route guard from `@hyper/auth` (`401` when signed out).                      |
+| `sanitizeReturnTo`  | Restricts a post-login redirect target to a safe same-origin relative path.              |

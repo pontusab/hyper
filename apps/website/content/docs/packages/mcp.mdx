@@ -49,10 +49,66 @@ import { valibotConverter } from "@hyper/openapi-valibot"
 mcpServer(app, { converters: [valibotConverter], allowedOrigins: ["https://app.example.com"] })
 ```
 
+## OAuth 2.1 Resource Server (RFC 9728)
+
+Pass `oauth` to protect an MCP server as a standards-compliant OAuth 2.1 resource server:
+
+- Serves `GET /.well-known/oauth-protected-resource` (and path-scoped `/.well-known/oauth-protected-resource<resourcePath>`) with your `resource`, `authorization_servers`, `bearer_methods_supported: ["header"]`, and `scopes_supported`.
+- Returns `401 Unauthorized` with `WWW-Authenticate: Bearer resource_metadata="..."` when no Bearer token is present or `verifyToken` rejects it.
+- Enforces RFC 8707 audience binding (`principal.audience` must include `oauth.resource`) to stop tokens minted for another API.
+- Enforces per-tool scopes via `toolScopes`, returning `403 Forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` so MCP clients can request incremental consent.
+
+```ts title="src/mcp-oauth.ts"
+import { compileJwksVerifier } from "@hyper/auth-jwt"
+import { Hyper, ok } from "@hyper/core"
+import { mcpServer } from "@hyper/mcp"
+
+const app = new Hyper()
+  .get(
+    "/invoices",
+    { meta: { name: "invoices.list", mcp: { description: "List invoices" } } },
+    () => ok([{ id: "inv_1" }]),
+  )
+  .post(
+    "/invoices",
+    { meta: { name: "invoices.create", mcp: { description: "Create an invoice" } } },
+    () => ok({ id: "inv_2" }),
+  )
+  .build()
+
+const verifyJwt = compileJwksVerifier({
+  jwksUrl: "https://auth.example.com/.well-known/jwks.json",
+  issuer: "https://auth.example.com",
+  audience: "https://api.example.com/mcp",
+})
+
+const mcp = mcpServer(app, {
+  oauth: {
+    resource: "https://api.example.com/mcp",
+    authorizationServers: ["https://auth.example.com"],
+    scopesSupported: ["invoices:read", "invoices:write"],
+    toolScopes: { "invoices.create": ["invoices:write"] },
+    verifyToken: async (token) => {
+      const claims = await verifyJwt(token)
+      return {
+        sub: typeof claims.sub === "string" ? claims.sub : undefined,
+        audience: claims.aud as string | string[] | undefined,
+        scopes: typeof claims.scope === "string" ? claims.scope : undefined,
+      }
+    },
+  },
+})
+
+Bun.serve({ port: 5174, fetch: mcp.handle })
+```
+
+If you mount `mcp.handle` under a sub-path such as `/mcp`, export the well-known document at the origin root with `protectedResourceMetadata(oauthConfig)`.
+
 ## Exports
 
-| Export                     | Purpose                                                                                          |
-| -------------------------- | ------------------------------------------------------------------------------------------------ |
-| `mcpServer(app, config?)`  | Creates an MCP HTTP handler (`{ handle }`) serving `initialize`, `tools/list`, and `tools/call`. |
-| `auditMcp(app)`            | Lists each tool, whether it requires auth, and which can change data without it.                 |
-| `formatAuditHuman(report)` | Formats an `AuditReport` for terminal/CI output (`hyper mcp --audit`).                           |
+| Export                              | Purpose                                                                                                    |
+| ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `mcpServer(app, config?)`           | Creates an MCP HTTP handler (`{ handle }`) serving `initialize`, `tools/list`, `tools/call`, and RFC 9728. |
+| `protectedResourceMetadata(config)` | Returns an RFC 9728 `/.well-known/oauth-protected-resource` JSON `Response` for root mounting.             |
+| `auditMcp(app)`                     | Lists each tool, whether it requires auth, and which can change data without it.                           |
+| `formatAuditHuman(report)`          | Formats an `AuditReport` for terminal/CI output (`hyper mcp --audit`).                                     |

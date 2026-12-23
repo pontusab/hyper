@@ -11,6 +11,12 @@
 
 export { auditMcp, formatAuditHuman } from "./audit.ts"
 export type { AuditReport } from "./audit.ts"
+export { protectedResourceMetadata } from "./oauth.ts"
+export type {
+  McpOAuthConfig,
+  McpOAuthPrincipal,
+  ProtectedResourceMetadataDocument,
+} from "./oauth.ts"
 export {
   LATEST_MCP_PROTOCOL_VERSION,
   SUPPORTED_MCP_PROTOCOL_VERSIONS,

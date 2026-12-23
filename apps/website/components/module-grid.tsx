@@ -154,6 +154,12 @@ const modules = [
     path: "M9 12V7L12 4H16L19 7V12M5 12H23V24H5ZM14 16V20M12 16H16",
   },
   {
+    name: "oauth",
+    category: "Security",
+    summary: "Zero-dependency OAuth 2.1 and OIDC login flows with PKCE and JWKS verification.",
+    path: "M4 8H15V19H4ZM13 9H24V20H13ZM8 13H11M17 15H20",
+  },
+  {
     name: "circuit-breaker",
     category: "Performance",
     summary: "Fail fast and isolate unhealthy upstream routes.",

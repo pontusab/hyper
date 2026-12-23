@@ -98,7 +98,7 @@ Always use the `hyper` CLI instead of hand-writing component boilerplate:
 
 ```bash
 hyper add cors rate-limit log
-hyper add auth-jwt session api-key basic-auth webhook ip-filter
+hyper add auth-jwt oauth session api-key basic-auth webhook ip-filter
 hyper add static cache compress etag timing circuit-breaker
 hyper add health cron context-storage proxy
 hyper add openapi openapi-valibot mcp dev-mcp llms-txt

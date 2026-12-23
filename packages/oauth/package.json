@@ -1,0 +1,46 @@
+{
+  "name": "@hyper/oauth",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Zero-dependency OAuth 2.1 and OpenID Connect sign-in for Hyper, with PKCE, JWKS verification, session rotation, and ctx.auth.",
+  "hyper": {
+    "title": "OAuth & OIDC"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/auth": "workspace:*",
+    "@hyper/auth-jwt": "workspace:*",
+    "@hyper/core": "workspace:*",
+    "@hyper/session": "workspace:*"
+  },
+  "devDependencies": {
+    "@hyper/auth": "workspace:*",
+    "@hyper/auth-jwt": "workspace:*",
+    "@hyper/core": "workspace:*",
+    "@hyper/session": "workspace:*",
+    "@types/bun": "1.5.0"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

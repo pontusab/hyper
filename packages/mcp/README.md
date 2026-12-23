@@ -22,6 +22,8 @@ const server = mcpServer(app.build())
 Bun.serve({ port: 5174, fetch: server.handle })
 ```
 
+Pass `oauth` to enable OAuth 2.1 Resource Server protection (RFC 9728 `/.well-known/oauth-protected-resource` discovery, RFC 8707 audience binding, and RFC 6750 Bearer `WWW-Authenticate` / `toolScopes` challenges).
+
 ## Docs
 
 Full guide and API reference: **[hyperjs.ai/docs/packages/mcp](https://hyperjs.ai/docs/packages/mcp)**.

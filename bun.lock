@@ -335,7 +335,7 @@
     },
     "packages/effect": {
       "name": "@hyper/effect",
-      "version": "1.1.0",
+      "version": "1.1.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/openapi": "workspace:*",
@@ -478,6 +478,23 @@
       },
       "peerDependencies": {
         "@hyper/core": "workspace:*",
+      },
+    },
+    "packages/oauth": {
+      "name": "@hyper/oauth",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@hyper/auth": "workspace:*",
+        "@hyper/auth-jwt": "workspace:*",
+        "@hyper/core": "workspace:*",
+        "@hyper/session": "workspace:*",
+        "@types/bun": "1.5.0",
+      },
+      "peerDependencies": {
+        "@hyper/auth": "workspace:*",
+        "@hyper/auth-jwt": "workspace:*",
+        "@hyper/core": "workspace:*",
+        "@hyper/session": "workspace:*",
       },
     },
     "packages/openapi": {
@@ -909,6 +926,8 @@
     "@hyper/mcp": ["@hyper/mcp@workspace:packages/mcp"],
 
     "@hyper/msgpack": ["@hyper/msgpack@workspace:packages/msgpack"],
+
+    "@hyper/oauth": ["@hyper/oauth@workspace:packages/oauth"],
 
     "@hyper/openapi": ["@hyper/openapi@workspace:packages/openapi"],
 

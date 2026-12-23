@@ -34,6 +34,7 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   cors: "Auth & Security",
   csp: "Auth & Security",
   "ip-filter": "Auth & Security",
+  oauth: "Auth & Security",
   session: "Auth & Security",
   webhook: "Auth & Security",
 

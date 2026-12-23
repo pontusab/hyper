@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { type Middleware, Hyper, app, clientIp, created, ok, route } from "@hyper/core"
-import { auditMcp, formatAuditHuman, mcpServer } from "../index.ts"
+import { auditMcp, formatAuditHuman, mcpServer, protectedResourceMetadata } from "../index.ts"
 
 function buildApp() {
   return app({
@@ -408,5 +408,283 @@ describe("@hyper/mcp security", () => {
       }),
     )
     expect(deep.status).toBe(400)
+  })
+})
+
+describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => {
+  const buildOAuthMcp = () => {
+    const a = buildApp()
+    const oauthConfig = {
+      resource: "https://api.example.com/mcp",
+      authorizationServers: ["https://auth.example.com"],
+      scopesSupported: ["users:read", "users:write"],
+      resourceDocumentation: "https://docs.example.com/mcp",
+      toolScopes: {
+        "users.create": ["users:write"],
+      },
+      verifyToken: (token: string) => {
+        if (token === "read-token") {
+          return {
+            sub: "u_1",
+            audience: "https://api.example.com/mcp",
+            scopes: "users:read",
+          }
+        }
+        if (token === "write-token") {
+          return {
+            sub: "u_1",
+            audience: ["https://api.example.com/mcp", "https://other.example.com"],
+            scopes: ["users:read", "users:write"],
+          }
+        }
+        if (token === "wrong-aud") {
+          return {
+            sub: "u_1",
+            audience: "https://different-api.example.com/mcp",
+            scopes: ["users:read", "users:write"],
+          }
+        }
+        if (token === "throws") {
+          throw new Error("internal_jwks_secret_boom")
+        }
+        return false as const
+      },
+    }
+    return { srv: mcpServer(a, { oauth: oauthConfig }), oauthConfig }
+  }
+
+  test("boot validation rejects non-HTTPS resource/issuer, fragments, and empty authorizationServers", () => {
+    const a = buildApp()
+    expect(() =>
+      mcpServer(a, {
+        oauth: {
+          resource: "http://api.example.com/mcp",
+          authorizationServers: ["https://auth.example.com"],
+          verifyToken: () => null,
+        },
+      }),
+    ).toThrow(/must use https/)
+
+    expect(() =>
+      mcpServer(a, {
+        oauth: {
+          resource: "https://api.example.com/mcp#frag",
+          authorizationServers: ["https://auth.example.com"],
+          verifyToken: () => null,
+        },
+      }),
+    ).toThrow(/fragment/)
+
+    expect(() =>
+      mcpServer(a, {
+        oauth: {
+          resource: "https://api.example.com/mcp",
+          authorizationServers: [],
+          verifyToken: () => null,
+        },
+      }),
+    ).toThrow(/at least one/)
+  })
+
+  test("serves RFC 9728 metadata at both root and path-scoped well-known URLs and via standalone helper", async () => {
+    const { srv, oauthConfig } = buildOAuthMcp()
+
+    for (const path of [
+      "/.well-known/oauth-protected-resource",
+      "/.well-known/oauth-protected-resource/mcp",
+    ]) {
+      const res = await srv.handle(new Request(`https://api.example.com${path}`))
+      expect(res.status).toBe(200)
+      expect(await res.json()).toEqual({
+        resource: "https://api.example.com/mcp",
+        authorization_servers: ["https://auth.example.com"],
+        bearer_methods_supported: ["header"],
+        scopes_supported: ["users:read", "users:write"],
+        resource_documentation: "https://docs.example.com/mcp",
+      })
+    }
+
+    const standalone = protectedResourceMetadata(oauthConfig)
+    expect(standalone.status).toBe(200)
+    expect((await standalone.json()).resource).toBe("https://api.example.com/mcp")
+  })
+
+  test("returns 401 with RFC 9728 WWW-Authenticate on missing, invalid, throwing, or wrong-audience tokens", async () => {
+    const { srv } = buildOAuthMcp()
+    const post = (token?: string) =>
+      srv.handle(
+        new Request("https://api.example.com/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...(token && { authorization: `Bearer ${token}` }),
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+        }),
+      )
+
+    const missing = await post()
+    expect(missing.status).toBe(401)
+    expect(missing.headers.get("www-authenticate")).toBe(
+      'Bearer resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp"',
+    )
+
+    // Falsy return fails closed
+    const bad = await post("bogus")
+    expect(bad.status).toBe(401)
+    expect(bad.headers.get("www-authenticate")).toContain('error="invalid_token"')
+
+    // Thrown error fails closed and never leaks message
+    const thrown = await post("throws")
+    expect(thrown.status).toBe(401)
+    expect(await thrown.text()).not.toContain("internal_jwks_secret_boom")
+
+    // RFC 8707 audience mismatch rejected
+    const wrongAud = await post("wrong-aud")
+    expect(wrongAud.status).toBe(401)
+    expect(wrongAud.headers.get("www-authenticate")).toContain('error="invalid_token"')
+  })
+
+  test("enforces per-tool scopes with 403 insufficient_scope challenge and allows authorized calls", async () => {
+    const { srv } = buildOAuthMcp()
+    const call = (tool: string, token: string) =>
+      srv.handle(
+        new Request("https://api.example.com/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: tool, arguments: {} },
+          }),
+        }),
+      )
+
+    // read-token can call users.list
+    const listOk = await call("users.list", "read-token")
+    expect(listOk.status).toBe(200)
+
+    // read-token lacks users:write for users.create -> 403 insufficient_scope
+    const denied = await call("users.create", "read-token")
+    expect(denied.status).toBe(403)
+    expect(denied.headers.get("www-authenticate")).toBe(
+      'Bearer error="insufficient_scope", scope="users:write", resource_metadata="https://api.example.com/.well-known/oauth-protected-resource/mcp"',
+    )
+
+    // write-token has users:write -> succeeds
+    const writeOk = await call("users.create", "write-token")
+    expect(writeOk.status).toBe(200)
+    expect(await writeOk.text()).toContain('"structuredContent":{"id":"u2"}')
+  })
+
+  test("unions requiredScopes + toolScopes on 403 challenge, passes principal to authorize, and handles 100 concurrent mixed requests", async () => {
+    const a = buildApp()
+    const seenSubs: string[] = []
+    const srv = mcpServer(a, {
+      authorize: ({ principal }) => {
+        if (principal?.sub) seenSubs.push(principal.sub)
+        return principal?.sub !== "blocked"
+      },
+      oauth: {
+        resource: "https://api.example.com/mcp",
+        authorizationServers: ["https://auth.example.com"],
+        requiredScopes: ["mcp:read"],
+        toolScopes: { "users.create": ["users:write"] },
+        verifyToken: (token) => {
+          if (token === "base-only") {
+            return { sub: "u_base", audience: "https://api.example.com/mcp", scopes: ["mcp:read"] }
+          }
+          if (token === "full") {
+            return {
+              sub: "u_full",
+              audience: "https://api.example.com/mcp",
+              scopes: ["mcp:read", "users:write"],
+            }
+          }
+          if (token === "blocked") {
+            return {
+              sub: "blocked",
+              audience: "https://api.example.com/mcp",
+              scopes: ["mcp:read", "users:write"],
+            }
+          }
+          return null
+        },
+      },
+    })
+
+    // Incremental scope challenge must include BOTH requiredScopes and toolScopes
+    const inc = await srv.handle(
+      new Request("https://api.example.com/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer base-only",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "users.create" },
+        }),
+      }),
+    )
+    expect(inc.status).toBe(403)
+    expect(inc.headers.get("www-authenticate")).toContain('scope="mcp:read users:write"')
+
+    // authorize receives verified principal and blocks sub="blocked"
+    const blockedRes = await srv.handle(
+      new Request("https://api.example.com/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer blocked",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "users.list" },
+        }),
+      }),
+    )
+    expect(((await blockedRes.json()) as { error: { code: number } }).error.code).toBe(-32001)
+    expect(seenSubs).toContain("blocked")
+
+    // Pressure test: 100 concurrent mixed authenticated/unauthenticated/wrong-scope requests
+    const results = await Promise.all(
+      Array.from({ length: 100 }, (_, i) => {
+        const mode = i % 4
+        if (mode === 0) {
+          return srv.handle(
+            new Request("https://api.example.com/.well-known/oauth-protected-resource/mcp"),
+          )
+        }
+        const token = mode === 1 ? undefined : mode === 2 ? "base-only" : "full"
+        return srv.handle(
+          new Request("https://api.example.com/mcp", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              ...(token && { authorization: `Bearer ${token}` }),
+            },
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: i,
+              method: "tools/call",
+              params: { name: "users.create" },
+            }),
+          }),
+        )
+      }),
+    )
+    for (let i = 0; i < results.length; i++) {
+      const expected = i % 4 === 0 ? 200 : i % 4 === 1 ? 401 : i % 4 === 2 ? 403 : 200
+      expect(results[i]!.status).toBe(expected)
+    }
   })
 })

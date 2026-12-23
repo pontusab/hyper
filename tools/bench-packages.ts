@@ -100,6 +100,7 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
   effect: { scope: "route", tier: "route", tags: ["peer: effect", "route-scoped", "Layers"] },
   health: { scope: "route", tier: "route", tags: ["0 deps", "probe routes", "drain mode"] },
   mcp: { scope: "route", tier: "route", tags: ["route-scoped", "JSON-RPC 2.0", "AOT"] },
+  oauth: { scope: "route", tier: "route", tags: ["0 deps", "PKCE S256", "JWKS"] },
   static: { scope: "route", tier: "route", tags: ["0 deps", "Bun.file()", "Range + 304"] },
   subscribe: { scope: "route", tier: "route", tags: ["0 deps", "SSE stream", "route-scoped"] },
   trpc: { scope: "route", tier: "route", tags: ["route-scoped", "tRPC adapter"] },
