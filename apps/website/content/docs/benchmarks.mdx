@@ -21,13 +21,19 @@ Hyper had the highest throughput of the 12 framework builds in this suite, in al
 | Memory         | Resident memory of the server process after the load runs                        |
 | Bundle         | Minified JavaScript bundle of a hello-world app                                  |
 
-The "Real-world" tab on the homepage is the average of the params + query and JSON POST columns.
+The **Params + POST** tab on the homepage is the average of the `Params + query` and `JSON POST` columns.
+
+## Security setting
+
+The Hyper build in this table runs in minimal mode (turning off response security headers, method-override checks, HSTS, and request timeouts while keeping body size limits, JSON nesting depth caps, and prototype-pollution guards on). That matches the baseline of frameworks that don't add security headers out of the box (and is the preset used behind an edge proxy like Cloudflare or Nginx).
+
+Running `bun run bench:tfb` locally also benchmarks Hyper with all out-of-the-box protections enabled (`hyper-default`).
 
 ## How to read these numbers
 
 - **The load generator shares the machine with the server.** Absolute numbers will differ on your hardware. Compare rows, not totals.
 - **Runtimes differ.** Hyper, Elysia, Hono, and h3 run as Bun AOT builds. Fastify, Koa, Express, and Nest run on Node.js. Part of the gap between those groups comes from the runtime, not the framework.
-- **Handlers do almost no work.** Once a route queries a database, the database usually dominates response time and the gap between frameworks shrinks.
+- **Handlers do almost no work.** Once a route queries a database or runs schema validation, that work dominates response time and the gap between frameworks shrinks.
 
 ## Run it yourself
 

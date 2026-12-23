@@ -51,8 +51,8 @@ const SUITES: readonly SuiteMeta[] = [
   },
   {
     id: "realWorld",
-    label: "Real-world",
-    heading: "Real-world API throughput.",
+    label: "Params + POST",
+    heading: "Params & JSON POST throughput.",
     unit: "req/s",
     decimals: 0,
     direction: "higher",
@@ -465,7 +465,7 @@ export function Benchmark() {
 
       <p className="mt-8 text-center font-mono text-[11px] text-zinc-600">
         {data.cpuModel} · Bun {data.bunVersion} · Node {data.nodeVersion} · {data.serverWorkers}{" "}
-        worker · {data.connections} conns
+        worker · {data.connections} conns · Hyper runs in minimal mode (security headers off)
       </p>
     </section>
   )

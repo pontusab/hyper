@@ -271,6 +271,8 @@ const TOTAL_CONNS = Number(process.env.TFB_CONNS ?? 256)
 const DURATION_MS = Number(process.env.TFB_DURATION_MS ?? 5000)
 const WARMUP_MS = Number(process.env.TFB_WARMUP_MS ?? 1200)
 const TRIALS = Math.max(1, Number(process.env.TFB_TRIALS ?? 1))
+const COOLDOWN_MS = Math.max(0, Number(process.env.TFB_COOLDOWN_MS ?? 3000))
+const SCENARIO_COOLDOWN_MS = Math.max(0, Number(process.env.TFB_SCENARIO_COOLDOWN_MS ?? 750))
 
 const PLAINTEXT_REQ = "GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
 const JSON_REQ = "GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
@@ -455,7 +457,10 @@ async function resolveRealNode(): Promise<{ bin: string; version: string }> {
   throw new Error("Could not find a real Node.js binary on PATH")
 }
 
-async function generateCompetitors(nodeBin: string): Promise<FrameworkSpec[]> {
+async function generateCompetitors(
+  nodeBin: string,
+  onlySet: ReadonlySet<string> | null = null,
+): Promise<FrameworkSpec[]> {
   // 1. Hyper (Bun 1.5 AOT)
   const hyperFile = join(APPS_DIR, "hyper.ts")
   await writeFile(
@@ -510,6 +515,84 @@ export default api
   )
   if ((await compileProc.exited) !== 0) {
     throw new Error(`bun compile failed:\n${await new Response(compileProc.stderr).text()}`)
+  }
+
+  // 1b. Hyper — default security (Bun 1.5 AOT)
+  const hyperDefaultFile = join(APPS_DIR, "hyper-default.ts")
+  await writeFile(
+    hyperDefaultFile,
+    `
+import { app, route } from ${JSON.stringify(CORE_INDEX)}
+const PORT = Number(process.env.PORT ?? 0)
+const api = app({
+  routes: [
+    route.get("/plaintext").handle(() => "Hello, World!"),
+    route.get("/json").handle(() => ({ message: "Hello, World!" })),
+    route.get("/users/:id").handle(({ params, query }) => ({ id: params.id, name: (query as Record<string, string>).name })),
+    route.post("/users").handle(({ body }) => {
+      const b = body as { name?: string; role?: string }
+      return { ok: true, name: b.name, role: b.role }
+    }),
+  ],
+})
+const server = Bun.serve({
+  port: PORT,
+  hostname: "127.0.0.1",
+  routes: api.routes,
+  fetch: api.fetch,
+})
+console.log("READY:" + server.port)
+`,
+  )
+  const hyperDefaultHello = join(APPS_DIR, "hyper-default.hello.ts")
+  await writeFile(
+    hyperDefaultHello,
+    `
+import { app, route } from ${JSON.stringify(CORE_INDEX)}
+const api = app({ routes: [route.get("/").handle(() => "Hello, World!")] })
+export default api
+`,
+  )
+  const hyperDefaultBin = join(BINS_DIR, "hyper-default")
+  const compileDefaultProc = Bun.spawn(
+    [
+      "bun",
+      "compile",
+      "--production",
+      "--trim",
+      `--tsconfig-override=${resolve(WORKSPACE, "tsconfig.base.json")}`,
+      `--outfile=${hyperDefaultBin}`,
+      hyperDefaultFile,
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  )
+  if ((await compileDefaultProc.exited) !== 0) {
+    throw new Error(
+      `bun compile (hyper-default) failed:\n${await new Response(compileDefaultProc.stderr).text()}`,
+    )
+  }
+
+  if (onlySet && [...onlySet].every((id) => id === "hyper-aot" || id === "hyper-default")) {
+    const [hyperBundleKb, hyperDefaultBundleKb] = await Promise.all([
+      measureBundleKb("hyper-aot", hyperHello, "bun"),
+      measureBundleKb("hyper-default", hyperDefaultHello, "bun"),
+    ])
+    return [
+      {
+        id: "hyper-aot",
+        name: "Hyper (minimal)",
+        runtime: "Bun AOT",
+        cmd: [hyperBin],
+        bundleKb: hyperBundleKb,
+      },
+      {
+        id: "hyper-default",
+        name: "Hyper",
+        runtime: "Bun AOT",
+        cmd: [hyperDefaultBin],
+        bundleKb: hyperDefaultBundleKb,
+      },
+    ]
   }
 
   // 2. Elysia (Bun 1.5 AOT)
@@ -812,6 +895,7 @@ export const start = () => NestFactory.create(M, { logger: false })
   console.log("Measuring minified Hello World JS bundle sizes...")
   const [
     hyperBundleKb,
+    hyperDefaultBundleKb,
     elysiaV2BundleKb,
     elysiaBundleKb,
     honoBundleKb,
@@ -822,6 +906,7 @@ export const start = () => NestFactory.create(M, { logger: false })
     nestBundleKb,
   ] = await Promise.all([
     measureBundleKb("hyper-aot", hyperHello, "bun"),
+    measureBundleKb("hyper-default", hyperDefaultHello, "bun"),
     measureBundleKb("elysia-v2", elysiaV2Hello, "bun"),
     measureBundleKb("elysia", elysiaHello, "bun"),
     measureBundleKb("hono", honoHello, "bun"),
@@ -844,10 +929,17 @@ export const start = () => NestFactory.create(M, { logger: false })
   const specs: FrameworkSpec[] = [
     {
       id: "hyper-aot",
-      name: "Hyper",
+      name: "Hyper (minimal)",
       runtime: "Bun AOT",
       cmd: [hyperBin],
       bundleKb: hyperBundleKb,
+    },
+    {
+      id: "hyper-default",
+      name: "Hyper",
+      runtime: "Bun AOT",
+      cmd: [hyperDefaultBin],
+      bundleKb: hyperDefaultBundleKb,
     },
     {
       id: "elysia-v2",
@@ -1476,18 +1568,33 @@ async function main(): Promise<void> {
     `Framework Benchmark Suite — Bun ${Bun.version} vs Node ${nodeVersion} (${process.platform}/${process.arch}, ${CPU_CORES} cores)`,
   )
   console.log(
-    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | ${TOTAL_CONNS} conns | PlainText p=16, JSON/Params/Post p=1 | ${DURATION_MS}ms/run\n`,
+    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | ${TOTAL_CONNS} conns | PlainText p=16, JSON/Params/Post p=1 | ${DURATION_MS}ms/run | cooldown ${COOLDOWN_MS}ms (${SCENARIO_COOLDOWN_MS}ms/scenario)\n`,
   )
 
-  await ensureDeps()
   const onlySet = process.env.TFB_ONLY
     ? new Set(process.env.TFB_ONLY.split(",").map((s) => s.trim()))
     : null
-  const allSpecs = await generateCompetitors(nodeBin)
+  if (!onlySet || ![...onlySet].every((id) => id === "hyper-aot" || id === "hyper-default")) {
+    await ensureDeps()
+  } else {
+    await mkdir(APPS_DIR, { recursive: true })
+    await mkdir(BINS_DIR, { recursive: true })
+  }
+  const allSpecs = await generateCompetitors(nodeBin, onlySet)
   const specs = onlySet ? allSpecs.filter((s) => onlySet.has(s.id)) : allSpecs
   const results: TfbResult[] = []
 
-  for (const spec of specs) {
+  // Let CPU thermals settle after AOT compilation / build steps before the first target.
+  if (COOLDOWN_MS > 0) {
+    process.stdout.write(`Cooling down CPU for ${COOLDOWN_MS}ms after compilation...\n`)
+    await Bun.sleep(COOLDOWN_MS)
+  }
+
+  for (let specIdx = 0; specIdx < specs.length; specIdx++) {
+    const spec = specs[specIdx]!
+    if (specIdx > 0 && COOLDOWN_MS > 0) {
+      await Bun.sleep(COOLDOWN_MS)
+    }
     process.stdout.write(`Benchmarking ${spec.name} (${spec.runtime})... `)
     const { procs, ports } = await spawnWorkerPool(spec, SERVER_WORKERS)
     try {
@@ -1498,9 +1605,13 @@ async function main(): Promise<void> {
       const postTrials: number[] = []
       for (let t = 0; t < TRIALS; t++) {
         plaintextTrials.push(await runDistributedLoad(ports, PLAINTEXT_REQ, 16))
+        if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
         jsonTrials.push(await runDistributedLoad(ports, JSON_REQ, 1))
+        if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
         paramsTrials.push(await runDistributedLoad(ports, PARAMS_QUERY_REQ, 1))
+        if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
         postTrials.push(await runDistributedLoad(ports, JSON_POST_REQ, 1))
+        if (t + 1 < TRIALS && SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
       }
       const plaintextRps = median(plaintextTrials)
       const jsonRps = median(jsonTrials)
@@ -1554,7 +1665,7 @@ async function main(): Promise<void> {
 
   const byReal = [...results].sort((a, b) => b.realWorldRps - a.realWorldRps)
   console.log(
-    `\n=== Real-world (avg GET /users/:id?name & POST /users JSON, c=${TOTAL_CONNS}, p=1) ===`,
+    `\n=== Params + POST avg (avg GET /users/:id?name & POST /users JSON, c=${TOTAL_CONNS}, p=1) ===`,
   )
   for (const r of byReal) {
     const barLen = Math.max(1, Math.round((r.realWorldRps / byReal[0]!.realWorldRps) * 40))
@@ -1585,7 +1696,7 @@ async function main(): Promise<void> {
       `Multipliers (JSON):      ${(hyper.jsonRps / express.jsonRps).toFixed(1)}x faster than Express | ${(hyper.jsonRps / fastify.jsonRps).toFixed(1)}x faster than Fastify`,
     )
     console.log(
-      `Multipliers (Real-world): ${(hyper.realWorldRps / express.realWorldRps).toFixed(1)}x faster than Express | ${(hyper.realWorldRps / fastify.realWorldRps).toFixed(1)}x faster than Fastify`,
+      `Multipliers (Params + POST avg): ${(hyper.realWorldRps / express.realWorldRps).toFixed(1)}x faster than Express | ${(hyper.realWorldRps / fastify.realWorldRps).toFixed(1)}x faster than Fastify`,
     )
   }
 

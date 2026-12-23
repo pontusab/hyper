@@ -26,14 +26,14 @@ export interface ClientIpOptions {
 }
 
 // `requestIP` resolves requests from any server in the process, so the latest one is enough.
-let ipServer: RequestIpServer | null = null
+export let currentIpServer: RequestIpServer | null = null
 const assigned = new WeakMap<Request, string>()
 
 /** Remember the server that delivered a request. Ignores other runtimes' second argument. */
 export function trackServer(server: unknown): void {
-  if (server === ipServer || server === null || typeof server !== "object") return
+  if (server === currentIpServer || server === null || typeof server !== "object") return
   if (typeof (server as Partial<RequestIpServer>).requestIP === "function") {
-    ipServer = server as RequestIpServer
+    currentIpServer = server as RequestIpServer
   }
 }
 
@@ -61,7 +61,7 @@ export function clientIp(req: Request, opts: ClientIpOptions = {}): string | nul
 }
 
 function socketIp(req: Request): string | null {
-  const ip = assigned.get(req) ?? ipServer?.requestIP(req)?.address
+  const ip = assigned.get(req) ?? currentIpServer?.requestIP(req)?.address
   return ip ? normalizeIp(ip) : null
 }
 

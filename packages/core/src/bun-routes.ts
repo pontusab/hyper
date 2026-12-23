@@ -3,7 +3,7 @@
  * optimized for Bun 1.5 JIT and `bun compile` AOT.
  */
 
-import { trackServer } from "./client-ip.ts"
+import { currentIpServer, trackServer } from "./client-ip.ts"
 import { QUERY_UNSET, RequestContext } from "./context.ts"
 import {
   type BootedState,
@@ -33,7 +33,12 @@ import {
   isBunNativePath,
   shadowedPaths,
 } from "./router.ts"
-import { applyDefaultHeaders, assertJsonDepth, assertNoProtoKeys } from "./security.ts"
+import {
+  applyDefaultHeaders,
+  assertJsonDepth,
+  assertNoProtoKeys,
+  findMethodOverrideHeader,
+} from "./security.ts"
 import {
   SchemaValidationError,
   type StandardSchemaV1Props,
@@ -49,7 +54,7 @@ import type {
   HandlerReturn,
   RouteHandler,
 } from "./types.ts"
-import { isHttpsUrl, parseQueryFromRawUrl } from "./url.ts"
+import { isHttpsUrl, parseQueryFromRawUrl, urlHasQueryKey } from "./url.ts"
 
 type BunRequestWithParams = Request & { readonly params?: Record<string, string> }
 
@@ -261,7 +266,7 @@ function compileMinimalHandler(
 ): BunRouteHandler {
   if (isParameterized) {
     return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== undefined) trackServer(server)
+      if (server !== currentIpServer && server !== undefined) trackServer(server)
       try {
         const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
         const out = fn(new RequestContext(req, params, staticCtx))
@@ -276,7 +281,7 @@ function compileMinimalHandler(
     }
   }
   return (req: Request, server?: unknown): Response | Promise<Response> => {
-    if (server !== undefined) trackServer(server)
+    if (server !== currentIpServer && server !== undefined) trackServer(server)
     try {
       const out = fn(new RequestContext(req, EMPTY_PARAMS, staticCtx))
       if (typeof out === "string") return new Response(out)
@@ -310,7 +315,7 @@ function compileValidatedNoBodyHandler(
 ): BunRouteHandler {
   const checkUrl = rejectMethodOverride || hstsEnv !== false
   return (req: Request, server?: unknown): Response | Promise<Response> => {
-    if (server !== undefined) trackServer(server)
+    if (server !== currentIpServer && server !== undefined) trackServer(server)
     let https = false
     const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
     if (checkUrl) {
@@ -404,7 +409,7 @@ function compileJsonPostHandler(
     !isParameterized
   ) {
     return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== undefined) trackServer(server)
+      if (server !== currentIpServer && server !== undefined) trackServer(server)
       const h = req.headers
       const ct = h.get("content-type")
       const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
@@ -434,15 +439,83 @@ function compileJsonPostHandler(
   const onInvalidJsonHttps = (err: unknown): Response =>
     handleErrorSync(invalidJsonError(err), true, useHeaders, hstsEnv)
 
+  if (
+    useHeaders &&
+    routeOverrides === null &&
+    paramsStandard === null &&
+    queryStandard === null &&
+    bodyStandard === null &&
+    !isParameterized
+  ) {
+    return (req: Request, server?: unknown): Response | Promise<Response> => {
+      if (server !== currentIpServer && server !== undefined) trackServer(server)
+      const h = req.headers
+      let https = false
+      if (checkUrl) {
+        const rawUrl = req.url
+        https = hstsEnv !== false && isHttpsUrl(rawUrl)
+        if (rejectMethodOverride) {
+          const qIdx = rawUrl.indexOf("?")
+          const badHeader = findMethodOverrideHeader(h)
+          const bad =
+            badHeader !== null
+              ? badHeader
+              : qIdx >= 0 && urlHasQueryKey(rawUrl, qIdx, "_method")
+                ? "_method"
+                : null
+          if (bad !== null) {
+            return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
+          }
+        }
+      }
+      const ct = h.get("content-type")
+      const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
+      if (clHeader === null) return dispatchWithEnv(cr, EMPTY_PARAMS, req, https, warmBooted)
+      const cl = +clHeader
+      if (cl > bodyLimitBytes) {
+        return handleErrorSync(payloadTooLarge(cl, bodyLimitBytes), https, true, hstsEnv)
+      }
+      if (!(cl > 0)) return dispatchWithEnv(cr, EMPTY_PARAMS, req, https, warmBooted)
+      return req.json().then(
+        (parsed: unknown): Response | Promise<Response> => {
+          try {
+            if (maxJsonDepth > 0 && cl > maxJsonDepth * 2) assertJsonDepth(parsed, maxJsonDepth)
+            if (rejectProtoKeys) assertNoProtoKeys(parsed)
+            const out = handlerFn(new RequestContext(req, EMPTY_PARAMS, staticCtx, parsed))
+            if (!https) {
+              if (typeof out === "string") return new Response(out, INIT_TEXT_200)
+              if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+                return Response.json(out, INIT_JSON_200)
+              }
+              return finishDirectSecureNonString(out, timeoutMs, hstsEnv, mayMutateHeaders)
+            }
+            return finishSecureOutput(out, true, true, hstsEnv, null, mayMutateHeaders, timeoutMs)
+          } catch (e) {
+            return handleErrorSync(e, https, true, hstsEnv)
+          }
+        },
+        https ? onInvalidJsonHttps : onInvalidJsonHttp,
+      )
+    }
+  }
+
   return (req: Request, server?: unknown): Response | Promise<Response> => {
-    if (server !== undefined) trackServer(server)
+    if (server !== currentIpServer && server !== undefined) trackServer(server)
     let https = false
     const h = req.headers
     const rawUrl = checkUrl || queryStandard !== null ? req.url : ""
+    let qIdx = -2
     if (checkUrl) {
       https = hstsEnv !== false && isHttpsUrl(rawUrl)
       if (rejectMethodOverride) {
-        const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+        qIdx = rawUrl.indexOf("?")
+        const badHeader = findMethodOverrideHeader(h)
+        const bad =
+          badHeader !== null
+            ? badHeader
+            : qIdx >= 0 && urlHasQueryKey(rawUrl, qIdx, "_method")
+              ? "_method"
+              : null
         if (bad !== null) {
           return finalizeSlow(methodOverrideRejected(bad), https, useHeaders, hstsEnv, null)
         }
@@ -467,7 +540,10 @@ function compileJsonPostHandler(
           validatedParams = v as Record<string, string>
         }
         if (queryStandard !== null) {
-          const v = validateQuery(queryStandard, parseQueryFromRawUrl(rawUrl))
+          const v = validateQuery(
+            queryStandard,
+            qIdx !== -2 ? parseQueryFromRawUrl(rawUrl, qIdx) : parseQueryFromRawUrl(rawUrl),
+          )
           if (v === ASYNC_VALIDATION) return dispatchWithEnv(cr, rawParams, req, https, warmBooted)
           validatedQuery = v
         }
@@ -529,10 +605,11 @@ function compileSecureHandler(
 ): BunRouteHandler {
   if (isParameterized) {
     return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== undefined) trackServer(server)
+      if (server !== currentIpServer && server !== undefined) trackServer(server)
       const rawUrl = req.url
       const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-      const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+      const qIdx = rawUrl.indexOf("?")
+      const bad = checkMethodOverride(req, rawUrl, qIdx)
       if (bad !== null) {
         return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
       }
@@ -553,10 +630,11 @@ function compileSecureHandler(
     }
   }
   return (req: Request, server?: unknown): Response | Promise<Response> => {
-    if (server !== undefined) trackServer(server)
+    if (server !== currentIpServer && server !== undefined) trackServer(server)
     const rawUrl = req.url
     const https = hstsEnv !== false && isHttpsUrl(rawUrl)
-    const bad = checkMethodOverride(req, rawUrl, rawUrl.indexOf("?"))
+    const qIdx = rawUrl.indexOf("?")
+    const bad = checkMethodOverride(req, rawUrl, qIdx)
     if (bad !== null) {
       return finalizeSlow(methodOverrideRejected(bad), https, true, hstsEnv, null)
     }
@@ -652,7 +730,7 @@ export function buildBunRoutes(
       }
 
       return (req: Request, server?: unknown): Response | Promise<Response> => {
-        if (server !== undefined) trackServer(server)
+        if (server !== currentIpServer && server !== undefined) trackServer(server)
         let https = false
         if (checkUrl) {
           const rawUrl = req.url
@@ -752,7 +830,7 @@ export function buildBunRoutes(
     // General single-verb compiled path.
     const checkUrl = rejectMethodOverride || hstsEnv !== false
     return (req: Request, server?: unknown): Response | Promise<Response> => {
-      if (server !== undefined) trackServer(server)
+      if (server !== currentIpServer && server !== undefined) trackServer(server)
       let https = false
       if (checkUrl) {
         const rawUrl = req.url
@@ -793,7 +871,7 @@ export function buildBunRoutes(
       const slots = new MethodSlots<CompiledRoute>()
       for (let i = 0; i < list.length; i++) slots.set(list[i]!.method, list[i]!)
       map[path] = async (req: Request, server?: unknown): Promise<Response> => {
-        if (server !== undefined) trackServer(server)
+        if (server !== currentIpServer && server !== undefined) trackServer(server)
         const rawUrl = req.url
         const https = isHttpsUrl(rawUrl)
         if (rejectMethodOverride) {

@@ -56,9 +56,9 @@ export default new Hyper()
 
 Hyper compiles routes directly onto native `Bun.serve` static route tables with zero-allocation hot paths, HTTP/3 support, and single-binary AOT builds (`hyper build`).
 
-Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)):
+Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Hyper runs in minimal mode (response headers, method-override check, HSTS, and timeout disabled to match frameworks without built-in security headers):
 
-| Framework    | Runtime |         Plaintext |              JSON |         JSON POST |        Real-world |   Memory |
+| Framework    | Runtime |         Plaintext |              JSON |         JSON POST | Params + POST avg |   Memory |
 | ------------ | ------- | ----------------: | ----------------: | ----------------: | ----------------: | -------: |
 | **Hyper**    | Bun AOT | **511,875 req/s** | **310,063 req/s** | **215,484 req/s** | **249,492 req/s** |    32 MB |
 | Hono         | Bun AOT |     406,430 req/s |     246,826 req/s |     186,647 req/s |     206,116 req/s |  30.7 MB |

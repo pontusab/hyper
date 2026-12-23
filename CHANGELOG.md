@@ -23,6 +23,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Faster default-security hot path:** SIMD pre-check in `urlHasQueryKey`, fast inline `currentIpServer` check, and a dedicated secure JSON POST fast path in `compileJsonPostHandler`.
+- Disclose Hyper's minimal benchmark preset next to results in `README.md`, `/docs/benchmarks`, and the homepage chart, rename "Real-world" to "Params + POST", and add CPU cooldown pauses plus a `hyper-default` target to `tools/bench-techempower.ts` ([#50](https://github.com/pontusab/hyper/issues/50)).
 - Interactive CLI prompts, help, `hyper add`, and `hyper list` use shorter labels and quieter output.
 
 ## [1.3.1] - 2026-12-22

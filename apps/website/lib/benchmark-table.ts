@@ -27,7 +27,7 @@ export const BENCHMARK_ROWS: readonly (readonly string[])[] = [...data.results]
     r.bundleKb === null ? "n/a" : String(r.bundleKb),
   ])
 
-export const BENCHMARK_CAPTION = `Measured ${data.date} on ${data.cpuModel} (${data.platform}), Bun ${data.bunVersion}, Node ${data.nodeVersion}, ${data.serverWorkers} server process, ${data.connections} connections, ${data.durationMs / 1000}s per run.`
+export const BENCHMARK_CAPTION = `Measured ${data.date} on ${data.cpuModel} (${data.platform}), Bun ${data.bunVersion}, Node ${data.nodeVersion}, ${data.serverWorkers} server process, ${data.connections} connections, ${data.durationMs / 1000}s per run. Hyper runs in minimal mode (response headers, method-override guard, HSTS, and request timeouts disabled to match frameworks without built-in security headers).`
 
 /** Markdown version for the `.md` pages and llms-full.txt. */
 export function benchmarkMarkdown(): string {
