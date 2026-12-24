@@ -11,6 +11,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
+import { PortableCookieMap } from "./adapters/workers-cookies.ts"
 import { setHost } from "./runtime/host.ts"
 import { type AppLike, resolveApp } from "./types.ts"
 
@@ -21,6 +22,7 @@ export interface WorkersHandler {
 /** The `fetch` handler for a Worker. Spread it to add others: `{ ...workers(app), scheduled }`. */
 export function workers(app: AppLike): WorkersHandler {
   setHost({
+    cookieMap: (header) => new PortableCookieMap(header),
     // Not xxHash3, but only ever compared with itself: ETags and cache keys.
     hash: (input) => {
       const data =

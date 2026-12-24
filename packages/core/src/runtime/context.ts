@@ -7,6 +7,7 @@ import type { CookieMap } from "bun"
 import { copyHeadersSafe } from "../http/response.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
 import type { AppContext, InternalHandlerCtx } from "../types.ts"
+import { host } from "./host.ts"
 
 interface LazyRequestExtras {
   url: URL | null
@@ -125,7 +126,7 @@ export class RequestContext implements InternalHandlerCtx {
   get cookies(): () => CookieMap {
     return () => {
       const e = this.#ensureExtra()
-      return (e.cookies ??= new Bun.CookieMap(this.req.headers.get("cookie") ?? ""))
+      return (e.cookies ??= host.cookieMap(this.req.headers.get("cookie") ?? ""))
     }
   }
 

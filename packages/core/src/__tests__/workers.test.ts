@@ -11,11 +11,20 @@ const SCRIPT = `
 
   const { Hyper, etag, timingSafeEqualStr } = await import("./src/index.ts")
   const { workers } = await import("./src/workers.ts")
-  const worker = workers(new Hyper().get("/", () => "hello"))
+  const worker = workers(
+    new Hyper()
+      .get("/", () => "hello")
+      .get("/cookies", ({ cookies }) => {
+        cookies().set("seen", "yes")
+        return \`\${cookies().get("user")}, Bun's: \${cookies() instanceof Bun.CookieMap}\`
+      }),
+  )
+  const cookies = await worker.fetch(new Request("https://x/cookies", { headers: { cookie: "user=ann" } }))
   const bytes = new TextEncoder().encode("-body-")
 
   console.log(JSON.stringify({
     body: await (await worker.fetch(new Request("https://x/"), { KV: {} }, {})).text(),
+    cookies: [await cookies.text(), cookies.headers.get("set-cookie")],
     etag: etag("body"),
     sameForView: etag(bytes.subarray(1, 5)) === etag("body"),
     sameForBuffer: etag(bytes.slice(1, 5).buffer) === etag("body"),
@@ -32,6 +41,7 @@ test("workers() needs no Bun functions", async () => {
   expect(err).toBe("")
   expect(JSON.parse(out)).toEqual({
     body: "hello",
+    cookies: ["ann, Bun's: false", "seen=yes; Path=/; SameSite=Lax"],
     etag: expect.stringMatching(/^"[0-9a-f]{32}"$/),
     sameForView: true,
     sameForBuffer: true,
