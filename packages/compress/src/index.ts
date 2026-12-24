@@ -65,9 +65,7 @@ function isCompressibleType(ct: string, types: readonly string[]): boolean {
   return false
 }
 
-const hasBunZstd =
-  typeof Bun !== "undefined" &&
-  typeof (Bun as unknown as { zstdCompressSync?: unknown }).zstdCompressSync === "function"
+const hasBunZstd = typeof Bun !== "undefined" && typeof Bun.zstdCompressSync === "function"
 
 function appendVaryAcceptEncoding(res: Response): Response {
   try {
@@ -163,13 +161,7 @@ export function compress(config: CompressConfig = {}): Middleware {
   const encodeBytes = (body: Uint8Array, enc: "zstd" | "br" | "gzip"): Uint8Array<ArrayBuffer> => {
     if (enc === "zstd") {
       return (
-        hasBunZstd
-          ? (
-              Bun as unknown as {
-                zstdCompressSync: (data: Uint8Array, opts: { level: number }) => Uint8Array
-              }
-            ).zstdCompressSync(body, bunZstdOpts)
-          : zstdCompressSync(body, zstdOpts)
+        hasBunZstd ? Bun.zstdCompressSync(body, bunZstdOpts) : zstdCompressSync(body, zstdOpts)
       ) as Uint8Array<ArrayBuffer>
     }
     return (

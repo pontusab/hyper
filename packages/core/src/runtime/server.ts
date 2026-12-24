@@ -105,7 +105,7 @@ export function startServer(
   const server = Bun.serve({
     port,
     hostname,
-    routes: built.routes as Record<string, Response>,
+    routes: built.routes,
     fetch: built.fetch,
     idleTimeout,
     maxRequestBodySize,
@@ -115,7 +115,7 @@ export function startServer(
     ...(http3 !== undefined && { http3 }),
     ...(tls !== undefined && { tls }),
     ...(reusePort !== undefined && { reusePort }),
-  } as Parameters<typeof Bun.serve>[0])
+  })
 
   if (bannerOn) {
     const n = built.routeList.length

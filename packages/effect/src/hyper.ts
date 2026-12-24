@@ -6,7 +6,6 @@ import {
   type BunRoutes,
   type EnvConfigLike,
   GroupBuilder,
-  HYPER_BUILDER_BRAND,
   type HandlerCtx,
   type HandlerReturn,
   type HttpMethod,
@@ -22,9 +21,7 @@ import {
   type PlainRouter,
   type Route,
   RouteBuilder,
-  type RouteGroup,
   type RouteHandler,
-  type RouteOpts,
   type SecurityDefaults,
   type TestOverrides,
   type UseArg,
@@ -57,8 +54,17 @@ import {
   runEffectWithMergedHolder,
   setEffectRouteMeta,
 } from "./runtime.ts"
+import {
+  collectNamespaceRoutes,
+  convertEffectRouteOpts,
+  isHyperBuilderLike,
+  isHyperPlugin,
+  isRoute,
+  isRouteGroup,
+  wrapBuiltAppForIsolation,
+} from "./builder-helpers.ts"
 import type { ExtractHandlerError } from "./route.ts"
-import { type EffectOrStandardSchema, convertSchemaRecord, toStandardSchema } from "./schema.ts"
+import { type EffectOrStandardSchema, toStandardSchema } from "./schema.ts"
 import type { HyperRequestServices } from "./services.ts"
 import type {
   EffectAnyHandlerReturn,
@@ -494,7 +500,7 @@ export class EffectHyper<
   use<SubMissing, SubE>(
     sub: EffectSubApp<SubMissing, SubE>,
   ): EffectHyper<Ctx, RProvided, RMissing | Exclude<SubMissing, RProvided>, MergeError<E, SubE>>
-  use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
+  use(prefix: string, sub: HyperBuilderLike): this
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
     if (arg2 === undefined && (isEffectMiddleware(arg1) || typeof arg1 === "function")) {
@@ -508,7 +514,7 @@ export class EffectHyper<
       if (arg2 instanceof Hyper || isHyperBuilderLike(arg2)) {
         return this.#mountSubApp(arg2, arg1, false)
       }
-      this.#inner.use(arg1, arg2 as Hyper<any> | HyperBuilderLike)
+      this.#inner.use(arg1, arg2 as HyperBuilderLike)
       return this
     }
     if (arg1 instanceof EffectHyper) {
@@ -840,119 +846,4 @@ export class EffectHyper<
   }
 }
 
-/** Convert `EffectRouteOpts` (allowing raw Effect Schemas) to core `RouteOpts`. */
-export function convertEffectRouteOpts(
-  opts: EffectRouteOpts,
-  plainMws: readonly Middleware[],
-): RouteOpts {
-  return {
-    ...(opts.params !== undefined && { params: toStandardSchema(opts.params) }),
-    ...(opts.query !== undefined && { query: toStandardSchema(opts.query) }),
-    ...(opts.body !== undefined && { body: toStandardSchema(opts.body) }),
-    ...(opts.headers !== undefined && { headers: toStandardSchema(opts.headers) }),
-    ...(opts.meta !== undefined && { meta: opts.meta }),
-    ...(plainMws.length > 0 && { use: plainMws }),
-    ...(opts.throws !== undefined && { throws: convertSchemaRecord(opts.throws) }),
-    ...(opts.errors !== undefined && { errors: convertSchemaRecord(opts.errors) }),
-  }
-}
-
-/**
- * Wrap a built `HyperApp` so `testApp(built)` / `testApp(effectHyper)` clones an isolated
- * `EffectRuntimeHolder` on `transformRoute`, while `mountSubApp(built)` (which never calls
- * `transformRoute`) still disposes the live sub-app runtime on parent shutdown.
- */
-function wrapBuiltAppForIsolation<R>(
-  built: HyperApp,
-  cloneHolder: () => EffectRuntimeHolder<R>,
-  cloneCfg: () => SharedEffectConfig,
-): HyperApp {
-  return {
-    fetch: built.fetch,
-    routes: built.routes,
-    ...(built.websocket !== undefined && { websocket: built.websocket }),
-    routeList: built.routeList,
-    dispose: built.dispose,
-    [Symbol.asyncDispose]: built[Symbol.asyncDispose],
-    get config() {
-      const plugins = built.config.plugins
-      if (!plugins || plugins.length === 0) return built.config
-      return {
-        ...built.config,
-        plugins: plugins.map((p) =>
-          p.name === "@hyper/effect" ? makeLazyClonePlugin(p, cloneHolder, cloneCfg) : p,
-        ),
-      }
-    },
-  }
-}
-
-function makeLazyClonePlugin<R>(
-  original: HyperPlugin,
-  cloneHolder: () => EffectRuntimeHolder<R>,
-  cloneCfg: () => SharedEffectConfig,
-): HyperPlugin {
-  let cloned: HyperPlugin | undefined
-  const ensureCloned = (): HyperPlugin => {
-    return (cloned ??= buildCoreEffectPlugin(cloneHolder(), cloneCfg()))
-  }
-  return {
-    name: original.name,
-    transformRoute: (route: Route): Route => ensureCloned().transformRoute!(route),
-    ...(original.build !== undefined && {
-      build: async (app: HyperApp): Promise<void> => {
-        await ensureCloned().build?.(app)
-      },
-    }),
-    dispose: async (): Promise<void> => {
-      await (cloned ?? original).dispose?.()
-    },
-  }
-}
-
-function isRoute(x: unknown): x is Route {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as Route).method === "string" &&
-    typeof (x as Route).path === "string" &&
-    typeof (x as Route).handler === "function" &&
-    typeof (x as Route).kind === "string"
-  )
-}
-
-function isRouteGroup(x: unknown): x is RouteGroup {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as RouteGroup).prefix === "string" &&
-    Array.isArray((x as RouteGroup).routes)
-  )
-}
-
-function isHyperPlugin(x: unknown): x is HyperPlugin {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as HyperPlugin).name === "string" &&
-    !isRoute(x)
-  )
-}
-
-function isHyperBuilderLike(x: unknown): x is HyperBuilderLike {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    (x as Record<string, unknown>)[HYPER_BUILDER_BRAND] === true &&
-    typeof (x as HyperBuilderLike).build === "function"
-  )
-}
-
-function collectNamespaceRoutes(ns: Record<string, unknown>, out: Route[]): void {
-  for (const value of Object.values(ns)) {
-    if (isRoute(value)) out.push(value)
-    else if (value && typeof value === "object" && !Array.isArray(value)) {
-      collectNamespaceRoutes(value as Record<string, unknown>, out)
-    }
-  }
-}
+export { convertEffectRouteOpts }

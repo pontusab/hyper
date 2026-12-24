@@ -194,7 +194,8 @@ export interface AppConfig {
 export type BunRouteHandler = (req: Request, server?: unknown) => Response | Promise<Response>
 
 /** One mounted-route value in `Bun.serve({ routes })`. */
-export type BunRouteValue = Response | Record<string, Response | BunRouteHandler> | BunRouteHandler
+export type BunRouteValue =
+  Response | Partial<Record<HttpMethod, Response | BunRouteHandler>> | BunRouteHandler
 
 /** `Bun.serve({ routes })` compatible route map. */
 export type BunRoutes = Record<string, BunRouteValue>

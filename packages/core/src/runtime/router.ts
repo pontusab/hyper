@@ -59,6 +59,8 @@ const makeNode = <T extends RouteLike>(): TrieNode<T> => ({
   slots: null,
 })
 
+// Synchronous single-slot miss flag: `walk()` never yields, so this avoids
+// allocating a `{ route, params, sawOtherMethod }` wrapper on every 404.
 let lastWalkSawAnySlot = false
 
 /** True if the immediately preceding `findDynamic()` miss saw another verb at the same path. */

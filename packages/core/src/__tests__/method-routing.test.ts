@@ -28,7 +28,7 @@ function both(name: string, build: () => Hyper, run: (send: Send) => Promise<voi
   })
   test(`${name} (live server)`, async () => {
     const a = build().build()
-    const s = Bun.serve({ port: 0, routes: a.routes as never, fetch: a.fetch })
+    const s = Bun.serve({ port: 0, routes: a.routes, fetch: a.fetch })
     servers.push(s)
     await run((path, init) => fetch(`http://localhost:${s.port}${path}`, init))
   })

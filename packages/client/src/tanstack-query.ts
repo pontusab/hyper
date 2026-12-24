@@ -12,13 +12,9 @@ export interface ClientMethod<I, T> {
   readonly path: string
 }
 
-type InputOf<L> = L extends (input: infer I) => unknown ? I : never
-type OutputOf<L> = L extends (...args: never[]) => Promise<infer T> ? T : never
-type AnyMethod = ClientMethod<never, unknown>
-
-export function queryOptions<L extends AnyMethod, T = OutputOf<L>>(
-  leaf: L,
-  ...[input]: undefined extends InputOf<L> ? [input?: InputOf<L>] : [input: InputOf<L>]
+export function queryOptions<I, T>(
+  leaf: ClientMethod<I, T>,
+  ...[input]: undefined extends I ? [input?: I] : [input: I]
 ): {
   queryKey: readonly unknown[]
   queryFn: (context?: { signal?: AbortSignal }) => Promise<T>
@@ -29,13 +25,13 @@ export function queryOptions<L extends AnyMethod, T = OutputOf<L>>(
     queryKey: ["hyper", leaf.method, leaf.path, keyed],
     queryFn: (context) => {
       const signal = own ?? context?.signal
-      return leaf({ ...keyed, ...(signal && { signal }) } as never) as Promise<T>
+      return leaf({ ...keyed, ...(signal && { signal }) } as I)
     },
   }
 }
 
-export function mutationOptions<L extends AnyMethod, T = OutputOf<L>>(
-  leaf: L,
-): { mutationFn: (input: InputOf<L>) => Promise<T> } {
-  return { mutationFn: (input) => leaf(input as never) as Promise<T> }
+export function mutationOptions<I, T>(
+  leaf: ClientMethod<I, T>,
+): { mutationFn: (input: I) => Promise<T> } {
+  return { mutationFn: (input) => leaf(input) }
 }

@@ -15,7 +15,7 @@ const app = new Hyper()
   })
   .post("/json", () => ok({}))
   .build()
-const server = Bun.serve({ port: 0, routes: app.routes as never, fetch: app.fetch })
+const server = Bun.serve({ port: 0, routes: app.routes, fetch: app.fetch })
 afterAll(() => server.stop(true))
 
 const JSON_POST = { method: "POST", body: "{", headers: { "content-type": "application/json" } }

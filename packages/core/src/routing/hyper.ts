@@ -40,7 +40,10 @@ import type {
   RouteMeta,
 } from "../types.ts"
 import { GroupBuilder, fromPlainRouter, isRoute, joinPaths, normalizePrefix } from "./group.ts"
+import type { PathParams } from "./path-params.ts"
 import { type HandlerCtx, RouteBuilder } from "./route.ts"
+
+export type { PathParams }
 
 export const VERSION: string = "1.5.0"
 
@@ -79,98 +82,6 @@ export interface HyperOptions {
 
 export type { ListenOptions }
 
-type _ParamChar =
-  | "a"
-  | "b"
-  | "c"
-  | "d"
-  | "e"
-  | "f"
-  | "g"
-  | "h"
-  | "i"
-  | "j"
-  | "k"
-  | "l"
-  | "m"
-  | "n"
-  | "o"
-  | "p"
-  | "q"
-  | "r"
-  | "s"
-  | "t"
-  | "u"
-  | "v"
-  | "w"
-  | "x"
-  | "y"
-  | "z"
-  | "A"
-  | "B"
-  | "C"
-  | "D"
-  | "E"
-  | "F"
-  | "G"
-  | "H"
-  | "I"
-  | "J"
-  | "K"
-  | "L"
-  | "M"
-  | "N"
-  | "O"
-  | "P"
-  | "Q"
-  | "R"
-  | "S"
-  | "T"
-  | "U"
-  | "V"
-  | "W"
-  | "X"
-  | "Y"
-  | "Z"
-  | "0"
-  | "1"
-  | "2"
-  | "3"
-  | "4"
-  | "5"
-  | "6"
-  | "7"
-  | "8"
-  | "9"
-  | "_"
-
-type _TakeIdent<S extends string, Acc extends string = ""> = S extends `${infer C}${infer Rest}`
-  ? C extends _ParamChar
-    ? _TakeIdent<Rest, `${Acc}${C}`>
-    : [Acc, S]
-  : [Acc, ""]
-
-type _SegParams<Seg extends string> = Seg extends `${string}:${infer After}`
-  ? _TakeIdent<After> extends [infer Name extends string, infer Rest extends string]
-    ? Name extends ""
-      ? _SegParams<Rest>
-      : Name | _SegParams<Rest>
-    : never
-  : never
-
-type _Walk<P extends string> = P extends `/${infer Rest}`
-  ? _Walk<Rest>
-  : P extends `${infer Head}/${infer Tail}`
-    ? (Head extends `*${string}` ? "*" : _SegParams<Head>) | _Walk<Tail>
-    : P extends `*${string}`
-      ? "*"
-      : _SegParams<P>
-
-/** Extract named `:param` and `*` wildcard keys from a route path literal. */
-export type PathParams<P extends string> = [_Walk<P>] extends [never]
-  ? Record<string, never>
-  : { [K in _Walk<P>]: string }
-
 export type InferSchema<S, Fallback> = S extends StandardSchemaV1<unknown, infer O> ? O : Fallback
 
 export interface RouteOpts<
@@ -207,7 +118,6 @@ export type VerbHandler<
 ) => Promise<HandlerReturn> | HandlerReturn
 
 export type UseArg =
-  | Hyper<any>
   | HyperBuilderLike
   | GroupBuilder
   | RouteGroup
@@ -490,7 +400,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
 
   use(mw: Middleware): this
   use<Out extends HyperBuilderLike>(ext: (app: Hyper<Ctx>) => Out): Out
-  use(prefix: string, sub: Hyper<any> | HyperBuilderLike): this
+  use(prefix: string, sub: HyperBuilderLike): this
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
     if (arg2 === undefined && isPluginExtension(arg1)) return arg1(this)

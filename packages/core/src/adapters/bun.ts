@@ -35,19 +35,18 @@ export function largestBodyLimit(api: AppLike): number {
 /** Convenience wrapper around `Bun.serve`. Callers may always call `Bun.serve` directly. */
 export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof Bun.serve> {
   const resolved = resolveApp(api)
-  const serveOpts: Record<string, unknown> = {
+  return Bun.serve({
     routes: resolved.routes,
     fetch: resolved.fetch,
     ...(resolved.websocket !== undefined && { websocket: resolved.websocket }),
     idleTimeout: opts.idleTimeout ?? 10,
     maxRequestBodySize: opts.maxRequestBodySize ?? largestBodyLimit(resolved),
-  }
-  if (opts.port !== undefined) serveOpts.port = opts.port
-  if (opts.hostname !== undefined) serveOpts.hostname = opts.hostname
-  if (opts.tls !== undefined) serveOpts.tls = opts.tls
-  if (opts.http2 !== undefined) serveOpts.http2 = opts.http2
-  if (opts.http3 !== undefined) serveOpts.http3 = opts.http3
-  if (opts.reusePort !== undefined) serveOpts.reusePort = opts.reusePort
-  if (opts.development !== undefined) serveOpts.development = opts.development
-  return Bun.serve(serveOpts as unknown as Parameters<typeof Bun.serve>[0])
+    ...(opts.port !== undefined && { port: opts.port }),
+    ...(opts.hostname !== undefined && { hostname: opts.hostname }),
+    ...(opts.tls !== undefined && { tls: opts.tls }),
+    ...(opts.http2 !== undefined && { http2: opts.http2 }),
+    ...(opts.http3 !== undefined && { http3: opts.http3 }),
+    ...(opts.reusePort !== undefined && { reusePort: opts.reusePort }),
+    ...(opts.development !== undefined && { development: opts.development }),
+  })
 }

@@ -40,7 +40,7 @@ describe.each(["gzip", "br", "zstd"] as const)("%s", (enc) => {
       .use(compress())
       .get("/", () => stream(lines(), plain))
       .build()
-    const server = Bun.serve({ port: 0, routes: app.routes as never, fetch: app.fetch })
+    const server = Bun.serve({ port: 0, routes: app.routes, fetch: app.fetch })
     try {
       const res = await fetch(server.url, { headers: { "accept-encoding": enc } })
       const text = await res.text()

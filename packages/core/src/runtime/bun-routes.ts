@@ -7,7 +7,7 @@ import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { isPlainJsonObject } from "../http/response.ts"
 import { isHttpsUrl } from "../http/url.ts"
 import { applyDefaultHeaders } from "../security/defaults.ts"
-import type { AppContext, BunRouteHandler, BunRoutes } from "../types.ts"
+import type { AppContext, BunRouteHandler, BunRoutes, HttpMethod } from "../types.ts"
 import { RequestContext } from "./context.ts"
 import {
   type PreparedRoute,
@@ -148,7 +148,7 @@ export function buildBunRoutes(
   for (const [path, list] of groups) {
     if (!isBunNativePath(path) || shadowed.has(path)) continue
     const isParam = hasPathParams(path)
-    const methodMap: Record<string, Response | BunRouteHandler> = {}
+    const methodMap: Partial<Record<HttpMethod, Response | BunRouteHandler>> = {}
     const hasExplicitHead = list.some((cr) => cr.method === "HEAD")
 
     for (const cr of list) {

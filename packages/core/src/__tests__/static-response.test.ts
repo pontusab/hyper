@@ -44,7 +44,7 @@ describe("route.staticResponse() + Bun.serve native static routes", () => {
     expect(page.headers.get("x-frame-options")).toBeNull()
 
     // Live Bun.serve matches app.fetch().
-    const server = Bun.serve({ port: 0, routes: a.routes as never, fetch: a.fetch })
+    const server = Bun.serve({ port: 0, routes: a.routes, fetch: a.fetch })
     try {
       const viaListen = await fetch(`http://localhost:${server.port}/`)
       expect(viaListen.headers.get("x-frame-options")).toBe("DENY")
