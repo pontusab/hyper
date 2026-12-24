@@ -493,6 +493,21 @@
         "@hyper/core": "workspace:*",
       },
     },
+    "packages/neon": {
+      "name": "@hyper/neon",
+      "version": "1.0.0",
+      "devDependencies": {
+        "@hyper/auth": "workspace:*",
+        "@hyper/auth-jwt": "workspace:*",
+        "@hyper/core": "workspace:*",
+        "@types/bun": "1.5.0",
+      },
+      "peerDependencies": {
+        "@hyper/auth": "workspace:*",
+        "@hyper/auth-jwt": "workspace:*",
+        "@hyper/core": "workspace:*",
+      },
+    },
     "packages/oauth": {
       "name": "@hyper/oauth",
       "version": "1.0.1",
@@ -941,6 +956,8 @@
     "@hyper/mcp": ["@hyper/mcp@workspace:packages/mcp"],
 
     "@hyper/msgpack": ["@hyper/msgpack@workspace:packages/msgpack"],
+
+    "@hyper/neon": ["@hyper/neon@workspace:packages/neon"],
 
     "@hyper/oauth": ["@hyper/oauth@workspace:packages/oauth"],
 

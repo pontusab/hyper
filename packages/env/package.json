@@ -1,6 +1,6 @@
 {
   "name": "@hyper/env",
-  "version": "1.0.1",
+  "version": "1.1.0",
   "type": "module",
   "description": "Type-safe environment variables and secrets for Bun with Standard Schema support, automatic log/inspect redaction, Bun-native hosting presets, and .env.example generation.",
   "hyper": {

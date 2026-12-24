@@ -4,7 +4,7 @@ Type-safe environment variables and secrets for Bun.
 
 - **Zero dependencies** — built-in `e.*` Standard Schema v1 builders (`string`, `port`, `bool`, `int`, `number`, `url`, `enum`, `csv`, `json`, `duration`), or mix freely with Valibot, Zod, and ArkType.
 - **First-class `secret()`** — refuses empty/short secrets at boot, masks values in `console.log(env)`, `Bun.inspect(env)`, and `JSON.stringify(env)`, strips secret values from error messages, and feeds `SECRET_PATHS` directly to `@hyper/log`.
-- **Bun-native hosting presets** — `fly()`, `railway()`, `render()`, `vercel()`, `nodeEnv()`, plus first-party presets (`stripeEnv()`, `upstashEnv()`, `sentryEnv()`, `supabaseEnv()`, `clerkEnv()`).
+- **Bun-native hosting presets** — `fly()`, `railway()`, `render()`, `vercel()`, `nodeEnv()`, plus first-party presets (`stripeEnv()`, `upstashEnv()`, `sentryEnv()`, `supabaseEnv()`, `clerkEnv()`, `neonAuthEnv()`).
 - **`.env.example` generation** — `toEnvExample(env)` emits documented templates without ever leaking live values.
 
 ## Install

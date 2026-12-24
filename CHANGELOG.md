@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/neon` (1.0.0):** new component that verifies Neon Managed Better Auth tokens (EdDSA, against the branch's JWKS, with `iss` and `aud` pinned to the auth URL's origin) and puts `{ userId, email, name, emailVerified, role, organization, claims, token }` on `ctx.auth`, so `requireSession()` works the same as with the other auth providers.
+- **`@hyper/env`:** added the `neonAuthEnv()` preset for `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`.
 - **`@hyper/core`:** added typed per-route `.derive()` on `RouteBuilder` (runs in `.use()` registration order, tagged with `@hyper/core:derive`, merges onto per-request `ctx`) and exposed `responseHeaders: Headers` on `HandlerCtx`.
 - **`@hyper/core`:** added composable, tree-shakeable `validateResponses({ mode?: "throw" | "log" })` plugin (`0 B` when unused) that validates and sanitizes handler outputs against `.responses()` Standard Schemas, stripping undeclared fields and failing closed with a generic `500` without logging raw payloads.
 

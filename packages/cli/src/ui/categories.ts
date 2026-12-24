@@ -43,6 +43,7 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   "better-auth": "Integrations",
   clerk: "Integrations",
   supabase: "Integrations",
+  neon: "Integrations",
   workos: "Integrations",
   billing: "Integrations",
   stripe: "Integrations",
