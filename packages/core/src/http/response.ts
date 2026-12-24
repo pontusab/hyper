@@ -316,6 +316,17 @@ export function jsonResponse<S extends number = number, B = unknown>(
   return trackPrebaked(Response.json(body, { ...init, status, headers }))
 }
 
+/** Copy headers from `from` into `to`, stripping `server` and preserving multi-value `Set-Cookie`. */
+export function copyHeadersSafe(from: Headers, to: Headers): void {
+  from.forEach((v, k) => {
+    if (k !== "server" && k !== "set-cookie") to.set(k, v)
+  })
+  const sc = from.getSetCookie?.()
+  if (sc !== undefined) {
+    for (let i = 0; i < sc.length; i++) to.append("set-cookie", sc[i]!)
+  }
+}
+
 function mergeHeadersFromPrebaked(prebaked: Headers, input: HeadersInit | undefined): Headers {
   const h = new Headers(prebaked)
   if (input === undefined) return h
@@ -330,13 +341,7 @@ function mergeHeadersFromPrebaked(prebaked: Headers, input: HeadersInit | undefi
     return h
   }
   if (input instanceof Headers) {
-    input.forEach((v, k) => {
-      if (k !== "server" && k !== "set-cookie") h.set(k, v)
-    })
-    const sc = input.getSetCookie?.()
-    if (sc !== undefined) {
-      for (let i = 0; i < sc.length; i++) h.append("set-cookie", sc[i]!)
-    }
+    copyHeadersSafe(input, h)
     return h
   }
   for (const k in input) {

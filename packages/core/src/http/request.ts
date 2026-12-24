@@ -288,19 +288,15 @@ function handleParsedJsonPost(
       const r = bodyStandard.validate(parsed)
       const done = (res: StandardSchemaV1Result<unknown>): Response | Promise<Response> => {
         if (res.issues?.length) throw new SchemaValidationError(res.issues)
-        return finishOutput(
-          fn(new RequestContext(req, params, staticCtx, (res as { value: unknown }).value)),
-          https,
-          rt,
-          cr,
-          req,
-        )
+        const ictx = new RequestContext(req, params, staticCtx, (res as { value: unknown }).value)
+        return finishOutput(fn(ictx), https, rt, cr, req, ictx)
       }
       return isThenable<StandardSchemaV1Result<unknown>>(r)
         ? Promise.resolve(r).then(done, (e) => handleErrorSync(e, https, rt))
         : done(r)
     }
-    return finishOutput(fn(new RequestContext(req, params, staticCtx, parsed)), https, rt, cr, req)
+    const ictx = new RequestContext(req, params, staticCtx, parsed)
+    return finishOutput(fn(ictx), https, rt, cr, req, ictx)
   } catch (e) {
     return handleErrorSync(
       e instanceof PrototypePollutionError ? protoToHyperError(e) : e,

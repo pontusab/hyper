@@ -122,13 +122,8 @@ export function app(config: AppConfig = {}): HyperApp {
     if (hasFastDispatch && !hasContextOverrides()) {
       if (!cr.hasInput) {
         try {
-          return finishOutput(
-            cr.handler(new RequestContext(req, params, booted.staticCtx)),
-            https,
-            rt,
-            cr,
-            req,
-          )
+          const ictx = new RequestContext(req, params, booted.staticCtx)
+          return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx)
         } catch (e) {
           return handleErrorSync(e, https, rt, false, req)
         }

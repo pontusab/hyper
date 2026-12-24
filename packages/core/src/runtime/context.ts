@@ -4,6 +4,7 @@
  */
 
 import type { CookieMap } from "bun"
+import { copyHeadersSafe } from "../http/response.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
 import type { AppContext, InternalHandlerCtx } from "../types.ts"
 
@@ -125,6 +126,37 @@ export class RequestContext implements InternalHandlerCtx {
     return () => {
       const e = this.#ensureExtra()
       return (e.cookies ??= new Bun.CookieMap(this.req.headers.get("cookie") ?? ""))
+    }
+  }
+
+  /** Fast check avoiding response header flushing when neither `responseHeaders` nor `cookies()` was touched. */
+  get hasResponseSideEffects(): boolean {
+    const e = this.#extra
+    return e !== null && (e.responseHeaders !== null || e.cookies !== null)
+  }
+
+  /**
+   * Flush mutated `responseHeaders` and `cookies()` onto `res`, stripping `server`,
+   * preserving multi-value `Set-Cookie`, and cloning immutable responses when needed.
+   */
+  applyResponseSideEffects(res: Response): Response {
+    const e = this.#extra
+    if (e === null) return res
+    const extra = e.responseHeaders
+    const cookies = e.cookies?.toSetCookieHeaders()
+    if (extra === null && (!cookies || cookies.length === 0)) return res
+
+    const write = (target: Headers): void => {
+      if (extra !== null) copyHeadersSafe(extra, target)
+      if (cookies) for (let i = 0; i < cookies.length; i++) target.append("set-cookie", cookies[i]!)
+    }
+    try {
+      write(res.headers)
+      return res
+    } catch {
+      const headers = new Headers(res.headers)
+      write(headers)
+      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
   }
 }

@@ -199,6 +199,7 @@ export {
   withEnv,
 } from "./schema/env.ts"
 export { type DecorateFactory, type DeriveFactory, decorate, derive } from "./schema/context.ts"
+export { type ValidateResponsesOptions, validateResponses } from "./schema/response-validation.ts"
 
 // Standalone Tooling
 export { type InvokeInput, type InvokeResult, invoke } from "./tooling/invoke.ts"

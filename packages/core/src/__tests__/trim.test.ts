@@ -66,6 +66,7 @@ describe("bun compile --trim", () => {
         "http/ws.ts",
         "schema/env.ts",
         "schema/context.ts",
+        "schema/response-validation.ts",
         "tooling/invoke.ts",
         "tooling/test.ts",
         "tooling/projection.ts",
@@ -75,7 +76,7 @@ describe("bun compile --trim", () => {
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
       }
-      expect(out.bytes).toBeLessThan(26_000)
+      expect(out.bytes).toBeLessThan(28_000)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -39,18 +39,19 @@ function compileMinimalHandler(
   return (req, server) => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
     try {
-      const out = fn(
-        new RequestContext(
-          req,
-          isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS,
-          staticCtx,
-        ),
+      const ictx = new RequestContext(
+        req,
+        isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS,
+        staticCtx,
       )
-      if (typeof out === "string") return new Response(out)
-      if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
-        return Response.json(out)
+      const out = fn(ictx)
+      if (!ictx.hasResponseSideEffects) {
+        if (typeof out === "string") return new Response(out)
+        if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+          return Response.json(out)
+        }
       }
-      return finishOutput(out, false, rt, cr, req)
+      return finishOutput(out, false, rt, cr, req, ictx)
     } catch (e) {
       return handleErrorSync(e, false, rt)
     }
@@ -127,7 +128,8 @@ export function buildBunRoutes(
       const params = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
       if (directSync && staticCtx !== undefined) {
         try {
-          return finishOutput(fn(new RequestContext(req, params, staticCtx)), https, rt, cr, req)
+          const ictx = new RequestContext(req, params, staticCtx)
+          return finishOutput(fn(ictx), https, rt, cr, req, ictx)
         } catch (e) {
           return handleErrorSync(e, https, rt)
         }

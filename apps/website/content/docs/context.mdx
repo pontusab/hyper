@@ -26,16 +26,17 @@ new Hyper().get("/inspect/:id", ({ req, url, params, query, body, headers, cooki
 })
 ```
 
-| Property  | Type              | Description                                                    |
-| --------- | ----------------- | -------------------------------------------------------------- |
-| `req`     | `Request`         | Native Web/Bun `Request` instance.                             |
-| `url`     | `URL`             | Parsed request URL (lazy-constructed only when accessed).      |
-| `params`  | `Inferred`        | Typed `:param` map (or validated `params` schema output).      |
-| `query`   | `Inferred`        | Parsed query object (or validated `query` schema output).      |
-| `body`    | `Inferred`        | Parsed JSON/text body (or validated `body` schema output).     |
-| `headers` | `Inferred`        | Request headers (or validated `headers` schema output).        |
-| `cookies` | `() => CookieMap` | Lazy accessor for Bun's native `CookieMap`.                    |
-| `ctx`     | `AppContext`      | Decorated and derived context values (db, logger, user, etc.). |
+| Property          | Type              | Description                                                                                                            |
+| ----------------- | ----------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `req`             | `Request`         | Native Web/Bun `Request` instance.                                                                                     |
+| `url`             | `URL`             | Parsed request URL (lazy-constructed only when accessed).                                                              |
+| `params`          | `Inferred`        | Typed `:param` map (or validated `params` schema output).                                                              |
+| `query`           | `Inferred`        | Parsed query object (or validated `query` schema output).                                                              |
+| `body`            | `Inferred`        | Parsed JSON/text body (or validated `body` schema output).                                                             |
+| `headers`         | `Inferred`        | Request headers (or validated `headers` schema output).                                                                |
+| `cookies`         | `() => CookieMap` | Lazy accessor for Bun's native `CookieMap`; mutations (`set`, `delete`) flush to `Set-Cookie` automatically.           |
+| `responseHeaders` | `Headers`         | Lazy outgoing response headers flushed onto the returned `Response` (`server` stripped, multi-`Set-Cookie` preserved). |
+| `ctx`             | `AppContext`      | Decorated and derived context values (db, logger, user, etc.).                                                         |
 
 ## Return value coercion
 

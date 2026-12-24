@@ -117,9 +117,11 @@ export function finishOutput(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   req?: Request,
+  ictx?: RequestContext,
 ): Response | Promise<Response> {
   const useHeaders = rt.useHeaders
-  if (!https && cr.headers === null && !cr.hasMiddleware) {
+  const hasSideEffects = ictx !== undefined && ictx.hasResponseSideEffects
+  if (!https && cr.headers === null && !cr.hasMiddleware && !hasSideEffects) {
     if (typeof out === "string") {
       return useHeaders ? new Response(out, initText200()) : new Response(out)
     }
@@ -127,15 +129,13 @@ export function finishOutput(
       return useHeaders ? Response.json(out, initJson200()) : Response.json(out)
     }
   }
-  if (isThenable<HandlerReturn>(out)) {
-    return settle(
-      out,
-      cr.timeoutMs,
-      (v) => finalize(coerce(v, useHeaders), https, rt, cr.headers, cr.hasMiddleware),
-      (e) => handleErrorSync(e, https, rt, false, req),
-    )
+  const finish = (v: HandlerReturn): Response => {
+    const res = finalize(coerce(v, useHeaders), https, rt, cr.headers, cr.hasMiddleware)
+    return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
   }
-  return finalize(coerce(out, useHeaders), https, rt, cr.headers, cr.hasMiddleware)
+  return isThenable<HandlerReturn>(out)
+    ? settle(out, cr.timeoutMs, finish, (e) => handleErrorSync(e, https, rt, false, req))
+    : finish(out)
 }
 
 function applyCtxOverride(rec: Record<string, unknown>, req: Request): AppContext {
@@ -214,7 +214,7 @@ async function runRouteBody(
     })
     ictx.setParsedHeaders(await parseStandardSync(r.headers, h))
   }
-  return coerce(await cr.handler(ictx), rt.useHeaders)
+  return ictx.applyResponseSideEffects(coerce(await cr.handler(ictx), rt.useHeaders))
 }
 
 export function finalize(
