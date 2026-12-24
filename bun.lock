@@ -416,7 +416,7 @@
     },
     "packages/idempotency": {
       "name": "@hyper/idempotency",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
