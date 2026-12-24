@@ -2,7 +2,9 @@
  * `resource()` — generate a standard CRUD route bundle (`list`, `get`, `create`, `update`, `remove`).
  */
 
+import type { CookieMap } from "bun"
 import type { AppContext, HandlerReturn, HttpMethod } from "../types.ts"
+import { joinPaths, normalizePrefix } from "./group.ts"
 import { type RouteBuilder, type TypedRoute, route } from "./route.ts"
 
 type ResourceHandlerFn<P, B> = (args: {
@@ -10,6 +12,8 @@ type ResourceHandlerFn<P, B> = (args: {
   readonly body: B
   readonly req: Request
   readonly url: URL
+  readonly cookies: () => CookieMap
+  readonly responseHeaders: Headers
   readonly ctx: AppContext & Record<string, any>
 }) => Promise<HandlerReturn> | HandlerReturn
 
@@ -33,7 +37,8 @@ export function resource<T, U = Partial<T>>(
   handlers: ResourceHandlers<T, U>,
   opts: ResourceOptions = {},
 ): readonly TypedRoute[] {
-  const name = opts.name ?? basePath.replace(/\//g, "")
+  const normalizedBase = normalizePrefix(basePath) || "/"
+  const name = opts.name ?? normalizedBase.replace(/\//g, "")
   const out: TypedRoute[] = []
 
   const add = <M extends HttpMethod, P, B>(
@@ -55,17 +60,23 @@ export function resource<T, U = Partial<T>>(
             params: c.params as P,
             body: (withBody ? c.body : undefined) as B,
             req: c.req,
-            url: c.url,
+            get url() {
+              return c.url
+            },
+            cookies: c.cookies,
+            get responseHeaders() {
+              return c.responseHeaders
+            },
             ctx: c.ctx,
           }),
         ),
     )
   }
 
-  const itemPath = `${basePath}/:id`
-  if (handlers.list) add(route.get(basePath), "list", "List", handlers.list, false)
+  const itemPath = joinPaths(normalizedBase, ":id")
+  if (handlers.list) add(route.get(normalizedBase), "list", "List", handlers.list, false)
   if (handlers.get) add(route.get(itemPath), "get", "Get", handlers.get, false)
-  if (handlers.create) add(route.post(basePath), "create", "Create", handlers.create, true)
+  if (handlers.create) add(route.post(normalizedBase), "create", "Create", handlers.create, true)
   if (handlers.update) add(route.patch(itemPath), "update", "Update", handlers.update, true)
   if (handlers.remove) add(route.delete(itemPath), "remove", "Remove", handlers.remove, false)
 

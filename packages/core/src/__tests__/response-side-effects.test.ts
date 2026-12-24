@@ -4,12 +4,14 @@ import {
   HyperError,
   MINIMAL_SECURITY,
   type StandardSchemaV1,
+  acceptsEncoding,
   app,
   created,
   group,
   invoke,
   ok,
   redirect,
+  resource,
   route,
   validateResponses,
 } from "../index.ts"
@@ -574,5 +576,46 @@ describe("audit regressions: sub-app isolation, route.derive context, static hea
     expect(await res.json()).toEqual({ q: "2", h: "yes" })
     expect(res.headers.get("x-g")).toBe("ok")
     expect(res.headers.getSetCookie().some((c) => c.startsWith("g=1"))).toBe(true)
+  })
+
+  test("rejects percent-encoded _method query overrides, normalizes resource() trailing slash, and guards invoke() params", async () => {
+    const api = app({
+      routes: [
+        route.post("/submit").handle(() => ({ ok: true })),
+        route.get("/p/:toString").handle(({ params }) => ({ v: params.toString })),
+        ...resource("/items/", {
+          get: ({ params, cookies, responseHeaders }) => {
+            cookies().set("r", params.id)
+            responseHeaders.set("x-resource", "yes")
+            return { id: params.id }
+          },
+        }),
+      ],
+    })
+
+    // Percent-encoded _method (%5Fmethod) must still be rejected with 400
+    const rEnc = await api.fetch(
+      new Request("http://local/submit?%5Fmethod=DELETE", { method: "POST" }),
+    )
+    expect(rEnc.status).toBe(400)
+    expect(((await rEnc.json()) as { error: { code: string } }).error.code).toBe(
+      "method_override_rejected",
+    )
+
+    // Case-insensitive acceptsEncoding()
+    expect(acceptsEncoding("br, gzip", "GZIP")).toBe(true)
+    expect(acceptsEncoding("gzip;q=0", "GZIP")).toBe(false)
+
+    // resource("/items/") normalizes trailing slash and exposes cookies + responseHeaders
+    const rRes = await api.fetch(new Request("http://local/items/42"))
+    expect(rRes.status).toBe(200)
+    expect(await rRes.json()).toEqual({ id: "42" })
+    expect(rRes.headers.get("x-resource")).toBe("yes")
+    expect(rRes.headers.getSetCookie().some((c) => c.startsWith("r=42"))).toBe(true)
+
+    // invoke() rejects inherited Object.prototype keys when a param is omitted
+    await expect(
+      invoke(api, { method: "GET", path: "/p/:toString", params: {} }),
+    ).rejects.toMatchObject({ code: "missing_path_param" })
   })
 })

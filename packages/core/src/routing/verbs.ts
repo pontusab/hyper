@@ -5,7 +5,7 @@
 
 import { BODY_RUNTIME } from "../http/request.ts"
 import type { Route } from "../types.ts"
-import type { PathParams } from "./hyper.ts"
+import type { PathParams } from "./path-params.ts"
 import { RouteBuilder } from "./route.ts"
 
 const BODY_CAPS = { body: BODY_RUNTIME } as const

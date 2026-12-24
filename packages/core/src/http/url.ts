@@ -81,6 +81,10 @@ export function urlHasQueryKey(url: string, qStart: number, key: string): boolea
   let i = qStart + 1
   const hash = url.indexOf("#", i)
   const qEnd = hash < 0 ? url.length : hash
+  const pct = url.indexOf("%", i)
+  if (pct >= 0 && pct < qEnd) {
+    return new URLSearchParams(url.slice(i, qEnd)).has(key)
+  }
   while ((i = url.indexOf(key, i)) >= 0 && i < qEnd) {
     const after = i + key.length
     if (

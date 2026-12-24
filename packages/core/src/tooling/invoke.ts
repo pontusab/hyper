@@ -41,7 +41,8 @@ export async function invoke(api: AppLike, input: InvokeInput): Promise<InvokeRe
   const rawPath = input.path.startsWith("/") ? input.path : `/${input.path}`
   const path = input.params
     ? rawPath.replace(/:([A-Za-z0-9_]+)/g, (_, k: string) => {
-        const v = input.params?.[k]
+        const v =
+          input.params !== undefined && Object.hasOwn(input.params, k) ? input.params[k] : undefined
         if (v === undefined) {
           throw new HyperError({
             status: 400,
