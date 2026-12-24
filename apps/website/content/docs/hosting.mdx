@@ -19,6 +19,14 @@ Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.
 
 \*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
 
+## Node platforms
+
+| Platform                             | Runtime model                      | Adapter                              | WebSockets | Cron                                                     |
+| ------------------------------------ | ---------------------------------- | ------------------------------------ | ---------- | -------------------------------------------------------- |
+| [Neon Functions](/docs/hosting/neon) | Node 24, in your database's region | [`@hyper/neon`](/docs/packages/neon) | Yes        | Function Triggers or [`inngest`](/docs/packages/inngest) |
+
+Neon Functions run Node, so `@hyper/neon` supplies the Bun APIs that Hyper calls. Your own code can't use other Bun APIs there, such as `bun:sqlite`.
+
 ## Production checklist (every host)
 
 Regardless of where you deploy, verify four things before shipping:

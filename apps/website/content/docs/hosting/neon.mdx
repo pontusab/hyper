@@ -1,0 +1,102 @@
+---
+title: Neon Functions
+seoTitle: Deploy a Hyper API to Neon Functions
+description: Set up @hyper/neon, run your Hyper API locally with neon dev, and deploy it to Neon Functions in the same region as your Postgres database.
+---
+
+Neon Functions run your API in the same region as your Neon Postgres database, and each database branch has its own function URL. WebSocket routes and streamed responses work there too.
+
+<Callout title="Node, not Bun">
+  Neon Functions run Node 24, so [`@hyper/neon`](/docs/packages/neon) supplies the Bun APIs that
+  Hyper calls. It doesn't supply the rest, which means your own code can't use APIs such as
+  `bun:sqlite`, `Bun.sql`, or `Bun.password`.
+</Callout>
+
+## 1. Install the adapter
+
+```bash title="Terminal"
+hyper add neon --install
+bun add pg
+bun add -d neon @neon/config @types/pg
+```
+
+## 2. Write your app
+
+Export the app without calling `.listen()`, because Neon starts the HTTP server for you.
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { attachDatabasePool } from "@neon/functions"
+import { Pool } from "pg"
+
+const pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 })
+attachDatabasePool(pool)
+
+export default new Hyper().get("/hello", async () => {
+  const { rows } = await pool.query("select now() as now")
+  return ok({ now: rows[0].now })
+})
+```
+
+Neon sets `DATABASE_URL` on every function, so you don't need to add it yourself. The `attachDatabasePool()` call stops the function from crashing when Postgres closes an idle connection.
+
+If you also deploy this file to a host that needs `.listen()`, keep the call and add `HYPER_SKIP_LISTEN: "1"` next to `NODE_ENV` in the next step.
+
+<Callout title="Bun is not defined">
+  If `neon dev` or a deployment fails with this error, your app calls `.listen()` or another Bun API
+  while it loads. You can fix a `.listen()` call by setting `HYPER_SKIP_LISTEN`, but any other Bun
+  API has to be removed or called later, inside a route handler.
+</Callout>
+
+## 3. Add the function
+
+```ts title="functions/api.ts"
+import { toNeon } from "@hyper/neon"
+import app from "../src/app.ts"
+
+export default toNeon(app)
+```
+
+```ts title="neon.ts"
+import { defineConfig } from "@neon/config/v1"
+
+export default defineConfig({
+  functions: {
+    api: {
+      name: "API",
+      source: "./functions/api.ts",
+      env: { NODE_ENV: "production" },
+    },
+  },
+})
+```
+
+Hyper only sends its `Strict-Transport-Security` header when `NODE_ENV` is `production`, and Neon doesn't add that header itself.
+
+## 4. Run and deploy
+
+```bash title="Terminal"
+bunx neon link     # pick or create a project
+bunx neon dev      # run locally with hot reload
+bunx neon deploy
+```
+
+## Shared state
+
+Neon can run several isolates of your function at once, and it stops the idle ones. Data you keep in memory is therefore lost when an isolate stops, and other isolates never see it. Use these instead of the in-memory defaults:
+
+| Feature               | Use on Neon                                                                                                   |
+| --------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Rate limiting         | [`upstashRateLimitStore()`](/docs/packages/upstash)                                                           |
+| Cache and idempotency | [`upstashCacheStore()` / `upstashIdempotencyStore()`](/docs/packages/upstash)                                 |
+| Sessions              | Signed JWTs ([`@hyper/auth-jwt`](/docs/packages/auth-jwt)), or your own `SessionStore`                        |
+| Background and cron   | `waitUntil()` from `@neon/functions`, Neon's Function Triggers, or [`@hyper/inngest`](/docs/packages/inngest) |
+
+Hyper's Redis and SQLite stores import Bun's built-in clients, so they don't work here.
+
+## Differences from Bun hosts
+
+- **Health checks use different paths.** Neon answers `/healthz` itself, so requests to that path never reach [`@hyper/health`](/docs/packages/health). Point your monitoring at `/livez` or `/readyz`, or set another `path`.
+- **`clientIp()` needs no proxy settings.** Neon replaces any `X-Forwarded-For` header that a caller sends, so you can leave `trustedProxies` unset.
+- **Files from your repository aren't deployed.** A deployment contains only your bundled JavaScript, so `file()` and [`@hyper/static`](/docs/packages/static) can't find anything else.
+- **`ws.publish()` stays within one isolate.** The [package page](/docs/packages/neon#websockets) explains this and the other WebSocket differences.

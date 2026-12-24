@@ -1,0 +1,55 @@
+---
+title: "@hyper/neon"
+seoTitle: Run a Hyper API on Neon Functions
+description: Use toNeon() to run a Hyper app on Neon Functions, which run Node 24. WebSocket routes, cookies(), file(), and clientIp() work there.
+---
+
+`@hyper/neon` turns a Hyper app into a [Neon Function](https://neon.com/docs/compute/functions/overview). Neon runs Node 24, so the adapter supplies the Bun APIs that Hyper calls. It also upgrades `.ws()` routes and finds the caller's address for `clientIp()`, which `Bun.serve` does on other hosts.
+
+The [Neon hosting guide](/docs/hosting/neon) covers setup and deployment.
+
+## Install
+
+```bash title="Terminal"
+hyper add neon
+```
+
+## Usage
+
+```ts title="functions/api.ts"
+import { toNeon } from "@hyper/neon"
+import app from "../src/app.ts"
+
+export default toNeon(app)
+```
+
+## Options
+
+| Option     | Default                        | Description                                                                                        |
+| ---------- | ------------------------------ | -------------------------------------------------------------------------------------------------- |
+| `clientIp` | Last `X-Forwarded-For` address | Returns the caller's address for `clientIp()`, rate limits, and idempotency, or `null` if unknown. |
+
+Neon replaces any `X-Forwarded-For` a caller sends, so callers can't fake the default address there. If you set `clientIp` yourself, only read a header that callers can't set. For the same reason, don't use `toNeon()` on a host that passes `X-Forwarded-For` through unchanged.
+
+## Bun APIs it supplies
+
+| Bun API                  | Used by                                                                               |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `Bun.CookieMap`          | `cookies()`                                                                           |
+| `Bun.file()`             | `file()`                                                                              |
+| `Bun.hash.xxHash3`       | ETags                                                                                 |
+| `Bun.CryptoHasher`       | [`@hyper/idempotency`](/docs/packages/idempotency)                                    |
+| `Bun.nanoseconds`        | [`@hyper/timing`](/docs/packages/timing) and [`@hyper/health`](/docs/packages/health) |
+| `crypto.timingSafeEqual` | Secret and token comparisons                                                          |
+
+Node has no xxHash3, so the adapter hashes with SHA-256 instead. The same response therefore has a different ETag on Neon than it has on Bun.
+
+The adapter defines a `Bun` global that contains only these APIs. If a library checks `typeof Bun` to decide which code to run, it may choose its Bun code and fail on a missing API. When your app runs on Bun, the adapter doesn't change any globals.
+
+## WebSockets
+
+`.ws()` routes work on Neon, including `Origin` checks, subprotocols, message validation, and `ws.subscribe()` with `ws.publish()`. They differ from Bun in these ways:
+
+- **Topics only reach sockets in the same isolate.** If a message has to reach every client, send it between isolates through a service such as Redis.
+- **Neon only accepts close code `1000` and codes from `3000` to `4999`.** The adapter adds 3000 to any other code, so a client receives `4009` where Bun would send `1009`.
+- **`idleTimeout`, `sendPings`, and `drain` have no effect.** Neon closes a connection after 15 minutes without data, and you can't change that limit from Hyper.

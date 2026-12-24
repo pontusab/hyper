@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1273.9,
-        "gzipKb": 341.8,
+        "minKb": 1292.5,
+        "gzipKb": 347.5,
         "externalDeps": 0
       },
       "runtime": {
@@ -499,6 +499,21 @@
         "rpsDeltaPct": -65.2
       },
       "tags": ["0 deps", "binary codec", "AOT"]
+    },
+    "neon": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 6.5,
+        "gzipKb": 2.8,
+        "externalDeps": 1,
+        "peerSdks": ["@neon/functions"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: @neon/functions", "Node 24", "WebSockets"]
     },
     "oauth": {
       "tier": "route",

@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/neon`:** added an adapter that runs a Hyper app on [Neon Functions](https://neon.com/docs/compute/functions/overview) (Node 24) with `export default toNeon(app)`. It supplies the Bun APIs that Hyper calls, upgrades `.ws()` routes through Neon's `upgradeWebSocket()` with message size and backpressure limits, and reads `clientIp()` from the address that Neon's proxy sets. The new [hosting guide](https://hyperjs.ai/docs/hosting/neon) covers setup and deployment.
 - **`@hyper/core`:** added typed per-route `.derive()` on `RouteBuilder` (runs in `.use()` registration order, tagged with `@hyper/core:derive`, merges onto per-request `ctx`) and exposed `responseHeaders: Headers` on `HandlerCtx`.
 - **`@hyper/core`:** added composable, tree-shakeable `validateResponses({ mode?: "throw" | "log" })` plugin (`0 B` when unused) that validates and sanitizes handler outputs against `.responses()` Standard Schemas, stripping undeclared fields and failing closed with a generic `500` without logging raw payloads.
 

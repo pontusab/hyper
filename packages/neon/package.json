@@ -1,0 +1,48 @@
+{
+  "name": "@hyper/neon",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Run Hyper on Neon Functions (Node 24), including WebSockets and clientIp().",
+  "hyper": {
+    "title": "Neon Functions"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@neon/functions": "^0.12.0"
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/etag": "workspace:*",
+    "@hyper/idempotency": "workspace:*",
+    "@hyper/rate-limit": "workspace:*",
+    "@hyper/session": "workspace:*",
+    "@hyper/timing": "workspace:*",
+    "@hyper/upstash": "workspace:*",
+    "@neon/functions": "0.12.0",
+    "@types/bun": "1.5.0"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

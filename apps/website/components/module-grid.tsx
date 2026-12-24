@@ -316,6 +316,12 @@ const modules = [
     path: "M4 14L10 6H18L24 14L18 22H10ZM10 14L14 10L18 14L14 18Z",
   },
   {
+    name: "neon",
+    category: "Integrations",
+    summary: "Run Hyper on Neon Functions, including WebSockets and clientIp().",
+    path: "M4 4H24V20L15 12V24H4Z",
+  },
+  {
     name: "arcjet",
     category: "Integrations",
     summary: "Bot detection, shield WAF, and rate limiting wired to clientIp().",
