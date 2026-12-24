@@ -25,6 +25,7 @@
     "bench:tfb": "bun run ./tools/bench-techempower.ts",
     "bench:packages": "bun run ./tools/bench-packages.ts",
     "bench:pkg": "bun run --filter='packages/*' bench 2>/dev/null || true",
+    "workers:check": "bun run --cwd apps/workers-check check:workers",
     "native-only": "bun run ./tools/native-only-check.ts",
     "registry:check": "bun run ./tools/build-registry.ts",
     "build:snapshots": "bun run ./tools/build-snapshots.ts",

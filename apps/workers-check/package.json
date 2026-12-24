@@ -1,0 +1,36 @@
+{
+  "name": "@hyper/app-workers-check",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Runs the components that support Cloudflare Workers in workerd.",
+  "scripts": {
+    "typecheck": "bun check",
+    "check:workers": "bun run src/check.ts"
+  },
+  "dependencies": {
+    "@hyper/api-key": "workspace:*",
+    "@hyper/auth-jwt": "workspace:*",
+    "@hyper/cache": "workspace:*",
+    "@hyper/circuit-breaker": "workspace:*",
+    "@hyper/compress": "workspace:*",
+    "@hyper/core": "workspace:*",
+    "@hyper/cors": "workspace:*",
+    "@hyper/csp": "workspace:*",
+    "@hyper/etag": "workspace:*",
+    "@hyper/health": "workspace:*",
+    "@hyper/idempotency": "workspace:*",
+    "@hyper/log": "workspace:*",
+    "@hyper/mcp": "workspace:*",
+    "@hyper/openapi": "workspace:*",
+    "@hyper/otel": "workspace:*",
+    "@hyper/rate-limit": "workspace:*",
+    "@hyper/session": "workspace:*",
+    "@hyper/timing": "workspace:*",
+    "@hyper/webhook": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/bun": "1.5.0",
+    "miniflare": "5.20261217.1"
+  }
+}
