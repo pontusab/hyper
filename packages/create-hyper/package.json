@@ -1,6 +1,6 @@
 {
   "name": "create-hyper",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "type": "module",
   "description": "Scaffolder for Hyper apps — thin shim over `@usehyper/cli init`.",
   "keywords": [

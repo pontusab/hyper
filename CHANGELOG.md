@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-24
+
+Modular 6-domain `@hyper/core` re-architecture (~59% smaller bundle, standalone tooling, composable `defineEnv`/`decorate`/`derive`, `tagMiddleware`, `[Symbol.asyncDispose]`), `@hyper/evlog` wide-event observability, and a full repo-wide security & code-quality hardening pass across all packages and `@usehyper/cli`.
+
 ### Added
 
 - **`@hyper/core` (1.5.0):** reorganized core into 6 single-responsibility domains (`runtime/`, `routing/`, `http/`, `security/`, `schema/`, `tooling/`), added composable `defineEnv()`, `decorate()`, and `derive()` plugins with explicit `"root" | "scoped"` sub-app mount enforcement, added native `[Symbol.asyncDispose]` on `HyperApp` (`await using api = app(...)`), and added unified standalone `invoke()`, `testApp()`, `toOpenAPI()`, `toMCPManifest()`, and `toClientManifest()` helpers accepting either `HyperApp` or `Hyper`.
