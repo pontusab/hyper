@@ -73,7 +73,7 @@ Add `@usehyper/cli` to your dev dependencies so `hyper` is available, and commit
 
 1. In the Unkey dashboard, open **Projects** > **Create project** and pick **GitHub repository**. Choose **Connect GitHub** first if it isn't connected yet.
 2. Pick your repository and keep the build on **Automatic**.
-3. Add `DATABASE_URL` under **Environment variables** and turn on **Sensitive**. `hyper build` loads your app, so variables it requires must be set before the build. Unkey passes them to both the build and the running app.
+3. Add the variables your app needs, such as `DATABASE_URL`, under **Environment variables**, and turn on **Sensitive** for secrets. `hyper build` loads your app, so variables it requires must be set before the build. Unkey passes them to both the build and the running app.
 4. Choose **Deploy**.
 5. Open **App settings** > **Environments** > **production**, click **Configure** on the **Runtime** card, and set **Health check path** to `/livez`. Do the same for **preview**. It applies from the next deployment.
 
