@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`durableObjectSqlite()` from `@hyper/core/workers`** lets the SQLite stores keep their data in a Cloudflare Durable Object. They take it as the new `database` option.
 - **`scheduled()` from `@hyper/cron/workers`** runs cron jobs from Cloudflare Cron Triggers. It refuses weekday numbers, which mean different days there.
 - **`workers()` from `@hyper/core/workers`:** the `fetch` handler for Cloudflare Workers. It replaces the Bun functions behind `cookies()`, ETags, cache keys, and secret comparison, and runs `.ws()` routes. Topics (`ws.subscribe()`) work inside a Durable Object. Apps on Bun don't bundle it ([#48](https://github.com/pontusab/hyper/issues/48)).
 - **`@hyper/core`:** added typed per-route `.derive()` on `RouteBuilder` (runs in `.use()` registration order, tagged with `@hyper/core:derive`, merges onto per-request `ctx`) and exposed `responseHeaders: Headers` on `HandlerCtx`.

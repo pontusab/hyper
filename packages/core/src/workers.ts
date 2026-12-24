@@ -11,6 +11,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
+export { type DurableObjectSql, durableObjectSqlite } from "./adapters/durable-object-sqlite.ts"
 import { PortableCookieMap } from "./adapters/workers-cookies.ts"
 import { type Topics, createUpgrade } from "./adapters/workers-ws.ts"
 import { setHost } from "./runtime/host.ts"

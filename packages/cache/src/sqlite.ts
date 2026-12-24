@@ -9,7 +9,7 @@
  * Sweeps happen on read (lazy) and on `.sweep()` (manual).
  */
 
-import { Database } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import type { CacheEntry, CacheStore } from "./index.ts"
@@ -17,6 +17,8 @@ import type { CacheEntry, CacheStore } from "./index.ts"
 export interface SqliteCacheOptions {
   /** File path. `":memory:"` for RAM-only. Default: `./.hyper/cache.sqlite`. */
   readonly path?: string
+  /** Use this open database instead of `path`, for example `durableObjectSqlite()` on Cloudflare. */
+  readonly database?: Database
   /** Max entries; oldest evicted first. Default: 100_000. */
   readonly maxEntries?: number
 }
@@ -27,13 +29,8 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
   readonly [Symbol.dispose]: () => void
   readonly [Symbol.asyncDispose]: () => Promise<void>
 } {
-  const path = opts.path ?? "./.hyper/cache.sqlite"
+  const db = opts.database ?? open(opts.path ?? "./.hyper/cache.sqlite")
   const maxEntries = opts.maxEntries ?? 100_000
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
-  const db = new Database(path, { create: true })
-  // Wait for another process to finish its write instead of failing the request.
-  db.run("PRAGMA busy_timeout = 5000;")
-  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_cache (
       k TEXT PRIMARY KEY,
@@ -123,4 +120,15 @@ export function sqliteCache(opts: SqliteCacheOptions = {}): CacheStore & {
       close()
     },
   }
+}
+
+function open(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
+  // Loaded here, so that the store can also run on hosts without `bun:sqlite`.
+  const sqlite = process.getBuiltinModule("bun:sqlite") as typeof import("bun:sqlite")
+  const db = new sqlite.Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
+  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  return db
 }

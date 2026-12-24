@@ -3,13 +3,15 @@
  * and suitable for single-node production. For multi-node, use `@hyper/idempotency/redis`.
  */
 
-import { Database } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import type { CachedResponse, IdempotencyStore } from "./store.ts"
 
 export interface SqliteIdempotencyOptions {
   readonly path?: string
+  /** Use this open database instead of `path`, for example `durableObjectSqlite()` on Cloudflare. */
+  readonly database?: Database
   /** Maximum cached responses before oldest entries are pruned. Default: 100_000. */
   readonly maxEntries?: number
 }
@@ -20,13 +22,8 @@ export function sqliteIdempotency(opts: SqliteIdempotencyOptions = {}): Idempote
   readonly [Symbol.dispose]: () => void
   readonly [Symbol.asyncDispose]: () => Promise<void>
 } {
-  const path = opts.path ?? "./.hyper/idempotency.sqlite"
+  const db = opts.database ?? open(opts.path ?? "./.hyper/idempotency.sqlite")
   const maxEntries = opts.maxEntries ?? 100_000
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
-  const db = new Database(path, { create: true })
-  // Wait for another process to finish its write instead of failing the request.
-  db.run("PRAGMA busy_timeout = 5000;")
-  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_idempotency (
       k TEXT PRIMARY KEY,
@@ -183,4 +180,15 @@ function peekToken(map: Map<string, string[]>, key: string): string | undefined 
   const list = map.get(key)
   if (list === undefined || list.length === 0) return undefined
   return list[list.length - 1]
+}
+
+function open(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
+  // Loaded here, so that the store can also run on hosts without `bun:sqlite`.
+  const sqlite = process.getBuiltinModule("bun:sqlite") as typeof import("bun:sqlite")
+  const db = new sqlite.Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
+  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  return db
 }

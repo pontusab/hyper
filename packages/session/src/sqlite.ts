@@ -3,25 +3,22 @@
  * For multi-node, use `@hyper/session/redis`.
  */
 
-import { Database } from "bun:sqlite"
+import type { Database } from "bun:sqlite"
 import { mkdirSync } from "node:fs"
 import { dirname } from "node:path"
 import type { SessionStore } from "./index.ts"
 
 export interface SqliteSessionOptions {
   readonly path?: string
+  /** Use this open database instead of `path`, for example `durableObjectSqlite()` on Cloudflare. */
+  readonly database?: Database
 }
 
 export function sqliteSessions(opts: SqliteSessionOptions = {}): SessionStore & {
   readonly sweep: () => void
   readonly close: () => void
 } {
-  const path = opts.path ?? "./.hyper/sessions.sqlite"
-  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
-  const db = new Database(path, { create: true })
-  // Wait for another process to finish its write instead of failing the request.
-  db.run("PRAGMA busy_timeout = 5000;")
-  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  const db = opts.database ?? open(opts.path ?? "./.hyper/sessions.sqlite")
   db.run(`
     CREATE TABLE IF NOT EXISTS hyper_sessions (
       id TEXT PRIMARY KEY,
@@ -71,4 +68,15 @@ export function sqliteSessions(opts: SqliteSessionOptions = {}): SessionStore & 
     sweep,
     close: () => db.close(),
   }
+}
+
+function open(path: string): Database {
+  if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
+  // Loaded here, so that the store can also run on hosts without `bun:sqlite`.
+  const sqlite = process.getBuiltinModule("bun:sqlite") as typeof import("bun:sqlite")
+  const db = new sqlite.Database(path, { create: true })
+  // Wait for another process to finish its write instead of failing the request.
+  db.run("PRAGMA busy_timeout = 5000;")
+  db.run("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL;")
+  return db
 }

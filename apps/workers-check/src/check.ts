@@ -29,7 +29,12 @@ const miniflare = new Miniflare({
           mainModule: "worker.js",
           modules: { "worker.js": { type: "esm", contents: await output.text() } },
         },
-        env: { GREETING: { type: "text", value: "hi" }, KV: { type: "kv", id: "check" } },
+        env: {
+          GREETING: { type: "text", value: "hi" },
+          KV: { type: "kv", id: "check" },
+          STORES: { type: "durable-object", worker: "check", exportName: "Stores" },
+        },
+        exports: { Stores: { type: "durable-object", storage: "sqlite" } },
       },
     },
   ],

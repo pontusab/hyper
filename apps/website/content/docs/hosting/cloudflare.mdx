@@ -47,10 +47,10 @@ Variables and secrets are also on `process.env`, so [`defineEnv()`](/docs/contex
 
 ## What works
 
-| Works                                                                                                                                                                                        | Needs Bun                                             |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
-| Routing, validation, `cookies()`, `sse()`, `.ws()`, `defineEnv()`                                                                                                                            | `.listen()`, `file()`                                 |
-| `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron()`, and the SQLite stores (`/sqlite`) |
+| Works                                                                                                                                                                                        | Needs Bun             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------- |
+| Routing, validation, `cookies()`, `sse()`, `.ws()`, `defineEnv()`                                                                                                                            | `.listen()`, `file()` |
+| `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron()`    |
 
 Components in neither column haven't been checked.
 
@@ -84,6 +84,33 @@ export const sessions = redisSessions({ client })
 ```
 
 `@hyper/rate-limit/redis`, `@hyper/cache/redis`, and `@hyper/idempotency/redis` take the same `client`.
+
+## Stores with SQLite
+
+A Durable Object has its own SQLite database, and the SQLite stores can use it. Serve the app from one:
+
+```ts nocheck title="src/worker.ts"
+import { durableObjectSqlite, workers } from "@hyper/core/workers"
+import { session } from "@hyper/session"
+import { sqliteSessions } from "@hyper/session/sqlite"
+import { DurableObject } from "cloudflare:workers"
+
+export class Api extends DurableObject {
+  #app = workers(
+    new Hyper().use(
+      session({
+        secret,
+        store: sqliteSessions({ database: durableObjectSqlite(this.ctx.storage.sql) }),
+      }),
+    ),
+  )
+  fetch(req: Request) {
+    return this.#app.fetch(req)
+  }
+}
+```
+
+`@hyper/rate-limit/sqlite`, `@hyper/cache/sqlite`, and `@hyper/idempotency/sqlite` take the same `database`. All requests to one Durable Object run in one place, so use one per customer or team, not one for the whole app.
 
 ## WebSockets
 

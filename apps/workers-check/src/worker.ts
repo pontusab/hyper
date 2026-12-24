@@ -1,15 +1,16 @@
 /** Uses each component that supports Cloudflare Workers once. `check.ts` runs it in workerd. */
 
-import { env, waitUntil } from "cloudflare:workers"
+import { DurableObject, env, waitUntil } from "cloudflare:workers"
 import { createHmac } from "node:crypto"
 import { apiKey } from "@hyper/api-key"
 import { authJwt } from "@hyper/auth-jwt"
 import { cache } from "@hyper/cache"
 import { redisCache } from "@hyper/cache/redis"
+import { sqliteCache } from "@hyper/cache/sqlite"
 import { circuitBreaker } from "@hyper/circuit-breaker"
 import { compress } from "@hyper/compress"
 import { Hyper, defineEnv, ok, sse, useEnv } from "@hyper/core"
-import { workers } from "@hyper/core/workers"
+import { durableObjectSqlite, workers } from "@hyper/core/workers"
 import { cors } from "@hyper/cors"
 import { scheduled } from "@hyper/cron/workers"
 import { csp } from "@hyper/csp"
@@ -17,14 +18,17 @@ import { etag } from "@hyper/etag"
 import { health } from "@hyper/health"
 import { idempotency } from "@hyper/idempotency"
 import { redisIdempotency } from "@hyper/idempotency/redis"
+import { sqliteIdempotency } from "@hyper/idempotency/sqlite"
 import { log } from "@hyper/log"
 import { mcpServer } from "@hyper/mcp"
 import { generate } from "@hyper/openapi"
 import { otel } from "@hyper/otel"
 import { rateLimit } from "@hyper/rate-limit"
 import { redisRateLimit } from "@hyper/rate-limit/redis"
+import { sqliteRateLimit } from "@hyper/rate-limit/sqlite"
 import { csrfGuard, session } from "@hyper/session"
 import { redisSessions } from "@hyper/session/redis"
+import { sqliteSessions } from "@hyper/session/sqlite"
 import { timing } from "@hyper/timing"
 import { webhook } from "@hyper/webhook"
 
@@ -197,6 +201,20 @@ const checks: Record<string, Check> = {
       return [Object.keys(stores), await sessions.get("id")]
     },
   },
+  "SQLite stores in a Durable Object": {
+    expected: {
+      session: [{ user: "ann" }, true, false],
+      rateLimit: [true, false],
+      cache: [1, 255],
+      locks: [true, false, true],
+    },
+    run: async () => {
+      const { STORES } = env as {
+        STORES: { getByName(name: string): { fetch(url: string): Promise<Response> } }
+      }
+      return (await STORES.getByName("a").fetch("https://x/")).json()
+    },
+  },
   "auth-jwt": {
     expected: [200, 401],
     run: async () => {
@@ -317,6 +335,39 @@ const checks: Record<string, Check> = {
       return [Object.keys(generate(app.build()).paths), await server.callTool(tool!.name, {})]
     },
   },
+}
+
+export class Stores extends DurableObject {
+  async fetch(): Promise<Response> {
+    const database = durableObjectSqlite(this.ctx.storage.sql)
+
+    const sessions = sqliteSessions({ database })
+    await sessions.set("id", { user: "ann" }, 1000)
+
+    const limiter = sqliteRateLimit({ database })
+    const allowed = async () => (await limiter.take("ann", 1, 1000)).allowed
+
+    const cached = sqliteCache({ database })
+    const body = new Uint8Array([1, 255])
+    await cached.set("k", { status: 200, headers: {}, body, etag: "e", createdAt: 1 }, 1000)
+
+    const locks = sqliteIdempotency({ database })
+    const lock = (owner: string) => locks.lock?.("k", 1000, owner)
+    const first = await lock("one")
+    const second = await lock("two")
+    await locks.unlock?.("k", "one")
+
+    return Response.json({
+      session: [
+        await sessions.get("id"),
+        await sessions.touch?.("id", 1000),
+        await sessions.touch?.("other", 1000),
+      ],
+      rateLimit: [await allowed(), await allowed()],
+      cache: [...((await cached.get("k"))?.body ?? [])],
+      locks: [first, second, await lock("two")],
+    })
+  }
 }
 
 export default {
