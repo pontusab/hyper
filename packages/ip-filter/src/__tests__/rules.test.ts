@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok, setClientIp } from "@hyper/core"
+import { Hyper, middlewareTag, ok, setClientIp } from "@hyper/core"
 import { type IpFilterConfig, compileIpMatcher, ipFilter, ipFilterPlugin } from "../index.ts"
 
 describe("rules", () => {
@@ -69,5 +69,15 @@ describe("filtering", () => {
   test("an unknown address is refused by an allowlist, and an empty one allows nobody", async () => {
     expect(await status({ allow: ["10.0.0.0/8"] }, null)).toBe(403)
     expect(await status({ allow: [] }, "10.0.0.1")).toBe(403)
+  })
+
+  test("deny list fails closed on unknown IP unless allowUnknownIp is true, and tags middleware", async () => {
+    expect(await status({ deny: ["10.0.0.66"] }, null)).toBe(403)
+    expect(await status({ deny: ["10.0.0.66"] }, null, true)).toBe(403)
+    expect(await status({ deny: ["10.0.0.66"], allowUnknownIp: true }, null)).toBe(200)
+    expect(await status({ deny: ["10.0.0.66"], allowUnknownIp: true }, "10.0.0.66")).toBe(403)
+    // allow list still rejects unknown IPs even with allowUnknownIp: true.
+    expect(await status({ allow: ["10.0.0.0/8"], allowUnknownIp: true }, null)).toBe(403)
+    expect(middlewareTag(ipFilter({ deny: ["10.0.0.1"] }))).toBe("@hyper/ip-filter")
   })
 })

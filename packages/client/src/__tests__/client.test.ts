@@ -2,8 +2,9 @@ import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
 import { Hyper, app, created, notFound, ok, route, toClientManifest } from "@hyper/core"
-import { applyPathParams, createClient } from "../client.ts"
+import { applyPathParams, createClient, routerToClient } from "../client.ts"
 import { generateClient } from "../codegen.ts"
+import { schemaToTs } from "../schema-to-ts.ts"
 import { queryOptions } from "../tanstack-query.ts"
 import type { Transport } from "../types.ts"
 
@@ -30,10 +31,39 @@ function appAsTransport(a: ReturnType<typeof app>, baseUrl = "http://local"): Tr
 }
 
 describe("client", () => {
-  test("applyPathParams fills :param", () => {
+  test("applyPathParams fills :param and ignores inherited prototype keys", () => {
     expect(applyPathParams("/users/:id", { id: "42" })).toBe("/users/42")
     expect(applyPathParams("/users/:id/:k", { id: "a", k: "b" })).toBe("/users/a/b")
     expect(() => applyPathParams("/:missing", {})).toThrow()
+    expect(() => applyPathParams("/users/:toString", {})).toThrow(/missing path param/)
+    expect(() => applyPathParams("/users/:constructor", {})).toThrow(/missing path param/)
+  })
+
+  test("encodeQuery ignores inherited prototype properties", async () => {
+    let seenUrl = ""
+    const client = createClient({
+      async request({ url }) {
+        seenUrl = url
+        return { status: 200, data: null, headers: new Headers() }
+      },
+    })
+    const proto = { leaked: "nope" }
+    const query = Object.assign(Object.create(proto) as Record<string, unknown>, { own: "yes" })
+    await client.call({ method: "GET", path: "/items", query })
+    expect(seenUrl).toBe("/items?own=yes")
+  })
+
+  test("routerToClient mirrors a typed route tree", async () => {
+    const a = app({
+      routes: [route.get("/users/:id").handle(({ params }) => ok({ id: params.id }))],
+    })
+    const tree = {
+      users: {
+        get: route.get("/users/:id").handle(({ params }) => ok({ id: params.id })),
+      },
+    }
+    const api = routerToClient(tree, appAsTransport(a))
+    expect(await api.users.get<{ id: string }>({ params: { id: "9" } })).toEqual({ id: "9" })
   })
 
   test("createClient.call round-trips against an in-process app", async () => {
@@ -283,5 +313,58 @@ team.size
     )
     expect(types).toContain("No type errors")
     expect(await api.teams.get({ params: { id: "1" } })).toEqual({ id: "1", size: 3 })
+  })
+
+  test("codegen rejects invalid, reserved, or colliding rootName values", () => {
+    const manifest = toClientManifest(a)
+    for (const bad of ["", "123", "api;evil()", "foo-bar", "class", "default", "const", "build"]) {
+      expect(() => generateClient({ manifest, rootName: bad })).toThrow(/Invalid rootName/)
+    }
+    expect(() => generateClient({ manifest, rootName: "$api_1" })).not.toThrow()
+  })
+
+  test("generated client prevents input from hijacking method or path", async () => {
+    for (const resultTypes of [false, true]) {
+      const seen: Array<{ method: string; url: string }> = []
+      const spyTransport: Transport = {
+        async request({ method, url }) {
+          seen.push({ method, url })
+          return { status: 200, data: [], headers: new Headers() }
+        },
+      }
+      const dir = mkdtempSync(join(import.meta.dir, "generated-"))
+      try {
+        const out = generateClient({ manifest: toClientManifest(a), resultTypes })
+        await Bun.write(join(dir, "client.js"), out.runtime)
+        const mod = (await import(join(dir, "client.js"))) as Generated
+        const client = mod.build({ transport: spyTransport })
+        await client.getUsers({ method: "DELETE", path: "/admin" })
+        expect(seen).toEqual([{ method: "GET", url: "/users" }])
+      } finally {
+        rmSync(dir, { recursive: true })
+      }
+    }
+  })
+
+  test("schemaToTs handles non-finite/non-JSON literals and malformed object schemas safely", () => {
+    expect(schemaToTs({ const: undefined })).toBe("unknown")
+    expect(schemaToTs({ const: Number.NaN })).toBe("unknown")
+    expect(schemaToTs({ const: Number.POSITIVE_INFINITY })).toBe("unknown")
+    expect(schemaToTs({ const: 1n })).toBe("unknown")
+    expect(schemaToTs({ const: () => {} })).toBe("unknown")
+    expect(schemaToTs({ const: null })).toBe("null")
+    expect(schemaToTs({ const: 42 })).toBe("42")
+    expect(schemaToTs({ const: true })).toBe("true")
+    expect(schemaToTs({ const: "ok" })).toBe('"ok"')
+    expect(schemaToTs({ type: "object", properties: ["not", "a", "record"] })).toBe(
+      "Record<string, unknown>",
+    )
+    expect(
+      schemaToTs({
+        type: "object",
+        properties: { a: { type: "string" } },
+        required: "not-an-array",
+      }),
+    ).toBe('{ "a"?: string }')
   })
 })

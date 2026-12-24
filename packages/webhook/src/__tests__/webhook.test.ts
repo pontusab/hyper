@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { createHmac } from "node:crypto"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, ok, route } from "@hyper/core"
 import { verifyWebhookSignature, webhook } from "../index.ts"
 
 describe("@hyper/webhook", () => {
@@ -195,5 +195,25 @@ describe("@hyper/webhook hardening", () => {
   test("refuses empty secrets", () => {
     expect(() => webhook({ path: "/hook", secret: "" })).toThrow()
     expect(() => webhook({ path: "/hook", provider: "standard", secret: "whsec_" })).toThrow()
+    expect(() => verifyWebhookSignature(new Headers(), new Uint8Array(0), { secret: "" })).toThrow(
+      /secret/,
+    )
+    expect(() => verifyWebhookSignature(new Headers(), new Uint8Array(0), { secret: [] })).toThrow(
+      /secret/,
+    )
+    expect(() =>
+      verifyWebhookSignature(new Headers(), new Uint8Array(0), {
+        provider: "standard",
+        secret: "whsec_",
+      }),
+    ).toThrow(/secret/)
+  })
+
+  test("tags route middleware with @hyper/webhook", () => {
+    const r = route
+      .post("/hook")
+      .use(webhook({ secret }))
+      .handle(() => ({ ok: true }))
+    expect(r.middlewareTags).toContain("@hyper/webhook")
   })
 })

@@ -21,7 +21,7 @@ export function signJwtHS256(opts: SignJwtOptions): string {
   const header = { alg: "HS256", typ: "JWT" }
   const payload: Record<string, unknown> = {
     iat: Math.floor(now / 1000),
-    ...(opts.expiresInMs ? { exp: Math.floor((now + opts.expiresInMs) / 1000) } : {}),
+    ...(opts.expiresInMs !== undefined ? { exp: Math.floor((now + opts.expiresInMs) / 1000) } : {}),
     ...opts.payload,
   }
   const h = b64url(JSON.stringify(header))

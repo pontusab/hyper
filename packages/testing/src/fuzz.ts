@@ -21,8 +21,17 @@ export interface FuzzCase {
   readonly build: (method: HttpMethod, path: string) => Request
 }
 
-const OVERSIZED_BODY = "x".repeat(2 * 1024 * 1024) // 2 MB (> 1 MB default)
-const DEEPLY_NESTED_JSON = `${'{"a":'.repeat(80)}1${"}".repeat(80)}`
+let oversizedBodyCache: string | undefined
+function getOversizedBody(): string {
+  oversizedBodyCache ??= "x".repeat(2 * 1024 * 1024) // 2 MB (> 1 MB default)
+  return oversizedBodyCache
+}
+
+let deeplyNestedJsonCache: string | undefined
+function getDeeplyNestedJson(): string {
+  deeplyNestedJsonCache ??= `${'{"a":'.repeat(80)}1${"}".repeat(80)}`
+  return deeplyNestedJsonCache
+}
 
 const ATTACK_CASES: readonly FuzzCase[] = [
   {
@@ -55,13 +64,13 @@ const ATTACK_CASES: readonly FuzzCase[] = [
       new Request(new URL(`http://local${p}`), {
         method: m,
         headers: { "content-type": "application/json" },
-        body: DEEPLY_NESTED_JSON,
+        body: getDeeplyNestedJson(),
       }),
   },
   {
     name: "oversized body (>1MB)",
     needsBody: true,
-    build: (m, p) => fakeRequest(m, p, { text: OVERSIZED_BODY }),
+    build: (m, p) => fakeRequest(m, p, { text: getOversizedBody() }),
     expectStatus: (s) => s === 413 || (s >= 400 && s < 500),
   },
   {
@@ -117,7 +126,7 @@ const ATTACK_CASES: readonly FuzzCase[] = [
       new Request(new URL(`http://local${p}`), {
         method: m,
         headers: { "content-type": "text/plain", "content-length": "0" },
-        body: OVERSIZED_BODY,
+        body: getOversizedBody(),
       }),
   },
 ]

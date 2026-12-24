@@ -61,7 +61,7 @@ interface StaticEntry {
 }
 
 interface CachedEntry {
-  readonly info: ApiKeyInfo | null
+  readonly info: ApiKeyInfo
   readonly expiresAt: number
 }
 
@@ -174,7 +174,7 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     }
   }
 
-  const cache = cacheTtlMs > 0 ? new Map<string, CachedEntry>() : null
+  const cache = cacheTtlMs > 0 && cacheMaxEntries > 0 ? new Map<string, CachedEntry>() : null
 
   const extract = (req: Request): string | null => {
     if (allowBearer) {
@@ -204,8 +204,8 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     return next()
   }
 
-  const writeCache = (hex: string, info: ApiKeyInfo | null): void => {
-    if (cache === null) return
+  const writeCache = (hex: string, info: ApiKeyInfo): void => {
+    if (cache === null || cacheMaxEntries <= 0) return
     if (cache.size >= cacheMaxEntries) {
       const firstKey = cache.keys().next().value
       if (firstKey !== undefined) cache.delete(firstKey)
@@ -228,7 +228,6 @@ export function apiKey(config: ApiKeyConfig): Middleware {
       if (hit !== undefined && timingSafeEqual(digest, hit.digest)) {
         return finish(hit.info, ctx, next)
       }
-      if (verify === undefined) return unauthorized("invalid_api_key")
     }
 
     if (verify === undefined) return unauthorized("invalid_api_key")
@@ -249,13 +248,13 @@ export function apiKey(config: ApiKeyConfig): Middleware {
       const hex = digestHex
       return res.then((val) => {
         const info = normalizeVerifyResult(val)
-        if (hex !== null) writeCache(hex, info)
+        if (hex !== null && info !== null) writeCache(hex, info)
         return finish(info, ctx, next)
       })
     }
 
     const info = normalizeVerifyResult(res)
-    if (digestHex !== null) writeCache(digestHex, info)
+    if (digestHex !== null && info !== null) writeCache(digestHex, info)
     return finish(info, ctx, next)
   }
   return tagMiddleware(mw, "@hyper/api-key")

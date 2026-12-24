@@ -27,7 +27,13 @@ export interface ProxyConfig {
    * tell the upstream they came from any address. Default: `false`.
    */
   readonly trustForwardedHeaders?: boolean
-  /** Redirect handling. Default: `"manual"` (so browsers follow 3xx directly). */
+  /**
+   * Redirect handling. Default: `"manual"` (so browsers follow 3xx directly).
+   *
+   * Security: setting `"follow"` lets an upstream redirect the proxy to arbitrary hosts
+   * (including internal/metadata addresses), creating an SSRF risk and potentially leaking
+   * forwarded headers or credentials. Only use `"follow"` with fully trusted upstreams.
+   */
   readonly redirect?: RequestRedirect
   /** Extra headers set on every upstream request. */
   readonly headers?: Readonly<Record<string, string>>
@@ -46,7 +52,7 @@ export interface ProxyPluginConfig extends ProxyConfig {
   readonly stripPrefix?: boolean
 }
 
-const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
+const HOP_BY_HOP_HEADERS: ReadonlySet<string> = /* @__PURE__ */ new Set([
   "connection",
   "keep-alive",
   "proxy-authenticate",
@@ -56,6 +62,9 @@ const HOP_BY_HOP_HEADERS: ReadonlySet<string> = new Set([
   "transfer-encoding",
   "upgrade",
 ])
+
+/** Reject percent-encoded dot segments, slashes, or backslashes on path-scoped targets. */
+const ENCODED_TRAVERSAL = /(?:^|\/)(?:\.|%2e){1,2}(?:\/|$)|%2f|%5c/i
 
 function stripHopByHop(headers: Headers): void {
   const connection = headers.get("connection")
@@ -178,8 +187,8 @@ function createForwarder(config: ProxyConfig): Forward {
     if (
       upstreamUrl.origin !== baseTarget.origin ||
       (basePath !== "" &&
-        upstreamUrl.pathname !== basePath &&
-        !upstreamUrl.pathname.startsWith(`${basePath}/`))
+        (ENCODED_TRAVERSAL.test(normalizedPath) ||
+          (upstreamUrl.pathname !== basePath && !upstreamUrl.pathname.startsWith(`${basePath}/`))))
     ) {
       return new Response('{"error":"bad_gateway","code":"origin_mismatch"}', {
         status: 502,
@@ -191,8 +200,9 @@ function createForwarder(config: ProxyConfig): Forward {
     stripHopByHop(outHeaders)
     outHeaders.set("host", upstreamUrl.host)
 
+    if (!trustIncoming) for (const name of FORWARDED_HEADERS) outHeaders.delete(name)
+
     if (forwardedHeaders) {
-      if (!trustIncoming) for (const name of FORWARDED_HEADERS) outHeaders.delete(name)
       if (!outHeaders.has("x-forwarded-host")) outHeaders.set("x-forwarded-host", incomingUrl.host)
       if (!outHeaders.has("x-forwarded-proto")) {
         outHeaders.set("x-forwarded-proto", incomingUrl.protocol.replace(":", ""))
@@ -252,6 +262,7 @@ function createForwarder(config: ProxyConfig): Forward {
 
     const resHeaders = new Headers(upstreamRes.headers)
     stripHopByHop(resHeaders)
+    resHeaders.delete("server")
     onResponse?.(resHeaders, upstreamRes, req)
 
     return new Response(method === "HEAD" ? null : upstreamRes.body, {

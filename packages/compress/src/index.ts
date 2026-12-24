@@ -31,6 +31,7 @@ import {
   acceptsEncoding,
   coerce,
   isThenable,
+  tagMiddleware,
 } from "@hyper/core"
 
 export interface CompressConfig {
@@ -284,7 +285,7 @@ export function compress(config: CompressConfig = {}): Middleware {
     })
   }
 
-  return ({ req, next }) => {
+  const mw: Middleware = ({ req, next }) => {
     const rawAe = req.headers.get("accept-encoding")
     if (!rawAe) return next()
     const enc: "zstd" | "br" | "gzip" | null =
@@ -303,4 +304,6 @@ export function compress(config: CompressConfig = {}): Middleware {
     }
     return finishValue(out, enc)
   }
+
+  return tagMiddleware(mw, "@hyper/compress")
 }

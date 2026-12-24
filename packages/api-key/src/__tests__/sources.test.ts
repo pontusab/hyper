@@ -71,16 +71,16 @@ describe("verify()", () => {
     expect((await get()).status).toBe(200)
   })
 
-  test("the cache expires, keeps keys apart, and stays within its limit", async () => {
+  test("caches only verified keys, expires entries, keeps keys apart, and stays within its limit", async () => {
     const calls: string[] = []
     const app = new Hyper()
       .use(
         apiKey({
-          cacheTtlMs: 20,
+          cacheTtlMs: 25,
           cacheMaxEntries: 2,
           verify: (key) => {
             calls.push(key)
-            return key === "bad" ? null : { id: key }
+            return key.startsWith("bad") ? null : { id: key }
           },
         }),
       )
@@ -89,18 +89,43 @@ describe("verify()", () => {
       const res = await app.fetch(new Request("http://local/", { headers: { "x-api-key": key } }))
       return res.status === 200 ? ((await res.json()) as { id: string }).id : res.status
     }
-    expect([await get("a"), await get("bad"), await get("a"), await get("bad")]).toEqual([
-      "a",
-      401,
-      "a",
-      401,
-    ])
-    expect(calls).toEqual(["a", "bad"])
-    await get("c")
-    await get("a")
-    expect(calls).toEqual(["a", "bad", "c", "a"])
-    await Bun.sleep(30)
-    await get("a")
-    expect(calls).toHaveLength(5)
+    // Valid key "a" is cached; spraying invalid keys neither caches them nor evicts "a".
+    expect([
+      await get("a"),
+      await get("bad1"),
+      await get("bad2"),
+      await get("bad3"),
+      await get("a"),
+    ]).toEqual(["a", 401, 401, 401, "a"])
+    expect(calls).toEqual(["a", "bad1", "bad2", "bad3"])
+
+    // Valid keys respect cacheMaxEntries (2): inserting "b" and "c" evicts "a".
+    expect([await get("b"), await get("c"), await get("a")]).toEqual(["b", "c", "a"])
+    expect(calls).toEqual(["a", "bad1", "bad2", "bad3", "b", "c", "a"])
+
+    // Cached entry expires after cacheTtlMs.
+    await Bun.sleep(35)
+    expect(await get("a")).toBe("a")
+    expect(calls).toHaveLength(8)
+  })
+
+  test("cacheMaxEntries <= 0 disables caching safely", async () => {
+    let calls = 0
+    const app = new Hyper()
+      .use(
+        apiKey({
+          cacheTtlMs: 60_000,
+          cacheMaxEntries: 0,
+          verify: () => {
+            calls += 1
+            return { id: "k" }
+          },
+        }),
+      )
+      .get("/", () => ({ ok: true }))
+    const req = () => app.fetch(new Request("http://local/", { headers: { "x-api-key": "valid" } }))
+    expect((await req()).status).toBe(200)
+    expect((await req()).status).toBe(200)
+    expect(calls).toBe(2)
   })
 })

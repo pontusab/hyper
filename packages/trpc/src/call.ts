@@ -1,11 +1,11 @@
+/** Shared helpers for invoking tRPC procedures and mapping tRPC errors to safe HTTP responses. */
+
 import type { TrpcRouterLike } from "./types.ts"
 
-export type ProcedureLike = { _def?: { type?: string } }
+export type ProcedureLike = { readonly _def?: { readonly type?: string } }
 
 export function proceduresOf(router: TrpcRouterLike): Record<string, ProcedureLike> {
-  return (
-    (router as { _def?: { procedures?: Record<string, ProcedureLike> } })._def?.procedures ?? {}
-  )
+  return (router._def?.procedures ?? {}) as Record<string, ProcedureLike>
 }
 
 /** Call a procedure the way tRPC v11's own adapters do: input is read through `getRawInput`. */
@@ -42,8 +42,45 @@ const STATUS: Readonly<Record<string, number>> = {
   GATEWAY_TIMEOUT: 504,
 }
 
-/** HTTP status for a tRPC error code, or `undefined` for internal and non-tRPC errors. */
+const SAFE_5XX_MESSAGES: Readonly<Record<string, string>> = {
+  NOT_IMPLEMENTED: "Not implemented",
+  BAD_GATEWAY: "Bad gateway",
+  SERVICE_UNAVAILABLE: "Service unavailable",
+  GATEWAY_TIMEOUT: "Gateway timeout",
+}
+
+export interface MappedTrpcError {
+  readonly status: number
+  readonly code: string
+  readonly message: string
+  readonly isServerError: boolean
+}
+
+/**
+ * Map a genuine `TRPCError` to a client-safe HTTP status, code, and message.
+ * Non-`TRPCError` throws (and `INTERNAL_SERVER_ERROR`) return `undefined`, and
+ * 5xx `TRPCError` messages are replaced with static descriptions so internal
+ * details are never sent to clients.
+ */
+export function mapTrpcError(error: unknown): MappedTrpcError | undefined {
+  if (!(error instanceof Error) || error.name !== "TRPCError") return undefined
+  const code = (error as { code?: unknown }).code
+  if (typeof code !== "string" || !Object.hasOwn(STATUS, code)) return undefined
+  const status = STATUS[code]!
+  if (status >= 500) {
+    return {
+      status,
+      code,
+      message: SAFE_5XX_MESSAGES[code] ?? "Internal server error",
+      isServerError: true,
+    }
+  }
+  const message =
+    typeof error.message === "string" && error.message.length > 0 ? error.message : code
+  return { status, code, message, isServerError: false }
+}
+
+/** HTTP status for a genuine `TRPCError` code, or `undefined` for internal and non-tRPC errors. */
 export function statusOf(error: unknown): number | undefined {
-  const code = (error as { code?: unknown } | null | undefined)?.code
-  return typeof code === "string" ? STATUS[code] : undefined
+  return mapTrpcError(error)?.status
 }

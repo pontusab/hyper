@@ -58,7 +58,8 @@ export function compileJwksVerifier(options: JwksVerifyOptions): JwksVerifier {
 
   let keys: readonly CachedKey[] = []
   let fetchedAt = Number.NEGATIVE_INFINITY
-  let nextFetchAt = Number.NEGATIVE_INFINITY
+  let unknownKeyCooldownUntil = Number.NEGATIVE_INFINITY
+  let failureCooldownUntil = Number.NEGATIVE_INFINITY
   let inFlight: Promise<void> | null = null
 
   const refresh = (): Promise<void> => {
@@ -67,10 +68,11 @@ export function compileJwksVerifier(options: JwksVerifyOptions): JwksVerifier {
         (fresh) => {
           keys = fresh
           fetchedAt = performance.now()
-          nextFetchAt = fetchedAt + UNKNOWN_KEY_COOLDOWN_MS
+          unknownKeyCooldownUntil = fetchedAt + UNKNOWN_KEY_COOLDOWN_MS
+          failureCooldownUntil = Number.NEGATIVE_INFINITY
         },
         (e) => {
-          nextFetchAt = performance.now() + FAILURE_COOLDOWN_MS
+          failureCooldownUntil = performance.now() + FAILURE_COOLDOWN_MS
           console.error(`@hyper/auth-jwt: couldn't fetch keys from ${url.origin}:`, e)
         },
       )
@@ -91,8 +93,13 @@ export function compileJwksVerifier(options: JwksVerifyOptions): JwksVerifier {
       const now = performance.now()
       const cached = findKey(keys, jwt.header)
       const fresh = now - fetchedAt < maxAge
-      if (cached !== null && (fresh || now < nextFetchAt)) return finish(jwt, cached)
-      if (now < nextFetchAt && inFlight === null) return finish(jwt, requireKey(keys, jwt.header))
+      if (cached !== null && (fresh || now < failureCooldownUntil)) {
+        return finish(jwt, cached)
+      }
+      const blocked = now < failureCooldownUntil || (fresh && now < unknownKeyCooldownUntil)
+      if (blocked && inFlight === null) {
+        return finish(jwt, requireKey(keys, jwt.header))
+      }
       return refresh().then(() => finish(jwt, requireKey(keys, jwt.header)))
     },
   }

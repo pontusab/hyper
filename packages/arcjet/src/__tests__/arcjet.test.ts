@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import type { ArcjetDecision } from "@arcjet/bun"
-import { Hyper } from "@hyper/core"
+import { Hyper, route } from "@hyper/core"
 import { type ArcjetClient, arcjet } from "../index.ts"
 
 function fakeDecision(opts: {
@@ -27,8 +27,10 @@ function fakeDecision(opts: {
 describe("@hyper/arcjet", () => {
   test("passes verified clientIp via ipSrc and preserves request body for POST handlers", async () => {
     let seenProps: Record<string, unknown> | undefined
+    let seenHeaders: Headers | undefined
     const client: ArcjetClient<{ requested?: number }> = {
-      async protect(_req, props) {
+      async protect(req, props) {
+        seenHeaders = req.headers
         seenProps = props
         return fakeDecision({})
       },
@@ -57,6 +59,34 @@ describe("@hyper/arcjet", () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ received: { hello: "world" } })
     expect(seenProps).toEqual({ requested: 2, ipSrc: "203.0.113.10" })
+    // Spoofable forwarding headers are stripped unconditionally even when ip !== null.
+    expect(seenHeaders?.get("x-forwarded-for")).toBeNull()
+    expect(seenHeaders?.get("cf-connecting-ip")).toBeNull()
+  })
+
+  test("prevents props() from injecting untrusted ipSrc when clientIp() is null and tags middleware", async () => {
+    let seenProps: Record<string, unknown> | undefined
+    const client: ArcjetClient<{ requested?: number; ipSrc?: string }> = {
+      async protect(_req, props) {
+        seenProps = props
+        return fakeDecision({})
+      },
+    }
+
+    const mw = arcjet(client, {
+      props: () => ({ requested: 1, ipSrc: "198.51.100.55" }),
+    })
+    const tagged = route
+      .get("/ok")
+      .use(mw)
+      .handle(() => ({ ok: true }))
+    expect(tagged.middlewareTags).toContain("@hyper/arcjet")
+
+    const app = new Hyper().use(mw).get("/ok", () => ({ ok: true }))
+    const res = await app.fetch(new Request("http://localhost/ok"))
+    expect(res.status).toBe(200)
+    expect(seenProps).toEqual({ requested: 1 })
+    expect(seenProps?.ipSrc).toBeUndefined()
   })
 
   test("strips spoofable forwarding headers when clientIp() cannot verify an address", async () => {

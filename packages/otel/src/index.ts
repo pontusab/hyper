@@ -7,10 +7,11 @@
  * into our built-in SLO recorder.
  */
 
-import { type HandlerReturn, type Middleware, isThenable } from "@hyper/core"
+import { type HandlerReturn, type Middleware, isThenable, tagMiddleware } from "@hyper/core"
 import {
   type OtelContext,
   type SpanContextLike,
+  disablePropagation,
   rememberSpan,
   remoteContext,
 } from "./propagation.ts"
@@ -56,7 +57,8 @@ export function otel(config: OtelConfig = {}): Middleware {
   const tracer = config.tracer
   const acceptTraceparent = config.acceptTraceparent ?? true
 
-  return ({ req, path, next }) => {
+  const mw: Middleware = ({ req, path, next }) => {
+    if (!acceptTraceparent) disablePropagation(req)
     const span =
       tracer !== undefined
         ? tracer.startSpan(
@@ -108,4 +110,6 @@ export function otel(config: OtelConfig = {}): Middleware {
       return finishErr(error)
     }
   }
+
+  return tagMiddleware(mw, "@hyper/otel")
 }

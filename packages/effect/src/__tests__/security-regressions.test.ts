@@ -35,11 +35,12 @@ class FlakyErr extends Data.TaggedError("FlakyErr")<{ readonly attempt: number }
 describe("@hyper/effect — security & correctness regressions", () => {
   test("EffectHyper.fetch forwards server argument so clientIp() works under Bun.serve / export default", async () => {
     const api = hyperEffect().get("/ip", ({ req }) => Effect.succeed({ ip: clientIp(req) }))
-
+    const req = new Request("http://local/ip")
     const fakeServer = {
-      requestIP: () => ({ address: "203.0.113.42", family: "IPv4", port: 54321 }),
+      requestIP: (r: Request) =>
+        r === req ? { address: "203.0.113.42", family: "IPv4", port: 54321 } : null,
     }
-    const res = await api.fetch(new Request("http://local/ip"), fakeServer)
+    const res = await api.fetch(req, fakeServer)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ ip: "203.0.113.42" })
   })

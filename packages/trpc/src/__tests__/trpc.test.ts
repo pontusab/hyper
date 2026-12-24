@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { app, invoke, route } from "@hyper/core"
-import { trpcHandler, trpcToHyper } from "../index.ts"
+import { app, invoke, middlewareTag, route } from "@hyper/core"
+import { sharedCtxMiddleware, trpcHandler, trpcToHyper } from "../index.ts"
 
 // A fake router matching the structural shape tRPC exposes.
 function fakeRouter() {
@@ -25,7 +25,10 @@ function v11Router() {
       if (!opts.getRawInput) throw new Error("This is a client-only function.")
       const input = (await opts.getRawInput()) as { name?: unknown } | undefined
       if (typeof input?.name !== "string") {
-        throw Object.assign(new Error("name must be a string"), { code: "BAD_REQUEST" })
+        throw Object.assign(new Error("name must be a string"), {
+          name: "TRPCError",
+          code: "BAD_REQUEST",
+        })
       }
       return `${opts.path}: hi ${input.name}`
     },
@@ -164,4 +167,102 @@ test("trpcHandler hides internal errors and inherited property names", async () 
   expect(logged).toHaveBeenCalledTimes(1)
   expect((await call("toString")).status).toBe(404)
   logged.mockRestore()
+})
+
+test("trpcHandler and trpcToHyper reject non-TRPCError .code, prototype keys, and redact 5xx TRPCError messages", async () => {
+  const logged = spyOn(console, "error").mockImplementation(() => {})
+  try {
+    const plainWithCode = Object.assign(
+      async () => {
+        throw Object.assign(new Error("postgres://user:pass@10.0.0.1/db"), {
+          code: "BAD_REQUEST",
+        })
+      },
+      { _def: { type: "query" } },
+    )
+    const protoCode = Object.assign(
+      async () => {
+        throw Object.assign(new Error("proto leak"), { name: "TRPCError", code: "toString" })
+      },
+      { _def: { type: "query" } },
+    )
+    const upstream5xx = Object.assign(
+      async () => {
+        throw Object.assign(new Error("http://10.0.0.2:8080/internal?token=s3cret"), {
+          name: "TRPCError",
+          code: "BAD_GATEWAY",
+        })
+      },
+      { _def: { type: "query" } },
+    )
+    const nonStringMsg = Object.assign(
+      async () => {
+        const err = Object.assign(new Error(""), { name: "TRPCError", code: "CONFLICT" })
+        ;(err as unknown as { message: unknown }).message = { secret: true }
+        throw err
+      },
+      { _def: { type: "query" } },
+    )
+
+    const r = { _def: { procedures: { plainWithCode, protoCode, upstream5xx, nonStringMsg } } }
+    const handler = trpcHandler(r)
+    const callH = (proc: string) =>
+      handler({ req: new Request("http://local/"), params: { proc }, ctx: {}, body: {} })
+
+    const r1 = await callH("plainWithCode")
+    expect(r1.status).toBe(500)
+    const b1 = await r1.text()
+    expect(b1).not.toContain("postgres://")
+    expect(b1).toContain("Internal server error")
+
+    const r2 = await callH("protoCode")
+    expect(r2.status).toBe(500)
+    expect(await r2.text()).not.toContain("proto leak")
+
+    const r3 = await callH("upstream5xx")
+    expect(r3.status).toBe(502)
+    expect(await r3.json()).toEqual({ error: { code: "BAD_GATEWAY", message: "Bad gateway" } })
+
+    const r4 = await callH("nonStringMsg")
+    expect(r4.status).toBe(409)
+    expect(await r4.json()).toEqual({ error: { code: "CONFLICT", message: "CONFLICT" } })
+
+    // Verify trpcToHyper enforces the same guarantees.
+    const a = app({ routes: trpcToHyper(r) })
+    const post = (proc: string) =>
+      a.fetch(
+        new Request(`http://local/trpc/${proc}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({}),
+        }),
+      )
+    const h1 = await post("plainWithCode")
+    expect(h1.status).toBe(500)
+    expect(await h1.text()).not.toContain("postgres://")
+
+    const h3 = await post("upstream5xx")
+    expect(h3.status).toBe(502)
+    expect(await h3.json()).toEqual({ error: { code: "BAD_GATEWAY", message: "Bad gateway" } })
+
+    expect(logged).toHaveBeenCalled()
+  } finally {
+    logged.mockRestore()
+  }
+})
+
+test("sharedCtxMiddleware is tagged and forwards to next()", async () => {
+  const mw = sharedCtxMiddleware()
+  expect(middlewareTag(mw)).toBe("@hyper/trpc")
+  let called = false
+  const res = await mw({
+    req: new Request("http://local/"),
+    ctx: {},
+    next: async () => {
+      called = true
+      return new Response("ok")
+    },
+  } as never)
+  expect(called).toBe(true)
+  expect(res.status).toBe(200)
 })

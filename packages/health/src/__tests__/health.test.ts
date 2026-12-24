@@ -148,14 +148,42 @@ describe("optional checks", () => {
 
   test("cacheMs runs the checks once for a burst of probes", async () => {
     let runs = 0
-    const check = () => {
+    const check = async () => {
       runs++
+      await Bun.sleep(10)
     }
     const app = new Hyper().use(
       health({ cacheMs: 60_000, checks: { db: check } }),
     ) as unknown as Hyper
-    for (let i = 0; i < 5; i++) await probe(app)
+    // Concurrent burst coalesces onto a single in-flight check execution.
+    await Promise.all([probe(app), probe(app), probe(app), probe(app), probe(app)])
     expect(runs).toBe(1)
+  })
+
+  test("strips both message and details when exposeErrors is false and suppresses late rejections after timeout", async () => {
+    const quiet = spyOn(console, "error").mockImplementation(() => {})
+    const app = new Hyper().use(
+      health({
+        timeoutMs: 15,
+        checks: {
+          secret: () => ({
+            ok: false,
+            message: "internal db host",
+            details: { dsn: "postgres://secret" },
+          }),
+          lateReject: async () => {
+            await Bun.sleep(30)
+            throw new Error("late failure after timeout")
+          },
+        },
+      }),
+    ) as unknown as Hyper
+    const res = await probe(app)
+    expect(res.status).toBe(503)
+    expect(res.body.checks.secret.message).toBeUndefined()
+    expect(res.body.checks.secret.details).toBeUndefined()
+    await Bun.sleep(45)
+    quiet.mockRestore()
   })
 
   test("paths can be moved or turned off, and other methods aren't probes", async () => {

@@ -7,7 +7,13 @@
  * hot path.
  */
 
-import { type ClientIpOptions, type HyperPlugin, type Middleware, clientIp } from "@hyper/core"
+import {
+  type ClientIpOptions,
+  type HyperPlugin,
+  type Middleware,
+  clientIp,
+  tagMiddleware,
+} from "@hyper/core"
 
 /**
  * Checks the socket address by default. Behind a proxy, set `trustedProxies` or
@@ -18,6 +24,15 @@ export interface IpFilterConfig extends ClientIpOptions {
   readonly allow?: readonly string[]
   /** Denylist of IPs or CIDRs. Always evaluated before `allow`. */
   readonly deny?: readonly string[]
+  /**
+   * Allow requests whose caller IP cannot be determined to bypass a `deny` list.
+   *
+   * Default: `false` (fail closed so callers cannot evade a denylist when IP resolution
+   * is misconfigured or `app.fetch()` is called without a server socket). Only set `true`
+   * if unknown-IP requests are expected and safe to allow. An `allow` list always denies
+   * unknown IPs regardless of this setting.
+   */
+  readonly allowUnknownIp?: boolean
   /** Custom client IP extractor. Replaces the lookup above. */
   readonly getIp?: (req: Request) => string | null
   /** Custom response returned for blocked IPs. Default: `403 Forbidden` JSON. */
@@ -250,6 +265,7 @@ function getForbiddenInit(): ResponseInit {
 function createChecker(config: IpFilterConfig): (req: Request) => Response | undefined {
   const allowMatcher = config.allow ? compileIpMatcher(config.allow) : null
   const denyMatcher = config.deny ? compileIpMatcher(config.deny) : null
+  const allowUnknownIp = config.allowUnknownIp ?? false
   const extractIp = config.getIp ?? ((req: Request) => clientIp(req, config))
   const onDenied =
     config.onDenied ??
@@ -257,8 +273,12 @@ function createChecker(config: IpFilterConfig): (req: Request) => Response | und
 
   return (req: Request): Response | undefined => {
     const ip = extractIp(req)
-    if (ip !== null && denyMatcher !== null && denyMatcher.match(ip)) {
-      return onDenied(req, ip)
+    if (denyMatcher !== null) {
+      if (ip === null) {
+        if (!allowUnknownIp) return onDenied(req, ip)
+      } else if (denyMatcher.match(ip)) {
+        return onDenied(req, ip)
+      }
     }
     if (allowMatcher !== null) {
       if (ip === null || !allowMatcher.match(ip)) {
@@ -272,11 +292,12 @@ function createChecker(config: IpFilterConfig): (req: Request) => Response | und
 /** Route/sub-app IP allowlist & denylist middleware. */
 export function ipFilter(config: IpFilterConfig): Middleware {
   const check = createChecker(config)
-  return ({ req, next }) => {
+  const mw: Middleware = ({ req, next }) => {
     const blocked = check(req)
     if (blocked !== undefined) return blocked
     return next()
   }
+  return tagMiddleware(mw, "@hyper/ip-filter")
 }
 
 /** App-wide IP filter plugin running in `preRoute` before dynamic route matching. */

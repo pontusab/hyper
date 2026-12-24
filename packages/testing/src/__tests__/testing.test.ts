@@ -60,13 +60,16 @@ describe("@hyper/testing — assertResponse", () => {
 })
 
 describe("@hyper/testing — memory stores", () => {
-  test("memoryKv honors TTL via the injected clock", async () => {
+  test("memoryKv honors TTL via the injected clock, including ttlMs === 0", async () => {
     const clock = testClock(1000)
     const kv = memoryKv<number>(clock)
     await kv.set("k", 42, 100)
     expect(await kv.get("k")).toBe(42)
     clock.advance(200)
     expect(await kv.get("k")).toBeUndefined()
+
+    await kv.set("zero", 99, 0)
+    expect(await kv.get("zero")).toBeUndefined()
   })
 
   test("memoryRateLimiter rolls the window at expiry", async () => {
@@ -154,7 +157,7 @@ describe("@hyper/testing — snapshots + fuzz", () => {
 })
 
 describe("@hyper/testing/auth", () => {
-  test("signJwtHS256 produces a verifiable-looking token", () => {
+  test("signJwtHS256 produces a verifiable-looking token and honors expiresInMs === 0", () => {
     const token = signJwtHS256({
       secret: "x".repeat(32),
       payload: { sub: "u1" },
@@ -165,5 +168,16 @@ describe("@hyper/testing/auth", () => {
     const payload = JSON.parse(Buffer.from(p, "base64").toString("utf8"))
     expect(payload.sub).toBe("u1")
     expect(typeof payload.exp).toBe("number")
+
+    const immediate = signJwtHS256({
+      secret: "x".repeat(32),
+      payload: { sub: "u2" },
+      expiresInMs: 0,
+      now: () => 10_000,
+    })
+    const [, p2] = immediate.split(".") as [string, string, string]
+    const payload2 = JSON.parse(Buffer.from(p2, "base64").toString("utf8"))
+    expect(payload2.iat).toBe(10)
+    expect(payload2.exp).toBe(10)
   })
 })

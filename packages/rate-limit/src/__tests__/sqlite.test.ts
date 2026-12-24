@@ -23,6 +23,21 @@ describe("@hyper/rate-limit/sqlite", () => {
     expect(other.allowed).toBe(true)
     s.close()
   })
+
+  test("resets expired window atomically, caps maxEntries, and supports disposal", async () => {
+    const s = sqliteRateLimit({ path: ":memory:", maxEntries: 2 })
+    expect((await s.take("k1", 1, 10)).allowed).toBe(true)
+    expect((await s.take("k1", 1, 10)).allowed).toBe(false)
+    await Bun.sleep(20)
+    expect((await s.take("k1", 1, 60_000)).allowed).toBe(true)
+
+    await s.take("k2", 1, 60_000)
+    await s.take("k3", 1, 60_000)
+    // Oldest-expiring entry was pruned when maxEntries (2) was exceeded.
+    expect((await s.take("k1", 1, 60_000)).allowed).toBe(true)
+
+    await s[Symbol.asyncDispose]()
+  })
 })
 
 test("creates the folder of its database, and counts across connections", async () => {

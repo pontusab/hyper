@@ -86,10 +86,35 @@ export function qstash<T = unknown>(config: QStashConfig<T>): Hyper {
       `qstash: \`origin\` must be a valid URL such as "https://api.example.com" (got "${origin}").`,
     )
   }
-  if (!config.receiver && (!currentSigningKey || currentSigningKey.length < MIN_KEY_LENGTH)) {
+  const isLocalOrigin =
+    parsedOrigin.hostname === "localhost" ||
+    parsedOrigin.hostname === "127.0.0.1" ||
+    parsedOrigin.hostname === "[::1]"
+  if (
+    parsedOrigin.protocol !== "https:" &&
+    !(parsedOrigin.protocol === "http:" && (isLocalOrigin || devMode))
+  ) {
+    throw new TypeError(
+      `qstash: \`origin\` must use https (got "${origin}"). Why: QStash signs the public HTTPS URL; plain HTTP exposes deliveries in transit. Fix: use an "https://" origin (or localhost / \`devMode: true\` for local development).`,
+    )
+  }
+  if (
+    !config.receiver &&
+    (typeof currentSigningKey !== "string" || currentSigningKey.length < MIN_KEY_LENGTH)
+  ) {
     throw new TypeError(
       "qstash: `currentSigningKey` is missing or too short. Why: anyone could forge jobs. " +
         "Fix: set `QSTASH_CURRENT_SIGNING_KEY` from the Upstash Console.",
+    )
+  }
+  if (
+    !config.receiver &&
+    nextSigningKey !== undefined &&
+    (typeof nextSigningKey !== "string" || nextSigningKey.length < MIN_KEY_LENGTH)
+  ) {
+    throw new TypeError(
+      "qstash: `nextSigningKey` is empty or too short. Why: a weak or empty fallback key lets anyone forge jobs. " +
+        "Fix: set `QSTASH_NEXT_SIGNING_KEY` from the Upstash Console, or omit `nextSigningKey`.",
     )
   }
 
@@ -117,7 +142,7 @@ export function qstash<T = unknown>(config: QStashConfig<T>): Hyper {
       const rawBytes = await readBytesBody(req, { maxBytes })
       const rawBody = new TextDecoder().decode(rawBytes)
       const reqUrl = new URL(req.url)
-      const expectedUrl = new URL(reqUrl.pathname + reqUrl.search, parsedOrigin).href
+      const expectedUrl = `${parsedOrigin.origin}${reqUrl.pathname}${reqUrl.search}`
 
       const upstashRegion = req.headers.get("upstash-region") ?? undefined
 

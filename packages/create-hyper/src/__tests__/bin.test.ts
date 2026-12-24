@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { chmod, exists, mkdtemp, realpath, rm } from "node:fs/promises"
+import { chmod, exists, mkdir, mkdtemp, realpath, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { delimiter, join } from "node:path"
 import pkg from "../../package.json"
@@ -33,11 +33,11 @@ async function run(args: string[], env: Record<string, string> = {}) {
 }
 
 describe("create-hyper", () => {
-  test("hands the template, folder, and other flags to the CLI", async () => {
+  test("hands the template, folder, and other flags to the pinned CLI version", async () => {
     const out = await run(["one", "-t", "api", "--add", "cors,csp", "--no-git", "-y"])
     expect(out.code).toBe(0)
     expect(out.args).toEqual([
-      "@usehyper/cli",
+      `@usehyper/cli@${VERSION}`,
       "init",
       "api",
       "--dir",
@@ -48,12 +48,53 @@ describe("create-hyper", () => {
       "-y",
     ])
     expect((await run(["--template=ai", "two"])).args).toEqual([
-      "@usehyper/cli",
+      `@usehyper/cli@${VERSION}`,
       "init",
       "ai",
       "--dir",
       join(dir, "two"),
     ])
+  })
+
+  test("rejects missing or flag-like --template values without creating the target directory", async () => {
+    for (const argv of [
+      ["bad1", "--template"],
+      ["bad2", "-t", "--yes"],
+      ["bad3", "--template="],
+      ["bad4", "--template=-api"],
+    ]) {
+      const res = await run(argv)
+      expect(res.code).toBe(1)
+      expect(res.err).toContain("error:")
+      expect(res.out).toBe("")
+      expect(await exists(join(dir, argv[0]!))).toBe(false)
+    }
+  })
+
+  test("fails cleanly when target is a file, parent is a file, or directory is unreadable", async () => {
+    const filePath = join(dir, "existing-file")
+    await Bun.write(filePath, "hello")
+
+    const onFile = await run(["existing-file"])
+    expect(onFile.code).toBe(1)
+    expect(onFile.err).toContain("not a directory")
+
+    const underFile = await run(["existing-file/sub"])
+    expect(underFile.code).toBe(1)
+    expect(underFile.err).toContain("cannot access")
+
+    const locked = join(dir, "locked-dir")
+    await mkdir(locked)
+    await chmod(locked, 0o000)
+    try {
+      const res = await run(["locked-dir"])
+      if (process.getuid?.() !== 0) {
+        expect(res.code).toBe(1)
+        expect(res.err).toContain("cannot access")
+      }
+    } finally {
+      await chmod(locked, 0o755)
+    }
   })
 
   test("won't touch a folder with files in it, unless forced", async () => {

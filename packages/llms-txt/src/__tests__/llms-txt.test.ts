@@ -56,4 +56,42 @@ describe("@hyper/llms-txt", () => {
     expect(fullMd).toContain("Example (basic):")
     expect(fullMd).toContain('"Ada"')
   })
+
+  test("parses comma-separated weak/strong If-None-Match tags and isolates compiled docs per app", async () => {
+    const sharedPlugin = llmsTxt({ title: "Isolated" })
+    const appA = new Hyper().use(sharedPlugin).get("/alpha", () => ok("a"))
+    const appB = new Hyper().use(sharedPlugin).get("/beta", () => ok("b"))
+
+    const resA = await appA.fetch(new Request("http://local/llms.txt"))
+    const resB = await appB.fetch(new Request("http://local/llms.txt"))
+    const textA = await resA.text()
+    const textB = await resB.text()
+
+    expect(textA).toContain("/alpha")
+    expect(textA).not.toContain("/beta")
+    expect(textB).toContain("/beta")
+    expect(textB).not.toContain("/alpha")
+
+    // Exact tag list + weak/strong equivalence; no false substring matches.
+    const etagA = resA.headers.get("etag")!
+    const strongA = etagA.replace(/^W\//, "")
+    expect(
+      (
+        await appA.fetch(
+          new Request("http://local/llms.txt", {
+            headers: { "if-none-match": `"other", ${strongA}` },
+          }),
+        )
+      ).status,
+    ).toBe(304)
+    expect(
+      (
+        await appA.fetch(
+          new Request("http://local/llms.txt", {
+            headers: { "if-none-match": `${etagA.slice(0, -1)}extra"` },
+          }),
+        )
+      ).status,
+    ).toBe(200)
+  })
 })

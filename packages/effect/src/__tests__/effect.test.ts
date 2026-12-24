@@ -1479,10 +1479,12 @@ describe("@hyper/effect — security & audit regressions", () => {
 
   test("EffectHyper.fetch forwards server argument so clientIp() resolves peer IP", async () => {
     const server = hyperEffect().get("/ip", ({ req }) => Effect.succeed({ ip: clientIp(req) }))
+    const req = new Request("http://local/ip")
     const fakeBunServer = {
-      requestIP: () => ({ address: "203.0.113.42", family: "IPv4", port: 12345 }),
+      requestIP: (r: Request) =>
+        r === req ? { address: "203.0.113.42", family: "IPv4", port: 12345 } : null,
     }
-    const res = await server.fetch(new Request("http://local/ip"), fakeBunServer)
+    const res = await server.fetch(req, fakeBunServer)
     expect(await res.json()).toEqual({ ip: "203.0.113.42" })
   })
 })

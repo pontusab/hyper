@@ -12,7 +12,8 @@ const PRIMITIVES: Readonly<Record<string, string>> = {
 
 /** Anything it can't express becomes `unknown`, so a valid call is never a type error. */
 export function schemaToTs(schema: JsonSchema): string {
-  return convert(schema, (schema.$defs ?? {}) as Record<string, JsonSchema>, [])
+  const defs = isRecord(schema.$defs) ? (schema.$defs as Record<string, JsonSchema>) : {}
+  return convert(schema, defs, [])
 }
 
 function convert(
@@ -46,21 +47,35 @@ function convert(
   return Object.hasOwn(PRIMITIVES, String(s.type)) ? PRIMITIVES[String(s.type)]! : "unknown"
 }
 
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return v !== null && typeof v === "object" && !Array.isArray(v)
+}
+
 function objectType(s: JsonSchema, toTs: (v: unknown) => string): string {
-  const props = Object.entries((s.properties ?? {}) as Record<string, unknown>)
+  const props = isRecord(s.properties) ? Object.entries(s.properties) : []
   const extra = s.additionalProperties
   if (props.length === 0) {
-    const value = extra !== null && typeof extra === "object" ? toTs(extra) : "unknown"
+    const value = isRecord(extra) ? toTs(extra) : "unknown"
     return `Record<string, ${value}>`
   }
-  const required = new Set((s.required ?? []) as string[])
+  const required = new Set(
+    Array.isArray(s.required) ? s.required.filter((r): r is string => typeof r === "string") : [],
+  )
   return `{ ${props
     .map(([k, v]) => `${JSON.stringify(k)}${required.has(k) ? "" : "?"}: ${toTs(v)}`)
     .join("; ")} }`
 }
 
 function literal(value: unknown): string {
-  return value !== null && typeof value === "object" ? "unknown" : JSON.stringify(value)
+  if (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  ) {
+    return JSON.stringify(value)
+  }
+  return "unknown"
 }
 
 function union(types: readonly string[]): string {

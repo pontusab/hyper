@@ -213,6 +213,31 @@ describe("jwksUrl", () => {
     expect((await call({ jwksUrl: two.url }, jwt)).body.code).toBe("unknown_key")
   })
 
+  test("honors jwksMaxAgeMs < 30_000 when cached keys expire", async () => {
+    const p = provider([jwk(rsa.publicKey, "old")])
+    const clock = spyOn(performance, "now")
+    try {
+      clock.mockReturnValue(0)
+      const v = compileJwksVerifier({ jwksUrl: p.url, jwksMaxAgeMs: 1_000 })
+      const old = token("RS256", rsa.privateKey, {}, "old")
+      const fresh = token("RS256", rsaOther.privateKey, {}, "new")
+      await v.verify(old)
+      expect(p.hits).toBe(1)
+
+      // Rotate keys on the provider and advance past jwksMaxAgeMs (1s) while still inside
+      // the 30s unknown-key cooldown.
+      p.keys = [jwk(rsaOther.publicKey, "new")]
+      clock.mockReturnValue(2_000)
+
+      // Expired cache must refetch rather than silently trusting the revoked cached key.
+      await expect((async () => v.verify(old))()).rejects.toMatchObject({ code: "unknown_key" })
+      expect(p.hits).toBe(2)
+      expect((await v.verify(fresh)).payload.sub).toBe("u1")
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
   test("needs https, except on localhost", () => {
     expect(() => authJwt({ jwksUrl: "http://auth.example.com/jwks" })).toThrow(/https/)
     expect(() => authJwt({ jwksUrl: "http://localhost.evil.com/jwks" })).toThrow(/https/)

@@ -62,6 +62,15 @@ describe("@hyper/csp", () => {
     expect(() => csp({ directives: { "script-src": ["'self'\nX-Injected: 1"] } })).toThrow(
       /invalid character/,
     )
+    expect(() => csp({ directives: { ["script-src; bad" as never]: ["'self'"] } })).toThrow(
+      /directive name/,
+    )
+    expect(() => csp({ headers: { permissionsPolicy: "camera=()\r\nX-Evil: 1" } })).toThrow(
+      /permissionsPolicy/,
+    )
+    expect(() => csp({ headers: { referrerPolicy: "no-referrer\nX-Evil: 1" } })).toThrow(
+      /referrerPolicy/,
+    )
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
       plugins: [csp({ reportUri: 'https://reports.example.com/csp?q="quoted"' })],
@@ -71,5 +80,23 @@ describe("@hyper/csp", () => {
       endpoints: Array<{ url: string }>
     }
     expect(parsed.endpoints[0]?.url).toBe('https://reports.example.com/csp?q="quoted"')
+  })
+
+  test("emits static script-src and style-src on 404/preRoute responses when nonce mode has no nonce", async () => {
+    const a = app({
+      routes: [route.get("/").handle(() => "ok")],
+      plugins: [
+        csp({
+          nonce: true,
+          directives: { "script-src": ["'self'"], "style-src": ["'self'"] },
+        }),
+      ],
+    })
+    const res = await a.fetch(new Request("http://local/missing"))
+    expect(res.status).toBe(404)
+    const header = res.headers.get("content-security-policy")!
+    expect(header).toContain("script-src 'self'")
+    expect(header).toContain("style-src 'self'")
+    expect(header).not.toContain("nonce-")
   })
 })

@@ -14,7 +14,13 @@
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto"
-import { type HyperPlugin, type Middleware, readBytesBody, requestPathname } from "@hyper/core"
+import {
+  type HyperPlugin,
+  type Middleware,
+  readBytesBody,
+  requestPathname,
+  tagMiddleware,
+} from "@hyper/core"
 
 export type WebhookProvider = "stripe" | "github" | "slack" | "standard" | "hmac"
 
@@ -81,8 +87,18 @@ function getInvalidInit(): ResponseInit {
   })
 }
 
-const UTF8_DECODER = new TextDecoder()
-const VERIFIED_BY_REQ = new WeakMap<Request, VerifiedWebhook>()
+let utf8Decoder: TextDecoder | null = null
+let utf8Encoder: TextEncoder | null = null
+
+function getUtf8Decoder(): TextDecoder {
+  return (utf8Decoder ??= new TextDecoder())
+}
+
+function getUtf8Encoder(): TextEncoder {
+  return (utf8Encoder ??= new TextEncoder())
+}
+
+const VERIFIED_BY_REQ = /* @__PURE__ */ new WeakMap<Request, VerifiedWebhook>()
 
 function constantTimeCompareBuffer(a: Buffer, b: Buffer): boolean {
   if (a.byteLength !== b.byteLength) return false
@@ -131,7 +147,7 @@ function createVerifiedWebhook(
 ): VerifiedWebhook {
   let textCache: string | null = null
   const getText = (): string => {
-    if (textCache === null) textCache = UTF8_DECODER.decode(rawBody)
+    if (textCache === null) textCache = getUtf8Decoder().decode(rawBody)
     return textCache
   }
   return {
@@ -156,6 +172,7 @@ export function verifyWebhookSignature(
   rawBody: Uint8Array,
   config: WebhookConfig,
 ): WebhookVerifyResult {
+  assertValidSecrets(config)
   const provider = config.provider ?? "hmac"
   const secrets = typeof config.secret === "string" ? [config.secret] : config.secret
   const toleranceSec = config.toleranceSec ?? 300
@@ -373,7 +390,7 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
   assertValidSecrets(config)
   const provider = config.provider ?? "hmac"
 
-  return async ({ ctx, input, req, next }) => {
+  const mw: Middleware = async ({ ctx, input, req, next }) => {
     const preVerified = VERIFIED_BY_REQ.get(req)
     if (preVerified !== undefined) {
       ;(ctx as { webhook?: VerifiedWebhook }).webhook = preVerified
@@ -389,11 +406,11 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
     } else {
       const body = (input as { body?: unknown } | undefined)?.body
       if (typeof body === "string") {
-        rawBody = new TextEncoder().encode(body)
+        rawBody = getUtf8Encoder().encode(body)
       } else if (body instanceof Uint8Array) {
         rawBody = body
       } else if (body !== undefined) {
-        rawBody = new TextEncoder().encode(JSON.stringify(body))
+        rawBody = getUtf8Encoder().encode(JSON.stringify(body))
       } else {
         rawBody = new Uint8Array(0)
       }
@@ -414,6 +431,7 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
     )
     return next()
   }
+  return tagMiddleware(mw, "@hyper/webhook")
 }
 
 export { webhookEvents } from "./events.ts"

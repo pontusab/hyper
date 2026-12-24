@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
-import { Hyper, sse } from "@hyper/core"
+import { Hyper, setClientIp, sse } from "@hyper/core"
 import { type IdempotencyConfig, idempotency, memoryStore } from "../index.ts"
 import { sqliteIdempotency } from "../sqlite.ts"
 
@@ -18,8 +18,14 @@ function setup(make: () => Response | Promise<Response>, config: IdempotencyConf
     seen.calls++
     return make()
   })
-  const post = () =>
-    app.fetch(new Request("http://local/", { method: "POST", headers: { "idempotency-key": "k" } }))
+  const post = () => {
+    const req = new Request("http://local/", {
+      method: "POST",
+      headers: { "idempotency-key": "k" },
+    })
+    setClientIp(req, "198.51.100.20")
+    return app.fetch(req)
+  }
   return { seen, post }
 }
 

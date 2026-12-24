@@ -37,7 +37,7 @@ export function memoryKv<V>(clock: Clock = systemClock): KvStore<V> {
       return e.value
     },
     async set(key, value, ttlMs) {
-      map.set(key, { value, expiresAt: ttlMs ? clock.now() + ttlMs : null })
+      map.set(key, { value, expiresAt: ttlMs !== undefined ? clock.now() + ttlMs : null })
     },
     async delete(key) {
       map.delete(key)

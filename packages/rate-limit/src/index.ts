@@ -21,6 +21,7 @@ import {
   clientIp,
   coerce,
   isThenable,
+  tagMiddleware,
 } from "@hyper/core"
 
 export interface RateLimitStore {
@@ -106,7 +107,7 @@ export interface RateLimitConfig extends ClientIpOptions {
 }
 
 function buildExhaustedResponse(limitStr: string, resetMs: number): Response {
-  const retryAfter = Math.ceil(resetMs / 1000).toString()
+  const retryAfter = Math.max(1, Math.ceil(resetMs / 1000)).toString()
   return new Response(
     JSON.stringify({ error: "rate_limit_exceeded", retryAfter: Number(retryAfter) }),
     {
@@ -122,12 +123,34 @@ function buildExhaustedResponse(limitStr: string, resetMs: number): Response {
   )
 }
 
+function setHeadersSafe(res: Response, entries: readonly (readonly [string, string])[]): Response {
+  try {
+    for (let i = 0; i < entries.length; i++) {
+      const [k, v] = entries[i]!
+      res.headers.set(k, v)
+    }
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    for (let i = 0; i < entries.length; i++) {
+      const [k, v] = entries[i]!
+      headers.set(k, v)
+    }
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    })
+  }
+}
+
 function attachRateLimitHeaders(out: unknown, limitStr: string, r: RateLimitResult): Response {
   const res = out instanceof Response ? out : coerce(out as HandlerReturn)
-  res.headers.set("ratelimit-limit", limitStr)
-  res.headers.set("ratelimit-remaining", r.remaining.toString())
-  res.headers.set("ratelimit-reset", Math.ceil(r.resetMs / 1000).toString())
-  return res
+  return setHeadersSafe(res, [
+    ["ratelimit-limit", limitStr],
+    ["ratelimit-remaining", r.remaining.toString()],
+    ["ratelimit-reset", Math.max(0, Math.ceil(r.resetMs / 1000)).toString()],
+  ])
 }
 
 export function rateLimit(config: RateLimitConfig): Middleware {
@@ -137,7 +160,7 @@ export function rateLimit(config: RateLimitConfig): Middleware {
   const limit = config.limit
   const limitStr = limit.toString()
 
-  return ({ ctx, req, next }) => {
+  const mw: Middleware = ({ ctx, req, next }) => {
     const key = keyFn(req, ctx)
     const taken = store.take(key, limit, windowMs)
     if (isThenable<RateLimitResult>(taken)) {
@@ -154,6 +177,8 @@ export function rateLimit(config: RateLimitConfig): Middleware {
     }
     return attachRateLimitHeaders(out, limitStr, taken)
   }
+
+  return tagMiddleware(mw, "@hyper/rate-limit")
 }
 
 let warned = false
@@ -233,24 +258,20 @@ export interface AuthRateLimitConfig extends ClientIpOptions {
   readonly key?: (req: Request, ctx: AppContext) => string
 }
 
-const AUTH_STATE = new WeakMap<
-  Request,
-  { path: string; limit: number; remaining: number; resetMs: number }
->()
-
 export function authRateLimit(config: AuthRateLimitConfig = {}): HyperPlugin {
   const limit = config.limit ?? 10
   const window = config.window ?? "1m"
   const windowMs = typeof window === "string" ? parseDuration(window) : window
   const store = config.store ?? memoryLimiter()
   const keyFn = config.key ?? ipKey(config)
+  const authState = new WeakMap<Request, { allowed: boolean; remaining: number; resetMs: number }>()
 
   const limitStr = limit.toString()
 
-  const applyAuthLimit = (req: Request, path: string, r: RateLimitResult): void => {
-    AUTH_STATE.set(req, { path, limit, remaining: r.remaining, resetMs: r.resetMs })
+  const applyAuthLimit = (req: Request, r: RateLimitResult): void => {
+    authState.set(req, { allowed: r.allowed, remaining: r.remaining, resetMs: r.resetMs })
     if (!r.allowed) {
-      const retryAfter = Math.ceil(r.resetMs / 1000)
+      const retryAfter = Math.max(1, Math.ceil(r.resetMs / 1000))
       throw new HyperError({
         status: 429,
         code: "rate_limit_exceeded",
@@ -270,19 +291,24 @@ export function authRateLimit(config: AuthRateLimitConfig = {}): HyperPlugin {
         const key = `auth:${route.path}:${keyFn(req, ctx)}`
         const taken = store.take(key, limit, windowMs)
         if (isThenable<RateLimitResult>(taken)) {
-          return taken.then((r) => applyAuthLimit(req, route.path, r))
+          return taken.then((r) => applyAuthLimit(req, r))
         }
-        applyAuthLimit(req, route.path, taken)
+        applyAuthLimit(req, taken)
       },
-      after({ req, res, route }) {
-        if (!route?.meta?.authEndpoint) return
-        const s = AUTH_STATE.get(req)
+      onResponse({ req, res }) {
+        const s = authState.get(req)
         if (!s) return
-        AUTH_STATE.delete(req)
-        const rh = res.headers
-        rh.set("ratelimit-limit", limitStr)
-        rh.set("ratelimit-remaining", s.remaining.toString())
-        rh.set("ratelimit-reset", Math.ceil(s.resetMs / 1000).toString())
+        authState.delete(req)
+        const retryAfter = Math.max(1, Math.ceil(s.resetMs / 1000)).toString()
+        const reset = Math.max(0, Math.ceil(s.resetMs / 1000)).toString()
+        try {
+          res.headers.set("ratelimit-limit", limitStr)
+          res.headers.set("ratelimit-remaining", s.remaining.toString())
+          res.headers.set("ratelimit-reset", s.allowed ? reset : retryAfter)
+          if (!s.allowed) res.headers.set("retry-after", retryAfter)
+        } catch {
+          // Immutable response headers (e.g. Response.redirect) cannot be mutated in onResponse.
+        }
       },
     },
   }

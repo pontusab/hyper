@@ -8,7 +8,7 @@
  */
 
 import { type TypedRoute, route } from "@hyper/core"
-import { callProcedure, proceduresOf, statusOf } from "./call.ts"
+import { callProcedure, mapTrpcError, proceduresOf } from "./call.ts"
 import type { TrpcRouterLike, TrpcToHyperOptions } from "./types.ts"
 
 export function trpcToHyper(
@@ -41,10 +41,15 @@ export function trpcToHyper(
           })
           return { result: { data } }
         } catch (e) {
-          const status = statusOf(e)
-          if (status === undefined) throw e
-          const { code, message } = e as { code: string; message: string }
-          return Response.json({ error: { code, message } }, { status })
+          const mapped = mapTrpcError(e)
+          if (!mapped) throw e
+          if (mapped.isServerError) {
+            console.error(`hyper: tRPC procedure "${procName}" failed:`, e)
+          }
+          return Response.json(
+            { error: { code: mapped.code, message: mapped.message } },
+            { status: mapped.status },
+          )
         }
       }) as TypedRoute
     routes.push(r)

@@ -1,9 +1,8 @@
 /**
- * SLO histogram recorder + `.slo()` route builder sugar.
+ * Fixed-capacity SLO latency percentile recorder used by `otel()` middleware.
  *
- * `.slo({ p99: 200 })` attaches `{ slo: { p99: 200 } }` to `meta`; the
- * `otelPlugin` middleware uses it to produce a per-route histogram and
- * tags spans with `slo.target` / `slo.violation=true`.
+ * Stores per-route duration samples in a bounded ring buffer and computes
+ * p50/p95/p99 snapshots without unbounded memory growth.
  */
 
 export interface SloTarget {

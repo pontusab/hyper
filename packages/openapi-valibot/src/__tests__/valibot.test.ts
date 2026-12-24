@@ -191,4 +191,18 @@ describe("real Valibot schemas", () => {
     expect(json(v.variant("kind", [cat, dog]))).toEqual({ anyOf: [catJson, dogJson] })
     expect(json(v.intersect([cat, dog]))).toEqual({ allOf: [catJson, dogJson] })
   })
+
+  test("ignores inherited Object.prototype property names in pipe lookup tables", () => {
+    const schema = {
+      kind: "schema",
+      type: "string",
+      pipe: [
+        { kind: "schema", type: "string" },
+        { kind: "validation", type: "toString" },
+        { kind: "transformation", type: "constructor" },
+        { kind: "validation", type: "min_length", requirement: 5 },
+      ],
+    }
+    expect(json(schema)).toEqual({ type: "string" })
+  })
 })

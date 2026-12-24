@@ -12,7 +12,13 @@
  * Zero background timers; preserves Hyper's sync fast path on healthy routes.
  */
 
-import { type HandlerReturn, HyperError, type Middleware, isThenable } from "@hyper/core"
+import {
+  type HandlerReturn,
+  HyperError,
+  type Middleware,
+  isThenable,
+  tagMiddleware,
+} from "@hyper/core"
 
 export type CircuitState = "closed" | "open" | "half-open"
 
@@ -104,6 +110,7 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
   }
 
   let state: CircuitState = "closed"
+  let epoch = 0
   let failures = 0
   let windowStart = 0
   let halfOpenSuccesses = 0
@@ -130,6 +137,7 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
     if (state === to) return
     const from = state
     state = to
+    epoch += 1
     if (to === "open") {
       const now = clock()
       openedAt = now
@@ -150,27 +158,35 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
     onStateChange?.(from, to, snapshot())
   }
 
-  const canAttempt = (): { readonly allowed: boolean; readonly isProbe: boolean } => {
-    if (state === "closed") return { allowed: true, isProbe: false }
+  const canAttempt = (): {
+    readonly allowed: boolean
+    readonly isProbe: boolean
+    readonly epoch: number
+  } => {
+    if (state === "closed") return { allowed: true, isProbe: false, epoch }
     if (state === "open") {
       if (nextAttemptAt !== null && clock() >= nextAttemptAt) {
         transition("half-open")
       } else {
-        return { allowed: false, isProbe: false }
+        return { allowed: false, isProbe: false, epoch }
       }
     }
     if (halfOpenInFlight >= halfOpenMaxProbes) {
       // A probe that never settles must not keep the breaker open forever.
-      if (clock() - lastProbeAt < resetTimeoutMs) return { allowed: false, isProbe: false }
+      if (clock() - lastProbeAt < resetTimeoutMs) return { allowed: false, isProbe: false, epoch }
+      // Advance epoch so the stale timed-out probe cannot corrupt the new probe's state if it later settles.
+      epoch += 1
       halfOpenInFlight = 0
+      halfOpenSuccesses = 0
     }
     halfOpenInFlight += 1
     lastProbeAt = clock()
-    return { allowed: true, isProbe: true }
+    return { allowed: true, isProbe: true, epoch }
   }
 
-  const onSuccess = (isProbe: boolean): void => {
+  const onSuccess = (isProbe: boolean, attemptEpoch: number): void => {
     if (isProbe) {
+      if (attemptEpoch !== epoch || state !== "half-open") return
       halfOpenInFlight = Math.max(0, halfOpenInFlight - 1)
       halfOpenSuccesses += 1
       if (halfOpenSuccesses >= successThreshold) {
@@ -179,13 +195,15 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
     }
   }
 
-  const onFailure = (isProbe: boolean): void => {
+  const onFailure = (isProbe: boolean, attemptEpoch: number): void => {
     totalFailures += 1
     if (isProbe) {
+      if (attemptEpoch !== epoch || state !== "half-open") return
       halfOpenInFlight = Math.max(0, halfOpenInFlight - 1)
       transition("open")
       return
     }
+    if (attemptEpoch !== epoch || state !== "closed") return
     const now = clock()
     if (windowStart === 0 || now - windowStart > windowMs) {
       windowStart = now
@@ -199,14 +217,14 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
   }
 
   /** A 4xx is the caller's mistake; counting it would let bad requests trip the breaker. */
-  const onThrown = (error: unknown, isProbe: boolean): void => {
-    if (error instanceof HyperError && error.status < 500) onSuccess(isProbe)
-    else onFailure(isProbe)
+  const onThrown = (error: unknown, isProbe: boolean, attemptEpoch: number): void => {
+    if (error instanceof HyperError && error.status < 500) onSuccess(isProbe, attemptEpoch)
+    else onFailure(isProbe, attemptEpoch)
   }
 
-  const settle = <T>(out: T, isProbe: boolean): T => {
-    if (out instanceof Response && isFailure(out)) onFailure(isProbe)
-    else onSuccess(isProbe)
+  const settle = <T>(out: T, isProbe: boolean, attemptEpoch: number): T => {
+    if (out instanceof Response && isFailure(out)) onFailure(isProbe, attemptEpoch)
+    else onSuccess(isProbe, attemptEpoch)
     return out
   }
 
@@ -225,22 +243,22 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
       const result = fn()
       if (isThenable<T>(result)) {
         return result.then(
-          (val) => settle(val, attempt.isProbe),
+          (val) => settle(val, attempt.isProbe, attempt.epoch),
           (err) => {
-            onThrown(err, attempt.isProbe)
+            onThrown(err, attempt.isProbe, attempt.epoch)
             throw err
           },
         )
       }
-      return settle(result, attempt.isProbe)
+      return settle(result, attempt.isProbe, attempt.epoch)
     } catch (err) {
-      onThrown(err, attempt.isProbe)
+      onThrown(err, attempt.isProbe, attempt.epoch)
       throw err
     }
   }
 
   const middleware = (): Middleware => {
-    return ({ req, next }) => {
+    const mw: Middleware = ({ req, next }) => {
       totalRequests += 1
       const attempt = canAttempt()
       if (!attempt.allowed) {
@@ -251,19 +269,20 @@ export function createCircuitBreaker(config: CircuitBreakerConfig = {}): Circuit
         const out = next()
         if (isThenable<HandlerReturn>(out)) {
           return out.then(
-            (v) => settle(v, attempt.isProbe),
+            (v) => settle(v, attempt.isProbe, attempt.epoch),
             (err) => {
-              onThrown(err, attempt.isProbe)
+              onThrown(err, attempt.isProbe, attempt.epoch)
               throw err
             },
           )
         }
-        return settle(out, attempt.isProbe)
+        return settle(out, attempt.isProbe, attempt.epoch)
       } catch (err) {
-        onThrown(err, attempt.isProbe)
+        onThrown(err, attempt.isProbe, attempt.epoch)
         throw err
       }
     }
+    return tagMiddleware(mw, "@hyper/circuit-breaker")
   }
 
   return {

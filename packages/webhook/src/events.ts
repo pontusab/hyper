@@ -62,12 +62,17 @@ export interface SignedWebhookEventsConfig<E extends WebhookEvent> extends Event
 }
 
 const DEFAULT_MAX_BYTES = 1024 * 1024
+let utf8Decoder: TextDecoder | null = null
+
+function getUtf8Decoder(): TextDecoder {
+  return (utf8Decoder ??= new TextDecoder())
+}
 
 /**
  * Add a `POST` route that verifies each delivery and calls the handler for its type.
  * With `secret`, it accepts any Standard Webhooks sender: Resend, Clerk, Supabase, Svix, OpenAI.
  */
-export function webhookEvents<E extends WebhookEvent = WebhookEvent & Record<string, any>>(
+export function webhookEvents<E extends WebhookEvent = WebhookEvent & Record<string, unknown>>(
   config: WebhookEventsConfig<E> | SignedWebhookEventsConfig<E>,
 ): Hyper {
   const { path, on, maxBytes = DEFAULT_MAX_BYTES } = config
@@ -115,7 +120,7 @@ function standardVerifier<E extends WebhookEvent>(
   return (body, headers) => {
     const result = verifyWebhookSignature(headers, body, options)
     if (!result.ok) throw new Error(result.code)
-    const event: unknown = JSON.parse(new TextDecoder().decode(body))
+    const event: unknown = JSON.parse(getUtf8Decoder().decode(body))
     if (
       event === null ||
       typeof event !== "object" ||

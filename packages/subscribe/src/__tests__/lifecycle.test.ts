@@ -73,6 +73,25 @@ describe("subscribe() lifecycle", () => {
     expect(await collect(handler, 2)).toHaveLength(2)
     expect(stopped).toBe(true)
   })
+
+  test("collect() aborts signal before breaking so signal-waiting finally blocks do not deadlock", async () => {
+    let abortedInFinally = false
+    const handler: SubscribeHandler<number> = async function* ({ signal }) {
+      try {
+        yield { data: 1 }
+        yield { data: 2 }
+      } finally {
+        abortedInFinally = signal.aborted
+        await new Promise<void>((resolve) => {
+          if (signal.aborted) resolve()
+          else signal.addEventListener("abort", () => resolve(), { once: true })
+        })
+      }
+    }
+    const items = await collect(handler, 1)
+    expect(items).toEqual([{ data: 1 }])
+    expect(abortedInFinally).toBe(true)
+  })
 })
 
 test("a stream can continue where the client left off", async () => {

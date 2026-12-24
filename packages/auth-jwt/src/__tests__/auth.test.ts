@@ -4,21 +4,23 @@ import {
   MIN_JWT_SECRET_BYTES,
   authJwt,
   authJwtPlugin,
+  compileJwtVerifier,
   installAuthMethod,
   validateJwtSecret,
   verifyJwt,
 } from "../index.ts"
 
 const SECRET = "test-secret-that-is-exactly-32-b"
+const SECRET_2 = "second-test-secret-that-is-32-by"
 
-async function signJwt(payload: Record<string, unknown>): Promise<string> {
+async function signJwt(payload: Record<string, unknown>, secret = SECRET): Promise<string> {
   const header = { alg: "HS256", typ: "JWT" }
   const enc = (o: unknown) =>
     btoa(JSON.stringify(o)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
   const body = `${enc(header)}.${enc(payload)}`
   const key = await crypto.subtle.importKey(
     "raw",
-    new TextEncoder().encode(SECRET),
+    new TextEncoder().encode(secret),
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign"],
@@ -76,6 +78,21 @@ describe("@hyper/auth-jwt", () => {
 
   test("MIN_JWT_SECRET_BYTES = 32", () => {
     expect(MIN_JWT_SECRET_BYTES).toBe(32)
+  })
+
+  test("compileJwtVerifier validates secrets at boot and refuses missing/empty secrets unconditionally", () => {
+    expect(() => compileJwtVerifier({})).toThrow(/minimum is 32/)
+    expect(() => compileJwtVerifier({ secret: "" })).toThrow(/missing or empty/)
+    expect(() => compileJwtVerifier({ secret: new Uint8Array(0) })).toThrow(/missing or empty/)
+    expect(() => compileJwtVerifier({ secret: "", allowShortSecret: true })).toThrow(
+      /missing or empty/,
+    )
+    expect(() => compileJwtVerifier({ secret: new Uint8Array(0), allowShortSecret: true })).toThrow(
+      /missing or empty/,
+    )
+    expect(() => compileJwtVerifier({ allowShortSecret: true })).toThrow(/missing or empty/)
+    expect(() => compileJwtVerifier({ secret: "short" })).toThrow(/minimum is 32/)
+    expect(() => compileJwtVerifier({ secret: "short", allowShortSecret: true })).not.toThrow()
   })
 })
 
@@ -147,6 +164,51 @@ describe("authJwtPlugin", () => {
   test("rejects short secrets", () => {
     expect(() => authJwtPlugin({ secret: "short" })).toThrow(/minimum is 32/)
   })
+
+  test("route.auth() only tags metadata so separate apps never leak verifiers", async () => {
+    const pluginA = authJwtPlugin({ secret: SECRET })
+    const pluginB = authJwtPlugin({ secret: SECRET_2 })
+    type RouteWithAuth = ReturnType<typeof route.get> & { auth(): ReturnType<typeof route.get> }
+    const makeRoute = () =>
+      (route.get("/me") as RouteWithAuth).auth().handle(({ ctx }) => ({
+        sub: (ctx.user as { sub: string }).sub,
+      }))
+
+    const appA = app({ routes: [makeRoute()], plugins: [pluginA] })
+    const appB = app({ routes: [makeRoute()], plugins: [pluginB] })
+
+    const tokenA = await signJwt({ sub: "alice", exp: Math.floor(Date.now() / 1000) + 60 }, SECRET)
+    const tokenB = await signJwt({ sub: "bob", exp: Math.floor(Date.now() / 1000) + 60 }, SECRET_2)
+
+    expect(
+      (
+        await appA.fetch(
+          new Request("http://local/me", { headers: { authorization: `Bearer ${tokenA}` } }),
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await appA.fetch(
+          new Request("http://local/me", { headers: { authorization: `Bearer ${tokenB}` } }),
+        )
+      ).status,
+    ).toBe(401)
+    expect(
+      (
+        await appB.fetch(
+          new Request("http://local/me", { headers: { authorization: `Bearer ${tokenB}` } }),
+        )
+      ).status,
+    ).toBe(200)
+    expect(
+      (
+        await appB.fetch(
+          new Request("http://local/me", { headers: { authorization: `Bearer ${tokenA}` } }),
+        )
+      ).status,
+    ).toBe(401)
+  })
 })
 
 describe("@hyper/auth-jwt rejects", () => {
@@ -210,5 +272,44 @@ describe("@hyper/auth-jwt rejects", () => {
     const res = await get(critToken)
     expect(res.status).toBe(401)
     expect(res.body).toContain("invalid_token")
+  })
+
+  test("loadUser rejects every falsy return value (sync and async)", async () => {
+    const falsyBySub: Record<string, unknown> = {
+      zero: 0,
+      empty: "",
+      falseVal: false,
+      nan: Number.NaN,
+      nullVal: null,
+      undefVal: undefined,
+    }
+    for (const asyncMode of [false, true]) {
+      const appFalsy = new Hyper()
+        .use(
+          authJwt({
+            secret: SECRET,
+            loadUser: (p) => {
+              const val = p.sub && p.sub in falsyBySub ? falsyBySub[p.sub] : { id: p.sub }
+              return asyncMode ? Promise.resolve(val) : val
+            },
+          }),
+        )
+        .get("/me", ({ ctx }) => ({ user: ctx.user }))
+        .build()
+
+      for (const sub of Object.keys(falsyBySub)) {
+        const tok = await signJwt({ sub })
+        const res = await appFalsy.fetch(
+          new Request("http://local/me", { headers: { authorization: `Bearer ${tok}` } }),
+        )
+        expect(res.status, `${asyncMode ? "async" : "sync"}:${sub}`).toBe(401)
+        expect(await res.text()).toContain("unknown_user")
+      }
+      const okTok = await signJwt({ sub: "valid" })
+      const okRes = await appFalsy.fetch(
+        new Request("http://local/me", { headers: { authorization: `Bearer ${okTok}` } }),
+      )
+      expect(okRes.status).toBe(200)
+    }
   })
 })

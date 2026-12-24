@@ -101,6 +101,7 @@ async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<Hea
   let timer: ReturnType<typeof setTimeout> | null = null
   try {
     const work = Promise.resolve().then(() => fn())
+    if (timeoutMs > 0) work.catch(() => {})
     const outcome =
       timeoutMs > 0
         ? await Promise.race([
@@ -152,13 +153,11 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
   let draining = false
   let cachedReport: HealthReport | null = null
   let cachedAt = 0
+  let inFlight: Promise<HealthReport> | null = null
+  let generation = 0
 
-  const runChecks = async (): Promise<HealthReport> => {
+  const executeChecks = async (gen: number): Promise<HealthReport> => {
     const now = Date.now()
-    if (!draining && cacheMs > 0 && cachedReport !== null && now - cachedAt < cacheMs) {
-      return cachedReport
-    }
-
     const entries = [...checkMap.entries()]
     const results = await Promise.all(
       entries.map(async ([name, entry]) => {
@@ -182,7 +181,7 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
       // Log once per outage: probes run every few seconds.
       if (!failing.has(name)) console.error(`hyper: health check "${name}" failed:`, res.message)
       failing.add(name)
-      const { message: _hidden, ...safe } = res
+      const { message: _hiddenMessage, details: _hiddenDetails, ...safe } = res
       checks[name] = exposeErrors ? res : safe
     }
 
@@ -194,11 +193,37 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
       checks,
     }
 
-    if (!draining && cacheMs > 0) {
+    if (!draining && cacheMs > 0 && gen === generation) {
       cachedReport = report
-      cachedAt = now
+      cachedAt = Date.now()
     }
     return report
+  }
+
+  const runChecks = (): Promise<HealthReport> => {
+    const now = Date.now()
+    if (!draining && cacheMs > 0 && cachedReport !== null && now - cachedAt < cacheMs) {
+      return Promise.resolve(cachedReport)
+    }
+    if (!draining && cacheMs > 0 && inFlight !== null) {
+      return inFlight
+    }
+
+    const gen = generation
+    const pending = executeChecks(gen)
+    if (!draining && cacheMs > 0) {
+      inFlight = pending
+      pending.finally(() => {
+        if (inFlight === pending) inFlight = null
+      })
+    }
+    return pending
+  }
+
+  const invalidate = (): void => {
+    generation++
+    cachedReport = null
+    inFlight = null
   }
 
   return {
@@ -207,15 +232,15 @@ export function createHealthController(config: HealthConfig = {}): HealthControl
     },
     setDraining(val: boolean): void {
       draining = val
-      cachedReport = null
+      invalidate()
     },
     registerCheck(name: string, check: HealthCheck): void {
       checkMap.set(name, check)
-      cachedReport = null
+      invalidate()
     },
     removeCheck(name: string): void {
       checkMap.delete(name)
-      cachedReport = null
+      invalidate()
     },
     runChecks,
   }

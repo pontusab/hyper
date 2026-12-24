@@ -80,7 +80,23 @@ export function fetchTransport(cfg: FetchTransportConfig): Transport {
   }
 }
 
+const SCHEME_RE = /^[a-zA-Z][a-zA-Z0-9+.-]*:/
+
 function joinUrl(cleanBase: string, path: string): string {
-  if (path.startsWith("http:") || path.startsWith("https:")) return path
+  const trimmed = path.trimStart()
+  if (trimmed.startsWith("//") || trimmed.startsWith("/\\") || trimmed.startsWith("\\")) {
+    throw new Error(`fetchTransport: protocol-relative path "${path}" is not allowed`)
+  }
+  if (SCHEME_RE.test(trimmed)) {
+    if (cleanBase.length > 0) {
+      throw new Error(
+        `fetchTransport: absolute URL "${path}" is not allowed when baseUrl is configured`,
+      )
+    }
+    if (!/^https?:/i.test(trimmed)) {
+      throw new Error(`fetchTransport: unsupported URL scheme in "${path}"`)
+    }
+    return trimmed
+  }
   return path.charCodeAt(0) === 47 /* '/' */ ? `${cleanBase}${path}` : `${cleanBase}/${path}`
 }

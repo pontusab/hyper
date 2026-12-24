@@ -15,7 +15,7 @@ export interface RedisRateLimitOptions {
 
 // One script, so a crash between the two commands can't leave a count that never resets.
 const TAKE = `local n = redis.call('INCR', KEYS[1])
-if n == 1 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
+if n == 1 or redis.call('PTTL', KEYS[1]) < 0 then redis.call('PEXPIRE', KEYS[1], ARGV[1]) end
 return {n, redis.call('PTTL', KEYS[1])}`
 
 export function redisRateLimit(opts: RedisRateLimitOptions = {}): RateLimitStore {

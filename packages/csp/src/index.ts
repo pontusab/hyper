@@ -8,9 +8,9 @@
  *   form-action 'none'; object-src 'none'; upgrade-insecure-requests
  *
  * Consumers that serve HTML can provide a tighter HTML-shaped policy
- * using `csp({ directives: {...} })`. Per-response nonces are
- * minted when `noncePlaceholder` is set — the handler can read the
- * nonce from `ctx.cspNonce` and inject it into inline `<script>` tags.
+ * using `csp({ directives: {...} })`. Per-response nonces are minted
+ * when `nonce: true` is set — the handler can read the nonce from
+ * `ctx.cspNonce` and inject it into inline `<script>` tags.
  */
 
 import { randomBytes } from "node:crypto"
@@ -84,6 +84,11 @@ export function csp(config: CspConfig = {}): HyperPlugin {
     directives["report-uri"] = [config.reportUri]
   }
   for (const name in directives) {
+    if (name.length === 0 || /[\r\n\0;\s]/.test(name)) {
+      throw new Error(
+        `@hyper/csp: directive name "${name}" contains an invalid character (CR, LF, NUL, ';', or whitespace).`,
+      )
+    }
     const values = directives[name]!
     for (let i = 0; i < values.length; i++) {
       if (/[\r\n\0;]/.test(values[i]!)) {
@@ -93,6 +98,15 @@ export function csp(config: CspConfig = {}): HyperPlugin {
       }
     }
   }
+  const extraHeaders = config.headers
+  const permissionsPolicy = extraHeaders?.permissionsPolicy
+  const referrerPolicy = extraHeaders?.referrerPolicy
+  if (permissionsPolicy !== undefined && /[\r\n\0]/.test(permissionsPolicy)) {
+    throw new Error("@hyper/csp: `permissionsPolicy` must not contain control characters.")
+  }
+  if (referrerPolicy !== undefined && /[\r\n\0]/.test(referrerPolicy)) {
+    throw new Error("@hyper/csp: `referrerPolicy` must not contain control characters.")
+  }
   const header = config.reportOnly
     ? "content-security-policy-report-only"
     : "content-security-policy"
@@ -101,8 +115,8 @@ export function csp(config: CspConfig = {}): HyperPlugin {
     ? JSON.stringify({ group: "csp", max_age: 10886400, endpoints: [{ url: config.reportUri }] })
     : null
 
-  // Pre-serialize constant CSP directives once at boot to avoid per-request allocations.
-  const staticValue = useNonce ? "" : serialize(directives)
+  // Pre-serialize constant CSP directives once at boot (also used on preRoute/404 when no nonce was minted).
+  const staticValue = serialize(directives)
 
   // In nonce mode, pre-serialize static directives and script-src/style-src prefixes once.
   let nonceStaticPrefix = ""
@@ -122,9 +136,6 @@ export function csp(config: CspConfig = {}): HyperPlugin {
     styleBase = stVals && stVals.length > 0 ? `style-src ${stVals.join(" ")} ` : "style-src "
   }
 
-  const extraHeaders = config.headers
-  const permissionsPolicy = extraHeaders?.permissionsPolicy
-  const referrerPolicy = extraHeaders?.referrerPolicy
   const coep = extraHeaders?.crossOriginEmbedderPolicy
   const coop = extraHeaders?.crossOriginOpenerPolicy
   const corp = extraHeaders?.crossOriginResourcePolicy
@@ -141,8 +152,8 @@ export function csp(config: CspConfig = {}): HyperPlugin {
         const nonceTok = `'nonce-${n}'`
         const dyn = `${scriptBase}${nonceTok}; ${styleBase}${nonceTok}`
         rh.set(header, nonceStaticPrefix ? `${nonceStaticPrefix}; ${dyn}` : dyn)
-      } else if (nonceStaticPrefix) {
-        rh.set(header, nonceStaticPrefix)
+      } else if (staticValue) {
+        rh.set(header, staticValue)
       }
     } else if (staticValue) {
       rh.set(header, staticValue)

@@ -1,5 +1,5 @@
-import { describe, expect, test } from "bun:test"
-import { Hyper } from "@hyper/core"
+import { describe, expect, spyOn, test } from "bun:test"
+import { Hyper, HyperError } from "@hyper/core"
 import { WorkOS } from "@workos-inc/node"
 import { type WorkOSAuthenticator, requireSession, workosAuth, workosWebhook } from "../index.ts"
 
@@ -120,9 +120,96 @@ describe("@hyper/workos", () => {
     ).toBe(true)
   })
 
-  test("refuses short cookiePassword at boot", () => {
+  test("refuses short cookiePassword and unsafe cookie options at boot", () => {
     const client = fakeWorkOS({})
     expect(() => workosAuth(client, { cookiePassword: "too-short" })).toThrow(TypeError)
+    for (const cookieName of ["", "bad;name", "bad\r\nname", "bad=name", "bad name"]) {
+      expect(() => workosAuth(client, { cookiePassword: PASSWORD, cookieName })).toThrow(TypeError)
+    }
+    for (const path of ["/; Secure", "/\r\nSet-Cookie: evil=1", "/foo\nbar"]) {
+      expect(() => workosAuth(client, { cookiePassword: PASSWORD, cookie: { path } })).toThrow(
+        TypeError,
+      )
+    }
+    for (const domain of ["acme.test; Path=/", "acme.test\r\nX: 1", "acme test"]) {
+      expect(() => workosAuth(client, { cookiePassword: PASSWORD, cookie: { domain } })).toThrow(
+        TypeError,
+      )
+    }
+    expect(() =>
+      workosAuth(client, {
+        cookiePassword: PASSWORD,
+        cookie: { sameSite: "none", secure: false },
+      }),
+    ).toThrow(TypeError)
+    expect(() =>
+      workosAuth(client, {
+        cookiePassword: PASSWORD,
+        cookie: { sameSite: "none" },
+      }),
+    ).not.toThrow()
+    expect(() =>
+      workosAuth(client, {
+        cookiePassword: PASSWORD,
+        cookie: { sameSite: "none", secure: true },
+      }),
+    ).not.toThrow()
+  })
+
+  test("autoRefresh preserves rotated Set-Cookie on thrown HyperError and 500 errors, and tags middleware", async () => {
+    const client = fakeWorkOS({
+      sealed_expired: { authenticated: false, refreshTo: "sealed_fresh" },
+      sealed_fresh: {
+        authenticated: true,
+        user: { id: "user_01", email: "ada@acme.test" },
+        sessionId: "sess_02",
+      },
+    })
+
+    const app = new Hyper()
+      .use(workosAuth(client, { cookiePassword: PASSWORD, autoRefresh: true }))
+      .get("/forbidden", async ({ ctx }) => {
+        await ctx.auth.require()
+        throw new HyperError({ status: 403, code: "forbidden", message: "Admins only." })
+      })
+      .get("/boom", async ({ ctx }) => {
+        await ctx.auth.require()
+        throw new Error("secret db password leaked")
+      })
+      .build()
+
+    expect(app.routeList[0]?.middlewareTags).toContain("@hyper/workos")
+
+    const r403 = await app.fetch(
+      new Request("http://localhost/forbidden", {
+        headers: { cookie: "wos-session=sealed_expired" },
+      }),
+    )
+    expect(r403.status).toBe(403)
+    expect(await r403.json()).toMatchObject({
+      error: { code: "forbidden", message: "Admins only." },
+    })
+    expect(r403.headers.getSetCookie().some((c) => c.startsWith("wos-session=sealed_fresh"))).toBe(
+      true,
+    )
+
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const r500 = await app.fetch(
+        new Request("http://localhost/boom", {
+          headers: { cookie: "wos-session=sealed_expired" },
+        }),
+      )
+      expect(r500.status).toBe(500)
+      const body = await r500.text()
+      expect(body).not.toContain("secret db password")
+      expect(
+        r500.headers.getSetCookie().some((c) => c.startsWith("wos-session=sealed_fresh")),
+      ).toBe(true)
+      expect(logged).toHaveBeenCalledTimes(1)
+    } finally {
+      logged.mockRestore()
+    }
   })
 
   test("autoRefresh skips session.refresh() on invalid_session_cookie", async () => {

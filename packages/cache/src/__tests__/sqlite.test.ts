@@ -34,6 +34,17 @@ describe("@hyper/cache/sqlite", () => {
     expect(await s.get("c")).toBeDefined()
     s.close()
   })
+
+  test("enforces ttlMs expiry, prunes expired rows in sweep, and supports disposal", async () => {
+    const s = sqliteCache({ path: ":memory:", maxEntries: 10 })
+    const body = new Uint8Array([1, 2, 3])
+    await s.set("short", { status: 200, headers: {}, body, etag: "s", createdAt: Date.now() }, 15)
+    expect(await s.get("short")).toBeDefined()
+    await Bun.sleep(25)
+    expect(await s.get("short")).toBeUndefined()
+    s.sweep()
+    await s[Symbol.asyncDispose]()
+  })
 })
 
 test("creates the folder of its database", async () => {

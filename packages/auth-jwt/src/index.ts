@@ -7,8 +7,7 @@
  *   // Protects every route in the app, except those with `meta: { auth: false }`.
  *   app({ plugins: [authJwtPlugin({ secret: env.JWT_SECRET })] })
  *
- * The plugin also installs `route.auth()`, sugar for `.meta({ auth: true })`
- * plus the same middleware.
+ * The plugin also installs `route.auth()`, sugar for `.meta({ auth: true })`.
  */
 
 import { HyperError, RouteBuilder, applyMiddleware, isThenable, tagMiddleware } from "@hyper/core"
@@ -18,7 +17,14 @@ import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } fro
 
 export { JwksUnavailableError, compileJwksVerifier } from "./jwks.ts"
 export type { JwksOptions, JwksVerifier, JwksVerifyOptions } from "./jwks.ts"
-export { JwtError, compileJwtVerifier, verifyJwt, verifyJwtSync } from "./jwt.ts"
+export {
+  JwtError,
+  MIN_JWT_SECRET_BYTES,
+  compileJwtVerifier,
+  validateJwtSecret,
+  verifyJwt,
+  verifyJwtSync,
+} from "./jwt.ts"
 export type {
   CompiledJwtVerifier,
   HmacAlgorithm,
@@ -41,37 +47,10 @@ export interface AuthUser {
 
 /** Set one of `secret`, `publicKey`, or `jwksUrl`. */
 export interface AuthJwtConfig extends VerifyOptions, Partial<JwksOptions> {
-  /** Optional: map verified payload → ctx.user. Returning `null` or `undefined` rejects the request. */
+  /** Optional: map verified payload → ctx.user. Returning any falsy value rejects the request. */
   readonly loadUser?: (payload: JwtPayload) => unknown | Promise<unknown>
   /** Optional: where to look for the token. Default: Authorization: Bearer … */
   readonly extract?: (req: Request) => string | null
-  /**
-   * Opt out of the 32-byte secret length check. Off by default — a secret
-   * shorter than 32 bytes is a bootable footgun and Hyper fails fast.
-   */
-  readonly allowShortSecret?: boolean
-}
-
-/** Minimum secret length we enforce at boot. 32 bytes = 256 bits. */
-export const MIN_JWT_SECRET_BYTES = 32
-
-/** Validates a JWT secret against the minimum-length rule. Throws with why/fix. */
-export function validateJwtSecret(
-  secret: string | Uint8Array | undefined,
-  opts: { readonly allowShort?: boolean } = {},
-): void {
-  if (opts.allowShort) return
-  const bytes =
-    secret === undefined
-      ? 0
-      : typeof secret === "string"
-        ? new TextEncoder().encode(secret).byteLength
-        : secret.byteLength
-  if (bytes < MIN_JWT_SECRET_BYTES) {
-    throw new Error(
-      `@hyper/auth-jwt: secret is ${bytes} bytes; minimum is ${MIN_JWT_SECRET_BYTES}. Why: short HS256 secrets are brute-forceable in hours on commodity hardware. Fix: generate a 32+ byte secret (e.g., \`openssl rand -base64 48\`) or pass \`allowShortSecret: true\` at your own risk.`,
-    )
-  }
 }
 
 declare module "@hyper/core" {
@@ -131,12 +110,12 @@ export function authJwt(config: AuthJwtConfig): Middleware {
       const userOrP = loadUser(payload)
       if (isThenable<unknown>(userOrP)) {
         return userOrP.then((u) => {
-          if (u === null || u === undefined) return unauthorized("unknown_user")
+          if (!u) return unauthorized("unknown_user")
           mutCtx.user = u
           return next()
         })
       }
-      if (userOrP === null || userOrP === undefined) return unauthorized("unknown_user")
+      if (!userOrP) return unauthorized("unknown_user")
       mutCtx.user = userOrP
     } else {
       mutCtx.user = { sub: payload.sub, scope: payload.scope }
@@ -152,9 +131,6 @@ function compileVerifier(config: AuthJwtConfig) {
       throw new Error("@hyper/auth-jwt: set only one of `secret`, `publicKey`, and `jwksUrl`.")
     }
     return compileJwksVerifier({ ...config, jwksUrl: config.jwksUrl })
-  }
-  if (config.publicKey === undefined) {
-    validateJwtSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
   }
   return compileJwtVerifier(config)
 }
@@ -192,21 +168,18 @@ function unauthorized(code: string): Response {
   return new Response(`{"error":"unauthorized","code":${JSON.stringify(code)}}`, getUnauthInit())
 }
 
-/** Marks routes that `.auth()` already wrapped, so the plugin doesn't verify them twice. */
-const APPLIED: unique symbol = Symbol("@hyper/auth-jwt/applied")
-
 /**
  * Requires a valid token on every route in the app, whatever the registration
  * order, including static text routes. Opt a route out with `meta: { auth: false }`.
  */
 export function authJwtPlugin(config: AuthJwtConfig): HyperPlugin {
   const mw = authJwt(config)
-  installAuthMethod(mw)
+  installAuthMethod()
   return {
     name: "@hyper/auth-jwt",
     transformRoute(route) {
       const meta = route.meta as Record<PropertyKey, unknown>
-      if (meta.auth === false || meta[APPLIED] === mw) return route
+      if (meta.auth === false) return route
       return applyMiddleware(route, [mw], route.path)
     },
   }
@@ -214,22 +187,20 @@ export function authJwtPlugin(config: AuthJwtConfig): HyperPlugin {
 
 /**
  * Install `.auth()` on the RouteBuilder prototype. Safe to call many times —
- * idempotent. Exported so tests and userland can pre-install without a plugin.
+ * idempotent. Tags routes with `meta: { auth: true }` so each app's
+ * `authJwtPlugin()` attaches its own verifier in `transformRoute`.
  */
-export function installAuthMethod(mw: Middleware): void {
+export function installAuthMethod(_mw?: Middleware): void {
   const proto = (
     RouteBuilder as unknown as {
       prototype: {
         auth?: () => unknown
-        use: (m: Middleware) => unknown
-        meta: (m: Record<PropertyKey, unknown>) => { use: (m: Middleware) => unknown }
+        meta: (m: Record<PropertyKey, unknown>) => unknown
       }
     }
   ).prototype
   if (proto.auth) return
-  proto.auth = function auth(this: {
-    meta: (m: Record<PropertyKey, unknown>) => { use: (m: Middleware) => unknown }
-  }) {
-    return this.meta({ auth: true, [APPLIED]: mw }).use(mw)
+  proto.auth = function auth(this: { meta: (m: Record<PropertyKey, unknown>) => unknown }) {
+    return this.meta({ auth: true })
   }
 }

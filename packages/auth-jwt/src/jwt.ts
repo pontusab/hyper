@@ -54,6 +54,39 @@ export interface VerifyOptions {
   readonly issuer?: string
   readonly audience?: string
   readonly clockToleranceSec?: number
+  /**
+   * Opt out of the 32-byte secret length check. Off by default — a secret
+   * shorter than 32 bytes is a bootable footgun and Hyper fails fast.
+   * Empty or missing secrets are always rejected.
+   */
+  readonly allowShortSecret?: boolean
+}
+
+/** Minimum secret length we enforce at boot. 32 bytes = 256 bits. */
+export const MIN_JWT_SECRET_BYTES = 32
+
+/** Validates a JWT secret against the minimum-length rule. Throws with why/fix. */
+export function validateJwtSecret(
+  secret: string | Uint8Array | undefined,
+  opts: { readonly allowShort?: boolean } = {},
+): void {
+  const bytes =
+    secret === undefined
+      ? 0
+      : typeof secret === "string"
+        ? Buffer.byteLength(secret, "utf8")
+        : secret.byteLength
+  if (bytes === 0) {
+    throw new Error(
+      `@hyper/auth-jwt: secret is missing or empty; minimum is ${MIN_JWT_SECRET_BYTES} bytes. Why: an empty HMAC secret allows anyone to forge tokens. Fix: generate a 32+ byte secret (e.g., \`openssl rand -base64 48\`).`,
+    )
+  }
+  if (opts.allowShort) return
+  if (bytes < MIN_JWT_SECRET_BYTES) {
+    throw new Error(
+      `@hyper/auth-jwt: secret is ${bytes} bytes; minimum is ${MIN_JWT_SECRET_BYTES}. Why: short HS256 secrets are brute-forceable in hours on commodity hardware. Fix: generate a 32+ byte secret (e.g., \`openssl rand -base64 48\`) or pass \`allowShortSecret: true\` at your own risk.`,
+    )
+  }
 }
 
 export class JwtError extends Error {
@@ -239,7 +272,7 @@ function isNumericDate(value: unknown): boolean {
   return value === undefined || (typeof value === "number" && Number.isFinite(value))
 }
 
-const DEFAULT_ALGS: ReadonlySet<string> = new Set(["HS256"])
+const DEFAULT_ALGS: ReadonlySet<string> = /* @__PURE__ */ new Set(["HS256"])
 
 export interface CompiledJwtVerifier {
   verify(token: string): { header: JwtHeader; payload: JwtPayload }
@@ -266,17 +299,15 @@ export function compileJwtVerifier(options: VerifyOptions): CompiledJwtVerifier 
   }
 
   const allowed = allowedAlgorithms(options.algorithms, "secret")
-  const secret = options.secret
+  validateJwtSecret(options.secret, { allowShort: options.allowShortSecret ?? false })
+  const secret = options.secret!
   const secretBuf =
-    secret === undefined
-      ? null
-      : typeof secret === "string"
-        ? Buffer.from(secret, "utf8")
-        : Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength)
+    typeof secret === "string"
+      ? Buffer.from(secret, "utf8")
+      : Buffer.from(secret.buffer, secret.byteOffset, secret.byteLength)
   return {
     verify(token) {
       const jwt = parseJwt(token, allowed)
-      if (secretBuf === null) throw new JwtError("no_secret", "secret required for HMAC")
       const hash = HMAC_ALG[jwt.header.alg as HmacAlgorithm]
       const expected = createHmac(hash, secretBuf).update(jwt.signed).digest()
       if (expected.length !== jwt.signature.length || !timingSafeEqual(expected, jwt.signature)) {

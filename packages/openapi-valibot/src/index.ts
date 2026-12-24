@@ -15,6 +15,15 @@ interface ValibotSchema {
   readonly kind: "schema"
   readonly type: string
   readonly expects?: string
+  readonly default?: unknown
+  readonly wrapped?: ValibotSchema
+  readonly entries?: Readonly<Record<string, ValibotSchema>>
+  readonly item?: ValibotSchema
+  readonly items?: readonly ValibotSchema[]
+  readonly value?: ValibotSchema
+  readonly rest?: ValibotSchema
+  readonly options?: readonly unknown[]
+  readonly literal?: unknown
   readonly pipe?: readonly ValibotPipeItem[]
   readonly [k: string]: unknown
 }
@@ -23,6 +32,9 @@ interface ValibotPipeItem {
   readonly kind: "schema" | "validation" | "transformation" | "metadata"
   readonly type: string
   readonly requirement?: unknown
+  readonly title?: unknown
+  readonly description?: unknown
+  readonly examples?: unknown
   readonly [k: string]: unknown
 }
 
@@ -44,17 +56,17 @@ const FORMATS: Readonly<Record<string, string>> = {
 }
 
 /** Transformations whose output has the same shape as their input. */
-const SHAPE_PRESERVING: ReadonlySet<string> = new Set([
-  "trim",
-  "trim_start",
-  "trim_end",
-  "to_lower_case",
-  "to_upper_case",
-  "normalize",
-  "readonly",
-  "brand",
-  "flavor",
-])
+const SHAPE_PRESERVING: Readonly<Record<string, true>> = {
+  trim: true,
+  trim_start: true,
+  trim_end: true,
+  to_lower_case: true,
+  to_upper_case: true,
+  normalize: true,
+  readonly: true,
+  brand: true,
+  flavor: true,
+}
 
 /** `v.pipe(v.unknown(), v.toNumber())` accepts anything, so document the target type. */
 const COERCED: Readonly<Record<string, string>> = {
@@ -67,7 +79,7 @@ function applyValidation(out: JsonSchema, item: ValibotPipeItem): void {
   const req = item.requirement
   const isArray = out.type === "array"
   const isNumber = out.type === "number" || out.type === "integer"
-  const format = FORMATS[item.type]
+  const format = Object.hasOwn(FORMATS, item.type) ? FORMATS[item.type] : undefined
   if (format !== undefined) {
     out.format = format
     return
@@ -125,7 +137,9 @@ function applyMetadata(out: JsonSchema, item: ValibotPipeItem): void {
 }
 
 function pipeToJson(pipe: readonly ValibotPipeItem[]): JsonSchema {
-  const out: JsonSchema = { ...toJson(pipe[0] as unknown as ValibotSchema) }
+  const root = pipe[0]
+  if (!isValibot(root)) return {}
+  const out: JsonSchema = { ...toJson(root) }
   // Once a transformation changes the shape, later checks describe the output, not the input.
   let describesInput = true
   for (let i = 1; i < pipe.length; i++) {
@@ -137,9 +151,9 @@ function pipeToJson(pipe: readonly ValibotPipeItem[]): JsonSchema {
     } else if (item.kind === "validation") {
       applyValidation(out, item)
     } else if (item.kind === "transformation") {
-      const coerced = COERCED[item.type]
+      const coerced = Object.hasOwn(COERCED, item.type) ? COERCED[item.type] : undefined
       if (coerced !== undefined && Object.keys(out).length === 0) out.type = coerced
-      else if (!SHAPE_PRESERVING.has(item.type)) describesInput = false
+      else if (!Object.hasOwn(SHAPE_PRESERVING, item.type)) describesInput = false
     }
   }
   return out
@@ -150,7 +164,8 @@ function isOptional(v: ValibotSchema): boolean {
 }
 
 function wrappedToJson(v: ValibotSchema): JsonSchema {
-  const j = toJson((v as unknown as { wrapped: ValibotSchema }).wrapped)
+  if (!v.wrapped) return {}
+  const j = toJson(v.wrapped)
   const fallback = v.default
   return fallback === undefined || typeof fallback === "function" ? j : { ...j, default: fallback }
 }
@@ -169,7 +184,7 @@ function nullable(j: JsonSchema): JsonSchema {
 }
 
 function objectToJson(v: ValibotSchema): JsonSchema {
-  const entries = (v as unknown as { entries: Record<string, ValibotSchema> }).entries
+  const entries = v.entries ?? {}
   const properties: Record<string, JsonSchema> = {}
   const required: string[] = []
   for (const [k, sub] of Object.entries(entries)) {
@@ -181,9 +196,10 @@ function objectToJson(v: ValibotSchema): JsonSchema {
     properties,
     ...(required.length > 0 && { required }),
     ...(v.type === "strict_object" && { additionalProperties: false }),
-    ...(v.type === "object_with_rest" && {
-      additionalProperties: toJson((v as unknown as { rest: ValibotSchema }).rest),
-    }),
+    ...(v.type === "object_with_rest" &&
+      v.rest !== undefined && {
+        additionalProperties: toJson(v.rest),
+      }),
   }
 }
 
@@ -199,22 +215,20 @@ function toJson(v: ValibotSchema): JsonSchema {
     case "null":
       return { type: "null" }
     case "literal":
-      return { const: (v as unknown as { literal: unknown }).literal }
+      return { const: v.literal }
     case "picklist":
     case "enum":
-      return { enum: (v as unknown as { options: readonly unknown[] }).options }
-    case "array": {
-      const item = (v as unknown as { item: ValibotSchema }).item
-      return { type: "array", items: toJson(item) }
-    }
+      return { enum: v.options ?? [] }
+    case "array":
+      return v.item ? { type: "array", items: toJson(v.item) } : { type: "array" }
     case "tuple": {
-      const items = (v as unknown as { items: readonly ValibotSchema[] }).items
+      const items = v.items ?? []
       return { type: "array", prefixItems: items.map(toJson), minItems: items.length }
     }
-    case "record": {
-      const value = (v as unknown as { value: ValibotSchema }).value
-      return { type: "object", additionalProperties: toJson(value) }
-    }
+    case "record":
+      return v.value
+        ? { type: "object", additionalProperties: toJson(v.value) }
+        : { type: "object" }
     case "object":
     case "loose_object":
     case "strict_object":
@@ -227,22 +241,19 @@ function toJson(v: ValibotSchema): JsonSchema {
     case "nullish":
       return nullable(wrappedToJson(v))
     case "non_optional":
-      return toJson((v as unknown as { wrapped: ValibotSchema }).wrapped)
+      return v.wrapped ? toJson(v.wrapped) : {}
     case "non_nullable":
     case "non_nullish": {
-      const inner = (v as unknown as { wrapped: ValibotSchema }).wrapped
+      const inner = v.wrapped
+      if (!inner) return {}
       const allowsNull = inner.type === "nullable" || inner.type === "nullish"
       return allowsNull ? wrappedToJson(inner) : toJson(inner)
     }
     case "union":
-    case "variant": {
-      const opts = (v as unknown as { options: readonly ValibotSchema[] }).options
-      return { anyOf: opts.map(toJson) }
-    }
-    case "intersect": {
-      const opts = (v as unknown as { options: readonly ValibotSchema[] }).options
-      return { allOf: opts.map(toJson) }
-    }
+    case "variant":
+      return { anyOf: (v.options ?? []).filter(isValibot).map(toJson) }
+    case "intersect":
+      return { allOf: (v.options ?? []).filter(isValibot).map(toJson) }
     default:
       return {}
   }

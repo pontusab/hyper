@@ -151,12 +151,21 @@ describe("@hyper/openapi", () => {
       title: "Legacy Docs",
       specUrl: "/api/openapi.json",
       ui: "swagger",
+      nonce: "r4nd0m",
     })
     const swaggerDoc = await swagger.docs(new Request("http://local/docs")).text()
     expect(swaggerDoc).toContain("swagger-ui")
     expect(swaggerDoc).toContain("<title>Legacy Docs</title>")
     expect(swaggerDoc).toContain('"/api/openapi.json"')
+    expect(swaggerDoc).toContain('<style nonce="r4nd0m">')
+    expect(swaggerDoc).toContain('<script nonce="r4nd0m">')
     expect(swaggerHtml({ title: "Standalone" })).toContain("swagger-ui")
+    expect(swaggerHtml({ nonce: 'abc" onload="evil()' })).toContain(
+      '<script nonce="abc&quot; onload=&quot;evil()">',
+    )
+    expect(swaggerHtml({ nonce: 'abc" onload="evil()' })).toContain(
+      '<style nonce="abc&quot; onload=&quot;evil()">',
+    )
   })
 
   test("scalarHtml escapes HTML/script breakouts and preserves custom scalar sources", () => {

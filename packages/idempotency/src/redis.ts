@@ -21,8 +21,8 @@ return 0`
 export function redisIdempotency(opts: RedisIdempotencyOptions = {}): IdempotencyStore {
   const client = opts.client ?? redis
   const prefix = opts.prefix ?? "hyper:idempotency:"
-  // A request that outlived its lock mustn't release the one another server has taken since.
-  const held = new Map<string, string>()
+  // A request that outlived its lock mustn't release the one another server or request has taken since.
+  const held = new Map<string, string[]>()
   return {
     async get(key) {
       const value = await client.get(`${prefix}response:${key}`)
@@ -32,25 +32,42 @@ export function redisIdempotency(opts: RedisIdempotencyOptions = {}): Idempotenc
       const args = [`${prefix}response:${key}`, JSON.stringify(value), "PX", wholeMs(ttlMs)]
       await client.send("SET", args)
     },
-    async lock(key, ttlMs) {
-      const token = crypto.randomUUID()
+    async lock(key, ttlMs, owner) {
+      const token = owner ?? crypto.randomUUID()
       const args = [`${prefix}lock:${key}`, token, "NX", "PX", wholeMs(ttlMs)]
       if ((await client.send("SET", args)) === null) return false
-      held.set(key, token)
+      if (owner === undefined) {
+        const list = held.get(key)
+        if (list !== undefined) list.push(token)
+        else held.set(key, [token])
+      }
       return true
     },
-    async unlock(key) {
-      const token = held.get(key)
+    async unlock(key, owner) {
+      const token = owner ?? shiftToken(held, key)
       if (token === undefined) return
-      held.delete(key)
       await client.send("EVAL", [UNLOCK, "1", `${prefix}lock:${key}`, token])
     },
-    async renew(key, ttlMs) {
-      const token = held.get(key)
+    async renew(key, ttlMs, owner) {
+      const token = owner ?? peekToken(held, key)
       if (token === undefined) return
       await client.send("EVAL", [RENEW, "1", `${prefix}lock:${key}`, token, wholeMs(ttlMs)])
     },
   }
+}
+
+function shiftToken(map: Map<string, string[]>, key: string): string | undefined {
+  const list = map.get(key)
+  if (list === undefined) return undefined
+  const token = list.shift()
+  if (list.length === 0) map.delete(key)
+  return token
+}
+
+function peekToken(map: Map<string, string[]>, key: string): string | undefined {
+  const list = map.get(key)
+  if (list === undefined || list.length === 0) return undefined
+  return list[list.length - 1]
 }
 
 /** Redis refuses fractions and anything below 1. */

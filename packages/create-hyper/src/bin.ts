@@ -12,8 +12,9 @@
  */
 
 import { spawn } from "node:child_process"
-import { mkdir, readdir } from "node:fs/promises"
+import { mkdir, readdir, stat } from "node:fs/promises"
 import { resolve } from "node:path"
+import { VERSION } from "./index.ts"
 
 interface Argv {
   readonly name: string | undefined
@@ -21,19 +22,20 @@ interface Argv {
   readonly force: boolean
   readonly help: boolean
   readonly extraArgs: readonly string[]
+  readonly error: string | undefined
 }
 
-const VALUE_FLAGS = new Set([
-  "--template",
-  "-t",
-  "--add",
-  "--components",
-  "--alias",
-  "--base-dir",
-  "--baseDir",
-  "--dir",
-  "-d",
-])
+const VALUE_FLAGS: Readonly<Record<string, true>> = {
+  "--template": true,
+  "-t": true,
+  "--add": true,
+  "--components": true,
+  "--alias": true,
+  "--base-dir": true,
+  "--baseDir": true,
+  "--dir": true,
+  "-d": true,
+}
 
 function parse(argv: readonly string[]): Argv {
   const positional: string[] = []
@@ -54,16 +56,39 @@ function parse(argv: readonly string[]): Argv {
       continue
     }
     if (a === "--template" || a === "-t") {
-      template = argv[++i] ?? template
+      const val = argv[i + 1]
+      if (val === undefined || val === "" || val.startsWith("-")) {
+        return {
+          name: positional[0],
+          template: undefined,
+          force,
+          help,
+          extraArgs,
+          error: `missing value for ${a}`,
+        }
+      }
+      template = val
+      i++
       continue
     }
     if (a.startsWith("--template=")) {
-      template = a.slice("--template=".length)
+      const val = a.slice("--template=".length)
+      if (val === "" || val.startsWith("-")) {
+        return {
+          name: positional[0],
+          template: undefined,
+          force,
+          help,
+          extraArgs,
+          error: `invalid value for --template: ${val || "(empty)"}`,
+        }
+      }
+      template = val
       continue
     }
     if (a.startsWith("-")) {
       extraArgs.push(a)
-      if (!a.includes("=") && VALUE_FLAGS.has(a)) {
+      if (!a.includes("=") && Object.hasOwn(VALUE_FLAGS, a)) {
         const next = argv[i + 1]
         if (next !== undefined && !next.startsWith("-")) {
           extraArgs.push(next)
@@ -74,7 +99,7 @@ function parse(argv: readonly string[]): Argv {
     }
     positional.push(a)
   }
-  return { name: positional[0], template, force, help, extraArgs }
+  return { name: positional[0], template, force, help, extraArgs, error: undefined }
 }
 
 function printHelp(): void {
@@ -108,24 +133,53 @@ Examples:
   bun create hyper my-api --template production --agent-rules -y`)
 }
 
+function errorCode(err: unknown): string | undefined {
+  return err !== null && typeof err === "object" && "code" in err
+    ? String((err as { code?: unknown }).code)
+    : undefined
+}
+
+async function prepareDir(dir: string, force: boolean): Promise<string | undefined> {
+  try {
+    const info = await stat(dir)
+    if (!info.isDirectory()) {
+      return `${dir} exists and is not a directory.`
+    }
+    const existing = await readdir(dir)
+    if (existing.length > 0 && !force) {
+      return `${dir} is not empty. Pass --force to overwrite.`
+    }
+    return undefined
+  } catch (err) {
+    if (errorCode(err) !== "ENOENT") {
+      return `cannot access ${dir}: ${err instanceof Error ? err.message : String(err)}`
+    }
+    await mkdir(dir, { recursive: true })
+    return undefined
+  }
+}
+
 async function main(): Promise<number> {
   const args = parse(process.argv.slice(2))
   if (args.help) {
     printHelp()
     return 0
   }
+  if (args.error !== undefined) {
+    console.error(`error: ${args.error}`)
+    return 1
+  }
 
-  const cliArgs = ["@usehyper/cli", "init"]
+  const cliArgs = [`@usehyper/cli@${VERSION}`, "init"]
   if (args.template) {
     cliArgs.push(args.template)
   }
 
   if (args.name) {
     const dir = resolve(process.cwd(), args.name)
-    await mkdir(dir, { recursive: true })
-    const existing = await readdir(dir).catch(() => [])
-    if (existing.length > 0 && !args.force) {
-      console.error(`error: ${dir} is not empty. Pass --force to overwrite.`)
+    const dirError = await prepareDir(dir, args.force)
+    if (dirError !== undefined) {
+      console.error(`error: ${dirError}`)
       return 1
     }
     cliArgs.push("--dir", dir)
@@ -146,4 +200,9 @@ async function main(): Promise<number> {
   })
 }
 
-main().then((code) => process.exit(code))
+main()
+  .then((code) => process.exit(code))
+  .catch((err) => {
+    console.error(`error: ${err instanceof Error ? err.message : String(err)}`)
+    process.exit(1)
+  })

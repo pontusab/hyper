@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import {
+  Hyper,
+  getRequestId as getCoreRequestId,
+  middlewareTag,
+  ok,
+  setRequestId,
+} from "@hyper/core"
 import { contextStorage, getContext, getRequest, getRequestId, tryGetContext } from "../index.ts"
 
 async function deepHelper(): Promise<{
@@ -51,5 +57,32 @@ describe("@hyper/context-storage", () => {
     const body = (await res.json()) as { id: string }
     // A random ID can contain "bad", which is valid hex.
     expect(body.id).toMatch(/^[0-9a-f-]{36}$/)
+  })
+
+  test("reuses existing core request ID, handles immutable headers, and tags middleware", async () => {
+    const app = new Hyper()
+      .use(({ ctx, next }) => {
+        setRequestId(ctx, "preexisting-core-id")
+        return next()
+      })
+      .use(contextStorage())
+      .get("/id", ({ ctx }) =>
+        ok({ ctxId: ctx.requestId, coreId: getCoreRequestId(ctx), alsId: getRequestId() }),
+      )
+      .get("/redir", () => Response.redirect("https://example.com/", 302))
+
+    const res = await app.fetch(new Request("http://local/id"))
+    expect(await res.json()).toEqual({
+      ctxId: "preexisting-core-id",
+      coreId: "preexisting-core-id",
+      alsId: "preexisting-core-id",
+    })
+    expect(res.headers.get("x-request-id")).toBe("preexisting-core-id")
+
+    const redir = await app.fetch(new Request("http://local/redir"))
+    expect(redir.status).toBe(302)
+    expect(redir.headers.get("x-request-id")).toBe("preexisting-core-id")
+
+    expect(middlewareTag(contextStorage())).toBe("@hyper/context-storage")
   })
 })

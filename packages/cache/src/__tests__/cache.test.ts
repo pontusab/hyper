@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { Hyper, app, route } from "@hyper/core"
+import { Hyper, app, middlewareTag, route } from "@hyper/core"
 import { cache } from "../index.ts"
 
 describe("@hyper/cache", () => {
@@ -149,5 +149,28 @@ describe("@hyper/cache never shares private responses", () => {
     expect(full2.status).toBe(200)
     expect(full2.body).toBe("0123456789")
     expect(calls()).toBe(3)
+  })
+
+  test("does not cache responses with content-encoding even without Vary header", async () => {
+    const { get, calls } = setup(
+      {},
+      (_req, n) => new Response(`encoded-${n}`, { headers: { "content-encoding": "gzip" } }),
+    )
+    expect((await get()).body).toBe("encoded-1")
+    expect((await get()).body).toBe("encoded-2")
+    expect(calls()).toBe(2)
+  })
+
+  test("enforces maxEntryBytes and tags middleware", async () => {
+    const { get, calls } = setup(
+      { maxEntryBytes: 16 },
+      (_req, n) => new Response(`${n}:${"x".repeat(32)}`),
+    )
+    const r1 = await get()
+    const r2 = await get()
+    expect(r1.body.startsWith("1:")).toBe(true)
+    expect(r2.body.startsWith("2:")).toBe(true)
+    expect(calls()).toBe(2)
+    expect(middlewareTag(cache({ maxAge: 60 }))).toBe("@hyper/cache")
   })
 })

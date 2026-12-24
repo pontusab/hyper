@@ -15,6 +15,7 @@ import {
   HyperError,
   type Middleware,
   clientIp,
+  tagMiddleware,
 } from "@hyper/core"
 
 /** Any `@arcjet/bun` client created via `arcjet(...)` or `.withRule(...)`. */
@@ -78,18 +79,17 @@ export function arcjet<P extends Record<string, unknown> = Record<string, unknow
 ): Middleware {
   const { clientIp: ipOpts, props, failClosed = false, onDenied } = config
 
-  return async ({ req, ctx, next }) => {
+  const mw: Middleware = async ({ req, ctx, next }) => {
     const ip = clientIp(req, ipOpts)
     const extra = props ? await props({ req, ctx }) : ({} as P)
     const headers = new Headers(req.headers)
-    if (ip === null) {
-      // Never let untrusted client or CDN forwarding headers spoof an IP inside Arcjet.
-      for (const h of SPOOFABLE_IP_HEADERS) headers.delete(h)
-    }
+    // Never let untrusted client or CDN forwarding headers spoof an IP inside Arcjet.
+    for (const h of SPOOFABLE_IP_HEADERS) headers.delete(h)
     const safeReq = new Request(req.url, { method: req.method, headers })
 
+    const { ipSrc: _untrustedIpSrc, ...safeExtra } = extra as P & { readonly ipSrc?: unknown }
     const decision = await client.protect(safeReq, {
-      ...extra,
+      ...(safeExtra as P),
       ...(ip !== null && { ipSrc: ip }),
     })
 
@@ -141,4 +141,5 @@ export function arcjet<P extends Record<string, unknown> = Record<string, unknow
 
     return next()
   }
+  return tagMiddleware(mw, "@hyper/arcjet")
 }

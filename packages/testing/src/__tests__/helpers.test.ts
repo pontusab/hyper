@@ -1,9 +1,10 @@
 /** A test helper that hides a failure is worse than none. */
 import { describe, expect, test } from "bun:test"
-import { Hyper, createError, invoke } from "@hyper/core"
+import { Hyper, createError, invoke, route } from "@hyper/core"
 import * as v from "valibot"
 import { fuzzRoute } from "../fuzz.ts"
 import { asUser, call, captureEvents, snapshotManifest } from "../index.ts"
+import { expectRoute } from "../types.ts"
 
 test("asUser() signs in invoke()", async () => {
   const app = new Hyper().get("/me", ({ ctx }) => ({
@@ -38,6 +39,50 @@ test("captureEvents() sees every response, with the route's path", async () => {
   capture.stop()
   await call(app, "GET", "/users/1")
   expect(capture.events).toHaveLength(5)
+})
+
+test("captureEvents() supports Symbol.dispose and Symbol.asyncDispose", async () => {
+  const base = new Hyper().get("/ping", () => "pong").build()
+  const syncRes = captureEvents(base)
+  {
+    using _c = syncRes.capture
+    await call(syncRes.app, "GET", "/ping")
+  }
+  await call(syncRes.app, "GET", "/ping")
+  expect(syncRes.capture.events).toHaveLength(1)
+
+  const asyncRes = captureEvents(base)
+  {
+    await using _c = asyncRes.capture
+    await call(asyncRes.app, "GET", "/ping")
+  }
+  await call(asyncRes.app, "GET", "/ping")
+  expect(asyncRes.capture.events).toHaveLength(1)
+})
+
+test("expectRoute() checks __hyperRoute input and output with mutual type equality", () => {
+  const r = route
+    .post("/users")
+    .body(v.object({ name: v.string() }))
+    .handle(({ body }) => ({ id: "1", name: body.name }))
+
+  const okInput: true = expectRoute(r).input.toEqualTypeOf<{
+    params: unknown
+    query: unknown
+    body: { name: string }
+    headers: unknown
+  }>()
+  const okOutput: true = expectRoute(r).output.toEqualTypeOf<{ id: string; name: string }>()
+  expect(okInput).toBe(true)
+  expect(okOutput).toBe(true)
+
+  // @ts-expect-error widened output type must not satisfy mutual equality
+  const widenedOutput: true = expectRoute(r).output.toEqualTypeOf<{ id: string }>()
+  // @ts-expect-error unknown must not satisfy mutual equality
+  const unknownOutput: true = expectRoute(r).output.toEqualTypeOf<unknown>()
+  // @ts-expect-error widened input must not satisfy mutual equality
+  const widenedInput: true = expectRoute(r).input.toEqualTypeOf<unknown>()
+  void [widenedOutput, unknownOutput, widenedInput]
 })
 
 describe("snapshotManifest()", () => {

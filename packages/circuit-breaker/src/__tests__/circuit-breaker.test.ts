@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, HyperError, ok } from "@hyper/core"
+import { Hyper, HyperError, middlewareTag, ok } from "@hyper/core"
 import { type CircuitState, circuitBreaker, createCircuitBreaker } from "../index.ts"
 
 describe("@hyper/circuit-breaker", () => {
@@ -79,4 +79,46 @@ test("client errors don't trip the breaker", async () => {
   for (let i = 0; i < 5; i++) expect(() => breaker.execute(notFound)).toThrow()
   await expect(breaker.execute(async () => notFound())).rejects.toThrow()
   expect(breaker.state).toBe("closed")
+})
+
+test("stale timed-out half-open probe cannot corrupt newer circuit state, and middleware is tagged", async () => {
+  let now = 1_000
+  const breaker = createCircuitBreaker({
+    failureThreshold: 1,
+    resetTimeoutMs: 1_000,
+    halfOpenMaxProbes: 1,
+    successThreshold: 1,
+    now: () => now,
+  })
+  // Trip open
+  expect(() =>
+    breaker.execute(() => {
+      throw new Error("boom")
+    }),
+  ).toThrow("boom")
+  expect(breaker.state).toBe("open")
+
+  // Enter half-open with a hung probe
+  now += 1_000
+  let rejectHung!: (e: Error) => void
+  const hung = breaker.execute(
+    () =>
+      new Promise<string>((_resolve, reject) => {
+        rejectHung = reject
+      }),
+  ) as Promise<string>
+  expect(breaker.state).toBe("half-open")
+
+  // Probe times out; a second probe succeeds and closes the circuit
+  now += 1_000
+  expect(await breaker.execute(() => "ok")).toBe("ok")
+  expect(breaker.state).toBe("closed")
+
+  // Now the stale hung probe finally fails — must NOT re-open the healthy closed circuit
+  rejectHung(new Error("late failure"))
+  await expect(hung).rejects.toThrow("late failure")
+  expect(breaker.state).toBe("closed")
+
+  expect(middlewareTag(breaker.middleware())).toBe("@hyper/circuit-breaker")
+  expect(middlewareTag(circuitBreaker())).toBe("@hyper/circuit-breaker")
 })

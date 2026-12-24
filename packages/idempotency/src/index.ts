@@ -10,13 +10,20 @@
  *   - Server errors, `408`, `409`, `425` and `429` aren't stored, so a retry runs the handler.
  */
 
-import { type AppContext, type Middleware, coerce } from "@hyper/core"
-import { type IdempotencyStore, memoryStore } from "./store.ts"
+import {
+  type AppContext,
+  type ClientIpOptions,
+  type Middleware,
+  clientIp,
+  coerce,
+  tagMiddleware,
+} from "@hyper/core"
+import { type CachedResponse, type IdempotencyStore, memoryStore } from "./store.ts"
 
 export { memoryStore } from "./store.ts"
-export type { CachedResponse, IdempotencyStore } from "./store.ts"
+export type { CachedResponse, IdempotencyStore, MemoryStoreOptions } from "./store.ts"
 
-export interface IdempotencyConfig {
+export interface IdempotencyConfig extends ClientIpOptions {
   readonly store?: IdempotencyStore
   /** Default: 24h. */
   readonly ttlMs?: number
@@ -27,28 +34,38 @@ export interface IdempotencyConfig {
   readonly lockMs?: number
   /** Default: ["POST", "PUT", "PATCH", "DELETE"]. */
   readonly methods?: readonly string[]
+  /** Maximum response body bytes to buffer and store for replay. Default: 5 MiB. */
+  readonly maxEntryBytes?: number
   /**
    * Identifies the caller a key belongs to. It must stay the same across a retry. Default: the
-   * signed-in user, session, or API key; otherwise the request's credential headers.
+   * signed-in user, session, or API key; otherwise the request's credential headers, or the
+   * caller's socket IP (`clientIp()`). When none of those identify the caller, idempotency is
+   * skipped rather than sharing an anonymous bucket across callers. Return `null` to skip.
    */
-  readonly scope?: (args: { req: Request; ctx: AppContext }) => string
+  readonly scope?: (args: { req: Request; ctx: AppContext }) => string | null
 }
 
-const DEFAULT_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"])
+const DEFAULT_METHODS = /* @__PURE__ */ new Set(["POST", "PUT", "PATCH", "DELETE"])
 const DAY = 24 * 60 * 60 * 1000
+const DEFAULT_MAX_ENTRY_BYTES = 5 * 1024 * 1024
 
 export function idempotency(config: IdempotencyConfig = {}): Middleware {
   const store = config.store ?? memoryStore()
   const ttl = config.ttlMs ?? DAY
   const lockMs = config.lockMs ?? 5 * 60 * 1000
   const methods = config.methods ? new Set(config.methods) : DEFAULT_METHODS
-  const scopeOf = config.scope ?? callerScope
+  const maxEntryBytes = config.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
+  const scopeOf = config.scope ?? ((args) => callerScope(args, config))
 
-  return async ({ req, ctx, input, next }) => {
+  const mw: Middleware = async ({ req, ctx, input, next }) => {
+    if (req.headers.has("range")) return next()
     const key = methods.has(req.method) ? req.headers.get("idempotency-key") : null
     if (!key) return next()
 
-    const cacheKey = hash([scopeOf({ req, ctx }), key, req.method, req.url])
+    const caller = scopeOf({ req, ctx })
+    if (caller === null) return next()
+
+    const cacheKey = hash([caller, key, req.method, req.url])
     const fingerprint = await hashBody((input as { body?: unknown } | undefined)?.body)
 
     const replay = async (): Promise<Response | undefined> => {
@@ -58,8 +75,7 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
         return problem(422, "idempotency_key_reused", key)
       }
       const headers = new Headers(cached.headers)
-      const isBase64 = headers.get(ENCODING) === "base64"
-      headers.delete(ENCODING)
+      const isBase64 = cached.encoding === "base64"
       headers.set("idempotent-replayed", "true")
       const body = isBase64 ? Buffer.from(cached.body, "base64") : cached.body
       return new Response(cached.body === "" ? null : body, { status: cached.status, headers })
@@ -67,10 +83,11 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
 
     const cached = await replay()
     if (cached) return cached
-    if (!(await store.lock(cacheKey, lockMs))) {
+    const owner = crypto.randomUUID()
+    if (!(await store.lock(cacheKey, lockMs, owner))) {
       return problem(409, "idempotency_in_flight", key)
     }
-    const stopRenewing = keepLocked(store, cacheKey, lockMs)
+    const stopRenewing = keepLocked(store, cacheKey, lockMs, owner)
     try {
       // The first request may have finished between the lookup and the lock.
       const finished = await replay()
@@ -79,27 +96,47 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
       const out = await next()
       const res = out instanceof Response ? out : coerce(out)
       if (!isFinal(res)) return res
-      const { body, encoding } = encodeBody(await res.clone().bytes())
-      const headers: Record<string, string> = encoding ? { [ENCODING]: encoding } : {}
+      const bytes = await readBoundedBytes(res, maxEntryBytes)
+      if (bytes === null) return res
+      const { body, encoding } = encodeBody(bytes)
+      const headers: Record<string, string> = Object.create(null)
       res.headers.forEach((v, k) => {
         // Cookies are credentials: don't keep them in the store or issue them twice.
         if (k !== "set-cookie") headers[k] = v
       })
-      const value = { status: res.status, headers, body, createdAt: Date.now(), fingerprint }
+      const value: CachedResponse = {
+        status: res.status,
+        headers,
+        body,
+        createdAt: Date.now(),
+        fingerprint,
+        ...(encoding !== undefined && { encoding }),
+      }
       await store.set(cacheKey, value, ttl)
       return res
     } finally {
       stopRenewing()
-      await store.unlock(cacheKey)
+      try {
+        await store.unlock(cacheKey, owner)
+      } catch (e) {
+        console.error("@hyper/idempotency: releasing a lock failed:", e)
+      }
     }
   }
+
+  return tagMiddleware(mw, "@hyper/idempotency")
 }
 
-function keepLocked(store: IdempotencyStore, key: string, lockMs: number): () => void {
+function keepLocked(
+  store: IdempotencyStore,
+  key: string,
+  lockMs: number,
+  owner: string,
+): () => void {
   if (store.renew === undefined) return () => {}
   const renew = async (): Promise<void> => {
     try {
-      await store.renew?.(key, lockMs)
+      await store.renew?.(key, lockMs, owner)
     } catch (e) {
       console.error("@hyper/idempotency: renewing a lock failed:", e)
     }
@@ -110,8 +147,42 @@ function keepLocked(store: IdempotencyStore, key: string, lockMs: number): () =>
   return () => clearInterval(timer)
 }
 
-/** Marks a stored body that isn't text. Removed again before the response is replayed. */
-const ENCODING = "x-hyper-body-encoding"
+async function readBoundedBytes(res: Response, maxBytes: number): Promise<Uint8Array | null> {
+  const declared = res.headers.get("content-length")
+  if (declared !== null) {
+    const parsed = Number(declared)
+    if (Number.isFinite(parsed) && parsed > maxBytes) return null
+  }
+  const cloned = res.clone()
+  if (cloned.body === null) return new Uint8Array(0)
+  const reader = cloned.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value === undefined) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  if (chunks.length === 0) return new Uint8Array(0)
+  if (chunks.length === 1) return chunks[0]!
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
+}
 
 function encodeBody(bytes: Uint8Array): { body: string; encoding?: "base64" } {
   try {
@@ -121,13 +192,18 @@ function encodeBody(bytes: Uint8Array): { body: string; encoding?: "base64" } {
   }
 }
 
-/** A retry should repeat these, not get them back. An event stream may never end. */
+/** A retry should repeat these, not get them back. Partial responses and event streams aren't cached. */
 function isFinal(res: Response): boolean {
-  if (res.status >= 500 || [408, 409, 425, 429].includes(res.status)) return false
+  if (res.status === 206 || res.status >= 500 || [408, 409, 425, 429].includes(res.status)) {
+    return false
+  }
   return !res.headers.get("content-type")?.startsWith("text/event-stream")
 }
 
-function callerScope({ req, ctx }: { req: Request; ctx: AppContext }): string {
+function callerScope(
+  { req, ctx }: { req: Request; ctx: AppContext },
+  ipOpts: ClientIpOptions,
+): string | null {
   const c = ctx as unknown as Record<string, Record<string, unknown> | string | undefined>
   const user = c.user as Record<string, unknown> | undefined
   const id = user?.id ?? user?.sub
@@ -139,7 +215,15 @@ function callerScope({ req, ctx }: { req: Request; ctx: AppContext }): string {
   if (apiKey && apiKey !== "verified") return `key:${apiKey}`
   if (c.basicUser) return `basic:${String(c.basicUser)}`
   const h = req.headers
-  return JSON.stringify([h.get("authorization"), h.get("x-api-key"), h.get("cookie")])
+  const auth = h.get("authorization")
+  const apiKeyHeader = h.get("x-api-key")
+  const cookie = h.get("cookie")
+  if (auth !== null || apiKeyHeader !== null || cookie !== null) {
+    return `headers:${JSON.stringify([auth, apiKeyHeader, cookie])}`
+  }
+  const ip = clientIp(req, ipOpts)
+  if (ip !== null) return `ip:${ip}`
+  return null
 }
 
 function problem(status: number, error: string, idempotencyKey: string): Response {

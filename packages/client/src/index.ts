@@ -10,7 +10,7 @@
  */
 
 export { applyPathParams, createClient, routerToClient } from "./client.ts"
-export type { ClientContract } from "./client.ts"
+export type { ClientCallInput, ClientContract, ClientLeaf, ClientTree } from "./client.ts"
 export { generateClient } from "./codegen.ts"
 export type { CodegenOptions } from "./codegen.ts"
 export { subscribe } from "./sse.ts"

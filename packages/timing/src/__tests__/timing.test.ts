@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, middlewareTag, ok } from "@hyper/core"
 import { timing, timingPlugin } from "../index.ts"
 
 describe("@hyper/timing", () => {
@@ -62,5 +62,17 @@ describe("@hyper/timing", () => {
     const res = await app.fetch(new Request("http://local/err"))
     expect(res.status).toBe(200)
     expect(header).toContain("boom;dur=")
+  })
+
+  test("handles immutable response headers and tags middleware", async () => {
+    const app = new Hyper()
+      .use(timing({ crossOrigin: true }))
+      .get("/redir", () => Response.redirect("https://example.com/", 302))
+    const res = await app.fetch(new Request("http://local/redir"))
+    expect(res.status).toBe(302)
+    expect(res.headers.get("server-timing")).toContain("total;dur=")
+    expect(res.headers.get("timing-allow-origin")).toBe("*")
+    expect(middlewareTag(timing())).toBe("@hyper/timing")
+    expect(middlewareTag(timing({ enabled: false }))).toBe("@hyper/timing")
   })
 })

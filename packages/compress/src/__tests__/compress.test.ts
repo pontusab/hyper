@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { brotliDecompressSync, gunzipSync, zstdDecompressSync } from "node:zlib"
-import { Hyper, app, route } from "@hyper/core"
+import { Hyper, app, middlewareTag, route } from "@hyper/core"
 import { compress } from "../index.ts"
 
 const BIG = "x".repeat(4096)
@@ -36,6 +36,7 @@ describe("@hyper/compress", () => {
       new Request("http://local/t", { headers: { "accept-encoding": "zstd, br, gzip" } }),
     )
     expect(res.headers.get("content-encoding")).toBe("br")
+    expect(middlewareTag(compress())).toBe("@hyper/compress")
   })
 
   test("gzips large text responses when accept-encoding allows", async () => {

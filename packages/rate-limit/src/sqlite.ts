@@ -10,13 +10,18 @@ import type { RateLimitResult, RateLimitStore } from "./index.ts"
 
 export interface SqliteRateLimitOptions {
   readonly path?: string
+  /** Maximum tracked keys before oldest-expiring entries are pruned. Default: 100_000. */
+  readonly maxEntries?: number
 }
 
 export function sqliteRateLimit(opts: SqliteRateLimitOptions = {}): RateLimitStore & {
   readonly sweep: () => void
   readonly close: () => void
+  readonly [Symbol.dispose]: () => void
+  readonly [Symbol.asyncDispose]: () => Promise<void>
 } {
   const path = opts.path ?? "./.hyper/rate-limit.sqlite"
+  const maxEntries = opts.maxEntries ?? 100_000
   if (path !== ":memory:") mkdirSync(dirname(path), { recursive: true })
   const db = new Database(path, { create: true })
   // Wait for another process to finish its write instead of failing the request.
@@ -28,30 +33,59 @@ export function sqliteRateLimit(opts: SqliteRateLimitOptions = {}): RateLimitSto
       count INTEGER NOT NULL,
       reset_at INTEGER NOT NULL
     );
+    CREATE INDEX IF NOT EXISTS hyper_rl_reset_at ON hyper_rl (reset_at);
   `)
-  const stmtGet = db.prepare("SELECT count, reset_at AS resetAt FROM hyper_rl WHERE k = ?")
-  const stmtInit = db.prepare(
-    "INSERT OR REPLACE INTO hyper_rl (k, count, reset_at) VALUES (?, 1, ?)",
+  // Single atomic upsert so concurrent connections cannot double-count or miss window resets.
+  const stmtTake = db.prepare(`
+    INSERT INTO hyper_rl (k, count, reset_at) VALUES (?, 1, ?)
+    ON CONFLICT(k) DO UPDATE SET
+      count = CASE WHEN hyper_rl.reset_at <= ? THEN 1 ELSE hyper_rl.count + 1 END,
+      reset_at = CASE WHEN hyper_rl.reset_at <= ? THEN excluded.reset_at ELSE hyper_rl.reset_at END
+    RETURNING count, reset_at AS resetAt
+  `)
+  const stmtSweep = db.prepare("DELETE FROM hyper_rl WHERE reset_at <= ?")
+  const stmtCount = db.prepare("SELECT COUNT(*) AS c FROM hyper_rl")
+  const stmtPrune = db.prepare(
+    "DELETE FROM hyper_rl WHERE rowid IN (SELECT rowid FROM hyper_rl ORDER BY reset_at ASC, rowid ASC LIMIT ?)",
   )
-  const stmtBump = db.prepare("UPDATE hyper_rl SET count = count + 1 WHERE k = ?")
-  const stmtSweep = db.prepare("DELETE FROM hyper_rl WHERE reset_at < ?")
+
+  let approxCount = (stmtCount.get() as { c: number } | undefined)?.c ?? 0
+  let writes = 0
+
+  const sweep = () => {
+    stmtSweep.run(Date.now())
+    const row = stmtCount.get() as { c: number } | undefined
+    const count = row ? row.c : 0
+    if (count > maxEntries) {
+      stmtPrune.run(count - maxEntries)
+      approxCount = maxEntries
+    } else {
+      approxCount = count
+    }
+  }
+  const close = () => db.close()
 
   return {
     take(key, limit, windowMs): RateLimitResult {
       const now = Date.now()
-      const row = stmtGet.get(key) as { count: number; resetAt: number } | undefined
-      if (!row || row.resetAt <= now) {
-        stmtInit.run(key, now + windowMs)
-        return { allowed: true, remaining: Math.max(0, limit - 1), resetMs: windowMs }
+      const row = stmtTake.get(key, now + windowMs, now, now) as {
+        count: number
+        resetAt: number
       }
-      stmtBump.run(key)
-      const count = row.count + 1
-      const allowed = count <= limit
-      return { allowed, remaining: Math.max(0, limit - count), resetMs: row.resetAt - now }
+      if (row.count === 1) approxCount++
+      if (approxCount > maxEntries || ++writes % 1000 === 0) sweep()
+      const allowed = row.count <= limit
+      return {
+        allowed,
+        remaining: Math.max(0, limit - row.count),
+        resetMs: Math.max(0, row.resetAt - now),
+      }
     },
-    sweep: () => {
-      stmtSweep.run(Date.now())
+    sweep,
+    close,
+    [Symbol.dispose]: close,
+    async [Symbol.asyncDispose]() {
+      close()
     },
-    close: () => db.close(),
   }
 }

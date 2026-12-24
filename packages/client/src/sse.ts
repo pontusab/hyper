@@ -4,17 +4,25 @@
  *   for await (const event of subscribe("/events", { baseUrl })) { ... }
  */
 
+export const DEFAULT_MAX_EVENT_BYTES = 1_048_576
+
 export interface SubscribeOptions {
   readonly baseUrl?: string
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
   readonly fetch?: typeof fetch
+  /** Maximum buffered size for an SSE event in bytes (default: 1 MiB). */
+  readonly maxEventBytes?: number
 }
 
 export async function* subscribe(
   path: string,
   opts: SubscribeOptions = {},
 ): AsyncGenerator<{ type: string; data: string; id?: string }> {
+  const maxEventBytes = opts.maxEventBytes ?? DEFAULT_MAX_EVENT_BYTES
+  if (!Number.isFinite(maxEventBytes) || maxEventBytes <= 0) {
+    throw new Error(`sse: maxEventBytes must be a positive finite number`)
+  }
   const url = opts.baseUrl
     ? `${opts.baseUrl.replace(/\/+$/, "")}${path.startsWith("/") ? path : `/${path}`}`
     : path
@@ -30,8 +38,10 @@ export async function* subscribe(
   if (!res.body) throw new Error("sse: empty response body")
 
   const decoder = new TextDecoder()
+  const encoder = new TextEncoder()
   const reader = res.body.getReader()
   let buf = ""
+  let bufBytes = 0
   // Lines may end in \r\n, and a chunk may end between the two.
   let heldReturn = ""
   try {
@@ -40,14 +50,27 @@ export async function* subscribe(
       if (done) break
       const text = heldReturn + decoder.decode(value, { stream: true })
       heldReturn = text.endsWith("\r") ? "\r" : ""
-      buf += text.slice(0, text.length - heldReturn.length).replace(/\r\n?/g, "\n")
+      const chunk = text.slice(0, text.length - heldReturn.length).replace(/\r\n?/g, "\n")
+      buf += chunk
+      bufBytes += encoder.encode(chunk).byteLength
       let idx = buf.indexOf("\n\n")
+      let drained = false
       while (idx >= 0) {
+        drained = true
         const raw = buf.slice(0, idx)
+        if (encoder.encode(raw).byteLength > maxEventBytes) {
+          throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
+        }
         buf = buf.slice(idx + 2)
         const event = parseSseEvent(raw)
         if (event !== null) yield event
         idx = buf.indexOf("\n\n")
+      }
+      if (drained) {
+        bufBytes = buf.length === 0 ? 0 : encoder.encode(buf).byteLength
+      }
+      if (bufBytes > maxEventBytes) {
+        throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
       }
     }
   } finally {

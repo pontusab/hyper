@@ -96,7 +96,7 @@ export function safeJsonForScript(value: unknown): string {
     .replace(/\u2029/g, "\\u2029")
 }
 
-function escapeHtml(s: string): string {
+export function escapeHtml(s: string): string {
   return s.replace(
     /[&<>"']/g,
     (c) =>

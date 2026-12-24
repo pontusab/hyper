@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { Hyper, app, ok, route, setClientIp } from "@hyper/core"
+import { Hyper, app, middlewareTag, ok, route, setClientIp } from "@hyper/core"
 import { authRateLimit, memoryLimiter, rateLimit } from "../index.ts"
 
 describe("@hyper/rate-limit", () => {
@@ -43,6 +43,10 @@ describe("@hyper/rate-limit :: authRateLimit", () => {
     expect((await hits("/auth/login")).status).toBe(200)
     const r3 = await hits("/auth/login")
     expect(r3.status).toBe(429)
+    expect(r3.headers.get("ratelimit-limit")).toBe("2")
+    expect(r3.headers.get("ratelimit-remaining")).toBe("0")
+    expect(r3.headers.get("ratelimit-reset")).toBeTruthy()
+    expect(Number(r3.headers.get("retry-after"))).toBeGreaterThanOrEqual(1)
     const body = (await r3.json()) as { error: { code: string; details: { retryAfter: number } } }
     expect(body.error.code).toBe("rate_limit_exceeded")
     expect(body.error.details.retryAfter).toBeGreaterThan(0)
@@ -215,5 +219,37 @@ describe("windows and stores", () => {
     await store.take("k3", 1, 60_000)
     // k1 was evicted once maxEntries was reached so memory stays bounded.
     expect((await store.take("k1", 1, 60_000)).allowed).toBe(true)
+  })
+
+  test("handles immutable response headers, clamps Retry-After >= 1, and tags middleware", async () => {
+    const a = new Hyper()
+      .use(
+        rateLimit({
+          window: 1,
+          limit: 1,
+          key: () => "imm",
+          store: { take: () => ({ allowed: true, remaining: 0, resetMs: 0 }) },
+        }),
+      )
+      .get("/redir", () => Response.redirect("https://example.com/", 302))
+    const res = await a.fetch(new Request("http://local/redir"))
+    expect(res.status).toBe(302)
+    expect(res.headers.get("ratelimit-limit")).toBe("1")
+
+    const b = new Hyper()
+      .use(
+        rateLimit({
+          window: 1,
+          limit: 1,
+          key: () => "zero",
+          store: { take: () => ({ allowed: false, remaining: 0, resetMs: 0 }) },
+        }),
+      )
+      .get("/", () => ok({}))
+    const limited = await b.fetch(new Request("http://local/"))
+    expect(limited.status).toBe(429)
+    expect(limited.headers.get("retry-after")).toBe("1")
+
+    expect(middlewareTag(rateLimit({ window: "1m", limit: 10 }))).toBe("@hyper/rate-limit")
   })
 })

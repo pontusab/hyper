@@ -35,6 +35,8 @@ export interface EventCapture {
   clear(): void
   /** Stop recording and detach. */
   stop(): void
+  [Symbol.dispose](): void
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 /**
@@ -75,6 +77,9 @@ export function captureEvents(
     ...opts,
     plugins: { ...existing, add: [...(existing.add ?? []), plugin] },
   })
+  const stop = (): void => {
+    stopped = true
+  }
   const capture: EventCapture = {
     get events() {
       return events
@@ -84,8 +89,10 @@ export function captureEvents(
     clear: () => {
       events.length = 0
     },
-    stop: () => {
-      stopped = true
+    stop,
+    [Symbol.dispose]: stop,
+    async [Symbol.asyncDispose]() {
+      stop()
     },
   }
   return { app, capture }

@@ -202,5 +202,54 @@ describe("proxy({ prefix })", () => {
     expect(ok.status).toBe(200)
     expect(hitUpstream).toBe(true)
     expect(((await ok.json()) as { path: string }).path).toBe("/v2/items")
+
+    // Percent-encoded slashes and backslashes in incoming URLs must be rejected with 502.
+    hitUpstream = false
+    for (const encoded of ["/api/..%2fadmin", "/api/foo%5cbar"]) {
+      const res = await scoped.fetch(new Request(`http://public.test${encoded}`))
+      expect(res.status, encoded).toBe(502)
+    }
+    // Percent-encoded dot segments from rewritePath must also be rejected with 502.
+    for (const rewritten of ["/%2e%2e/admin", "/foo/%2e%2e/admin", "/%2e/admin"]) {
+      const forward = proxy({
+        target: `http://localhost:${upstream.port}/v2`,
+        rewritePath: () => rewritten,
+        fetcher: async (url, init) => {
+          hitUpstream = true
+          return fetch(url, init)
+        },
+      })
+      const res = await forward(new Request("http://public.test/items"))
+      expect(res.status, rewritten).toBe(502)
+    }
+    expect(hitUpstream).toBe(false)
+  })
+
+  test("strips spoofed forwarding headers even when forwardedHeaders is false and strips upstream server header", async () => {
+    let seenHeaders: Headers | null = null
+    const forward = proxy({
+      target: "https://upstream.local",
+      forwardedHeaders: false,
+      fetcher: async (_url, init) => {
+        seenHeaders = new Headers(init?.headers)
+        return new Response("ok", { headers: { server: "nginx/1.25.0", "x-ok": "1" } })
+      },
+    })
+    const res = await forward(
+      new Request("http://public.test/test", {
+        headers: {
+          "x-forwarded-for": "1.2.3.4",
+          "x-forwarded-host": "evil.test",
+          "x-real-ip": "1.2.3.4",
+          forwarded: "for=1.2.3.4",
+        },
+      }),
+    )
+    expect(seenHeaders!.get("x-forwarded-for")).toBeNull()
+    expect(seenHeaders!.get("x-forwarded-host")).toBeNull()
+    expect(seenHeaders!.get("x-real-ip")).toBeNull()
+    expect(seenHeaders!.get("forwarded")).toBeNull()
+    expect(res.headers.get("server")).toBeNull()
+    expect(res.headers.get("x-ok")).toBe("1")
   })
 })

@@ -202,6 +202,102 @@ describe("@hyper/upstash qstash()", () => {
     expect(() =>
       qstash({ path: "/jobs/a", origin: ORIGIN, currentSigningKey: "short", handle: () => {} }),
     ).toThrow(TypeError)
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: ORIGIN,
+        currentSigningKey: KEY_A,
+        nextSigningKey: "",
+        handle: () => {},
+      }),
+    ).toThrow(TypeError)
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: ORIGIN,
+        currentSigningKey: KEY_A,
+        nextSigningKey: "short",
+        handle: () => {},
+      }),
+    ).toThrow(TypeError)
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: "http://api.example.com",
+        currentSigningKey: KEY_A,
+        handle: () => {},
+      }),
+    ).toThrow(TypeError)
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: "http://localhost.evil.com",
+        currentSigningKey: KEY_A,
+        handle: () => {},
+      }),
+    ).toThrow(TypeError)
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: "ftp://api.example.com",
+        currentSigningKey: KEY_A,
+        devMode: true,
+        handle: () => {},
+      }),
+    ).toThrow(TypeError)
+
+    // Localhost and devMode allow http:
+    for (const localOrigin of [
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+      "http://[::1]:3000",
+    ]) {
+      expect(() =>
+        qstash({
+          path: "/jobs/a",
+          origin: localOrigin,
+          currentSigningKey: KEY_A,
+          handle: () => {},
+        }),
+      ).not.toThrow()
+    }
+    expect(() =>
+      qstash({
+        path: "/jobs/a",
+        origin: "http://api.example.com",
+        currentSigningKey: KEY_A,
+        devMode: true,
+        handle: () => {},
+      }),
+    ).not.toThrow()
+  })
+
+  test("scheme-relative pathname cannot replace parsedOrigin in expectedUrl", async () => {
+    let verifiedUrl: string | undefined
+    const app = new Hyper().use(
+      qstash({
+        path: "//evil.com/jobs/welcome",
+        origin: ORIGIN,
+        currentSigningKey: KEY_A,
+        receiver: {
+          async verify(opts) {
+            verifiedUrl = opts.url
+            return true
+          },
+        },
+        handle: () => ({ ok: true }),
+      }),
+    )
+
+    const res = await app.fetch(
+      new Request("http://localhost//evil.com/jobs/welcome?x=1", {
+        method: "POST",
+        headers: { "upstash-signature": "sig" },
+        body: "{}",
+      }),
+    )
+    expect(res.status).toBe(200)
+    expect(verifiedUrl).toBe(`${ORIGIN}//evil.com/jobs/welcome?x=1`)
   })
 })
 
@@ -264,7 +360,11 @@ describe("@hyper/upstash store adapters", () => {
     const r1 = await app.fetch(
       new Request("http://localhost/orders", {
         method: "POST",
-        headers: { "idempotency-key": "k_1", "content-type": "application/json" },
+        headers: {
+          authorization: "Bearer u_1",
+          "idempotency-key": "k_1",
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ amount: 500 }),
       }),
     )
@@ -274,7 +374,11 @@ describe("@hyper/upstash store adapters", () => {
     const r2 = await app.fetch(
       new Request("http://localhost/orders", {
         method: "POST",
-        headers: { "idempotency-key": "k_1", "content-type": "application/json" },
+        headers: {
+          authorization: "Bearer u_1",
+          "idempotency-key": "k_1",
+          "content-type": "application/json",
+        },
         body: JSON.stringify({ amount: 500 }),
       }),
     )

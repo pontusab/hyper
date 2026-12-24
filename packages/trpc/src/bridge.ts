@@ -8,8 +8,8 @@
  * forward the request to `fetchRequestHandler` from @trpc/server instead.
  */
 
-import type { Middleware } from "@hyper/core"
-import { callProcedure, proceduresOf, statusOf } from "./call.ts"
+import { type Middleware, tagMiddleware } from "@hyper/core"
+import { callProcedure, mapTrpcError, proceduresOf } from "./call.ts"
 import type { TrpcBridgeOptions, TrpcRouterLike } from "./types.ts"
 
 /**
@@ -50,8 +50,8 @@ export function trpcHandler<Ctx>(
       return json({ result: { data } }, 200)
     } catch (e) {
       opts.onError?.({ path: procName, error: e })
-      const status = statusOf(e)
-      if (status === undefined) {
+      const mapped = mapTrpcError(e)
+      if (!mapped) {
         // The message may hold internals such as SQL, so only the server sees it.
         if (!opts.onError) console.error(`hyper: tRPC procedure "${procName}" failed:`, e)
         return json(
@@ -59,8 +59,10 @@ export function trpcHandler<Ctx>(
           500,
         )
       }
-      const { code, message } = e as { code: string; message: string }
-      return json({ error: { code, message } }, status)
+      if (mapped.isServerError && !opts.onError) {
+        console.error(`hyper: tRPC procedure "${procName}" failed:`, e)
+      }
+      return json({ error: { code: mapped.code, message: mapped.message } }, mapped.status)
     }
   }
 }
@@ -70,7 +72,7 @@ export function trpcHandler<Ctx>(
  * same ctx singletons (db, log, session) power both transports.
  */
 export function sharedCtxMiddleware(): Middleware {
-  return (args) => args.next()
+  return tagMiddleware((args) => args.next(), "@hyper/trpc")
 }
 
 function json(body: unknown, status: number): Response {

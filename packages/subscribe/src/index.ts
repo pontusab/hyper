@@ -107,7 +107,10 @@ export async function collect<T>(
   try {
     for await (const ev of handler({ req, signal: ctrl.signal, lastEventId: lastEventId(req) })) {
       out.push(ev)
-      if (out.length >= n) break
+      if (out.length >= n) {
+        ctrl.abort()
+        break
+      }
     }
   } finally {
     ctrl.abort()

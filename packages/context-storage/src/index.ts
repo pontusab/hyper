@@ -15,7 +15,12 @@ import {
   type HandlerReturn,
   type Middleware,
   coerce,
+  generateRequestId,
+  getRequestId as getCoreRequestId,
+  isSafeRequestId,
   isThenable,
+  setRequestId as setCoreRequestId,
+  tagMiddleware,
 } from "@hyper/core"
 
 export interface RequestStore {
@@ -32,7 +37,7 @@ export interface ContextStorageConfig {
   readonly honorIncoming?: boolean
   /** Echo the request ID back on the HTTP response. Default: `true`. */
   readonly setResponseHeader?: boolean
-  /** Custom ID generator. Default: `() => Bun.randomUUIDv7()`. */
+  /** Custom ID generator. Default: `generateRequestId` (UUIDv7). */
   readonly generateId?: () => string
   /** Maximum accepted incoming header length. Default: `128`. */
   readonly maxIdLength?: number
@@ -44,34 +49,15 @@ declare module "@hyper/core" {
   }
 }
 
-const storage = new AsyncLocalStorage<RequestStore>()
-const BOUND_CTX = new WeakSet<object>()
+let storage: AsyncLocalStorage<RequestStore> | null = null
 
-function bindRequestIdGetter(ctx: object): void {
-  if (BOUND_CTX.has(ctx)) return
-  BOUND_CTX.add(ctx)
-  Object.defineProperty(ctx, "requestId", {
-    configurable: true,
-    enumerable: true,
-    get(): string | undefined {
-      return storage.getStore()?.requestId
-    },
-  })
-}
-
-function isSafeRequestId(value: string, maxLen: number): boolean {
-  if (value.length === 0 || value.length > maxLen) return false
-  for (let i = 0; i < value.length; i++) {
-    const c = value.charCodeAt(i)
-    // Allow printable ASCII excluding whitespace, quotes, and control chars.
-    if (c < 33 || c > 126 || c === 34 || c === 39) return false
-  }
-  return true
+function getStorage(): AsyncLocalStorage<RequestStore> {
+  return (storage ??= new AsyncLocalStorage<RequestStore>())
 }
 
 /** Return the active `AppContext`. Throws if called outside a `contextStorage()` request. */
 export function getContext<C extends AppContext = AppContext>(): C {
-  const store = storage.getStore()
+  const store = storage?.getStore()
   if (store === undefined) {
     throw new Error(
       "@hyper/context-storage: getContext() was called outside of an active request. " +
@@ -83,12 +69,12 @@ export function getContext<C extends AppContext = AppContext>(): C {
 
 /** Return the active `AppContext`, or `undefined` outside a request. */
 export function tryGetContext<C extends AppContext = AppContext>(): C | undefined {
-  return storage.getStore()?.ctx as C | undefined
+  return storage?.getStore()?.ctx as C | undefined
 }
 
 /** Return the active `Request`. Throws if called outside a `contextStorage()` request. */
 export function getRequest(): Request {
-  const store = storage.getStore()
+  const store = storage?.getStore()
   if (store === undefined) {
     throw new Error(
       "@hyper/context-storage: getRequest() was called outside of an active request. " +
@@ -100,17 +86,17 @@ export function getRequest(): Request {
 
 /** Return the active `Request`, or `undefined` outside a request. */
 export function tryGetRequest(): Request | undefined {
-  return storage.getStore()?.req
+  return storage?.getStore()?.req
 }
 
 /** Return the active request ID, or `undefined` outside a request. */
 export function getRequestId(): string | undefined {
-  return storage.getStore()?.requestId
+  return storage?.getStore()?.requestId
 }
 
 /** Return the full internal `RequestStore`, or `undefined` outside a request. */
 export function getRequestStore(): RequestStore | undefined {
-  return storage.getStore()
+  return storage?.getStore()
 }
 
 /**
@@ -121,36 +107,44 @@ export function contextStorage(config: ContextStorageConfig = {}): Middleware {
   const headerName = (config.headerName ?? "x-request-id").toLowerCase()
   const honorIncoming = config.honorIncoming ?? true
   const setResponseHeader = config.setResponseHeader ?? true
-  const generateId = config.generateId ?? (() => Bun.randomUUIDv7())
+  const generateId = config.generateId ?? generateRequestId
   const maxIdLength = config.maxIdLength ?? 128
 
   const attachHeader = (out: HandlerReturn, id: string): HandlerReturn => {
     if (!setResponseHeader) return out
     const res = out instanceof Response ? out : coerce(out)
-    if (!res.headers.has(headerName)) {
+    if (res.headers.has(headerName)) return res
+    try {
       res.headers.set(headerName, id)
+      return res
+    } catch {
+      const headers = new Headers(res.headers)
+      headers.set(headerName, id)
+      return new Response(res.body, {
+        status: res.status,
+        statusText: res.statusText,
+        headers,
+      })
     }
-    return res
   }
 
-  return ({ ctx, req, path, next }) => {
+  const mw: Middleware = ({ ctx, req, path, next }) => {
     let requestId: string | null = null
     if (honorIncoming) {
       const incoming = req.headers.get(headerName)
-      if (incoming !== null && isSafeRequestId(incoming, maxIdLength)) {
+      if (incoming !== null && incoming.length <= maxIdLength && isSafeRequestId(incoming)) {
         requestId = incoming
       }
     }
     if (requestId === null) {
-      requestId = generateId()
+      requestId = getCoreRequestId(ctx) ?? generateId()
     }
 
-    // Bind a dynamic getter backed by AsyncLocalStorage once so concurrent
-    // requests sharing `staticCtx` stay 100% isolated with zero per-request cloning.
-    bindRequestIdGetter(ctx)
+    ;(ctx as { requestId?: string }).requestId = requestId
+    setCoreRequestId(ctx, requestId)
 
     const store: RequestStore = { ctx, req, requestId, path }
-    return storage.run(store, () => {
+    return getStorage().run(store, () => {
       const out = next()
       if (isThenable<HandlerReturn>(out)) {
         return out.then((v) => attachHeader(v, requestId))
@@ -158,4 +152,6 @@ export function contextStorage(config: ContextStorageConfig = {}): Middleware {
       return attachHeader(out, requestId)
     })
   }
+
+  return tagMiddleware(mw, "@hyper/context-storage")
 }

@@ -47,6 +47,7 @@ export function openapiHandlers(
       ? swaggerHtml({
           ...(config.specUrl !== undefined && { specUrl: config.specUrl }),
           ...(config.title !== undefined && { title: config.title }),
+          ...(config.nonce !== undefined && { nonce: config.nonce }),
         })
       : scalarHtml({
           ...(config.specUrl !== undefined && { specUrl: config.specUrl }),

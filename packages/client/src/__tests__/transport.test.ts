@@ -84,6 +84,43 @@ describe("sending", () => {
     const sent = await custom.call({ method: "POST", path: "/echo", body: 1 })
     expect(sent).toEqual({ type: "application/json", body: { wrapped: 1 } })
   })
+
+  test("rejects absolute and protocol-relative paths when baseUrl is configured", async () => {
+    let called = false
+    const spyFetch = (async () => {
+      called = true
+      return new Response("ok")
+    }) as unknown as typeof fetch
+    const guarded = fetchTransport({
+      baseUrl: "https://api.example.com",
+      headers: { authorization: "Bearer secret" },
+      fetch: spyFetch,
+    })
+    for (const bad of [
+      "https://evil.com/steal",
+      "http://evil.com/steal",
+      "HTTP://evil.com/steal",
+      "//evil.com/steal",
+      "/\\evil.com/steal",
+      " https://evil.com/steal",
+    ]) {
+      await expect(guarded.request({ method: "GET", url: bad })).rejects.toThrow(/fetchTransport/)
+    }
+    expect(called).toBe(false)
+
+    // Protocol-relative paths are rejected even when baseUrl is empty,
+    // while intentional absolute http(s) URLs still work when baseUrl is empty.
+    const relative = fetchTransport({ baseUrl: "", fetch: spyFetch })
+    await expect(relative.request({ method: "GET", url: "//evil.com/x" })).rejects.toThrow(
+      /protocol-relative/,
+    )
+    await expect(relative.request({ method: "GET", url: "javascript:alert(1)" })).rejects.toThrow(
+      /unsupported URL scheme/,
+    )
+    const res = await relative.request({ method: "GET", url: "https://api.example.com/ok" })
+    expect(res.status).toBe(200)
+    expect(called).toBe(true)
+  })
 })
 
 describe("receiving", () => {
@@ -148,6 +185,50 @@ describe("subscribe()", () => {
       break
     }
     expect(cancelled).toBe(true)
+  })
+
+  test("maxEventBytes cancels the reader and throws on oversized incomplete or complete events", async () => {
+    let cancelled = false
+    const endless = new ReadableStream({
+      pull: (c) => c.enqueue(new TextEncoder().encode("data: " + "a".repeat(64))),
+      cancel: () => void (cancelled = true),
+    })
+    const iter = subscribe("/", {
+      fetch: from(new Response(endless)),
+      maxEventBytes: 100,
+    })
+    await expect(iter.next()).rejects.toThrow(/maxEventBytes/)
+    expect(cancelled).toBe(true)
+
+    let cancelledComplete = false
+    const singleBig = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode(`data: ${"é".repeat(60)}\n\n`))
+      },
+      cancel: () => void (cancelledComplete = true),
+    })
+    const iter2 = subscribe("/", {
+      fetch: from(new Response(singleBig)),
+      maxEventBytes: 100,
+    })
+    await expect(iter2.next()).rejects.toThrow(/maxEventBytes/)
+    expect(cancelledComplete).toBe(true)
+
+    // Multiple small events in a single chunk under maxEventBytes succeed.
+    const batched = new ReadableStream({
+      start(c) {
+        c.enqueue(new TextEncoder().encode("data: 1\n\ndata: 2\n\n"))
+        c.close()
+      },
+    })
+    const got = []
+    for await (const e of subscribe("/", {
+      fetch: from(new Response(batched)),
+      maxEventBytes: 12,
+    })) {
+      got.push(e.data)
+    }
+    expect(got).toEqual(["1", "2"])
   })
 })
 

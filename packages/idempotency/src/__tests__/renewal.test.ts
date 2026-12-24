@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
-import { Hyper } from "@hyper/core"
+import { Hyper, setClientIp } from "@hyper/core"
 import { type TestRedis, hasRedis, startRedis } from "../../../../tools/test-redis.ts"
 import { type IdempotencyStore, idempotency, memoryStore } from "../index.ts"
 import { redisIdempotency } from "../redis.ts"
@@ -29,7 +29,9 @@ describe("a handler slower than lockMs", () => {
         })
       const pay = async () => {
         const headers = { "idempotency-key": "order-1" }
-        const res = await app.fetch(new Request("http://x/pay", { method: "POST", headers }))
+        const req = new Request("http://x/pay", { method: "POST", headers })
+        setClientIp(req, "198.51.100.30")
+        const res = await app.fetch(req)
         return [res.status, await res.json()] as const
       }
       expect((await pay())[0]).toBe(504)
@@ -58,8 +60,11 @@ describe("a handler slower than lockMs", () => {
         throw new Error("no")
       })
     const headers = { "idempotency-key": "k" }
-    const send = async () =>
-      (await app.fetch(new Request("http://x/", { method: "POST", headers }))).status
+    const send = async () => {
+      const req = new Request("http://x/", { method: "POST", headers })
+      setClientIp(req, "198.51.100.31")
+      return (await app.fetch(req)).status
+    }
     expect(await send()).toBe(500)
     const after = renewals
     expect(after).toBeGreaterThan(1)
@@ -79,7 +84,9 @@ describe("a handler slower than lockMs", () => {
         return "ok"
       })
       const headers = { "idempotency-key": "k" }
-      const res = await app.fetch(new Request("http://x/", { method: "POST", headers }))
+      const req = new Request("http://x/", { method: "POST", headers })
+      setClientIp(req, "198.51.100.32")
+      const res = await app.fetch(req)
       expect(res.status).toBe(200)
     }
     expect(renewals).toBe(0)

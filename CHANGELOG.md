@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **Workspace-wide security & architecture alignment:** audited and aligned all remaining workspace packages (`idempotency`, `proxy`, `msgpack`, `rate-limit`, `cache`, `ip-filter`, `health`, `otel`, `circuit-breaker`, `csp`, `etag`, `llms-txt`, `subscribe`, `timing`, `compress`, `context-storage`, `client`, `trpc`, `openapi`, `openapi-valibot`, `testing`, `create-hyper`, `auth-jwt`, `webhook`, `upstash`, `arcjet`, `api-key`, `basic-auth`, `workos`) with `@hyper/core` 1.5.0 standards — caller-scoped idempotency & `Range`/`206` bypass, unconditional forwarded-header stripping in `proxy`/`arcjet`, fail-closed `ip-filter` & `auth-jwt` falsy-user/global-prototype fixes, atomic SQLite rate-limiting + `[Symbol.asyncDispose]`, `msgpack` bounds/depth guards, `workos` cookie validation & rotated `Set-Cookie` preservation, `trpc` 5xx redaction, `client` cross-origin header protection & SSE byte caps, `tagMiddleware()` adoption, and truthful `"sideEffects": false` lazy initialization.
+
 ## [1.5.0] - 2026-12-24
 
 Modular 6-domain `@hyper/core` re-architecture (~59% smaller bundle, standalone tooling, composable `defineEnv`/`decorate`/`derive`, `tagMiddleware`, `[Symbol.asyncDispose]`), `@hyper/evlog` wide-event observability, and a full repo-wide security & code-quality hardening pass across all packages and `@usehyper/cli`.

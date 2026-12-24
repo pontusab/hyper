@@ -21,6 +21,8 @@ import {
   type Middleware,
   coerce,
   isThenable,
+  tagMiddleware,
+  xxh3,
 } from "@hyper/core"
 
 export interface CacheEntry {
@@ -105,12 +107,16 @@ export interface CacheConfig {
   /** Seconds of stale grace for SWR. */
   readonly staleWhileRevalidate?: number
   readonly methods?: readonly string[]
+  /** Maximum response body bytes to buffer and cache. Default: 5 MiB. */
+  readonly maxEntryBytes?: number
   /**
    * What the response depends on besides the URL, such as a user or tenant id. Required to
    * cache for signed-in callers, who skip the cache by default. Return `null` to skip it.
    */
   readonly key?: (args: { req: Request; ctx: AppContext }) => string | null
 }
+
+const DEFAULT_MAX_ENTRY_BYTES = 5 * 1024 * 1024
 
 type Next = () => Promise<HandlerReturn> | HandlerReturn
 
@@ -136,6 +142,7 @@ export function cache(config: CacheConfig): Middleware {
   const maxAgeMs = maxAgeSec * 1000
   const staleLimitMs = maxAgeMs + swrSec * 1000
   const methods = new Set(config.methods ?? ["GET", "HEAD"])
+  const maxEntryBytes = config.maxEntryBytes ?? DEFAULT_MAX_ENTRY_BYTES
   const keyOf = config.key ?? anonymousOnly
   // Resolves to the shared entry, or `undefined` when the response can't be shared.
   const inFlight = new Map<string, Promise<CacheEntry | undefined>>()
@@ -149,7 +156,7 @@ export function cache(config: CacheConfig): Middleware {
       : null
 
   const lead = (key: string, next: Next): Promise<Fetched> => {
-    const fetched = refresh(next, store, key, staleLimitMs)
+    const fetched = refresh(next, store, key, staleLimitMs, maxEntryBytes)
     const shared = fetched.then(
       (r) => r.entry,
       () => undefined,
@@ -195,7 +202,7 @@ export function cache(config: CacheConfig): Middleware {
     return fetched.entry ? serve(fetched.entry, "miss", 0, ifNoneMatch) : fetched.response
   }
 
-  return ({ req, ctx, next }) => {
+  const mw: Middleware = ({ req, ctx, next }) => {
     if (!methods.has(req.method) || req.headers.has("range")) return next()
     const extra = keyOf({ req, ctx })
     if (extra === null) return next()
@@ -207,6 +214,8 @@ export function cache(config: CacheConfig): Middleware {
     }
     return handleWithEntry(existing, key, ifNoneMatch, next)
   }
+
+  return tagMiddleware(mw, "@hyper/cache")
 }
 
 /** Whether one caller's response is safe to give to another. */
@@ -217,9 +226,48 @@ function isShareable(res: Response): boolean {
   if (h.has("set-cookie")) return false
   if (/\b(private|no-store|no-cache)\b/i.test(h.get("cache-control") ?? "")) return false
   if (h.get("content-type")?.startsWith("text/event-stream")) return false
+  if (h.has("content-encoding")) return false
   // An uncompressed body suits every client, so varying on encoding alone is fine.
   const vary = h.get("vary")
-  return vary === null || (vary.toLowerCase() === "accept-encoding" && !h.has("content-encoding"))
+  return vary === null || vary.toLowerCase() === "accept-encoding"
+}
+
+async function readBoundedBytes(
+  res: Response,
+  maxBytes: number,
+): Promise<Uint8Array<ArrayBuffer> | null> {
+  const declared = res.headers.get("content-length")
+  if (declared !== null) {
+    const parsed = Number(declared)
+    if (Number.isFinite(parsed) && parsed > maxBytes) return null
+  }
+  const cloned = res.clone()
+  if (cloned.body === null) return new Uint8Array(0)
+  const reader = cloned.body.getReader()
+  const chunks: Uint8Array[] = []
+  let total = 0
+  try {
+    while (true) {
+      const { done, value } = await reader.read()
+      if (done) break
+      if (value === undefined) continue
+      total += value.byteLength
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {})
+        return null
+      }
+      chunks.push(value)
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  const out = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    out.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return out
 }
 
 async function refresh(
@@ -227,11 +275,13 @@ async function refresh(
   store: CacheStore,
   key: string,
   ttlMs: number,
+  maxEntryBytes: number,
 ): Promise<Fetched> {
   const out = await next()
   const res = out instanceof Response ? out : coerce(out)
   if (!isShareable(res)) return { response: res }
-  const body = new Uint8Array(await res.arrayBuffer())
+  const body = await readBoundedBytes(res, maxEntryBytes)
+  if (body === null) return { response: res }
   const headers: Record<string, string> = {}
   res.headers.forEach((v, k) => {
     headers[k] = v
@@ -240,7 +290,7 @@ async function refresh(
     status: res.status,
     headers,
     body,
-    etag: `W/"${etagOfSync(body)}"`,
+    etag: `W/"${xxh3(body)}"`,
     createdAt: Date.now(),
   }
   const saved = store.set(key, entry, ttlMs)
@@ -277,10 +327,4 @@ function notModified(entry: CacheEntry, cacheControl: string | null): Response {
   if (vary !== undefined) headers.set("vary", vary)
   if (cacheControl !== null) headers.set("cache-control", cacheControl)
   return new Response(null, { status: 304, headers })
-}
-
-function etagOfSync(buf: Uint8Array<ArrayBuffer>): string {
-  const xx = (Bun as unknown as { hash?: { xxHash3?: (b: Uint8Array) => bigint } }).hash?.xxHash3
-  if (xx) return xx(buf).toString(16)
-  return new Bun.CryptoHasher("sha1").update(buf).digest("hex")
 }

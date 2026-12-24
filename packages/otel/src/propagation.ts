@@ -25,10 +25,17 @@ interface SpanWithContext {
 const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN")
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$/
 
-const SPANS = new WeakMap<Request, SpanWithContext>()
+let spans: WeakMap<Request, SpanWithContext> | null = null
+let disabled: WeakSet<Request> | null = null
 
 export function rememberSpan(req: Request, span: SpanWithContext): void {
-  SPANS.set(req, span)
+  if (spans === null) spans = new WeakMap()
+  spans.set(req, span)
+}
+
+export function disablePropagation(req: Request): void {
+  if (disabled === null) disabled = new WeakSet()
+  disabled.add(req)
 }
 
 /** Reads `traceparent`. Returns null when it's missing or malformed, as the spec asks. */
@@ -60,11 +67,14 @@ export function remoteContext(req: Request): OtelContext | undefined {
  * Empty when there is no trace. Send them only to services you trust with your trace IDs.
  */
 export function traceHeaders(c: { readonly req: Request }): Record<string, string> {
-  const own = SPANS.get(c.req)?.spanContext?.()
-  const span = own ?? parseTraceparent(c.req.headers.get("traceparent"))
+  const own = spans?.get(c.req)?.spanContext?.()
+  const span =
+    own ?? (disabled?.has(c.req) ? null : parseTraceparent(c.req.headers.get("traceparent")))
   if (span === null) return {}
   const flags = (span.traceFlags & 0xff).toString(16).padStart(2, "0")
-  const state = own ? own.traceState?.serialize() : c.req.headers.get("tracestate")
+  const state = own
+    ? own.traceState?.serialize()
+    : parseTracestate(c.req.headers.get("tracestate"))?.serialize()
   return {
     traceparent: `00-${span.traceId}-${span.spanId}-${flags}`,
     ...(state && { tracestate: state }),
@@ -87,10 +97,13 @@ interface TraceState {
 }
 
 function parseTracestate(header: string | null): TraceState | null {
-  if (!header || header.length > 512) return null
+  if (!header || header.length > 512 || /[\r\n]/.test(header)) return null
   const entries = header.split(",").flatMap((part): [string, string][] => {
     const eq = part.indexOf("=")
-    return eq > 0 ? [[part.slice(0, eq).trim(), part.slice(eq + 1).trim()]] : []
+    if (eq <= 0) return []
+    const key = part.slice(0, eq).trim()
+    const val = part.slice(eq + 1).trim()
+    return key.length > 0 && val.length > 0 ? [[key, val]] : []
   })
   return entries.length > 0 && entries.length <= 32 ? traceState(entries) : null
 }

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, middlewareTag, ok } from "@hyper/core"
 import { etag, matchesIfNoneMatch } from "../index.ts"
 
 describe("@hyper/etag", () => {
@@ -59,5 +59,25 @@ describe("@hyper/etag", () => {
     expect(matchesIfNoneMatch('W/"abc"', '"abc"')).toBe(true)
     expect(matchesIfNoneMatch('"x", W/"abc", "y"', 'W/"abc"')).toBe(true)
     expect(matchesIfNoneMatch('"other"', '"abc"')).toBe(false)
+  })
+
+  test("enforces maxBytes cap, omits body for HEAD below minBytes, and tags middleware", async () => {
+    const app = new Hyper()
+      .use(etag({ minBytes: 10, maxBytes: 32 }))
+      .get("/small", () => new Response("tiny"))
+      .head("/small", () => new Response("tiny"))
+      .get("/big", () => new Response("x".repeat(64)))
+
+    const headSmall = await app.fetch(new Request("http://local/small", { method: "HEAD" }))
+    expect(headSmall.status).toBe(200)
+    expect(headSmall.headers.get("etag")).toBeNull()
+    expect(await headSmall.text()).toBe("")
+
+    const big = await app.fetch(new Request("http://local/big"))
+    expect(big.status).toBe(200)
+    expect(big.headers.get("etag")).toBeNull()
+    expect(await big.text()).toBe("x".repeat(64))
+
+    expect(middlewareTag(etag())).toBe("@hyper/etag")
   })
 })

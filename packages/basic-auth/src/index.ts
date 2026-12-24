@@ -28,7 +28,11 @@ declare module "@hyper/core" {
   }
 }
 
-const DUMMY_DIGEST = createHash("sha256").update("hyper:basic-auth:dummy").digest()
+let dummyDigest: Buffer | null = null
+
+function getDummyDigest(): Buffer {
+  return (dummyDigest ??= createHash("sha256").update("hyper:basic-auth:dummy").digest())
+}
 
 function digestOf(value: string): Buffer {
   return createHash("sha256").update(value, "utf8").digest()
@@ -110,12 +114,12 @@ export function basicAuth(config: BasicAuthConfig): Middleware {
       const expected = staticDigests.get(creds.username)
       const actual = digestOf(creds.password)
       // Always perform timingSafeEqual even when username is unknown.
-      const matched = timingSafeEqual(actual, expected ?? DUMMY_DIGEST) && expected !== undefined
+      const matched =
+        timingSafeEqual(actual, expected ?? getDummyDigest()) && expected !== undefined
       if (matched) {
         ;(ctx as { basicUser?: string }).basicUser = creds.username
         return next()
       }
-      if (verify === undefined) return unauthorized()
     }
 
     if (verify === undefined) return unauthorized()

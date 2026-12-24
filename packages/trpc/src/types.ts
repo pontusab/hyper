@@ -4,11 +4,13 @@
  * type-narrow at the call site.
  */
 
-export type TrpcRouterLike = any
+export interface TrpcRouterLike {
+  readonly _def: {
+    readonly procedures: Readonly<Record<string, unknown>>
+  }
+}
 
 export interface TrpcBridgeOptions<Ctx = unknown> {
-  /** Path prefix for the HTTP POST JSON handler. Defaults to /trpc. */
-  readonly prefix?: string
   /** Build a tRPC context from the Hyper AppContext. */
   readonly createContext?: (args: {
     readonly req: Request

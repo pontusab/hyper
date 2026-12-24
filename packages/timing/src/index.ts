@@ -20,6 +20,7 @@ import {
   type Middleware,
   coerce,
   isThenable,
+  tagMiddleware,
 } from "@hyper/core"
 
 export interface TimingConfig {
@@ -96,10 +97,6 @@ class TimingRecorder implements ServerTiming {
   constructor(precision: number) {
     this.#precision = precision
     this.#startedNs = Bun.nanoseconds()
-  }
-
-  get startedNs(): number {
-    return this.#startedNs
   }
 
   start(name: string, description?: string): void {
@@ -183,42 +180,80 @@ function resolveCrossOrigin(crossOrigin: boolean | string | undefined): string |
   return null
 }
 
+interface ResolvedTimingConfig {
+  readonly totalName: string | undefined
+  readonly totalDesc: string | undefined
+  readonly precision: number
+  readonly enabled: boolean
+  readonly isEnabled: ((req: Request) => boolean) | null
+  readonly tao: string | null
+}
+
+function resolveTimingConfig(config: TimingConfig): ResolvedTimingConfig {
+  const includeTotal = config.total ?? true
+  const enabledCfg = config.enabled ?? true
+  return {
+    totalName: includeTotal ? (config.totalName ?? "total") : undefined,
+    totalDesc: includeTotal ? (config.totalDescription ?? "Total") : undefined,
+    precision: config.precision ?? 2,
+    enabled: enabledCfg !== false,
+    isEnabled: typeof enabledCfg === "function" ? enabledCfg : null,
+    tao: resolveCrossOrigin(config.crossOrigin),
+  }
+}
+
+function appendTimingHeaders(
+  res: Response,
+  rec: TimingRecorder,
+  cfg: ResolvedTimingConfig,
+): Response {
+  const headerVal = rec.toHeader(cfg.totalName, cfg.totalDesc)
+  if (!headerVal && cfg.tao === null) return res
+  try {
+    if (headerVal) res.headers.append("server-timing", headerVal)
+    if (cfg.tao !== null && !res.headers.has("timing-allow-origin")) {
+      res.headers.set("timing-allow-origin", cfg.tao)
+    }
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    if (headerVal) headers.append("server-timing", headerVal)
+    if (cfg.tao !== null && !headers.has("timing-allow-origin")) {
+      headers.set("timing-allow-origin", cfg.tao)
+    }
+    return new Response(res.body, {
+      status: res.status,
+      statusText: res.statusText,
+      headers,
+    })
+  }
+}
+
 /**
  * App-wide `HyperPlugin` that attaches `ctx.timing` and appends the
  * `Server-Timing` header on every matched response, including errors.
  */
 export function timingPlugin(config: TimingConfig = {}): HyperPlugin {
-  const includeTotal = config.total ?? true
-  const totalName = includeTotal ? (config.totalName ?? "total") : undefined
-  const totalDesc = includeTotal ? (config.totalDescription ?? "Total") : undefined
-  const precision = config.precision ?? 2
-  const enabledCfg = config.enabled ?? true
-  const tao = resolveCrossOrigin(config.crossOrigin)
-
-  if (enabledCfg === false) {
+  const cfg = resolveTimingConfig(config)
+  if (!cfg.enabled) {
     return { name: "@hyper/timing" }
   }
 
-  const isEnabled = typeof enabledCfg === "function" ? enabledCfg : null
   const recorders = new WeakMap<Request, TimingRecorder>()
 
   return {
     name: "@hyper/timing",
     request: {
       before({ req, ctx }) {
-        if (isEnabled !== null && !isEnabled(req)) return
-        const rec = new TimingRecorder(precision)
+        if (cfg.isEnabled !== null && !cfg.isEnabled(req)) return
+        const rec = new TimingRecorder(cfg.precision)
         recorders.set(req, rec)
         ;(ctx as { timing?: ServerTiming }).timing = rec
       },
       onResponse({ req, res }) {
         const rec = recorders.get(req)
         if (rec === undefined) return
-        const headerVal = rec.toHeader(totalName, totalDesc)
-        if (headerVal) res.headers.append("server-timing", headerVal)
-        if (tao !== null && !res.headers.has("timing-allow-origin")) {
-          res.headers.set("timing-allow-origin", tao)
-        }
+        appendTimingHeaders(res, rec, cfg)
       },
     },
   }
@@ -228,32 +263,19 @@ export function timingPlugin(config: TimingConfig = {}): HyperPlugin {
  * Route-level `Middleware` variant of Server-Timing.
  */
 export function timing(config: TimingConfig = {}): Middleware {
-  const includeTotal = config.total ?? true
-  const totalName = includeTotal ? (config.totalName ?? "total") : undefined
-  const totalDesc = includeTotal ? (config.totalDescription ?? "Total") : undefined
-  const precision = config.precision ?? 2
-  const enabledCfg = config.enabled ?? true
-  const tao = resolveCrossOrigin(config.crossOrigin)
-
-  if (enabledCfg === false) {
-    return ({ next }) => next()
+  const cfg = resolveTimingConfig(config)
+  if (!cfg.enabled) {
+    return tagMiddleware(({ next }) => next(), "@hyper/timing")
   }
-
-  const isEnabled = typeof enabledCfg === "function" ? enabledCfg : null
 
   const finalize = (out: HandlerReturn, rec: TimingRecorder): Response => {
     const res = out instanceof Response ? out : coerce(out)
-    const headerVal = rec.toHeader(totalName, totalDesc)
-    if (headerVal) res.headers.append("server-timing", headerVal)
-    if (tao !== null && !res.headers.has("timing-allow-origin")) {
-      res.headers.set("timing-allow-origin", tao)
-    }
-    return res
+    return appendTimingHeaders(res, rec, cfg)
   }
 
-  return ({ req, ctx, next }) => {
-    if (isEnabled !== null && !isEnabled(req)) return next()
-    const rec = new TimingRecorder(precision)
+  const mw: Middleware = ({ req, ctx, next }) => {
+    if (cfg.isEnabled !== null && !cfg.isEnabled(req)) return next()
+    const rec = new TimingRecorder(cfg.precision)
     ;(ctx as { timing?: ServerTiming }).timing = rec
     const out = next()
     if (isThenable<HandlerReturn>(out)) {
@@ -261,4 +283,6 @@ export function timing(config: TimingConfig = {}): Middleware {
     }
     return finalize(out, rec)
   }
+
+  return tagMiddleware(mw, "@hyper/timing")
 }

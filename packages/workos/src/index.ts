@@ -7,7 +7,16 @@
  */
 
 import { type AuthExtension, authContext, authExtension } from "@hyper/auth"
-import { type HandlerReturn, type Hyper, coerce } from "@hyper/core"
+import {
+  type HandlerReturn,
+  type Hyper,
+  HyperError,
+  type Middleware,
+  asHyperError,
+  coerce,
+  errorResponse,
+  tagMiddleware,
+} from "@hyper/core"
 import { type WebhookHandlers, webhookEvents } from "@hyper/webhook"
 import type { Event as WorkOSEvent, WorkOS } from "@workos-inc/node"
 
@@ -49,6 +58,55 @@ export interface WorkOSAuthConfig {
 const MIN_COOKIE_PASSWORD = 32
 const MIN_WEBHOOK_SECRET = 16
 
+function hasUnsafeCookieChars(
+  value: string,
+  disallowWhitespace: boolean,
+  disallowEquals = false,
+): boolean {
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i)
+    if (c <= 0x1f || c === 0x7f || c === 0x3b /* ; */) return true
+    if (disallowWhitespace && (c === 0x20 || c === 0x09)) return true
+    if (disallowEquals && c === 0x3d /* = */) return true
+  }
+  return false
+}
+
+function validateCookieConfig(cookieName: string, cookie: WorkOSAuthConfig["cookie"]): void {
+  if (!cookieName || hasUnsafeCookieChars(cookieName, true, true)) {
+    throw new TypeError(
+      `workosAuth: \`cookieName\` must be a non-empty cookie token without CR/LF, semicolons, "=", or whitespace.`,
+    )
+  }
+  if (!cookie) return
+  if (cookie.path !== undefined && hasUnsafeCookieChars(cookie.path, false)) {
+    throw new TypeError(
+      `workosAuth: \`cookie.path\` must not contain CR/LF, semicolons, or control characters.`,
+    )
+  }
+  if (cookie.domain !== undefined && hasUnsafeCookieChars(cookie.domain, true)) {
+    throw new TypeError(
+      `workosAuth: \`cookie.domain\` must not contain CR/LF, semicolons, whitespace, or control characters.`,
+    )
+  }
+  if (cookie.sameSite === "none" && cookie.secure === false) {
+    throw new TypeError(
+      `workosAuth: \`cookie.sameSite: "none"\` requires \`cookie.secure\` to be \`true\` (browsers reject non-Secure SameSite=None cookies).`,
+    )
+  }
+}
+
+function appendSetCookie(res: Response, setCookie: string): Response {
+  // Clone headers so immutable Response objects still get Set-Cookie appended safely.
+  const headers = new Headers(res.headers)
+  headers.append("set-cookie", setCookie)
+  return new Response(res.body, {
+    status: res.status,
+    statusText: res.statusText,
+    headers,
+  })
+}
+
 function formatSetCookie(
   name: string,
   value: string,
@@ -82,6 +140,7 @@ export function workosAuth(
         "Fix: set `WORKOS_COOKIE_PASSWORD` to a random 32+ character secret.",
     )
   }
+  validateCookieConfig(cookieName, cookie)
 
   const pendingCookies = new WeakMap<Request, string>()
 
@@ -112,23 +171,28 @@ export function workosAuth(
 
   if (!autoRefresh) return ext
 
-  return authExtension((app) =>
-    app.use(ext).use(async ({ req, next }) => {
-      const out = await next()
+  const refreshMw: Middleware = async ({ req, next }) => {
+    let out: HandlerReturn
+    try {
+      out = await next()
+    } catch (err) {
       const setCookie = pendingCookies.get(req)
-      if (!setCookie) return out
+      if (!setCookie) throw err
       pendingCookies.delete(req)
-      const res = out instanceof Response ? out : coerce(out as HandlerReturn)
-      // Clone headers so immutable Response objects still get Set-Cookie appended safely.
-      const headers = new Headers(res.headers)
-      headers.append("set-cookie", setCookie)
-      return new Response(res.body, {
-        status: res.status,
-        statusText: res.statusText,
-        headers,
-      })
-    }),
-  )
+      if (err instanceof HyperError) {
+        return appendSetCookie(errorResponse(err), setCookie)
+      }
+      console.error("@hyper/workos: unhandled error after session refresh", err)
+      return appendSetCookie(errorResponse(asHyperError(err)), setCookie)
+    }
+    const setCookie = pendingCookies.get(req)
+    if (!setCookie) return out
+    pendingCookies.delete(req)
+    const res = out instanceof Response ? out : coerce(out as HandlerReturn)
+    return appendSetCookie(res, setCookie)
+  }
+
+  return authExtension((app) => app.use(ext).use(tagMiddleware(refreshMw, "@hyper/workos")))
 }
 
 type AdaptWorkOSEvent<E> = E extends { readonly event: infer T extends string }

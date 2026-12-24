@@ -212,9 +212,21 @@ function prebake(markdown: string, cacheControl: string): PrebakedDoc {
   }
 }
 
+function matchesIfNoneMatch(header: string, etagValue: string): boolean {
+  const trimmed = header.trim()
+  if (trimmed === "*") return true
+  const target = etagValue.startsWith("W/") ? etagValue.slice(2) : etagValue
+  for (const part of trimmed.split(",")) {
+    let tag = part.trim()
+    if (tag.startsWith("W/")) tag = tag.slice(2)
+    if (tag === target) return true
+  }
+  return false
+}
+
 function servePrebaked(req: Request, doc: PrebakedDoc): Response {
   const inm = req.headers.get("if-none-match")
-  if (inm !== null && (inm.trim() === "*" || inm.includes(doc.etag))) {
+  if (inm !== null && matchesIfNoneMatch(inm, doc.etag)) {
     return new Response(null, {
       status: 304,
       headers: {
@@ -230,36 +242,54 @@ function servePrebaked(req: Request, doc: PrebakedDoc): Response {
 }
 
 /**
- * Hyper plugin that compiles `/llms.txt` and `/llms-full.txt` once at boot
- * from `app.routeList` and serves them in `preRoute`.
+ * Hyper plugin that compiles `/llms.txt` and `/llms-full.txt` per app instance
+ * and serves them in `preRoute`.
  */
 export function llmsTxt(config: LlmsTxtConfig = {}): HyperPlugin {
   const indexPath = config.path ?? "/llms.txt"
   const fullPath = config.fullPath === undefined ? "/llms-full.txt" : config.fullPath
   const cacheControl = config.cacheControl ?? "public, max-age=60"
 
-  let indexDoc: PrebakedDoc | null = null
-  let fullDoc: PrebakedDoc | null = null
+  // `app()` runs `transformRoute` across an app's routes synchronously and then reads
+  // `plugin.request` in `compileHooks()`, so capturing `pendingRoutes` inside the getter
+  // isolates compiled docs per app instance even if one plugin object is reused.
+  let pendingRoutes: Route[] = []
 
   return {
     name: "@hyper/llms-txt",
-    build(app) {
-      const rendered = generateLlmsTxt(app.routeList, config)
-      indexDoc = prebake(rendered.index, cacheControl)
-      fullDoc = fullPath !== false ? prebake(rendered.full, cacheControl) : null
+    scope: "root",
+    transformRoute(route) {
+      pendingRoutes.push(route)
+      return route
     },
-    request: {
-      preRoute({ req }) {
-        if (req.method !== "GET" && req.method !== "HEAD") return undefined
-        const pathname = requestPathname(req)
-        if (pathname === indexPath && indexDoc !== null) {
-          return servePrebaked(req, indexDoc)
+    get request() {
+      const routes = pendingRoutes
+      pendingRoutes = []
+      let compiled: { readonly index: PrebakedDoc; readonly full: PrebakedDoc | null } | null = null
+      const getDocs = () => {
+        if (compiled === null) {
+          const rendered = generateLlmsTxt(routes, config)
+          compiled = {
+            index: prebake(rendered.index, cacheControl),
+            full: fullPath !== false ? prebake(rendered.full, cacheControl) : null,
+          }
         }
-        if (fullPath !== false && pathname === fullPath && fullDoc !== null) {
-          return servePrebaked(req, fullDoc)
-        }
-        return undefined
-      },
+        return compiled
+      }
+      return {
+        preRoute({ req }: { readonly req: Request }) {
+          if (req.method !== "GET" && req.method !== "HEAD") return undefined
+          const pathname = requestPathname(req)
+          if (pathname === indexPath) {
+            return servePrebaked(req, getDocs().index)
+          }
+          if (fullPath !== false && pathname === fullPath) {
+            const full = getDocs().full
+            if (full !== null) return servePrebaked(req, full)
+          }
+          return undefined
+        },
+      }
     },
   }
 }

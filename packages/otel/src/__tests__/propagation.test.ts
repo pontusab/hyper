@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, HyperError, ok } from "@hyper/core"
+import { Hyper, HyperError, middlewareTag, ok } from "@hyper/core"
 import {
   AlwaysOnSampler,
   BasicTracerProvider,
@@ -83,6 +83,35 @@ describe("traceHeaders without a tracer", () => {
     const req = (headers: Record<string, string>) => new Request("http://local/", { headers })
     expect(traceHeaders({ req: req(sampled) })).toEqual(sampled)
     expect(traceHeaders({ req: req({}) })).toEqual({})
+  })
+
+  test("sanitizes tracestate fallback and honors acceptTraceparent: false without a tracer", async () => {
+    const req = new Request("http://local/", {
+      headers: {
+        traceparent: sampled.traceparent,
+        tracestate: "bad-entry, vendor=abc , empty=",
+      },
+    })
+    expect(traceHeaders({ req })).toEqual({
+      traceparent: sampled.traceparent,
+      tracestate: "vendor=abc",
+    })
+
+    const oversized = new Request("http://local/", {
+      headers: {
+        traceparent: sampled.traceparent,
+        tracestate: `k=${"a".repeat(600)}`,
+      },
+    })
+    expect(traceHeaders({ req: oversized })).toEqual({ traceparent: sampled.traceparent })
+
+    const app = new Hyper()
+      .use(otel({ acceptTraceparent: false }))
+      .get("/", (c) => ok(traceHeaders(c)))
+    const res = await app.fetch(new Request("http://local/", { headers: sampled }))
+    expect(await res.json()).toEqual({})
+
+    expect(middlewareTag(otel())).toBe("@hyper/otel")
   })
 })
 

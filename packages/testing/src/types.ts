@@ -7,12 +7,28 @@ import type { HttpMethod, HyperApp, Route } from "@hyper/core"
 
 export { expectTypeOf } from "expect-type"
 
+type MutualEqual<A, B> = [A] extends [B] ? ([B] extends [A] ? true : never) : never
+
+type RouteMeta<R> = "__hyperRoute" extends keyof R ? NonNullable<R["__hyperRoute"]> : never
+
+type RouteInput<R> =
+  RouteMeta<R> extends {
+    readonly params: infer P
+    readonly query: infer Q
+    readonly body: infer B
+    readonly headers: infer H
+  }
+    ? { params: P; query: Q; body: B; headers: H }
+    : never
+
+type RouteOutput<R> = RouteMeta<R> extends { readonly output: infer O } ? O : never
+
 export interface RouteAssertion<R> {
   readonly input: {
-    toEqualTypeOf<T>(): R extends { __input: infer I } ? ([I] extends [T] ? true : never) : never
+    toEqualTypeOf<T>(): [RouteInput<R>] extends [never] ? never : MutualEqual<RouteInput<R>, T>
   }
   readonly output: {
-    toEqualTypeOf<T>(): R extends { __output: infer O } ? ([O] extends [T] ? true : never) : never
+    toEqualTypeOf<T>(): [RouteOutput<R>] extends [never] ? never : MutualEqual<RouteOutput<R>, T>
   }
 }
 

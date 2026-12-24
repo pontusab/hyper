@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, HyperError, created } from "@hyper/core"
+import { Hyper, HyperError, created, middlewareTag } from "@hyper/core"
 import { MsgpackDecodeError, decode, encode, msgpack } from "../index.ts"
 
 const TYPE = "application/msgpack"
@@ -65,6 +65,57 @@ describe("msgpack()", () => {
     const bad = await post(new Uint8Array([0x92, 1]))
     expect(bad.status).toBe(400)
     expect(await bad.json()).toMatchObject({ error: { code: "invalid_msgpack" } })
+  })
+
+  test("skips pre-encoded / 304 responses, strips etag on re-encode, omits body for HEAD, and tags middleware", async () => {
+    const special = new Hyper()
+      .use(msgpack())
+      .get(
+        "/gzipped",
+        () =>
+          new Response('{"a":1}', {
+            headers: { "content-type": "application/json", "content-encoding": "gzip" },
+          }),
+      )
+      .get(
+        "/not-modified",
+        () => new Response(null, { status: 304, headers: { "content-type": "application/json" } }),
+      )
+      .get("/with-etag", () => Response.json({ ok: true }, { headers: { etag: '"json-etag"' } }))
+      .head("/head-data", () => ({ ok: true }))
+      .head("/head-json", () => Response.json({ ok: true }))
+
+    const gz = await special.fetch(
+      new Request("http://local/gzipped", { headers: { accept: TYPE } }),
+    )
+    expect(gz.headers.get("content-encoding")).toBe("gzip")
+    expect(gz.headers.get("content-type")).toBe("application/json")
+
+    const nm = await special.fetch(
+      new Request("http://local/not-modified", { headers: { accept: TYPE } }),
+    )
+    expect(nm.status).toBe(304)
+
+    const et = await special.fetch(
+      new Request("http://local/with-etag", { headers: { accept: TYPE } }),
+    )
+    expect(et.headers.get("content-type")).toBe(TYPE)
+    expect(et.headers.get("etag")).toBeNull()
+    expect(await decoded(et)).toEqual({ ok: true })
+
+    const hd1 = await special.fetch(
+      new Request("http://local/head-data", { method: "HEAD", headers: { accept: TYPE } }),
+    )
+    expect(hd1.headers.get("content-type")).toBe(TYPE)
+    expect(await hd1.text()).toBe("")
+
+    const hd2 = await special.fetch(
+      new Request("http://local/head-json", { method: "HEAD", headers: { accept: TYPE } }),
+    )
+    expect(hd2.headers.get("content-type")).toBe(TYPE)
+    expect(await hd2.text()).toBe("")
+
+    expect(middlewareTag(msgpack())).toBe("@hyper/msgpack")
   })
 })
 
