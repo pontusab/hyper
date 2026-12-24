@@ -1,0 +1,95 @@
+---
+title: "@hyper/neon"
+seoTitle: Neon Managed Better Auth for Hyper APIs
+description: Verify Neon Managed Better Auth sessions in a Hyper API, read the user and organization on ctx.auth, and guard private routes.
+---
+
+`@hyper/neon` verifies [Neon](https://neon.com) Managed Better Auth tokens and puts the session on `ctx.auth`. Neon runs Better Auth for each database branch, so your API only checks tokens and holds no auth secret.
+
+## Install
+
+```bash title="Terminal"
+hyper add neon
+```
+
+Enable Managed Better Auth on your Neon branch, then pull its variables into `.env`:
+
+```bash title="Terminal"
+neon env pull
+```
+
+This writes `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL` for the branch. Both are public URLs, not secrets.
+
+## Usage
+
+```ts title="src/env.ts"
+import { createEnv, neonAuthEnv } from "@hyper/env"
+
+export const env = createEnv({ extends: [neonAuthEnv()] })
+```
+
+```ts title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { neonAuth, requireSession } from "@hyper/neon"
+import { env } from "./env"
+
+const auth = neonAuth({ baseUrl: env.NEON_AUTH_BASE_URL, jwksUrl: env.NEON_AUTH_JWKS_URL })
+
+export default new Hyper()
+  .use(auth)
+  .get("/health", () => ({ ok: true }))
+  .use(requireSession())
+  .get("/me", async ({ ctx }) => {
+    const { userId, email } = await ctx.auth.require()
+    return { userId, email }
+  })
+```
+
+From your frontend, send the token from `authClient.getSession()` (`data.session.token`) as `Authorization: Bearer <token>`. Tokens expire after 15 minutes, so get a fresh one from the session rather than storing it.
+
+To mount private routes in a sub-app, create `neonAuth()` once and pass the same value to `.use()` in both apps. The session is then looked up once per request.
+
+## Session
+
+| Field           | Description                                                                 |
+| --------------- | --------------------------------------------------------------------------- |
+| `userId`        | The user's ID, from `sub`.                                                  |
+| `email`         | The user's email address.                                                   |
+| `name`          | The user's display name.                                                    |
+| `emailVerified` | Whether the user verified their email address.                              |
+| `role`          | The token's `role` claim, `authenticated` for signed-in users.              |
+| `organization`  | `{ id, slug, role }` of the session's active organization, when it has one. |
+| `claims`        | Every verified claim.                                                       |
+| `token`         | The raw token, to forward to another service.                               |
+
+## Organizations
+
+With the organization plugin on, a session with an active organization carries it and the user's role in it:
+
+```ts
+app.delete("/projects/:id", async ({ ctx, params }) => {
+  const { organization } = await ctx.auth.require()
+  if (organization?.role !== "owner") return forbidden()
+  await deleteProject(params.id, organization.id)
+  return noContent()
+})
+```
+
+A role change shows up in tokens issued after it. A token issued earlier keeps the old role until it expires.
+
+## Verification
+
+Only EdDSA tokens whose `iss` and `aud` are the origin of `baseUrl` are accepted, the way Neon issues them. Each branch has its own auth URL and keys, so a token from a preview branch doesn't work against production.
+
+Keys are fetched from the JWKS URL and kept for 10 minutes. A token with an unknown key ID fetches them again early. If Neon can't be reached, known keys keep working; with no keys at all, requests get `503 auth_unavailable`. A token for a banned user counts as signed out.
+
+`neonAuth()` throws at startup when `baseUrl` isn't a URL, when the JWKS URL isn't `https`, or when it's on a different host than `baseUrl`.
+
+## Options
+
+| Option         | Default                           | Description                                                     |
+| -------------- | --------------------------------- | --------------------------------------------------------------- |
+| `baseUrl`      | Required                          | `NEON_AUTH_BASE_URL` for the branch.                            |
+| `jwksUrl`      | `<baseUrl>/.well-known/jwks.json` | `NEON_AUTH_JWKS_URL`. Must be on the same host as `baseUrl`.    |
+| `getToken`     | `Authorization: Bearer <token>`   | Custom token extractor. Return `null` when no token is present. |
+| `jwksMaxAgeMs` | `600_000` (10 m)                  | How long fetched keys are used before checking for new ones.    |

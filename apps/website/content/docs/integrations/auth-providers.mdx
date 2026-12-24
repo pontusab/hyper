@@ -8,6 +8,7 @@ description: Choose between Better Auth, Clerk, and plain JWTs for a Hyper API, 
 | ----------------------------------------- | -------------------------------------------------------------------------- |
 | [Better Auth](/docs/packages/better-auth) | Users and sessions stay in your own database.                              |
 | [Clerk](/docs/packages/clerk)             | You want hosted sign-in pages and user management.                         |
+| [Neon](/docs/packages/neon)               | Users sign in with Neon Managed Better Auth on your database branch.       |
 | [OAuth & OIDC](/docs/packages/oauth)      | Zero-dependency OAuth 2.1 / OIDC login flows (Google, GitHub, Okta, etc.). |
 | [Supabase](/docs/packages/supabase)       | Users authenticate with Supabase Auth JWTs.                                |
 | [WorkOS](/docs/packages/workos)           | You use WorkOS AuthKit for enterprise SSO and sealed cookies.              |
@@ -16,7 +17,7 @@ description: Choose between Better Auth, Clerk, and plain JWTs for a Hyper API, 
 
 ## Guard routes
 
-Better Auth, Clerk, Supabase, and WorkOS share `ctx.auth` and `requireSession()`. Put public routes on the root app and private ones in a sub-app:
+Better Auth, Clerk, Neon, Supabase, and WorkOS share `ctx.auth` and `requireSession()`. Put public routes on the root app and private ones in a sub-app:
 
 ```ts title="src/app.ts"
 import { betterAuth, requireSession, withAuth } from "@hyper/better-auth"
@@ -37,11 +38,11 @@ export default new Hyper()
   .use(account)
 ```
 
-`withAuth(auth)` types `ctx.auth` in the sub-app. With Clerk, add the same `clerk(client, config)` to both. The session is still looked up once.
+`withAuth(auth)` types `ctx.auth` in the sub-app. With Clerk, add the same `clerk(client, config)` to both. With Neon, create `neonAuth()` once and `.use()` that value in both. The session is still looked up once.
 
 A route that works both ways reads `await ctx.auth.session()`, which is `null` when signed out. Public routes that never ask don't cost a lookup.
 
-What the session holds depends on the provider: `{ user, session }` with Better Auth, `{ userId, orgId, has() }` with Clerk, `{ userId, email, role, claims }` with Supabase, and `{ user, sessionId, organizationId, role, permissions }` with WorkOS.
+What the session holds depends on the provider: `{ user, session }` with Better Auth, `{ userId, orgId, has() }` with Clerk, `{ userId, email, role, organization, claims }` with Neon, `{ userId, email, role, claims }` with Supabase, and `{ user, sessionId, organizationId, role, permissions }` with WorkOS.
 
 ## Another provider
 

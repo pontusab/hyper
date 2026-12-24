@@ -500,6 +500,20 @@
       },
       "tags": ["0 deps", "binary codec", "AOT"]
     },
+    "neon": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 7.6,
+        "gzipKb": 3.4,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "EdDSA JWKS", "ctx.auth"]
+    },
     "oauth": {
       "tier": "route",
       "scope": "route",

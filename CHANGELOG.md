@@ -8,6 +8,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/neon` (1.0.0):** new component that verifies Neon Managed Better Auth tokens (EdDSA, against the branch's JWKS, with `iss` and `aud` pinned to the auth URL's origin) and puts `{ userId, email, name, emailVerified, role, organization, claims, token }` on `ctx.auth`, so `requireSession()` works the same as with the other auth providers.
+- **`@hyper/env`:** added the `neonAuthEnv()` preset for `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`.
 - **`@hyper/core`, `@hyper/effect` (Web Standards, Cloudflare Workers & Node.js):**
   - Added compile-time conditional platform drivers via `@hyper/core/platform` (`platform/bun.ts` for `"bun"`, `platform/web.ts` + pure RFC 6265 `WebCookieMap` for `"workerd"` / `"worker"` / `"default"`, and `platform/node.ts` with `node:async_hooks` `AsyncLocalStorage` + `node:crypto` `timingSafeEqual` for `"node"`) — zero runtime `if/else` platform branching, zero Web fallback bytes in Bun bundles, and zero `Bun.*` / `Buffer` / `node:*` imports in bare Cloudflare Workers bundles (no `nodejs_compat` required).
   - Added first-class `@hyper/core/cloudflare` adapter (`cloudflare.serve(app)`, optional `cloudflare<Bindings>()` for typed `ctx.env` / `ctx.executionCtx`, per-request `env` isolation, zero-closure `defer()` → `executionCtx.waitUntil()` forwarding, and lazy fail-closed `CF-Connecting-IP` → `clientIp()` binding). `new Hyper().env(schema)` validates Worker `env` and exposes it as `ctx.env`.
