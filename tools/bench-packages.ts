@@ -113,7 +113,11 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
   evlog: { scope: "io", tier: "io", tags: ["peer: evlog", "wide-event", "ALS"] },
   flags: { scope: "io", tier: "io", tags: ["OpenFeature", "provider I/O"] },
   inngest: { scope: "io", tier: "io", tags: ["peer: inngest", "webhook route", "I/O"] },
-  neon: { scope: "io", tier: "io", tags: ["peer: @neon/functions", "Node 24", "WebSockets"] },
+  "neon-functions": {
+    scope: "io",
+    tier: "io",
+    tags: ["peer: @neon/functions", "Node 24", "WebSockets"],
+  },
   polar: { scope: "io", tier: "io", tags: ["peer: @polar-sh/sdk", "billing routes", "I/O"] },
   posthog: { scope: "io", tier: "io", tags: ["peer: posthog-node", "async flush", "I/O"] },
   proxy: { scope: "io", tier: "io", tags: ["0 deps", "zero-copy stream", "upstream I/O"] },

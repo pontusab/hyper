@@ -1,23 +1,23 @@
 ---
-title: "@hyper/neon"
+title: "@hyper/neon-functions"
 seoTitle: Run a Hyper API on Neon Functions
 description: Use toNeon() to run a Hyper app on Neon Functions, which run Node 24. WebSocket routes, cookies(), file(), and clientIp() work there.
 ---
 
-`@hyper/neon` turns a Hyper app into a [Neon Function](https://neon.com/docs/compute/functions/overview). Neon runs Node 24, so the adapter supplies the Bun APIs that Hyper calls. It also upgrades `.ws()` routes and finds the caller's address for `clientIp()`, which `Bun.serve` does on other hosts.
+`@hyper/neon-functions` turns a Hyper app into a [Neon Function](https://neon.com/docs/compute/functions/overview). Neon runs Node 24, so the adapter supplies the Bun APIs that Hyper calls. It also upgrades `.ws()` routes and finds the caller's address for `clientIp()`, which `Bun.serve` does on other hosts.
 
 The [Neon hosting guide](/docs/hosting/neon) covers setup and deployment.
 
 ## Install
 
 ```bash title="Terminal"
-hyper add neon
+hyper add neon-functions
 ```
 
 ## Usage
 
 ```ts title="functions/api.ts"
-import { toNeon } from "@hyper/neon"
+import { toNeon } from "@hyper/neon-functions"
 import app from "../src/app.ts"
 
 export default toNeon(app)

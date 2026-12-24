@@ -54,7 +54,7 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   inngest: "Integrations",
   upstash: "Integrations",
   arcjet: "Integrations",
-  neon: "Integrations",
+  "neon-functions": "Integrations",
 
   openapi: "Protocols & API",
   "openapi-zod": "Protocols & API",

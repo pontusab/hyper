@@ -1,17 +1,17 @@
-# @hyper/neon
+# @hyper/neon-functions
 
 Run a Hyper app on [Neon Functions](https://neon.com/docs/compute/functions/overview), which use Node 24 instead of Bun.
 
 ## Install
 
 ```bash
-hyper add neon
+hyper add neon-functions
 ```
 
 ## Usage
 
 ```ts
-import { toNeon } from "@hyper/neon"
+import { toNeon } from "@hyper/neon-functions"
 import app from "../src/app.ts"
 
 export default toNeon(app)

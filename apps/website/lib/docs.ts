@@ -59,7 +59,7 @@ const PACKAGES = [
   "log",
   "mcp",
   "msgpack",
-  "neon",
+  "neon-functions",
   "oauth",
   "openapi",
   "openapi-arktype",

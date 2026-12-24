@@ -500,7 +500,7 @@
       },
       "tags": ["0 deps", "binary codec", "AOT"]
     },
-    "neon": {
+    "neon-functions": {
       "tier": "io",
       "scope": "io",
       "bundle": {

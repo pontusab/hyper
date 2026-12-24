@@ -1,21 +1,21 @@
 ---
 title: Neon Functions
 seoTitle: Deploy a Hyper API to Neon Functions
-description: Set up @hyper/neon, run your Hyper API locally with neon dev, and deploy it to Neon Functions in the same region as your Postgres database.
+description: Set up @hyper/neon-functions, run your Hyper API locally with neon dev, and deploy it to Neon Functions in the same region as your Postgres database.
 ---
 
 Neon Functions run your API in the same region as your Neon Postgres database, and each database branch has its own function URL. WebSocket routes and streamed responses work there too.
 
 <Callout title="Node, not Bun">
-  Neon Functions run Node 24, so [`@hyper/neon`](/docs/packages/neon) supplies the Bun APIs that
-  Hyper calls. It doesn't supply the rest, which means your own code can't use APIs such as
-  `bun:sqlite`, `Bun.sql`, or `Bun.password`.
+  Neon Functions run Node 24, so [`@hyper/neon-functions`](/docs/packages/neon-functions) supplies
+  the Bun APIs that Hyper calls. It doesn't supply the rest, which means your own code can't use
+  APIs such as `bun:sqlite`, `Bun.sql`, or `Bun.password`.
 </Callout>
 
 ## 1. Install the adapter
 
 ```bash title="Terminal"
-hyper add neon --install
+hyper add neon-functions --install
 bun add pg
 bun add -d neon @neon/config @types/pg
 ```
@@ -51,7 +51,7 @@ If you also deploy this file to a host that needs `.listen()`, keep the call and
 ## 3. Add the function
 
 ```ts title="functions/api.ts"
-import { toNeon } from "@hyper/neon"
+import { toNeon } from "@hyper/neon-functions"
 import app from "../src/app.ts"
 
 export default toNeon(app)
@@ -99,4 +99,4 @@ Hyper's Redis and SQLite stores import Bun's built-in clients, so they don't wor
 - **Health checks use different paths.** Neon answers `/healthz` itself, so requests to that path never reach [`@hyper/health`](/docs/packages/health). Point your monitoring at `/livez` or `/readyz`, or set another `path`.
 - **`clientIp()` needs no proxy settings.** Neon replaces any `X-Forwarded-For` header that a caller sends, so you can leave `trustedProxies` unset.
 - **Files from your repository aren't deployed.** A deployment contains only your bundled JavaScript, so `file()` and [`@hyper/static`](/docs/packages/static) can't find anything else.
-- **`ws.publish()` stays within one isolate.** The [package page](/docs/packages/neon#websockets) explains this and the other WebSocket differences.
+- **`ws.publish()` stays within one isolate.** The [package page](/docs/packages/neon-functions#websockets) explains this and the other WebSocket differences.

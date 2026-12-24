@@ -1,5 +1,5 @@
 {
-  "name": "@hyper/neon",
+  "name": "@hyper/neon-functions",
   "version": "1.0.0",
   "type": "module",
   "description": "Run Hyper on Neon Functions (Node 24), including WebSockets and clientIp().",

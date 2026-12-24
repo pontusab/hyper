@@ -1,4 +1,4 @@
-/** Bundled and run with Node by `neon.test.ts`, where `Bun` doesn't exist. Prints JSON results. */
+/** Bundled and run with Node by `neon-functions.test.ts`, where `Bun` doesn't exist. Prints JSON results. */
 import { Hyper, clientIp, file, ok, timingSafeEqualStr } from "@hyper/core"
 import { etag } from "@hyper/etag"
 import { idempotency } from "@hyper/idempotency"

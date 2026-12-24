@@ -493,8 +493,8 @@
         "@hyper/core": "workspace:*",
       },
     },
-    "packages/neon": {
-      "name": "@hyper/neon",
+    "packages/neon-functions": {
+      "name": "@hyper/neon-functions",
       "version": "1.0.0",
       "devDependencies": {
         "@hyper/core": "workspace:*",
@@ -961,7 +961,7 @@
 
     "@hyper/msgpack": ["@hyper/msgpack@workspace:packages/msgpack"],
 
-    "@hyper/neon": ["@hyper/neon@workspace:packages/neon"],
+    "@hyper/neon-functions": ["@hyper/neon-functions@workspace:packages/neon-functions"],
 
     "@hyper/oauth": ["@hyper/oauth@workspace:packages/oauth"],
 

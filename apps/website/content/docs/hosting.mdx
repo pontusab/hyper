@@ -21,11 +21,11 @@ Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.
 
 ## Node platforms
 
-| Platform                             | Runtime model                      | Adapter                              | WebSockets | Cron                                                     |
-| ------------------------------------ | ---------------------------------- | ------------------------------------ | ---------- | -------------------------------------------------------- |
-| [Neon Functions](/docs/hosting/neon) | Node 24, in your database's region | [`@hyper/neon`](/docs/packages/neon) | Yes        | Function Triggers or [`inngest`](/docs/packages/inngest) |
+| Platform                             | Runtime model                      | Adapter                                                  | WebSockets | Cron                                                     |
+| ------------------------------------ | ---------------------------------- | -------------------------------------------------------- | ---------- | -------------------------------------------------------- |
+| [Neon Functions](/docs/hosting/neon) | Node 24, in your database's region | [`@hyper/neon-functions`](/docs/packages/neon-functions) | Yes        | Function Triggers or [`inngest`](/docs/packages/inngest) |
 
-Neon Functions run Node, so `@hyper/neon` supplies the Bun APIs that Hyper calls. Your own code can't use other Bun APIs there, such as `bun:sqlite`.
+Neon Functions run Node, so `@hyper/neon-functions` supplies the Bun APIs that Hyper calls. Your own code can't use other Bun APIs there, such as `bun:sqlite`.
 
 ## Production checklist (every host)
 

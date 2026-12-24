@@ -1,5 +1,5 @@
 /**
- * @hyper/neon — run a Hyper app on Neon Functions, which use Node 24 instead of Bun.
+ * @hyper/neon-functions — run a Hyper app on Neon Functions, which use Node 24 instead of Bun.
  *
  * Supplies the Bun globals Hyper needs, and stands in for the `Bun.Server` behind
  * `.ws()` routes and `clientIp()`.
