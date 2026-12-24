@@ -12,6 +12,7 @@
 
 import { createHash, timingSafeEqual } from "node:crypto"
 import { PortableCookieMap } from "./adapters/workers-cookies.ts"
+import { type Topics, createUpgrade } from "./adapters/workers-ws.ts"
 import { setHost } from "./runtime/host.ts"
 import { type AppLike, resolveApp } from "./types.ts"
 
@@ -35,7 +36,15 @@ export function workers(app: AppLike): WorkersHandler {
     },
     timingSafeEqual,
   })
-  const { fetch } = resolveApp(app)
+  const { fetch, websocket } = resolveApp(app)
   // Workers also pass `env` and `ctx`. Hyper would take the second argument for a Bun server.
-  return { fetch: (req) => fetch(req) }
+  if (websocket === undefined) return { fetch: (req) => fetch(req) }
+
+  const topics: Topics = new Map()
+  return {
+    async fetch(req) {
+      const upgrade = createUpgrade(websocket, topics)
+      return upgrade.response(await fetch(req, upgrade.server))
+    },
+  }
 }

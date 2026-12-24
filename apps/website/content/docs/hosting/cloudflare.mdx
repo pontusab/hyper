@@ -49,7 +49,7 @@ Variables and secrets are also on `process.env`, so [`defineEnv()`](/docs/contex
 
 | Works                                                                                                                                                                                        | Needs Bun                                                               |
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| Routing, validation, `cookies()`, `sse()`, `defineEnv()`                                                                                                                                     | `.listen()`, `.ws()`, `file()`                                          |
+| Routing, validation, `cookies()`, `sse()`, `.ws()`, `defineEnv()`                                                                                                                            | `.listen()`, `file()`                                                   |
 | `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron`, and the SQLite and Redis stores (`/sqlite`, `/redis`) |
 
 Components in neither column haven't been checked.
@@ -60,6 +60,31 @@ Components in neither column haven't been checked.
   `store` that uses a Durable Object, KV, or a database. For limits and locks, choose one that is
   strongly consistent, which KV isn't.
 </Callout>
+
+## WebSockets
+
+`.ws()` routes work as they do on Bun, with the same origin check and message size limit. Two things differ:
+
+- `idleTimeout`, `backpressureLimit`, and `drain` have no effect, because Workers don't offer them.
+- Sockets can only reach each other inside one Durable Object. For chat rooms and other `ws.publish()` use, serve the app from one:
+
+```ts nocheck title="src/worker.ts"
+import { DurableObject, env } from "cloudflare:workers"
+
+export class Room extends DurableObject {
+  #app = workers(app)
+  fetch(req: Request) {
+    return this.#app.fetch(req)
+  }
+}
+
+export default {
+  fetch(req: Request) {
+    const room = new URL(req.url).pathname
+    return env.ROOMS.get(env.ROOMS.idFromName(room)).fetch(req)
+  },
+}
+```
 
 ## Client addresses
 

@@ -114,6 +114,36 @@ const checks: Record<string, Check> = {
       return (await get(new Hyper().get("/", () => sse(events())))).text()
     },
   },
+  ".ws()": {
+    expected: ['{"room":"a","got":"hi"}', "to the others", 403],
+    run: async () => {
+      const { fetch } = workers(
+        new Hyper().ws("/:room", {
+          open({ ws, params }) {
+            ws.subscribe(params.room)
+          },
+          onMessage({ ws, params, message }) {
+            ws.publish(params.room, "to the others")
+            return { room: params.room, got: message }
+          },
+        }),
+      )
+      const connect = async (headers: Record<string, string> = {}) => {
+        const res = await fetch(
+          new Request("https://x/a", { headers: { upgrade: "websocket", ...headers } }),
+        )
+        const { webSocket } = res as unknown as { webSocket: WebSocket & { accept(): void } }
+        webSocket?.accept()
+        return { status: res.status, webSocket }
+      }
+      const received = (socket: WebSocket) =>
+        new Promise((resolve) => socket.addEventListener("message", ({ data }) => resolve(data)))
+      const [one, two] = [(await connect()).webSocket, (await connect()).webSocket]
+      const messages = Promise.all([received(one), received(two)])
+      one.send("hi")
+      return [...(await messages), (await connect({ origin: "https://evil.example" })).status]
+    },
+  },
   "session and CSRF": {
     expected: ["ann", 403],
     run: async () => {
