@@ -1,10 +1,10 @@
 ---
 title: "@hyper/timing"
 seoTitle: Server-Timing Middleware for Bun
-description: High-precision Server-Timing header plugin and middleware powered by Bun.nanoseconds().
+description: High-precision Server-Timing header plugin and middleware for APIs.
 ---
 
-`@hyper/timing` records sub-microsecond request and operation spans using `Bun.nanoseconds()` and emits standard `Server-Timing` headers visible natively in Chrome, Safari, and Firefox DevTools. Both the plugin and middleware preserve Hyper's zero-Promise sync fast path.
+`@hyper/timing` records sub-microsecond request and operation spans using `performance.now()` and emits standard `Server-Timing` headers visible natively in Chrome, Safari, and Firefox DevTools. Both the plugin and middleware preserve Hyper's zero-Promise sync fast path.
 
 ## Install
 

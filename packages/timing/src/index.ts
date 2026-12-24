@@ -1,7 +1,7 @@
 /**
  * @hyper/timing — high-precision Server-Timing header plugin & middleware.
  *
- * Powered by `Bun.nanoseconds()` for sub-microsecond monotonic resolution.
+ * Uses `performance.now()` for sub-microsecond monotonic resolution.
  * Stays on Hyper's zero-Promise sync fast path for both plugin hooks and
  * route middleware.
  *
@@ -57,8 +57,6 @@ declare module "@hyper/core" {
   }
 }
 
-const NS_PER_MS = 1_000_000
-
 function sanitizeToken(name: string): string {
   // RFC 7230 token characters: keep alphanumeric + safe punctuation.
   let out = ""
@@ -90,18 +88,18 @@ class TimingRecorder implements ServerTiming {
   readonly #names: string[] = []
   readonly #durations: number[] = []
   readonly #descs: (string | undefined)[] = []
-  readonly #active = new Map<string, { readonly startNs: number; readonly desc?: string }>()
+  readonly #active = new Map<string, { readonly startMs: number; readonly desc?: string }>()
   readonly #precision: number
-  readonly #startedNs: number
+  readonly #startedMs: number
 
   constructor(precision: number) {
     this.#precision = precision
-    this.#startedNs = Bun.nanoseconds()
+    this.#startedMs = performance.now()
   }
 
   start(name: string, description?: string): void {
     this.#active.set(name, {
-      startNs: Bun.nanoseconds(),
+      startMs: performance.now(),
       ...(description !== undefined && { desc: description }),
     })
   }
@@ -110,7 +108,7 @@ class TimingRecorder implements ServerTiming {
     const entry = this.#active.get(name)
     if (entry === undefined) return 0
     this.#active.delete(name)
-    const durMs = (Bun.nanoseconds() - entry.startNs) / NS_PER_MS
+    const durMs = performance.now() - entry.startMs
     this.#names.push(name)
     this.#durations.push(durMs)
     this.#descs.push(entry.desc)
@@ -124,10 +122,10 @@ class TimingRecorder implements ServerTiming {
   }
 
   measure<T>(name: string, fn: () => T, description?: string): T {
-    const startNs = Bun.nanoseconds()
+    const startMs = performance.now()
     const record = (): void => {
       this.#names.push(name)
-      this.#durations.push((Bun.nanoseconds() - startNs) / NS_PER_MS)
+      this.#durations.push(performance.now() - startMs)
       this.#descs.push(description)
     }
     try {
@@ -162,7 +160,7 @@ class TimingRecorder implements ServerTiming {
       parts.push(desc ? `${tok};dur=${dur};desc="${escapeDesc(desc)}"` : `${tok};dur=${dur}`)
     }
     if (totalName !== undefined) {
-      const totalMs = ((Bun.nanoseconds() - this.#startedNs) / NS_PER_MS).toFixed(p)
+      const totalMs = (performance.now() - this.#startedMs).toFixed(p)
       const tok = sanitizeToken(totalName)
       parts.push(
         totalDescription

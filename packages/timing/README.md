@@ -1,6 +1,6 @@
 # @hyper/timing
 
-High-precision `Server-Timing` header plugin & middleware for Hyper powered by `Bun.nanoseconds()`.
+High-precision `Server-Timing` header plugin & middleware for Hyper powered by `performance.now()`.
 
 ## Install
 
