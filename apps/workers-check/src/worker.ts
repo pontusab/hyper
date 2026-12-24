@@ -10,6 +10,7 @@ import { compress } from "@hyper/compress"
 import { Hyper, defineEnv, ok, sse, useEnv } from "@hyper/core"
 import { workers } from "@hyper/core/workers"
 import { cors } from "@hyper/cors"
+import { scheduled } from "@hyper/cron/workers"
 import { csp } from "@hyper/csp"
 import { etag } from "@hyper/etag"
 import { health } from "@hyper/health"
@@ -142,6 +143,15 @@ const checks: Record<string, Check> = {
       const messages = Promise.all([received(one), received(two)])
       one.send("hi")
       return [...(await messages), (await connect({ origin: "https://evil.example" })).status]
+    },
+  },
+  cron: {
+    expected: "ran",
+    run: async () => {
+      let state = "waiting"
+      const run = () => void (state = "ran")
+      await scheduled([{ name: "job", schedule: "0 9 * * MON", run }])({ cron: "0 9 * * MON" })
+      return state
     },
   },
   "session and CSRF": {

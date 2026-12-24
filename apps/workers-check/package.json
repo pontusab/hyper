@@ -16,6 +16,7 @@
     "@hyper/compress": "workspace:*",
     "@hyper/core": "workspace:*",
     "@hyper/cors": "workspace:*",
+    "@hyper/cron": "workspace:*",
     "@hyper/csp": "workspace:*",
     "@hyper/etag": "workspace:*",
     "@hyper/health": "workspace:*",
