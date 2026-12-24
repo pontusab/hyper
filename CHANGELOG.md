@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `@hyper/timing` and `@hyper/health` measure with `performance.now()` instead of `Bun.nanoseconds()`, so they also run without Bun.
 - **`@hyper/core`:** optimized hot-path dispatch without weakening security defaults — added an allocation-free iterative fast path + single-pass miss detection to `Router` (`walk()`), stackless prebaked 404 responses in `noRouteResponse()`, inline sync string/plain-object responses in `finishOutput()`, closure-free `app.fetch()` dispatch, and single-Promise `fastJsonPost()` in `app.fetch()` with strict digit-only `Content-Length` parsing and post-read byte-length verification.
 
 ### Fixed

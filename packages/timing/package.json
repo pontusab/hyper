@@ -1,6 +1,6 @@
 {
   "name": "@hyper/timing",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "High-precision Server-Timing header plugin & middleware powered by Bun.nanoseconds().",
   "hyper": {
