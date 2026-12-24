@@ -2,18 +2,21 @@
  * Redis-backed CacheStore, shared by several servers. Uses Bun's built-in client.
  */
 
-import { type RedisClient, redis } from "bun"
+import type { RedisClient } from "bun"
 import type { CacheEntry, CacheStore } from "./index.ts"
 
 export interface RedisCacheOptions {
-  /** Default: `Bun.redis`, which reads `REDIS_URL`. */
-  readonly client?: RedisClient
+  /**
+   * Default: `Bun.redis`, which reads `REDIS_URL`. Without Bun, pass an object that sends commands
+   * to your Redis, for example over HTTP.
+   */
+  readonly client?: Pick<RedisClient, "get" | "send">
   /** Put in front of every key. Default: `"hyper:cache:"`. */
   readonly prefix?: string
 }
 
 export function redisCache(opts: RedisCacheOptions = {}): CacheStore {
-  const client = opts.client ?? redis
+  const client = opts.client ?? Bun.redis
   const prefix = opts.prefix ?? "hyper:cache:"
   return {
     async get(key) {

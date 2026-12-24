@@ -47,10 +47,10 @@ Variables and secrets are also on `process.env`, so [`defineEnv()`](/docs/contex
 
 ## What works
 
-| Works                                                                                                                                                                                        | Needs Bun                                                                 |
-| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| Routing, validation, `cookies()`, `sse()`, `.ws()`, `defineEnv()`                                                                                                                            | `.listen()`, `file()`                                                     |
-| `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron()`, and the SQLite and Redis stores (`/sqlite`, `/redis`) |
+| Works                                                                                                                                                                                        | Needs Bun                                             |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------- |
+| Routing, validation, `cookies()`, `sse()`, `.ws()`, `defineEnv()`                                                                                                                            | `.listen()`, `file()`                                 |
+| `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron()`, and the SQLite stores (`/sqlite`) |
 
 Components in neither column haven't been checked.
 
@@ -60,6 +60,30 @@ Components in neither column haven't been checked.
   `store` that uses a Durable Object, KV, or a database. For limits and locks, choose one that is
   strongly consistent, which KV isn't.
 </Callout>
+
+## Shared stores with Redis
+
+The Redis stores need a client with `get()` and `send()`. Workers can reach Redis over HTTP, for example at Upstash:
+
+```ts title="src/redis.ts"
+import { redisSessions } from "@hyper/session/redis"
+
+async function send(command: string, args: string[]) {
+  const res = await fetch(process.env.UPSTASH_REDIS_REST_URL!, {
+    method: "POST",
+    headers: { authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}` },
+    body: JSON.stringify([command, ...args]),
+  })
+  if (!res.ok) throw new Error(`Redis answered ${res.status}`)
+  return ((await res.json()) as { result: unknown }).result
+}
+
+const client = { send, get: async (key: string) => (await send("GET", [key])) as string | null }
+
+export const sessions = redisSessions({ client })
+```
+
+`@hyper/rate-limit/redis`, `@hyper/cache/redis`, and `@hyper/idempotency/redis` take the same `client`.
 
 ## WebSockets
 

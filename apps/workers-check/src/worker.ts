@@ -5,6 +5,7 @@ import { createHmac } from "node:crypto"
 import { apiKey } from "@hyper/api-key"
 import { authJwt } from "@hyper/auth-jwt"
 import { cache } from "@hyper/cache"
+import { redisCache } from "@hyper/cache/redis"
 import { circuitBreaker } from "@hyper/circuit-breaker"
 import { compress } from "@hyper/compress"
 import { Hyper, defineEnv, ok, sse, useEnv } from "@hyper/core"
@@ -15,12 +16,15 @@ import { csp } from "@hyper/csp"
 import { etag } from "@hyper/etag"
 import { health } from "@hyper/health"
 import { idempotency } from "@hyper/idempotency"
+import { redisIdempotency } from "@hyper/idempotency/redis"
 import { log } from "@hyper/log"
 import { mcpServer } from "@hyper/mcp"
 import { generate } from "@hyper/openapi"
 import { otel } from "@hyper/otel"
 import { rateLimit } from "@hyper/rate-limit"
+import { redisRateLimit } from "@hyper/rate-limit/redis"
 import { csrfGuard, session } from "@hyper/session"
+import { redisSessions } from "@hyper/session/redis"
 import { timing } from "@hyper/timing"
 import { webhook } from "@hyper/webhook"
 
@@ -171,6 +175,26 @@ const checks: Record<string, Check> = {
         await (await get(app, "/me", { cookie })).text(),
         (await post(app, "{}", { cookie })).status,
       ]
+    },
+  },
+  "Redis stores with your own client": {
+    expected: [["session", "rate-limit", "cache", "idempotency"], { user: "ann" }],
+    run: async () => {
+      const data = new Map<string, string>()
+      const client = {
+        get: async (key: string) => data.get(key) ?? null,
+        send: async (command: string, [key = "", value = ""]: string[]) =>
+          command === "SET" ? void data.set(key, value) : null,
+      }
+      const sessions = redisSessions({ client })
+      await sessions.set("id", { user: "ann" }, 1000)
+      const stores = {
+        session: sessions,
+        "rate-limit": redisRateLimit({ client }),
+        cache: redisCache({ client }),
+        idempotency: redisIdempotency({ client }),
+      }
+      return [Object.keys(stores), await sessions.get("id")]
     },
   },
   "auth-jwt": {

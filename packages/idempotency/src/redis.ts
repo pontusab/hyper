@@ -2,12 +2,15 @@
  * Redis-backed IdempotencyStore, for more than one server. Uses Bun's built-in client.
  */
 
-import { type RedisClient, redis } from "bun"
+import type { RedisClient } from "bun"
 import type { CachedResponse, IdempotencyStore } from "./store.ts"
 
 export interface RedisIdempotencyOptions {
-  /** Default: `Bun.redis`, which reads `REDIS_URL`. */
-  readonly client?: RedisClient
+  /**
+   * Default: `Bun.redis`, which reads `REDIS_URL`. Without Bun, pass an object that sends commands
+   * to your Redis, for example over HTTP.
+   */
+  readonly client?: Pick<RedisClient, "get" | "send">
   /** Put in front of every key. Default: `"hyper:idempotency:"`. */
   readonly prefix?: string
 }
@@ -19,7 +22,7 @@ const RENEW = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('
 return 0`
 
 export function redisIdempotency(opts: RedisIdempotencyOptions = {}): IdempotencyStore {
-  const client = opts.client ?? redis
+  const client = opts.client ?? Bun.redis
   const prefix = opts.prefix ?? "hyper:idempotency:"
   // A request that outlived its lock mustn't release the one another server or request has taken since.
   const held = new Map<string, string[]>()
