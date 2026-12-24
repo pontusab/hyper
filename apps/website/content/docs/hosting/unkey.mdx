@@ -1,0 +1,96 @@
+---
+title: Unkey
+seoTitle: Deploy a Hyper API to Unkey
+description: Deploy Hyper to Unkey from GitHub with automatic Bun builds, /livez health checks, trustedProxies, and gateway policies for API keys, rate limits, and OpenAPI.
+---
+
+Unkey builds your GitHub repository and runs Hyper as a long-lived Bun server — supporting WebSockets, `@hyper/cron`, and connection pools with no Dockerfile required. Every deployment sits behind the Unkey gateway, which can check API keys, rate limits, and requests before they reach your app.
+
+## 1. Validate env
+
+```ts title="src/env.ts"
+import { createEnv, e, secret } from "@hyper/env"
+
+export const env = createEnv({
+  server: {
+    PORT: e.port({ default: 8080 }),
+    DATABASE_URL: secret(e.url({ protocols: ["postgres", "postgresql"] })),
+    UNKEY_REGION: e.string({ default: "local" }),
+  },
+})
+```
+
+Unkey sets `PORT` (`8080` by default) and injects `UNKEY_REGION`, `UNKEY_DEPLOYMENT_ID`, `UNKEY_ENVIRONMENT_SLUG`, `UNKEY_INSTANCE_ID`, and `UNKEY_GIT_COMMIT_SHA`, among others. Declare the ones you read.
+
+## 2. Bind `0.0.0.0`, expose `/livez`, and trust the gateway
+
+Unkey's gateway terminates TLS and replaces `X-Forwarded-For` with the client's IP (`trustedProxies: 1`):
+
+```ts title="src/app.ts"
+import { Hyper, ok } from "@hyper/core"
+import { hyperEnv } from "@hyper/env"
+import { health } from "@hyper/health"
+import { log } from "@hyper/log"
+import { rateLimit } from "@hyper/rate-limit"
+import { env } from "./env"
+
+export default new Hyper({
+  port: env.PORT,
+  hostname: "0.0.0.0",
+})
+  .env(hyperEnv(env))
+  .use(log())
+  .use(health())
+  .use(rateLimit({ limit: 120, window: "1m", trustedProxies: 1 }))
+  .get("/hello", () => ok({ ok: true, region: env.UNKEY_REGION }))
+```
+
+<Callout title="Use /livez for the health check">
+  Unkey restarts an instance that keeps failing its health check, and a restart won't fix a database
+  that is down. `/livez` runs no dependency checks. `/readyz` and `/healthz` return `503` when a
+  required check fails, so only use them if every check is [optional](/docs/packages/health)
+  (`required: false`).
+</Callout>
+
+## 3. Configure `package.json` and `.bun-version`
+
+```json title="package.json"
+{
+  "scripts": {
+    "build": "hyper build src/app.ts --bundle --minify",
+    "start": "bun run dist/app.js"
+  }
+}
+```
+
+```text title=".bun-version"
+1.5.0
+```
+
+Add `@usehyper/cli` to your dev dependencies so `hyper` is available, and commit `bun.lock`. Unkey detects Bun from `package.json` and `bun.lock`, installs the version in `.bun-version`, then runs your `build` and `start` scripts.
+
+## 4. Deploy
+
+1. In the Unkey dashboard, open **Projects** > **Create project** and pick **GitHub repository**. Choose **Connect GitHub** first if it isn't connected yet.
+2. Pick your repository and keep the build on **Automatic**.
+3. Add the variables your app needs, such as `DATABASE_URL`, under **Environment variables**, and turn on **Sensitive** for secrets. `hyper build` loads your app, so variables it requires must be set before the build. Unkey passes them to both the build and the running app.
+4. Choose **Deploy**.
+5. Open **App settings** > **Environments** > **production**, click **Configure** on the **Runtime** card, and set **Health check path** to `/livez`. Do the same for **preview**. It applies from the next deployment.
+
+After that, a push to your default branch ships to production, and every other branch gets a preview deployment. See Unkey's guides to [deploying from GitHub](https://www.unkey.com/docs/compute/get-started/deploy-from-github) and [health checks](https://www.unkey.com/docs/compute/configure/health-checks).
+
+Need a database? Create or connect a [PlanetScale Postgres or MySQL database](https://www.unkey.com/docs/compute/integrations/planetscale/overview) from the dashboard, and Unkey sets its URL for each deployment in the variable you choose.
+
+## 5. Add gateway policies (optional)
+
+Open **Policies** > **Add policy** in your app and add them in this order:
+
+1. **[Key Auth](https://www.unkey.com/docs/compute/gateway/api-key-auth)** requires a valid Unkey API key.
+2. **[Rate Limit](https://www.unkey.com/docs/compute/gateway/rate-limiting)** can count by the caller that Key Auth identified.
+3. **[OpenAPI Validation](https://www.unkey.com/docs/compute/gateway/openapi-validation)** checks the path, query, headers, and body against your spec. Coming after Key Auth, it leaves callers without a key with a `401`, not a `400`.
+
+For OpenAPI validation, [serve `/openapi.json`](/docs/openapi) with `@hyper/openapi` and enter that path under **App settings** > **Advanced**. Keep the default `openapiVersion` (`3.1.0`), since the gateway reads OpenAPI 3.0 and 3.1.
+
+Unkey fetches the spec through the gateway, so match Key Auth to a prefix such as `/v1/` that leaves `/openapi.json` public. Policy changes apply from the next deployment.
+
+For a complete app, see the [Hyper template](https://github.com/unkey-templates/hyper), a team link shortener with Postgres and its policies in `gateway/policies.json`, or try the [live demo](https://hyper-web-workspace-templates.unkey.app).

@@ -135,6 +135,7 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
       { slug: "hosting/fly", title: "Fly.io", href: "/docs/hosting/fly" },
       { slug: "hosting/railway", title: "Railway", href: "/docs/hosting/railway" },
       { slug: "hosting/render", title: "Render", href: "/docs/hosting/render" },
+      { slug: "hosting/unkey", title: "Unkey", href: "/docs/hosting/unkey" },
       { slug: "hosting/vercel", title: "Vercel", href: "/docs/hosting/vercel" },
       { slug: "hosting/docker", title: "Docker & VPS", href: "/docs/hosting/docker" },
     ],
