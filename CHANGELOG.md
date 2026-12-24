@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- **`@hyper/core`:** optimized hot-path dispatch without weakening security defaults or growing bundle size (`< 26 KB` bare GET) — added an allocation-free iterative fast path + single-pass miss detection to `Router` (`walk()`), stackless prebaked 404 responses in `noRouteResponse()`, inline sync string/plain-object responses in `finishOutput()`, closure-free `app.fetch()` dispatch, and single-Promise `fastJsonPost()` in `app.fetch()` with strict digit-only `Content-Length` parsing and post-read byte-length verification.
+
 ### Fixed
 
 - **Workspace-wide security & architecture alignment:** audited and aligned all remaining workspace packages (`idempotency`, `proxy`, `msgpack`, `rate-limit`, `cache`, `ip-filter`, `health`, `otel`, `circuit-breaker`, `csp`, `etag`, `llms-txt`, `subscribe`, `timing`, `compress`, `context-storage`, `client`, `trpc`, `openapi`, `openapi-valibot`, `testing`, `create-hyper`, `auth-jwt`, `webhook`, `upstash`, `arcjet`, `api-key`, `basic-auth`, `workos`) with `@hyper/core` 1.5.0 standards — caller-scoped idempotency & `Range`/`206` bypass, unconditional forwarded-header stripping in `proxy`/`arcjet`, fail-closed `ip-filter` & `auth-jwt` falsy-user/global-prototype fixes, atomic SQLite rate-limiting + `[Symbol.asyncDispose]`, `msgpack` bounds/depth guards, `workos` cookie validation & rotated `Set-Cookie` preservation, `trpc` 5xx redaction, `client` cross-origin header protection & SSE byte caps, `tagMiddleware()` adoption, and truthful `"sideEffects": false` lazy initialization.

@@ -59,6 +59,11 @@ const makeNode = <T extends RouteLike>(): TrieNode<T> => ({
   slots: null,
 })
 
+let lastWalkSawAnySlot = false
+
+/** True if the immediately preceding `findDynamic()` miss saw another verb at the same path. */
+export const lastRouterMissSawOtherMethod = (): boolean => lastWalkSawAnySlot
+
 export class Router<T extends RouteLike = Route> {
   readonly #root = makeNode<T>()
   readonly #statics = new Map<string, SlotMap<T>>()
@@ -127,8 +132,18 @@ export class Router<T extends RouteLike = Route> {
     }
   }
 
-  findStatic(method: string, pathname: string): T | null {
-    return slotFor(this.#statics.get(pathname) ?? null, method)
+  /**
+   * Look up static routes for `pathname`. Returns `undefined` when no static
+   * route is registered for `pathname`, or the matched route / `null` (405).
+   */
+  matchStatic(method: string, pathname: string): T | null | undefined {
+    const slots = this.#statics.get(pathname)
+    return slots === undefined ? undefined : slotFor(slots, method)
+  }
+
+  findDynamic(method: HttpMethod, pathname: string): MatchResult<T> | null {
+    lastWalkSawAnySlot = false
+    return this.#hasDynamic ? walk(this.#root, pathname, method) : null
   }
 
   allow(pathname: string): string | null {
@@ -145,8 +160,8 @@ export class Router<T extends RouteLike = Route> {
   }
 
   find(method: HttpMethod, pathname: string): MatchResult<T> | null {
-    const hit = this.findStatic(method, pathname)
-    if (hit !== null) return { route: hit, params: EMPTY_PARAMS }
+    const hit = this.matchStatic(method, pathname)
+    if (hit !== undefined && hit !== null) return { route: hit, params: EMPTY_PARAMS }
     return this.#hasDynamic ? walk(this.#root, pathname, method) : null
   }
 
@@ -228,58 +243,109 @@ function splitPath(path: string): string[] {
   return s === "" ? [] : s.split("/")
 }
 
+function nextSlash(s: string, i: number, len: number): number {
+  while (i < len && s.charCodeAt(i) !== 47) i++
+  return i
+}
+
 function walk<T extends RouteLike>(
   root: TrieNode<T>,
   pathname: string,
   method: string,
 ): MatchResult<T> | null {
-  const entries: [string, string][] = []
   const len = pathname.length
-  const go = (node: TrieNode<T>, i: number): T | null => {
-    if (i > len) return slotFor(node.slots, method)
-    let j = i
-    while (j < len && pathname.charCodeAt(j) !== 47) j++
-    const seg = pathname.slice(i, j)
-    const next = j + 1
+  let i = pathname.charCodeAt(0) === 47 ? 1 : 0
+  let node = root
+  let params: Record<string, string> | null = null
 
-    const stat = node.statics?.get(seg)
-    if (stat) {
-      const r = go(stat, next)
-      if (r !== null) return r
-    }
-    if (node.mixed) {
-      for (const mp of node.mixed) {
-        const m = mp.regex.exec(seg)
-        if (!m) continue
-        const mark = entries.length
-        for (let k = 0; k < mp.names.length; k++) {
-          entries.push([mp.names[k]!, m[k + 1] === undefined ? "" : decodeSeg(m[k + 1]!)])
-        }
-        const r = go(mp.node, next)
-        if (r !== null) return r
-        entries.length = mark
+  if (i < len) {
+    // Flat iterative fast path for unambiguous static/:param chains (0 closures, 0 arrays).
+    while (i <= len) {
+      const j = nextSlash(pathname, i, len)
+      const seg = pathname.slice(i, j)
+      const stat = node.statics?.get(seg)
+      const param = seg !== "" ? node.param : null
+      if (node.mixed !== null || node.wild !== null || (stat !== undefined && param !== null)) {
+        const route = walkBacktrack(node, pathname, len, i, method, (params ??= {}))
+        return route === null ? null : { route, params }
       }
-    }
-    if (node.param && seg !== "") {
-      const mark = entries.length
-      entries.push([node.param.name, decodeSeg(seg)])
-      const r = go(node.param.node, next)
-      if (r !== null) return r
-      entries.length = mark
-    }
-    if (node.wild && i < len) {
-      const r = slotFor(node.wild.slots, method)
-      if (r !== null) {
-        entries.push(["*", decodeSeg(pathname.slice(i))])
-        return r
+      if (stat !== undefined) {
+        node = stat
+      } else if (param !== null) {
+        ;(params ??= {})[param.name] = decodeSeg(seg)
+        node = param.node
+      } else {
+        return null
       }
+      i = j + 1
     }
-    return null
   }
-  const start = pathname.charCodeAt(0) === 47 ? 1 : 0
-  const route = start >= len ? slotFor(root.slots, method) : go(root, start)
-  if (route === null) return null
-  return { route, params: entries.length === 0 ? EMPTY_PARAMS : Object.fromEntries(entries) }
+
+  if (node.slots === null) return null
+  lastWalkSawAnySlot = true
+  const hit = slotFor(node.slots, method)
+  return hit === null ? null : { route: hit, params: params ?? EMPTY_PARAMS }
+}
+
+function restoreParam(params: Record<string, string>, name: string, prev: string | undefined) {
+  if (prev === undefined) delete params[name]
+  else params[name] = prev
+}
+
+function walkBacktrack<T extends RouteLike>(
+  node: TrieNode<T>,
+  pathname: string,
+  len: number,
+  i: number,
+  method: string,
+  params: Record<string, string>,
+): T | null {
+  if (i > len) {
+    if (node.slots === null) return null
+    lastWalkSawAnySlot = true
+    return slotFor(node.slots, method)
+  }
+  const j = nextSlash(pathname, i, len)
+  const seg = pathname.slice(i, j)
+  const next = j + 1
+
+  const stat = node.statics?.get(seg)
+  if (stat !== undefined) {
+    const r = walkBacktrack(stat, pathname, len, next, method, params)
+    if (r !== null) return r
+  }
+  if (node.mixed !== null) {
+    for (const mp of node.mixed) {
+      const m = mp.regex.exec(seg)
+      if (m === null) continue
+      const saved: Array<[string, string | undefined]> = []
+      for (let k = 0; k < mp.names.length; k++) {
+        const name = mp.names[k]!
+        saved.push([name, Object.hasOwn(params, name) ? params[name] : undefined])
+        params[name] = m[k + 1] === undefined ? "" : decodeSeg(m[k + 1]!)
+      }
+      const r = walkBacktrack(mp.node, pathname, len, next, method, params)
+      if (r !== null) return r
+      for (const [name, prev] of saved) restoreParam(params, name, prev)
+    }
+  }
+  if (node.param !== null && seg !== "") {
+    const { name, node: child } = node.param
+    const prev = Object.hasOwn(params, name) ? params[name] : undefined
+    params[name] = decodeSeg(seg)
+    const r = walkBacktrack(child, pathname, len, next, method, params)
+    if (r !== null) return r
+    restoreParam(params, name, prev)
+  }
+  if (node.wild !== null && i < len && node.wild.slots !== null) {
+    lastWalkSawAnySlot = true
+    const r = slotFor(node.wild.slots, method)
+    if (r !== null) {
+      params["*"] = decodeSeg(pathname.slice(i))
+      return r
+    }
+  }
+  return null
 }
 
 function decodeSeg(s: string): string {

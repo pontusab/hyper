@@ -443,7 +443,7 @@ async function buildHotPathCases(): Promise<readonly HotPathCase[]> {
         await app.fetch(
           new Request("http://localhost/ping", {
             method: "POST",
-            headers: { "idempotency-key": "bench-key-1" },
+            headers: { "idempotency-key": "bench-key-1", authorization: "Bearer bench-token" },
           }),
         )
         return {
@@ -451,7 +451,7 @@ async function buildHotPathCases(): Promise<readonly HotPathCase[]> {
           makeReq: () =>
             new Request("http://localhost/ping", {
               method: "POST",
-              headers: { "idempotency-key": "bench-key-1" },
+              headers: { "idempotency-key": "bench-key-1", authorization: "Bearer bench-token" },
             }),
           verify: (res) => {
             if (res.headers.get("idempotent-replayed") !== "true") {

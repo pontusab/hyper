@@ -84,6 +84,14 @@ export type HandlerReturn =
 export interface BodyRuntime {
   readonly parseBody: (req: Request, opts: ReadBodyOptions) => Promise<unknown>
   readonly limitReq: (req: Request, maxBytes: number) => Request
+  readonly fastJsonPost: (
+    cr: PreparedRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    rt: RuntimeConfig,
+    staticCtx: AppContext,
+  ) => Response | Promise<Response> | null
   readonly compileJsonPost: (
     cr: PreparedRoute,
     rt: RuntimeConfig,

@@ -38,7 +38,7 @@ import {
   disposePlugins,
   noopAsync,
 } from "./plugins.ts"
-import { EMPTY_PARAMS, Router } from "./router.ts"
+import { EMPTY_PARAMS, Router, lastRouterMissSawOtherMethod } from "./router.ts"
 
 /**
  * Build an immutable `HyperApp` from routes, groups, routers, and plugins.
@@ -107,20 +107,20 @@ export function app(config: AppConfig = {}): HyperApp {
           },
         ))
 
-  const dispatch = (
+  const hasFastDispatch = !hooks.hasLifecycle && hooks.derive.length === 0
+  const hasPreRoute = hooks.preRoute.length > 0
+  const hasOnNotFound = hooks.onNotFound.length > 0
+  const fastPostEligible = hasFastDispatch && rt.formatError === undefined
+
+  const dispatchCore = (
     cr: PreparedRoute,
     params: Record<string, string>,
     req: Request,
     https: boolean,
     booted: BootedState,
   ): Response | Promise<Response> => {
-    const run = (): Response | Promise<Response> => {
-      if (
-        !hooks.hasLifecycle &&
-        hooks.derive.length === 0 &&
-        !cr.hasInput &&
-        !hasContextOverrides()
-      ) {
+    if (hasFastDispatch && !hasContextOverrides()) {
+      if (!cr.hasInput) {
         try {
           return finishOutput(
             cr.handler(new RequestContext(req, params, booted.staticCtx)),
@@ -133,9 +133,54 @@ export function app(config: AppConfig = {}): HyperApp {
           return handleErrorSync(e, https, rt, false, req)
         }
       }
-      return dispatchFullAsync(rt, cr, params, req, https, booted)
+      if (
+        fastPostEligible &&
+        cr.body !== null &&
+        !cr.rawBody &&
+        !cr.route.params &&
+        !cr.route.query &&
+        !cr.route.headers
+      ) {
+        const fast = cr.body.fastJsonPost(cr, params, req, https, rt, booted.staticCtx)
+        if (fast !== null) return fast
+      }
     }
-    return booted.wrapScope !== undefined ? booted.wrapScope(run) : run()
+    return dispatchFullAsync(rt, cr, params, req, https, booted)
+  }
+
+  const dispatch = (
+    cr: PreparedRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    booted: BootedState,
+  ): Response | Promise<Response> =>
+    booted.wrapScope !== undefined
+      ? booted.wrapScope(() => dispatchCore(cr, params, req, https, booted))
+      : dispatchCore(cr, params, req, https, booted)
+
+  const matchAndDispatch = (
+    req: Request,
+    rawUrl: string,
+    qIdx: number,
+    https: boolean,
+    booted: BootedState,
+  ): Response | Promise<Response> => {
+    const pathname = extractPathname(rawUrl, qIdx)
+    const method = req.method
+    const router = getRouter()
+    const staticHit = router.matchStatic(method, pathname)
+    if (staticHit !== undefined && staticHit !== null) {
+      return dispatch(staticHit, EMPTY_PARAMS, req, https, booted)
+    }
+    const match = router.findDynamic(method as HttpMethod, pathname)
+    if (match !== null) return dispatch(match.route, match.params, req, https, booted)
+    const allow =
+      staticHit === null || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
+    if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
+    return runShortCircuit(hooks.onNotFound, req, https, rt, () =>
+      noRouteResponse(method, pathname, allow, https, rt, req),
+    )
   }
 
   const routeRequest = (
@@ -149,22 +194,10 @@ export function app(config: AppConfig = {}): HyperApp {
       const rej = rejectOverrideIfNeeded(req, rawUrl, qIdx, https, rt)
       if (rej !== null) return rej
     }
-    const matchAndRun = (): Response | Promise<Response> => {
-      const pathname = extractPathname(rawUrl, qIdx)
-      const method = req.method
-      const router = getRouter()
-      const staticHit = router.findStatic(method, pathname)
-      if (staticHit !== null) return dispatch(staticHit, EMPTY_PARAMS, req, https, booted)
-      const match = router.find(method as HttpMethod, pathname)
-      if (match !== null) return dispatch(match.route, match.params, req, https, booted)
-      const miss = () => noRouteResponse(method, pathname, router.allow(pathname), https, rt, req)
-      return hooks.onNotFound.length > 0
-        ? runShortCircuit(hooks.onNotFound, req, https, rt, miss)
-        : miss()
-    }
-    return hooks.preRoute.length > 0
-      ? runShortCircuit(hooks.preRoute, req, https, rt, matchAndRun)
-      : matchAndRun()
+    if (!hasPreRoute) return matchAndDispatch(req, rawUrl, qIdx, https, booted)
+    return runShortCircuit(hooks.preRoute, req, https, rt, () =>
+      matchAndDispatch(req, rawUrl, qIdx, https, booted),
+    )
   }
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {

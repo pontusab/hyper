@@ -23,6 +23,7 @@ let noContent204: ResponseInit | null = null
 const jsonInitCache: Record<number, ResponseInit> = {}
 
 export const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = { status: 204 }
+export const INIT_404_MINIMAL: ResponseInit = { status: 404 }
 
 function prebakedSecHeaders(): Headers {
   return (secHeaders ??= new Headers(DEFAULT_RESPONSE_HEADERS))
@@ -54,7 +55,7 @@ export function initNoContent204(): ResponseInit {
   return (noContent204 ??= { status: 204, headers: prebakedSecHeaders() })
 }
 
-function jsonInitForStatus(status: number): ResponseInit {
+export function jsonInitForStatus(status: number): ResponseInit {
   return status === 200
     ? initJson200()
     : (jsonInitCache[status] ??= { status, headers: prebakedJsonHeaders() })

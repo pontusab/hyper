@@ -3,7 +3,16 @@
  * shared between `app.ts` and `bun-routes.ts`.
  */
 
-import { coerce, consumePrebakedFlag, errorResponse } from "../http/response.ts"
+import {
+  INIT_404_MINIMAL,
+  coerce,
+  consumePrebakedFlag,
+  errorResponse,
+  initJson200,
+  initText200,
+  isPlainJsonObject,
+  jsonInitForStatus,
+} from "../http/response.ts"
 import { parseQueryFromRawUrl, urlHasQueryKey } from "../http/url.ts"
 import {
   SchemaValidationError,
@@ -109,15 +118,24 @@ export function finishOutput(
   cr: PreparedRoute,
   req?: Request,
 ): Response | Promise<Response> {
+  const useHeaders = rt.useHeaders
+  if (!https && cr.headers === null && !cr.hasMiddleware) {
+    if (typeof out === "string") {
+      return useHeaders ? new Response(out, initText200()) : new Response(out)
+    }
+    if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+      return useHeaders ? Response.json(out, initJson200()) : Response.json(out)
+    }
+  }
   if (isThenable<HandlerReturn>(out)) {
     return settle(
       out,
       cr.timeoutMs,
-      (v) => finalize(coerce(v, rt.useHeaders), https, rt, cr.headers, cr.hasMiddleware),
+      (v) => finalize(coerce(v, useHeaders), https, rt, cr.headers, cr.hasMiddleware),
       (e) => handleErrorSync(e, https, rt, false, req),
     )
   }
-  return finalize(coerce(out, rt.useHeaders), https, rt, cr.headers, cr.hasMiddleware)
+  return finalize(coerce(out, useHeaders), https, rt, cr.headers, cr.hasMiddleware)
 }
 
 function applyCtxOverride(rec: Record<string, unknown>, req: Request): AppContext {
@@ -318,12 +336,19 @@ export function noRouteResponse(
   if (allow !== null && method === "OPTIONS") {
     return finalize(new Response(null, { status: 204, headers: { allow } }), https, rt)
   }
+  const notFoundMsg = allow === null ? `No route for ${method} ${pathname}` : ""
+  if (allow === null && rt.formatError === undefined) {
+    const body = { error: { status: 404, message: notFoundMsg } }
+    if (!rt.useHeaders) return Response.json(body, INIT_404_MINIMAL)
+    const res = Response.json(body, jsonInitForStatus(404))
+    return https ? finalize(res, true, rt, null, false) : res
+  }
   const err =
     allow === null
       ? new HyperError({
           status: 404,
           ...(rt.formatError !== undefined && { code: "not_found" }),
-          message: `No route for ${method} ${pathname}`,
+          message: notFoundMsg,
         })
       : new HyperError({
           status: 405,

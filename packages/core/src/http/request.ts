@@ -63,7 +63,8 @@ export async function readBytesBody(
     if (declared > max) throw payloadTooLarge(declared, max)
   }
 
-  const chunks: Uint8Array[] = []
+  let first: Uint8Array | null = null
+  let chunks: Uint8Array[] | null = null
   let total = 0
   const reader = req.body.getReader()
   try {
@@ -73,12 +74,19 @@ export async function readBytesBody(
       if (!value) continue
       total += value.byteLength
       if (total > max) throw payloadTooLarge(total, max)
-      chunks.push(value)
+      if (first === null) {
+        first = value
+      } else if (chunks === null) {
+        chunks = [first, value]
+      } else {
+        chunks.push(value)
+      }
     }
   } finally {
     reader.releaseLock?.()
   }
-  if (chunks.length === 1) return chunks[0] as Uint8Array<ArrayBuffer>
+  if (first === null) return new Uint8Array(0)
+  if (chunks === null) return first as Uint8Array<ArrayBuffer>
   const out = new Uint8Array(total)
   let offset = 0
   for (let i = 0; i < chunks.length; i++) {
@@ -248,6 +256,114 @@ function limitRawRequest(req: Request, maxBytes: number): Request {
   return limited
 }
 
+function parseStrictContentLength(raw: string): number {
+  const s = raw.trim()
+  if (s.length === 0) return -1
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c < 48 || c > 57) return -1
+  }
+  const n = Number(s)
+  return Number.isSafeInteger(n) ? n : -1
+}
+
+function handleParsedJsonPost(
+  parsed: unknown,
+  bodyBytes: number,
+  cr: PreparedRoute,
+  params: Record<string, string>,
+  req: Request,
+  https: boolean,
+  rt: RuntimeConfig,
+  staticCtx: AppContext,
+  bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
+): Response | Promise<Response> {
+  try {
+    if (rt.maxJsonDepth > 0 && bodyBytes > rt.maxJsonDepth * 2) {
+      assertJsonDepth(parsed, rt.maxJsonDepth)
+    }
+    if (rt.rejectProtoKeys) assertNoProtoKeys(parsed)
+    const fn = cr.handler
+    if (bodyStandard !== null) {
+      const r = bodyStandard.validate(parsed)
+      const done = (res: StandardSchemaV1Result<unknown>): Response | Promise<Response> => {
+        if (res.issues?.length) throw new SchemaValidationError(res.issues)
+        return finishOutput(
+          fn(new RequestContext(req, params, staticCtx, (res as { value: unknown }).value)),
+          https,
+          rt,
+          cr,
+          req,
+        )
+      }
+      return isThenable<StandardSchemaV1Result<unknown>>(r)
+        ? Promise.resolve(r).then(done, (e) => handleErrorSync(e, https, rt))
+        : done(r)
+    }
+    return finishOutput(fn(new RequestContext(req, params, staticCtx, parsed)), https, rt, cr, req)
+  } catch (e) {
+    return handleErrorSync(
+      e instanceof PrototypePollutionError ? protoToHyperError(e) : e,
+      https,
+      rt,
+    )
+  }
+}
+
+function fastJsonPost(
+  cr: PreparedRoute,
+  params: Record<string, string>,
+  req: Request,
+  https: boolean,
+  rt: RuntimeConfig,
+  staticCtx: AppContext,
+): Response | Promise<Response> | null {
+  const h = req.headers
+  const ct = h.get("content-type")
+  const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
+  if (clHeader === null) return null
+  const cl = parseStrictContentLength(clHeader)
+  if (cl <= 0) return null
+  const limit = cr.bodyLimitBytes
+  if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt)
+  const bodyStandard = cr.route.body ? cr.route.body["~standard"] : null
+
+  // In-process `app.fetch()` is not socket-framed, so re-verify actual byte length on text.
+  return req.text().then(
+    (text): Response | Promise<Response> => {
+      if (text.length * 3 > limit) {
+        const actual = Buffer.byteLength(text)
+        if (actual > limit) return handleErrorSync(payloadTooLarge(actual, limit), https, rt)
+      }
+      if (rt.maxJsonDepth > 0 && text.length > rt.maxJsonDepth * 2) {
+        try {
+          assertJsonDepthText(text, rt.maxJsonDepth)
+        } catch (e) {
+          return handleErrorSync(e, https, rt)
+        }
+      }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(text)
+      } catch (e) {
+        return handleErrorSync(invalidJsonError(e), https, rt)
+      }
+      return handleParsedJsonPost(
+        parsed,
+        text.length,
+        cr,
+        params,
+        req,
+        https,
+        rt,
+        staticCtx,
+        bodyStandard,
+      )
+    },
+    (err: unknown) => handleErrorSync(invalidJsonError(err), https, rt),
+  )
+}
+
 /** Single-Promise Bun native fast path for JSON POST/PUT/PATCH routes. */
 function compileJsonPost(
   cr: PreparedRoute,
@@ -264,7 +380,6 @@ function compileJsonPost(
     booted: BootedState,
   ) => Response | Promise<Response>,
 ): BunRouteHandler {
-  const fn = cr.handler
   const limit = cr.bodyLimitBytes
   const badHttp = (err: unknown): Response => handleErrorSync(invalidJsonError(err), false, rt)
   const badHttps = (err: unknown): Response => handleErrorSync(invalidJsonError(err), true, rt)
@@ -285,50 +400,17 @@ function compileJsonPost(
     const ct = h.get("content-type")
     const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
     if (clHeader === null) return dispatchWithScope(cr, params, req, https, warmBooted)
-    const cl = +clHeader
+    const cl = parseStrictContentLength(clHeader)
+    if (cl <= 0) return dispatchWithScope(cr, params, req, https, warmBooted)
     if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt)
-    if (!(cl > 0)) return dispatchWithScope(cr, params, req, https, warmBooted)
 
-    return req.json().then(
-      (parsed: unknown): Response | Promise<Response> => {
-        try {
-          if (rt.maxJsonDepth > 0 && cl > rt.maxJsonDepth * 2) {
-            assertJsonDepth(parsed, rt.maxJsonDepth)
-          }
-          if (rt.rejectProtoKeys) assertNoProtoKeys(parsed)
-          if (bodyStandard !== null) {
-            const r = bodyStandard.validate(parsed)
-            const done = (res: StandardSchemaV1Result<unknown>): Response | Promise<Response> => {
-              if (res.issues?.length) throw new SchemaValidationError(res.issues)
-              return finishOutput(
-                fn(new RequestContext(req, params, staticCtx, (res as { value: unknown }).value)),
-                https,
-                rt,
-                cr,
-                req,
-              )
-            }
-            return isThenable<StandardSchemaV1Result<unknown>>(r)
-              ? Promise.resolve(r).then(done, (e) => handleErrorSync(e, https, rt))
-              : done(r)
-          }
-          return finishOutput(
-            fn(new RequestContext(req, params, staticCtx, parsed)),
-            https,
-            rt,
-            cr,
-            req,
-          )
-        } catch (e) {
-          return handleErrorSync(
-            e instanceof PrototypePollutionError ? protoToHyperError(e) : e,
-            https,
-            rt,
-          )
-        }
-      },
-      https ? badHttps : badHttp,
-    )
+    return req
+      .json()
+      .then(
+        (parsed: unknown) =>
+          handleParsedJsonPost(parsed, cl, cr, params, req, https, rt, staticCtx, bodyStandard),
+        https ? badHttps : badHttp,
+      )
   }
 }
 
@@ -336,5 +418,6 @@ function compileJsonPost(
 export const BODY_RUNTIME: BodyRuntime = {
   parseBody: parseBodyForRuntime,
   limitReq: limitRawRequest,
+  fastJsonPost,
   compileJsonPost,
 } satisfies BodyRuntime

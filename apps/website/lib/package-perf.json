@@ -6,10 +6,10 @@
   "iterations": 50000,
   "rounds": 7,
   "coreBaseline": {
-    "p50Us": 0.4,
-    "rps": 2487361,
-    "minKb": 67.2,
-    "gzipKb": 23.3
+    "p50Us": 0.35,
+    "rps": 2831417,
+    "minKb": 69.5,
+    "gzipKb": 24
   },
   "packages": {
     "agent-rules": {
@@ -36,8 +36,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.36,
-        "rpsDeltaPct": -39.6
+        "overheadUs": 0.34,
+        "rpsDeltaPct": -40.6
       },
       "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
     },
@@ -74,13 +74,13 @@
       "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 8.3,
+        "minKb": 8.4,
         "gzipKb": 3.6,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.14,
-        "rpsDeltaPct": -66.9
+        "overheadUs": 1.03,
+        "rpsDeltaPct": -66.3
       },
       "tags": ["0 deps", "HMAC/JWKS", "AOT"]
     },
@@ -88,13 +88,13 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 2,
+        "minKb": 2.1,
         "gzipKb": 1,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.51,
-        "rpsDeltaPct": -48.2
+        "overheadUs": 0.46,
+        "rpsDeltaPct": -46.9
       },
       "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
     },
@@ -131,13 +131,13 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3.2,
-        "gzipKb": 1.6,
+        "minKb": 3.6,
+        "gzipKb": 1.8,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.56,
-        "rpsDeltaPct": -49.7
+        "overheadUs": 0.51,
+        "rpsDeltaPct": -48.1
       },
       "tags": ["0 deps", "LRU + SWR", "xxHash3"]
     },
@@ -145,8 +145,8 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 2.2,
-        "gzipKb": 1.1,
+        "minKb": 2.5,
+        "gzipKb": 1.2,
         "externalDeps": 0
       },
       "runtime": {
@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1223.3,
-        "gzipKb": 329.3,
+        "minKb": 1255.6,
+        "gzipKb": 337.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -190,8 +190,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 10.7,
-        "gzipKb": 4.3,
+        "minKb": 12.7,
+        "gzipKb": 5,
         "externalDeps": 0
       },
       "runtime": {
@@ -209,8 +209,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 5.19,
-        "rpsDeltaPct": -82
+        "overheadUs": 5.13,
+        "rpsDeltaPct": -82.6
       },
       "tags": ["0 deps", "Bun.zstd/gzip", "streaming"]
     },
@@ -219,12 +219,12 @@
       "scope": "hot-path",
       "bundle": {
         "minKb": 1.7,
-        "gzipKb": 0.8,
+        "gzipKb": 0.7,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.17,
-        "rpsDeltaPct": -20.8
+        "overheadUs": 0.22,
+        "rpsDeltaPct": -26.3
       },
       "tags": ["0 deps", "AsyncLocalStorage", "UUIDv7"]
     },
@@ -233,12 +233,12 @@
       "scope": "hot-path",
       "standalone": true,
       "bundle": {
-        "minKb": 67.2,
-        "gzipKb": 23.3,
+        "minKb": 69.5,
+        "gzipKb": 24,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.4,
+        "overheadUs": 0.35,
         "rpsDeltaPct": 0
       },
       "tags": ["0 deps", "Bun.serve", "AOT"]
@@ -252,8 +252,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.31,
-        "rpsDeltaPct": -32.2
+        "overheadUs": 0.33,
+        "rpsDeltaPct": -34.7
       },
       "tags": ["0 deps", "pre-compiled", "AOT"]
     },
@@ -290,8 +290,8 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 2,
-        "gzipKb": 1,
+        "minKb": 2.3,
+        "gzipKb": 1.1,
         "externalDeps": 0
       },
       "runtime": {
@@ -344,16 +344,16 @@
       "tags": ["0 deps", "boot-time only", "secret redact"]
     },
     "etag": {
-      "tier": "sub-us",
+      "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 1.7,
-        "gzipKb": 0.8,
+        "minKb": 2.4,
+        "gzipKb": 1.1,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.72,
-        "rpsDeltaPct": -53.4
+        "overheadUs": 2.5,
+        "rpsDeltaPct": -77.9
       },
       "tags": ["0 deps", "Bun.hash.xxHash3", "304"]
     },
@@ -391,8 +391,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 2.5,
-        "gzipKb": 1.2,
+        "minKb": 2.7,
+        "gzipKb": 1.3,
         "externalDeps": 0
       },
       "runtime": {
@@ -405,13 +405,13 @@
       "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3.4,
-        "gzipKb": 1.7,
+        "minKb": 5.2,
+        "gzipKb": 2.3,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.84,
-        "rpsDeltaPct": -64.6
+        "overheadUs": 1.85,
+        "rpsDeltaPct": -65.7
       },
       "tags": ["0 deps", "caller-scoped", "AOT"]
     },
@@ -434,8 +434,8 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3.6,
-        "gzipKb": 1.6,
+        "minKb": 3.7,
+        "gzipKb": 1.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -448,8 +448,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 3.4,
-        "gzipKb": 1.5,
+        "minKb": 3.7,
+        "gzipKb": 1.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -467,8 +467,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.43,
-        "rpsDeltaPct": -39.4
+        "overheadUs": 0.54,
+        "rpsDeltaPct": -45.7
       },
       "tags": ["0 deps", "wide-event", "auto-redact"]
     },
@@ -490,13 +490,13 @@
       "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 6.9,
-        "gzipKb": 2.4,
+        "minKb": 7.8,
+        "gzipKb": 2.7,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.01,
-        "rpsDeltaPct": -61.1
+        "overheadUs": 1.25,
+        "rpsDeltaPct": -65.2
       },
       "tags": ["0 deps", "binary codec", "AOT"]
     },
@@ -505,7 +505,7 @@
       "scope": "route",
       "bundle": {
         "minKb": 27.7,
-        "gzipKb": 8.8,
+        "gzipKb": 8.9,
         "externalDeps": 0
       },
       "runtime": {
@@ -546,8 +546,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 4.2,
-        "gzipKb": 1.6,
+        "minKb": 4.4,
+        "gzipKb": 1.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -574,8 +574,8 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3,
-        "gzipKb": 1.5,
+        "minKb": 3.3,
+        "gzipKb": 1.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -618,7 +618,7 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 3.7,
+        "minKb": 3.8,
         "gzipKb": 1.8,
         "externalDeps": 0
       },
@@ -632,13 +632,13 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3.9,
-        "gzipKb": 1.9,
+        "minKb": 4.3,
+        "gzipKb": 2,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.07,
-        "rpsDeltaPct": -9.2
+        "overheadUs": 0.11,
+        "rpsDeltaPct": -14.6
       },
       "tags": ["0 deps", "bounded LRU", "IPv6 /64"]
     },
@@ -666,8 +666,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1,
-        "rpsDeltaPct": -60.1
+        "overheadUs": 1.04,
+        "rpsDeltaPct": -60.2
       },
       "tags": ["0 deps", "HMAC cookie", "CSRF-bound"]
     },
@@ -689,8 +689,8 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 7.2,
-        "gzipKb": 2.8,
+        "minKb": 7.3,
+        "gzipKb": 2.9,
         "externalDeps": 1,
         "peerSdks": ["stripe"]
       },
@@ -733,7 +733,7 @@
       "tier": "zero",
       "scope": "dev",
       "bundle": {
-        "minKb": 6.2,
+        "minKb": 6.3,
         "gzipKb": 2.6,
         "externalDeps": 1,
         "peerSdks": ["expect-type"]
@@ -748,13 +748,13 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 2.5,
-        "gzipKb": 1.1,
+        "minKb": 2.7,
+        "gzipKb": 1.2,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.16,
-        "rpsDeltaPct": -19.8
+        "overheadUs": 0.19,
+        "rpsDeltaPct": -22.7
       },
       "tags": ["0 deps", "Bun.nanoseconds", "Server-Timing"]
     },
@@ -762,8 +762,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 2.1,
-        "gzipKb": 1.2,
+        "minKb": 2.7,
+        "gzipKb": 1.4,
         "externalDeps": 0
       },
       "runtime": {
@@ -776,8 +776,8 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 3,
-        "gzipKb": 1.4,
+        "minKb": 3.7,
+        "gzipKb": 1.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -790,8 +790,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 7,
-        "gzipKb": 2.7,
+        "minKb": 7.1,
+        "gzipKb": 2.8,
         "externalDeps": 0
       },
       "runtime": {
@@ -804,8 +804,8 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 8,
-        "gzipKb": 3.2,
+        "minKb": 9.2,
+        "gzipKb": 3.7,
         "externalDeps": 1,
         "peerSdks": ["@workos-inc/node"]
       },
