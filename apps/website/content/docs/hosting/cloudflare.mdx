@@ -1,0 +1,72 @@
+---
+title: Cloudflare Workers
+seoTitle: Run a Hyper API on Cloudflare Workers
+description: Run Hyper on Cloudflare Workers with the workers() adapter, and see which components work there.
+---
+
+Hyper is built for Bun, and Bun is where it is fastest. If the rest of your system runs on Cloudflare Workers, the `workers()` adapter lets most of Hyper run there too. CI checks every component in the "Works" column in `workerd`, the runtime behind Workers.
+
+## 1. Export the app
+
+```ts title="src/worker.ts"
+import { Hyper, ok } from "@hyper/core"
+import { workers } from "@hyper/core/workers"
+
+const app = new Hyper().get("/hello/:name", ({ params }) => ok({ hello: params.name }))
+
+export default workers(app)
+```
+
+`workers()` returns only a `fetch` handler. To add others, spread it: `export default { ...workers(app), scheduled }`.
+
+## 2. Turn on `nodejs_compat`
+
+```toml title="wrangler.toml"
+name = "my-api"
+main = "src/worker.ts"
+compatibility_date = "2026-01-01"
+compatibility_flags = ["nodejs_compat"]
+```
+
+Components use `node:crypto` and `AsyncLocalStorage`, which need this flag. Wrangler also has to find the components, so keep the `@hyper/*` paths that `hyper init` adds to `tsconfig.json`.
+
+## 3. Read bindings
+
+Import them from Cloudflare. They work in handlers, middleware, and helper functions:
+
+```ts nocheck title="src/worker.ts"
+import { env, waitUntil } from "cloudflare:workers"
+
+app.get("/greeting", async () => {
+  waitUntil(env.VISITS.send({ at: Date.now() }))
+  return (await env.KV.get("greeting")) ?? "hello"
+})
+```
+
+Variables and secrets are also on `process.env`, so [`defineEnv()`](/docs/context) and [`@hyper/env`](/docs/packages/env) can validate them.
+
+## What works
+
+| Works                                                                                                                                                                                        | Needs Bun                                                               |
+| -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| Routing, validation, `cookies()`, `sse()`, `defineEnv()`                                                                                                                                     | `.listen()`, `.ws()`, `file()`                                          |
+| `session`, `auth-jwt`, `api-key`, `webhook`, `cors`, `csp`, `rate-limit`, `idempotency`, `cache`, `etag`, `compress`, `circuit-breaker`, `timing`, `health`, `log`, `otel`, `openapi`, `mcp` | `static`, `cron`, and the SQLite and Redis stores (`/sqlite`, `/redis`) |
+
+Components in neither column haven't been checked.
+
+<Callout title="In-memory stores aren't shared" tone="warn">
+  Cloudflare runs your Worker in many places at once, each with its own memory. The default stores
+  of `session`, `rate-limit`, `idempotency`, and `cache` therefore forget or miscount. Pass a
+  `store` that uses a Durable Object, KV, or a database. For limits and locks, choose one that is
+  strongly consistent, which KV isn't.
+</Callout>
+
+## Client addresses
+
+Workers have no socket address. Tell components to use Cloudflare's header, which callers can't fake:
+
+```ts
+import { rateLimit } from "@hyper/rate-limit"
+
+rateLimit({ limit: 120, window: "1m", trustedHeader: "cf-connecting-ip" })
+```

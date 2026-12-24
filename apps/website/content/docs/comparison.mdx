@@ -8,19 +8,19 @@ Choose Hyper if you deploy on Bun, want the framework's source code in your repo
 
 ## At a glance
 
-|              | Hyper                                                     | Hono                                                                   | Elysia                                                        | Fastify                                                          | Express              |
-| ------------ | --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------- |
-| Runtime      | Bun                                                       | Bun, Node.js, Deno, Cloudflare Workers, and others                     | Optimized for Bun; also Node.js, Deno, and Workers            | Node.js                                                          | Node.js              |
-| Validation   | Any [Standard Schema](https://standardschema.dev) library | Small built-in validator, or Standard Schema middleware                | Built-in TypeBox schemas, or Standard Schema                  | JSON Schema                                                      | Bring your own       |
-| Typed client | [Generated from routes](/docs/client)                     | [Inferred from the app type](https://hono.dev/docs/guides/rpc)         | [Inferred with Eden](https://elysiajs.com/eden/overview.html) | Not in core                                                      | Not in core          |
-| OpenAPI      | [`@hyper/openapi`](/docs/packages/openapi)                | [Zod OpenAPI](https://hono.dev/examples/zod-openapi) and other add-ons | [OpenAPI plugin](https://elysiajs.com/patterns/openapi.html)  | [`@fastify/swagger`](https://github.com/fastify/fastify-swagger) | Third-party packages |
-| Installed as | TypeScript source in `src/hyper/`                         | npm package                                                            | npm package                                                   | npm package                                                      | npm package          |
+|              | Hyper                                                      | Hono                                                                   | Elysia                                                        | Fastify                                                          | Express              |
+| ------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------- |
+| Runtime      | Bun, and [most of it on Workers](/docs/hosting/cloudflare) | Bun, Node.js, Deno, Cloudflare Workers, and others                     | Optimized for Bun; also Node.js, Deno, and Workers            | Node.js                                                          | Node.js              |
+| Validation   | Any [Standard Schema](https://standardschema.dev) library  | Small built-in validator, or Standard Schema middleware                | Built-in TypeBox schemas, or Standard Schema                  | JSON Schema                                                      | Bring your own       |
+| Typed client | [Generated from routes](/docs/client)                      | [Inferred from the app type](https://hono.dev/docs/guides/rpc)         | [Inferred with Eden](https://elysiajs.com/eden/overview.html) | Not in core                                                      | Not in core          |
+| OpenAPI      | [`@hyper/openapi`](/docs/packages/openapi)                 | [Zod OpenAPI](https://hono.dev/examples/zod-openapi) and other add-ons | [OpenAPI plugin](https://elysiajs.com/patterns/openapi.html)  | [`@fastify/swagger`](https://github.com/fastify/fastify-swagger) | Third-party packages |
+| Installed as | TypeScript source in `src/hyper/`                          | npm package                                                            | npm package                                                   | npm package                                                      | npm package          |
 
 ## Hyper vs Hono
 
-[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code on Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper runs on Bun only and uses Bun's native router directly.
+[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code on Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper is built for Bun and uses its native router directly. [Most of it also runs on Cloudflare Workers](/docs/hosting/cloudflare).
 
-- **Pick Hono** if you deploy to the edge, or may change runtime later.
+- **Pick Hono** if the edge is your main target, or you may change runtime later.
 - **Pick Hyper** if you are committed to Bun and want validation, OpenAPI, a typed client, and MCP to come from the same route definition.
 
 ## Hyper vs Elysia
@@ -39,7 +39,7 @@ Choose Hyper if you deploy on Bun, want the framework's source code in your repo
 
 ## When Hyper is the wrong choice
 
-- You need to run on Node.js, Deno, or Cloudflare Workers.
+- You need to run on Node.js or Deno. [Cloudflare Workers](/docs/hosting/cloudflare) run most of Hyper, but not WebSockets, static files, or cron jobs.
 - You want framework updates to arrive only through npm. Hyper components are source files that you update with [`hyper update`](/docs/registry).
 - You need a large catalog of third-party plugins today.
 

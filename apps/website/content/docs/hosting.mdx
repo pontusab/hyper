@@ -19,6 +19,10 @@ Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.
 
 \*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
 
+## Cloudflare Workers
+
+Workers don't run Bun, so WebSockets, static files, and SQLite aren't available there. Most other components work through a small adapter: see [Cloudflare Workers](/docs/hosting/cloudflare).
+
 ## Production checklist (every host)
 
 Regardless of where you deploy, verify four things before shipping:
