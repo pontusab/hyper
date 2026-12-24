@@ -5,7 +5,7 @@
  * `.example()` contract tests so the agent can discover how to call it.
  */
 
-import { type HyperApp, app, created, ok, route } from "@hyper/core"
+import { type HyperApp, app, created, decorate, ok, route } from "@hyper/core"
 import { log } from "@hyper/log"
 import { CreateNote, SearchQuery } from "./schemas.ts"
 import { type NoteStore, memoryNotes } from "./tools.ts"
@@ -50,8 +50,7 @@ const searchNotes = route
 
 const a: HyperApp = app({
   routes: [health, listNotes, createNote, searchNotes],
-  decorate: [() => ({ notes: memoryNotes() })],
-  plugins: [log({ service: "ai-example" })],
+  plugins: [decorate(() => ({ notes: memoryNotes() })), log({ service: "ai-example" })],
 })
 
 export default a

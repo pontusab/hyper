@@ -1,6 +1,6 @@
 /** A test helper that hides a failure is worse than none. */
 import { describe, expect, test } from "bun:test"
-import { Hyper, createError } from "@hyper/core"
+import { Hyper, createError, invoke } from "@hyper/core"
 import * as v from "valibot"
 import { fuzzRoute } from "../fuzz.ts"
 import { asUser, call, captureEvents, snapshotManifest } from "../index.ts"
@@ -9,7 +9,7 @@ test("asUser() signs in invoke()", async () => {
   const app = new Hyper().get("/me", ({ ctx }) => ({
     user: (ctx as { user?: { id: string } }).user?.id ?? null,
   }))
-  const me = await app.build().invoke({ method: "GET", path: "/me", ctx: asUser("ann") as never })
+  const me = await invoke(app, { method: "GET", path: "/me", ctx: asUser("ann") as never })
   expect(me.data).toEqual({ user: "ann" })
 })
 

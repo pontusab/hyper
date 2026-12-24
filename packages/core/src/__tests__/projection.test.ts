@@ -1,5 +1,16 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, app, created, notFound, ok, route } from "../index.ts"
+import {
+  Hyper,
+  app,
+  created,
+  invoke,
+  notFound,
+  ok,
+  route,
+  toClientManifest,
+  toMCPManifest,
+  toOpenAPI,
+} from "../index.ts"
 
 describe("projection", () => {
   const health = route
@@ -21,7 +32,7 @@ describe("projection", () => {
   const a = app({ routes: [health, list, create, hidden] })
 
   test("toClientManifest returns the route graph (sans internal)", () => {
-    const m = a.toClientManifest()
+    const m = toClientManifest(a)
     expect(m.version).toBe("1.0")
     expect(m.routes.map((r) => r.path)).toEqual(["/health", "/users", "/users"])
     expect(m.routes.some((r) => r.path === "/admin/internal")).toBe(false)
@@ -33,7 +44,7 @@ describe("projection", () => {
       .meta({ name: "getUser", summary: "Get user", description: "Fetch user by id." })
       .handle(() => ok({ id: "u1" }))
     const b = app({ routes: [withParam] })
-    const doc = b.toOpenAPI({ title: "Test", version: "1.0.0" })
+    const doc = toOpenAPI(b, { title: "Test", version: "1.0.0" })
     expect(doc.openapi).toBe("3.1.0")
     expect(doc.info.title).toBe("Test")
     expect(doc.paths["/users/{id}"]).toBeDefined()
@@ -44,13 +55,13 @@ describe("projection", () => {
       { name: "id", in: "path", required: true },
     ])
 
-    const doc32 = b.toOpenAPI({ title: "Test", version: "2.0.0", openapiVersion: "3.2.0" })
+    const doc32 = toOpenAPI(b, { title: "Test", version: "2.0.0", openapiVersion: "3.2.0" })
     expect(doc32.openapi).toBe("3.2.0")
     expect(doc32.jsonSchemaDialect).toBe("https://json-schema.org/draft/2020-12/schema")
   })
 
   test("toMCPManifest only exports meta.mcp routes", () => {
-    const m = a.toMCPManifest()
+    const m = toMCPManifest(a)
     expect(m.tools.map((t) => t.name)).toEqual(["listUsers"])
     expect(m.tools[0]!.description).toBe("List users")
   })
@@ -58,13 +69,13 @@ describe("projection", () => {
   test("invoke() shares the HTTP pipeline", async () => {
     const echo = route.post("/echo").handle(() => ok({ ok: true }))
     const b = app({ routes: [echo] })
-    const r = await b.invoke({ method: "POST", path: "/echo", body: { a: 1 } })
+    const r = await invoke(b, { method: "POST", path: "/echo", body: { a: 1 } })
     expect(r.status).toBe(200)
     expect(r.data).toEqual({ ok: true })
   })
 
   test("invoke() returns {status,data,headers} on 404", async () => {
-    const r = await a.invoke({ method: "GET", path: "/nope" })
+    const r = await invoke(a, { method: "GET", path: "/nope" })
     expect(r.status).toBe(404)
   })
 })
@@ -91,10 +102,10 @@ describe("declared responses", () => {
           .responses({ 202: schema({}) })
           .handle(() => ok({ id: "1" })),
       )
-    const [ra, rb] = a.toClientManifest().routes
+    const [ra, rb] = toClientManifest(a).routes
     expect(ra!.responses?.["201"]?.jsonSchema).toEqual(user)
     expect(Object.keys(rb!.responses ?? {})).toEqual(["200", "202"])
-    expect(Object.keys(a.toOpenAPI().paths["/a"]!.post!.responses)).toEqual(["201"])
+    expect(Object.keys(toOpenAPI(a).paths["/a"]!.post!.responses)).toEqual(["201"])
   })
 
   test("manifest options work before build() too", () => {
@@ -109,9 +120,9 @@ describe("declared responses", () => {
       { body: body as never, meta: { mcp: { description: "d" } } },
       () => ok({}),
     )
-    expect(a.toClientManifest({ converters }).routes[0]!.body?.jsonSchema).toEqual({
+    expect(toClientManifest(a, { converters }).routes[0]!.body?.jsonSchema).toEqual({
       type: "number",
     })
-    expect(JSON.stringify(a.toMCPManifest({ converters }))).toContain('"number"')
+    expect(JSON.stringify(toMCPManifest(a, { converters }))).toContain('"number"')
   })
 })

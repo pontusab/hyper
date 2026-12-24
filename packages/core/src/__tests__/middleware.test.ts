@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { app, ok, onError, onFinish, onStart, onSuccess, route } from "../index.ts"
+import {
+  type Middleware,
+  app,
+  invoke,
+  ok,
+  onError,
+  onFinish,
+  onStart,
+  onSuccess,
+  route,
+} from "../index.ts"
 
 describe("middleware", () => {
   test("runs in order around the handler", async () => {
@@ -70,17 +80,17 @@ describe("middleware", () => {
     expect(await res.text()).toBe("intercepted")
   })
 
-  test(".callable() invokes the handler in-process", async () => {
-    const r = route
-      .post("/users/:id")
-      .handle(({ params, body }) => ({ id: (params as { id: string }).id, body }))
+  test("standalone invoke() runs the route in-process with params and body", async () => {
+    const r = route.post("/users/:id").handle(({ params, body }) => ({ id: params.id, body }))
 
-    const result = (await r.callable({
+    const res = await invoke(app({ routes: [r] }), {
+      method: "POST",
+      path: "/users/:id",
       params: { id: "42" },
       body: { name: "ada" },
-    })) as { id: string; body: unknown }
-    expect(result.id).toBe("42")
-    expect(result.body).toEqual({ name: "ada" })
+    })
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ id: "42", body: { name: "ada" } })
   })
 
   test(".errors() and .throws() land on the Route (projection surface)", () => {
@@ -108,7 +118,7 @@ describe("middleware", () => {
         return next()
       }
     }
-    const auth: import("../middleware.ts").Middleware = () => {
+    const auth: Middleware = () => {
       authCalls++
       throw new Error("auth failed")
     }

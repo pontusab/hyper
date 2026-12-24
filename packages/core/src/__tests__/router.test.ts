@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from "bun:test"
-import { Router } from "../router.ts"
+import { Router } from "../runtime/router.ts"
 import type { Route } from "../types.ts"
 
 function fakeRoute(method: "GET" | "POST", path: string, id: string): Route {

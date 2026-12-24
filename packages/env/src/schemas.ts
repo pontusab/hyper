@@ -158,9 +158,6 @@ const DURATION_UNITS: Readonly<Record<string, number>> = {
   d: 86_400_000,
 }
 
-const TRUE_VALUES = new Set(["true", "1", "yes", "on"])
-const FALSE_VALUES = new Set(["false", "0", "no", "off"])
-
 /**
  * Wrap any Standard Schema (built-in `e.*`, Valibot, Zod, or ArkType) to mark
  * the variable as a secret.
@@ -195,7 +192,7 @@ export function secret<S extends StandardSchemaV1>(
           if (trimmed.length === 0) {
             return fail("Secret must not be empty or whitespace-only.")
           }
-          if (value.length < minLength) {
+          if (trimmed.length < minLength) {
             return fail(`Secret must be at least ${minLength} characters long.`)
           }
         }
@@ -217,14 +214,48 @@ function validateSecretOutput<O>(
   if (res.issues && res.issues.length > 0) return res
   const value = (res as { readonly value: O }).value
   if (typeof value === "string") {
-    if (value.trim().length === 0) {
+    const trimmed = value.trim()
+    if (trimmed.length === 0) {
       return fail("Secret must not be empty or whitespace-only.")
     }
-    if (value.length < minLength) {
+    if (trimmed.length < minLength) {
       return fail(`Secret must be at least ${minLength} characters long.`)
     }
   }
   return res
+}
+
+function makeFieldSchema<T>(
+  options: BaseOptions<T> | undefined,
+  config: {
+    readonly missingMessage: string
+    readonly parse: (raw: unknown) => StandardSchemaResult<T>
+    readonly defaultExample?: string | undefined
+    readonly extraMeta?: Partial<EnvFieldMeta> | undefined
+    readonly normalizeDefault?: ((value: T) => T) | undefined
+  },
+): EnvSchema<T | undefined> {
+  const fallback = hasDefault(options) ? options.default : undefined
+  const isOpt = options?.optional === true || fallback !== undefined
+  return makeSchema<T | undefined>(
+    (raw) => {
+      if (isMissing(raw)) {
+        if (fallback !== undefined) {
+          return { value: config.normalizeDefault ? config.normalizeDefault(fallback) : fallback }
+        }
+        if (options?.optional === true) return { value: undefined }
+        return fail(config.missingMessage)
+      }
+      return config.parse(raw)
+    },
+    {
+      description: options?.description,
+      example: options?.example ?? config.defaultExample,
+      defaultValue: fallback,
+      optional: isOpt,
+      ...config.extraMeta,
+    },
+  )
 }
 
 function buildString(
@@ -232,15 +263,10 @@ function buildString(
 ): EnvSchema<string | undefined>
 function buildString(options?: StringOptions): EnvSchema<string>
 function buildString(options?: StringOptions): EnvSchema<string | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required string is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required string is missing.",
+    extraMeta: { minLength: options?.minLength },
+    parse(raw) {
       if (typeof raw !== "string") return fail("Expected a string.")
       const value = options?.trim ? raw.trim() : raw
       if (options?.minLength !== undefined && value.length < options.minLength) {
@@ -254,14 +280,7 @@ function buildString(options?: StringOptions): EnvSchema<string | undefined> {
       }
       return { value }
     },
-    {
-      description: options?.description,
-      example: options?.example,
-      defaultValue: fallback,
-      optional: isOpt,
-      minLength: options?.minLength,
-    },
-  )
+  })
 }
 
 function buildNumber(
@@ -269,15 +288,9 @@ function buildNumber(
 ): EnvSchema<number | undefined>
 function buildNumber(options?: NumberOptions): EnvSchema<number>
 function buildNumber(options?: NumberOptions): EnvSchema<number | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required number is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required number is missing.",
+    parse(raw) {
       const n =
         typeof raw === "number"
           ? raw
@@ -293,13 +306,7 @@ function buildNumber(options?: NumberOptions): EnvSchema<number | undefined> {
       }
       return { value: n }
     },
-    {
-      description: options?.description,
-      example: options?.example,
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildInt(
@@ -307,14 +314,11 @@ function buildInt(
 ): EnvSchema<number | undefined>
 function buildInt(options?: NumberOptions): EnvSchema<number>
 function buildInt(options?: NumberOptions): EnvSchema<number | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required integer is missing.")
+  return makeFieldSchema(options, {
+    missingMessage: "Required integer is missing.",
+    parse(raw) {
+      if (typeof raw !== "number" && typeof raw !== "string") {
+        return fail("Expected an integer.")
       }
       const trimmed = typeof raw === "string" ? raw.trim() : ""
       if (typeof raw === "string" && !/^[+-]?\d+$/.test(trimmed)) {
@@ -330,13 +334,7 @@ function buildInt(options?: NumberOptions): EnvSchema<number | undefined> {
       }
       return { value: n }
     },
-    {
-      description: options?.description,
-      example: options?.example,
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildPort(
@@ -361,46 +359,40 @@ function buildBool(
 ): EnvSchema<boolean | undefined>
 function buildBool(options?: BaseOptions<boolean>): EnvSchema<boolean>
 function buildBool(options?: BaseOptions<boolean>): EnvSchema<boolean | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required boolean is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required boolean is missing.",
+    defaultExample: "false",
+    parse(raw) {
       if (typeof raw === "boolean") return { value: raw }
       if (typeof raw !== "string") return fail("Expected a boolean string (true/false/1/0/yes/no).")
-      const normalized = raw.trim().toLowerCase()
-      if (TRUE_VALUES.has(normalized)) return { value: true }
-      if (FALSE_VALUES.has(normalized)) return { value: false }
-      return fail('Expected boolean ("true", "false", "1", "0", "yes", "no", "on", or "off").')
+      switch (raw.trim().toLowerCase()) {
+        case "true":
+        case "1":
+        case "yes":
+        case "on":
+          return { value: true }
+        case "false":
+        case "0":
+        case "no":
+        case "off":
+          return { value: false }
+        default:
+          return fail('Expected boolean ("true", "false", "1", "0", "yes", "no", "on", or "off").')
+      }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? "false",
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildUrl(options?: UrlOptions & { readonly optional: true }): EnvSchema<string | undefined>
 function buildUrl(options?: UrlOptions): EnvSchema<string>
 function buildUrl(options?: UrlOptions): EnvSchema<string | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
   const allowedProtocols = options?.protocols?.map((p) =>
     p.endsWith(":") ? p.toLowerCase() : `${p.toLowerCase()}:`,
   )
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required URL is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required URL is missing.",
+    defaultExample: "https://example.com",
+    parse(raw) {
       if (typeof raw !== "string") return fail("Expected a URL string.")
       const trimmed = raw.trim()
       let parsed: URL
@@ -414,13 +406,7 @@ function buildUrl(options?: UrlOptions): EnvSchema<string | undefined> {
       }
       return { value: trimmed }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? "https://example.com",
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildEnum<const T extends readonly [string, ...string[]]>(
@@ -435,28 +421,17 @@ function buildEnum<const T extends readonly [string, ...string[]]>(
   values: T,
   options?: BaseOptions<T[number]>,
 ): EnvSchema<T[number] | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
   const allowed = new Set<string>(values)
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail(`Required value is missing. Expected one of: ${values.join(", ")}.`)
-      }
+  return makeFieldSchema(options, {
+    missingMessage: `Required value is missing. Expected one of: ${values.join(", ")}.`,
+    defaultExample: values[0],
+    parse(raw) {
       if (typeof raw !== "string" || !allowed.has(raw)) {
         return fail(`Expected one of: ${values.join(", ")}.`)
       }
       return { value: raw as T[number] }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? values[0],
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildCsv(
@@ -464,16 +439,12 @@ function buildCsv(
 ): EnvSchema<readonly string[] | undefined>
 function buildCsv(options?: CsvOptions): EnvSchema<readonly string[]>
 function buildCsv(options?: CsvOptions): EnvSchema<readonly string[] | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
   const sep = options?.separator ?? ","
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: Object.freeze([...fallback]) }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required comma-separated list is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required comma-separated list is missing.",
+    defaultExample: "a,b,c",
+    normalizeDefault: (fallback) => Object.freeze([...fallback]),
+    parse(raw) {
       if (typeof raw !== "string") return fail("Expected a comma-separated string.")
       const items = raw
         .split(sep)
@@ -487,13 +458,7 @@ function buildCsv(options?: CsvOptions): EnvSchema<readonly string[] | undefined
       }
       return { value: Object.freeze(items) }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? "a,b,c",
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildJson<T = unknown>(
@@ -501,17 +466,12 @@ function buildJson<T = unknown>(
 ): EnvSchema<T | undefined>
 function buildJson<T = unknown>(options?: JsonOptions<T>): EnvSchema<T>
 function buildJson<T = unknown>(options?: JsonOptions<T>): EnvSchema<T | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
   const maxDepth = options?.maxDepth ?? 32
   const maxBytes = options?.maxBytes ?? 65_536
-  return makeSchema<T | undefined>(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required JSON value is missing.")
-      }
+  return makeFieldSchema<T>(options, {
+    missingMessage: "Required JSON value is missing.",
+    defaultExample: "{}",
+    parse(raw) {
       if (typeof raw !== "string") return fail("Expected a JSON string.")
       if (Buffer.byteLength(raw, "utf8") > maxBytes) {
         return fail(`JSON value exceeds maxBytes (${maxBytes}).`)
@@ -534,13 +494,7 @@ function buildJson<T = unknown>(options?: JsonOptions<T>): EnvSchema<T | undefin
       }
       return { value: parsed as T }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? "{}",
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 function buildDuration(
@@ -548,15 +502,10 @@ function buildDuration(
 ): EnvSchema<number | undefined>
 function buildDuration(options?: DurationOptions): EnvSchema<number>
 function buildDuration(options?: DurationOptions): EnvSchema<number | undefined> {
-  const fallback = hasDefault(options) ? options.default : undefined
-  const isOpt = options?.optional === true || fallback !== undefined
-  return makeSchema(
-    (raw) => {
-      if (isMissing(raw)) {
-        if (fallback !== undefined) return { value: fallback }
-        if (options?.optional === true) return { value: undefined }
-        return fail("Required duration is missing.")
-      }
+  return makeFieldSchema(options, {
+    missingMessage: "Required duration is missing.",
+    defaultExample: "30s",
+    parse(raw) {
       if (typeof raw !== "string") return fail('Expected a duration string (e.g. "30s", "5m").')
       const match = DURATION_RE.exec(raw.trim())
       if (!match)
@@ -577,13 +526,7 @@ function buildDuration(options?: DurationOptions): EnvSchema<number | undefined>
       }
       return { value: ms }
     },
-    {
-      description: options?.description,
-      example: options?.example ?? "30s",
-      defaultValue: fallback,
-      optional: isOpt,
-    },
-  )
+  })
 }
 
 /**

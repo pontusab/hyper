@@ -15,14 +15,18 @@
  */
 
 import {
+  DEFAULT_SECURITY,
   type HttpMethod,
   type HyperApp,
   HyperError,
   type JsonSchemaConverter,
   type MCPManifest,
   PrototypePollutionError,
+  applyDefaultHeaders,
   clientIp,
+  invoke,
   parseJsonBody,
+  toMCPManifest,
   trackServer,
 } from "@hyper/core"
 import { type McpOAuthConfig, type McpOAuthPrincipal, compileMcpOAuth } from "./oauth.ts"
@@ -133,8 +137,26 @@ function forwardedHeaders(req: Request): Record<string, string> {
 
 function isLoopbackOrigin(origin: string): boolean {
   if (!URL.canParse(origin)) return false
-  const { hostname } = new URL(origin)
+  const { protocol, hostname } = new URL(origin)
+  if (protocol !== "http:" && protocol !== "https:") return false
   return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]"
+}
+
+function isJsonContentType(header: string | null): boolean {
+  if (!header) return false
+  return header.split(";")[0]!.trim().toLowerCase() === "application/json"
+}
+
+class McpRpcError extends Error {
+  readonly code: number
+  readonly data?: unknown
+
+  constructor(code: number, message: string, data?: unknown) {
+    super(message)
+    this.name = "McpRpcError"
+    this.code = code
+    if (data !== undefined) this.data = data
+  }
 }
 
 function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
@@ -152,11 +174,13 @@ function isValidJsonRpc(v: unknown): v is JsonRpcRequest {
 export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const oauth = cfg.oauth ? compileMcpOAuth(cfg.oauth) : null
   const manifest =
-    cfg.manifest ?? app.toMCPManifest(cfg.converters ? { converters: cfg.converters } : {})
+    cfg.manifest ?? toMCPManifest(app, cfg.converters ? { converters: cfg.converters } : {})
   const allowedOrigins = new Set(cfg.allowedOrigins ?? [])
-  const maxBytes = app.__config.security?.bodyLimitBytes
-  const maxJsonDepth = app.__config.security?.maxJsonDepth
-  const rejectProtoKeys = app.__config.security?.rejectProtoKeys
+  const maxBytes = app.config.security?.bodyLimitBytes
+  const maxJsonDepth = app.config.security?.maxJsonDepth
+  const rejectProtoKeys = app.config.security?.rejectProtoKeys
+  const useHeaders = app.config.security?.headers !== false
+  const hstsEnv = app.config.security?.hstsEnv ?? DEFAULT_SECURITY.hstsEnv
   const byName = new Map(manifest.tools.map((t) => [t.name, t]))
   const listedTools = manifest.tools.map((t) => ({
     name: t.name,
@@ -166,16 +190,24 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
   const summaryTools = manifest.tools.map((t) => ({ name: t.name, description: t.description }))
   const serverInfo = cfg.info ?? { name: "hyper-mcp", version: "0.0.0" }
 
+  const finalize = (res: Response, req: Request): Response => {
+    if (!useHeaders) return res
+    const https = req.url.startsWith("https:")
+    const emitHsts =
+      https && hstsEnv !== false && (process.env.NODE_ENV ?? "development") === hstsEnv
+    return applyDefaultHeaders(res, { https, emitHsts })
+  }
+
   const callTool = async (name: string, args: unknown, req?: Request): Promise<unknown> => {
     const tool = byName.get(name)
-    if (!tool) throw rpcError(-32601, `unknown tool: ${name}`)
+    if (!tool) throw new McpRpcError(-32601, `unknown tool: ${name}`)
     const input = (args && typeof args === "object" ? args : {}) as {
       params?: Record<string, string>
       query?: Record<string, unknown>
       body?: unknown
     }
     const ip = req && clientIp(req)
-    const result = await app.invoke({
+    const result = await invoke(app, {
       ...(req && { headers: forwardedHeaders(req) }),
       ...(ip && { clientIp: ip }),
       method: tool.method as HttpMethod,
@@ -185,13 +217,12 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
       ...(input.body !== undefined && { body: input.body }),
     })
     if (result.status >= 400) {
-      throw rpcError(-32000, `tool failed with ${result.status}`, result.data)
+      throw new McpRpcError(-32000, `tool failed with ${result.status}`, result.data)
     }
     return result.data
   }
 
-  const handle = async (req: Request, server?: unknown): Promise<Response> => {
-    trackServer(server)
+  const handleRequest = async (req: Request): Promise<Response> => {
     const origin = req.headers.get("origin")
     if (origin !== null && !allowedOrigins.has(origin) && !isLoopbackOrigin(origin)) {
       return refuse(403, `origin ${origin} is not in allowedOrigins`)
@@ -219,7 +250,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     }
 
     // Browsers can send other types cross-origin without a preflight.
-    if (!req.headers.get("content-type")?.toLowerCase().startsWith("application/json")) {
+    if (!isJsonContentType(req.headers.get("content-type"))) {
       return refuse(415, "expected content-type application/json")
     }
 
@@ -336,11 +367,15 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
       const id = msg.id ?? null
       // Bad arguments, such as a missing path param.
       if (e instanceof HyperError) return rpcErr(id, -32602, e.message)
-      const err = e as { code?: unknown; message?: string; data?: unknown }
-      if (typeof err.code === "number") return rpcErr(id, err.code, err.message ?? "", err.data)
+      if (e instanceof McpRpcError) return rpcErr(id, e.code, e.message, e.data)
       console.error("hyper: MCP request failed:", e)
       return rpcErr(id, -32603, "internal error")
     }
+  }
+
+  const handle = async (req: Request, server?: unknown): Promise<Response> => {
+    trackServer(server)
+    return finalize(await handleRequest(req), req)
   }
 
   return {
@@ -349,17 +384,6 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     listTools: () => summaryTools,
     callTool,
   }
-}
-
-function rpcError(
-  code: number,
-  message: string,
-  data?: unknown,
-): Error & {
-  code: number
-  data?: unknown
-} {
-  return Object.assign(new Error(message), { code, data })
 }
 
 function rpcOk(id: number | string | null, result: unknown): Response {

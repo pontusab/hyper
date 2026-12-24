@@ -1,19 +1,21 @@
 /** Sync-first Effect execution engine for Hyper with abort-driven fiber interruption. */
 
 import type { HandlerReturn, InternalHandlerCtx } from "@hyper/core"
-import { Context, Effect, Exit, Layer, ManagedRuntime } from "effect"
+import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from "effect"
 import { type ErrorMappingOptions, causeToResponse } from "./errors.ts"
 import { HyperContext, HyperHandlerContext, HyperRequest } from "./services.ts"
 
-/** Internal symbol carrying the active `{ holder, opts }` across plain Hyper middleware chains. */
-export const ACTIVE_EFFECT_ENV: unique symbol = Symbol.for(
-  "@hyper/effect/ActiveEnv",
-) as unknown as typeof ACTIVE_EFFECT_ENV
-
-/** Active Effect runtime + execution options attached to `ictx` when wrapped by plain middleware. */
+/** Active Effect runtime + execution options bound to `ictx` across plain Hyper middleware chains. */
 export interface ActiveEffectEnv {
   readonly holder: EffectRuntimeHolder<any>
   readonly opts: RunEffectOptions
+}
+
+/** Internal metadata attached to Effect route handlers for single-fiber composition and scoped opts. */
+export interface EffectRouteMeta {
+  readonly rawHandler: (ictx: InternalHandlerCtx) => unknown
+  readonly scopedOpts?: Partial<RunEffectOptions> | undefined
+  readonly ownHolder?: EffectRuntimeHolder<any> | undefined
 }
 
 /** Execution options for running an Effect handler. */
@@ -30,9 +32,102 @@ export interface RunEffectOptions extends ErrorMappingOptions {
   readonly routePath?: string | undefined
 }
 
+let activeEffectEnvs: WeakMap<InternalHandlerCtx, ActiveEffectEnv> | undefined
+let activeFiberContexts: WeakMap<InternalHandlerCtx, Context.Context<unknown>> | undefined
+let effectRouteMetas: WeakMap<object, EffectRouteMeta> | undefined
+let emptyRuntimeHolder: EffectRuntimeHolder<never> | undefined
+
+/** Associate the active `{ holder, opts }` with a request's `InternalHandlerCtx`. */
+export function setActiveEffectEnv(ictx: InternalHandlerCtx, env: ActiveEffectEnv): void {
+  ;(activeEffectEnvs ??= new WeakMap()).set(ictx, env)
+}
+
+/** Read the active `{ holder, opts }` bound to a request's `InternalHandlerCtx`, if any. */
+export function getActiveEffectEnv(ictx: InternalHandlerCtx): ActiveEffectEnv | undefined {
+  return activeEffectEnvs?.get(ictx)
+}
+
+/** Bind an in-flight fiber `Context` across a plain middleware boundary for `ictx`. */
+export function setActiveFiberContext(
+  ictx: InternalHandlerCtx,
+  ctx: Context.Context<unknown>,
+): void {
+  ;(activeFiberContexts ??= new WeakMap()).set(ictx, ctx)
+}
+
+/** Read the active fiber `Context` propagated across a plain middleware boundary, if any. */
+export function getActiveFiberContext(
+  ictx: InternalHandlerCtx,
+): Context.Context<unknown> | undefined {
+  return activeFiberContexts?.get(ictx)
+}
+
+/** Restore (or delete) the active fiber `Context` for `ictx` after leaving a plain middleware boundary. */
+export function restoreActiveFiberContext(
+  ictx: InternalHandlerCtx,
+  prev: Context.Context<unknown> | undefined,
+): void {
+  if (activeFiberContexts === undefined) return
+  if (prev === undefined) activeFiberContexts.delete(ictx)
+  else activeFiberContexts.set(ictx, prev)
+}
+
+/** Attach unwrapped handler metadata without mutating properties on the handler function. */
+export function setEffectRouteMeta(handler: object, meta: EffectRouteMeta): void {
+  ;(effectRouteMetas ??= new WeakMap()).set(handler, meta)
+}
+
+/** Look up unwrapped handler metadata attached to a route handler, if any. */
+export function getEffectRouteMeta(handler: object): EffectRouteMeta | undefined {
+  return effectRouteMetas?.get(handler)
+}
+
+/** Shared lazily-allocated empty `EffectRuntimeHolder` for routes/middleware without an own Layer. */
+export function getEmptyRuntimeHolder(): EffectRuntimeHolder<never> {
+  return (emptyRuntimeHolder ??= new EffectRuntimeHolder<never>())
+}
+
+/** Merge route- or sub-app-scoped `RunEffectOptions` on top of parent options without mutating either. */
+export function mergeRunOpts(
+  base: RunEffectOptions,
+  override?: Partial<RunEffectOptions>,
+): RunEffectOptions {
+  if (override === undefined) return base
+  return {
+    get errors() {
+      const b = base.errors
+      const o = override.errors
+      if (b === undefined) return o
+      if (o === undefined) return b
+      return { ...b, ...o }
+    },
+    get onError() {
+      const b = base.onError
+      const o = override.onError
+      if (o !== undefined && b !== undefined) {
+        return (error: unknown, ctx: InternalHandlerCtx) => o(error, ctx) ?? b(error, ctx)
+      }
+      return o ?? b
+    },
+    get onDefect() {
+      const b = base.onDefect
+      const o = override.onDefect
+      if (o !== undefined && b !== undefined) {
+        return (defect: unknown, ctx: InternalHandlerCtx) => o(defect, ctx) ?? b(defect, ctx)
+      }
+      return o ?? b
+    },
+    provideRequestContext: override.provideRequestContext ?? base.provideRequestContext,
+    interruptOnAbort: override.interruptOnAbort ?? base.interruptOnAbort,
+    trace: override.trace ?? base.trace,
+    scoped: override.scoped ?? base.scoped,
+    routePath: override.routePath ?? base.routePath,
+  }
+}
+
 /**
  * Shared runtime holder supporting incremental `.provide()` / `.provideService()`
- * before boot, cached synchronous `Context` access, and clean `dispose()`.
+ * before boot, cached synchronous `Context` access, isolated `.clone()`, and clean `dispose()`.
  */
 export class EffectRuntimeHolder<R = never> {
   #externalRuntime: ManagedRuntime.ManagedRuntime<R, unknown> | undefined
@@ -54,10 +149,6 @@ export class EffectRuntimeHolder<R = never> {
     }
   }
 
-  get hasLayerOrRuntime(): boolean {
-    return this.#externalRuntime !== undefined || this.#layer !== undefined
-  }
-
   setLayer<RNext>(layer: Layer.Layer<RNext, unknown, never>): EffectRuntimeHolder<RNext> {
     const prevOwned = this.#ownedRuntime
     this.#externalRuntime = undefined
@@ -65,7 +156,9 @@ export class EffectRuntimeHolder<R = never> {
     this.#syncContext = undefined
     this.#layer = layer as unknown as Layer.Layer<R, unknown, never>
     if (prevOwned !== undefined) {
-      void prevOwned.dispose()
+      void prevOwned.dispose().catch((err) => {
+        console.error("hyper: effect runtime dispose failed", err)
+      })
     }
     return this as unknown as EffectRuntimeHolder<RNext>
   }
@@ -76,6 +169,18 @@ export class EffectRuntimeHolder<R = never> {
       return Layer.effectContext(ext.contextEffect) as Layer.Layer<R, unknown, never>
     }
     return (this.#layer ?? Layer.empty) as Layer.Layer<R, unknown, never>
+  }
+
+  clone(): EffectRuntimeHolder<R> {
+    if (this.#externalRuntime !== undefined) {
+      return new EffectRuntimeHolder<R>({ runtime: this.#externalRuntime })
+    }
+    if (this.#layer !== undefined) {
+      return new EffectRuntimeHolder<R>({ layer: this.#layer })
+    }
+    return new EffectRuntimeHolder<R>({
+      ...(this.#syncContext !== undefined && { context: this.#syncContext }),
+    })
   }
 
   cloneWithLayer<RNext>(layer: Layer.Layer<RNext, unknown, never>): EffectRuntimeHolder<RNext> {
@@ -108,19 +213,28 @@ export class EffectRuntimeHolder<R = never> {
       await owned.dispose()
     }
   }
+
+  [Symbol.asyncDispose](): Promise<void> {
+    return this.dispose()
+  }
 }
 
-const HYPER_REQ_KEY = HyperRequest.key
-const HYPER_CTX_KEY = HyperContext.key
-const HYPER_HCTX_KEY = HyperHandlerContext.key
+let requestServiceKeys:
+  | readonly [typeof HyperRequest.key, typeof HyperContext.key, typeof HyperHandlerContext.key]
+  | undefined
 
 function enrichRequestContext<R>(
   base: Context.Context<R>,
   ictx: InternalHandlerCtx,
 ): Context.Context<R> {
-  const c1 = Context.addUnsafe(base, HYPER_REQ_KEY, ictx.req)
-  const c2 = Context.addUnsafe(c1, HYPER_CTX_KEY, ictx.ctx)
-  return Context.addUnsafe(c2, HYPER_HCTX_KEY, ictx) as unknown as Context.Context<R>
+  const keys = (requestServiceKeys ??= [
+    HyperRequest.key,
+    HyperContext.key,
+    HyperHandlerContext.key,
+  ])
+  const c1 = Context.addUnsafe(base, keys[0], ictx.req)
+  const c2 = Context.addUnsafe(c1, keys[1], ictx.ctx)
+  return Context.addUnsafe(c2, keys[2], ictx) as unknown as Context.Context<R>
 }
 
 /** Run an Effect with an already-materialized `Context<R>`, staying synchronous when possible. */
@@ -130,6 +244,11 @@ export function runEffectWithContext<R>(
   ictx: InternalHandlerCtx,
   options: RunEffectOptions,
 ): HandlerReturn | Promise<HandlerReturn> {
+  const signal = options.interruptOnAbort !== false ? ictx.req.signal : undefined
+  if (signal?.aborted) {
+    return causeToResponse(Cause.interrupt(), ictx, options)
+  }
+
   const runCtx =
     options.provideRequestContext !== false ? enrichRequestContext(baseCtx, ictx) : baseCtx
 
@@ -155,7 +274,8 @@ export function runEffectWithContext<R>(
             attributes: {
               "http.request.method": ictx.req.method,
               ...(options.routePath !== undefined && { "http.route": options.routePath }),
-              "url.full": ictx.req.url,
+              "url.path": ictx.url.pathname,
+              "url.scheme": ictx.url.protocol.replace(/:$/, ""),
             },
           },
         )
@@ -170,7 +290,6 @@ export function runEffectWithContext<R>(
   }
 
   return new Promise<HandlerReturn>((resolve) => {
-    const signal = options.interruptOnAbort !== false ? ictx.req.signal : undefined
     let onAbort: (() => void) | undefined
 
     if (signal !== undefined) {
@@ -200,9 +319,46 @@ export function runEffectFast<R>(
   ictx: InternalHandlerCtx,
   options: RunEffectOptions,
 ): HandlerReturn | Promise<HandlerReturn> {
+  if (options.interruptOnAbort !== false && ictx.req.signal?.aborted) {
+    return causeToResponse(Cause.interrupt(), ictx, options)
+  }
   const cached = holder.getCachedContext()
   if (cached !== undefined) {
     return runEffectWithContext(eff, cached, ictx, options)
   }
   return holder.getContext().then((ctx) => runEffectWithContext(eff, ctx, ictx, options))
+}
+
+/** Execute an `Effect` merging an own sub-app/route holder on top of an inherited parent Context. */
+export function runEffectWithMergedHolder<R>(
+  eff: Effect.Effect<HandlerReturn, unknown, unknown>,
+  ownHolder: EffectRuntimeHolder<R>,
+  parentCtx: Context.Context<unknown> | undefined,
+  parentHolder: EffectRuntimeHolder<any> | undefined,
+  ictx: InternalHandlerCtx,
+  options: RunEffectOptions,
+): HandlerReturn | Promise<HandlerReturn> {
+  if (options.interruptOnAbort !== false && ictx.req.signal?.aborted) {
+    return causeToResponse(Cause.interrupt(), ictx, options)
+  }
+  if (parentCtx !== undefined) {
+    const ownCached = ownHolder.getCachedContext()
+    if (ownCached !== undefined) {
+      return runEffectWithContext(eff, Context.merge(parentCtx, ownCached), ictx, options)
+    }
+    return ownHolder
+      .getContext()
+      .then((ownCtx) => runEffectWithContext(eff, Context.merge(parentCtx, ownCtx), ictx, options))
+  }
+  if (parentHolder === undefined || parentHolder === ownHolder) {
+    return runEffectFast(eff, ownHolder, ictx, options)
+  }
+  const parentCached = parentHolder.getCachedContext()
+  const ownCached = ownHolder.getCachedContext()
+  if (parentCached !== undefined && ownCached !== undefined) {
+    return runEffectWithContext(eff, Context.merge(parentCached, ownCached), ictx, options)
+  }
+  return Promise.all([parentHolder.getContext(), ownHolder.getContext()]).then(([pCtx, oCtx]) =>
+    runEffectWithContext(eff, Context.merge(pCtx, oCtx), ictx, options),
+  )
 }

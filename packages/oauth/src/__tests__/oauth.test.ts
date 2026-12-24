@@ -2,7 +2,16 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 import { createHash, createSign, generateKeyPairSync } from "node:crypto"
 import { Hyper } from "@hyper/core"
 import { memorySessions, session } from "@hyper/session"
-import { github, oauth, oidc, requireSession, sanitizeReturnTo } from "../index.ts"
+import {
+  github,
+  linear,
+  microsoft,
+  oauth,
+  oidc,
+  requireSession,
+  sanitizeReturnTo,
+  validateOAuthSecret,
+} from "../index.ts"
 
 const SECRET = "hyper-oauth-test-secret-at-least-32-bytes-long!"
 const CLIENT_ID = "client_test_123"
@@ -523,10 +532,10 @@ describe("@hyper/oauth", () => {
     expect(loc.searchParams.get("redirect_uri")).toBe("http://localhost:3000/custom/cb")
     const tx = cookiePair(loginRes, "hyper.oauth")!.split(";")[0]!
 
-    // Upstream error does not echo raw attacker-controlled error_description
+    // Upstream error with matching state does not echo raw attacker-controlled error_description
     const errRes = await app.fetch(
       new Request(
-        "http://localhost:3000/custom/cb?error=access_denied&error_description=secret_leak_xyz",
+        `http://localhost:3000/custom/cb?error=access_denied&error_description=secret_leak_xyz&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
         { headers: { cookie: tx } },
       ),
     )
@@ -591,11 +600,12 @@ describe("@hyper/oauth", () => {
     )
     const tx = cookiePair(loginRes, "hyper.oauth")!.split(";")[0]!
 
-    // 2. errorRedirect redirects cleanly on denied consent
+    // 2. errorRedirect redirects cleanly on denied consent with matching state
     const denied = await app.fetch(
-      new Request("http://localhost:3000/auth/acme/callback?error=access_denied", {
-        headers: { cookie: tx },
-      }),
+      new Request(
+        `http://localhost:3000/auth/acme/callback?error=access_denied&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+        { headers: { cookie: tx } },
+      ),
     )
     expect(denied.status).toBe(302)
     expect(denied.headers.get("location")).toBe("/login?error=oauth_denied")
@@ -789,5 +799,359 @@ describe("@hyper/oauth", () => {
     for (let i = 0; i < 50; i++) {
       expect(results[i]).toEqual({ user: { id: String(i), email: `u${i}@example.com` } })
     }
+  })
+
+  test("validateOAuthSecret rejects empty secrets even when allowShort is true", () => {
+    expect(() => validateOAuthSecret("", { allowShort: true })).toThrow(/must not be empty/)
+    expect(() => validateOAuthSecret(undefined, { allowShort: true })).toThrow(/must not be empty/)
+    expect(() => validateOAuthSecret("short", { allowShort: true })).not.toThrow()
+  })
+
+  test("extraParams cannot override protocol-mandated authorization parameters", async () => {
+    const auth = oauth({
+      providers: [
+        oidc({
+          id: "acme",
+          issuer: idpUrl,
+          clientId: CLIENT_ID,
+          clientSecret: CLIENT_SECRET,
+          extraParams: {
+            prompt: "consent",
+            response_type: "token",
+            client_id: "evil_client",
+            redirect_uri: "https://evil.example/cb",
+            state: "fixed_state",
+            code_challenge: "fixed_challenge",
+            code_challenge_method: "plain",
+            nonce: "fixed_nonce",
+          },
+        }),
+      ],
+      redirectBase: "http://localhost:3000",
+      cookieSecret: SECRET,
+      onSignIn: ({ profile }) => ({ id: profile.sub }),
+    })
+
+    const app = new Hyper()
+      .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+      .use(auth)
+
+    const loginRes = await app.fetch(new Request("http://localhost:3000/auth/acme"))
+    const loc = new URL(loginRes.headers.get("location")!)
+    expect(loc.searchParams.get("prompt")).toBe("consent")
+    expect(loc.searchParams.get("response_type")).toBe("code")
+    expect(loc.searchParams.get("client_id")).toBe(CLIENT_ID)
+    expect(loc.searchParams.get("redirect_uri")).toBe("http://localhost:3000/auth/acme/callback")
+    expect(loc.searchParams.get("state")).not.toBe("fixed_state")
+    expect(loc.searchParams.get("code_challenge")).not.toBe("fixed_challenge")
+    expect(loc.searchParams.get("code_challenge_method")).toBe("S256")
+    expect(loc.searchParams.get("nonce")).not.toBe("fixed_nonce")
+  })
+
+  test("forged ?error= without matching state is rejected without clearing transaction cookie", async () => {
+    const { app } = buildApp()
+    const loginRes = await app.fetch(new Request("http://localhost:3000/auth/acme"))
+    const loc = new URL(loginRes.headers.get("location")!)
+    const tx = cookiePair(loginRes, "hyper.oauth")!.split(";")[0]!
+
+    // Forged error without state must return 400 and keep the transaction cookie intact.
+    const forged = await app.fetch(
+      new Request("http://localhost:3000/auth/acme/callback?error=access_denied", {
+        headers: { cookie: tx },
+      }),
+    )
+    expect(forged.status).toBe(400)
+    expect(cookiePair(forged, "hyper.oauth")).toBeUndefined()
+
+    // Forged error with wrong state also keeps the transaction cookie intact.
+    const forgedWrong = await app.fetch(
+      new Request("http://localhost:3000/auth/acme/callback?error=access_denied&state=wrong", {
+        headers: { cookie: tx },
+      }),
+    )
+    expect(forgedWrong.status).toBe(400)
+    expect(cookiePair(forgedWrong, "hyper.oauth")).toBeUndefined()
+
+    // Legitimate callback with the original cookie & state still succeeds.
+    issuedCode = {
+      challenge: loc.searchParams.get("code_challenge")!,
+      nonce: loc.searchParams.get("nonce")!,
+      redirectUri: loc.searchParams.get("redirect_uri")!,
+      sub: "u_ok",
+      email: "ok@example.com",
+    }
+    const okRes = await app.fetch(
+      new Request(
+        `http://localhost:3000/auth/acme/callback?code=valid_code&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+        { headers: { cookie: tx } },
+      ),
+    )
+    expect(okRes.status).toBe(302)
+  })
+
+  test("failCallback preserves #fragment on relative errorRedirect paths", async () => {
+    const buildWithErr = (errorRedirect: string) => {
+      const auth = oauth({
+        providers: [
+          oidc({ id: "acme", issuer: idpUrl, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET }),
+        ],
+        redirectBase: "http://localhost:3000",
+        cookieSecret: SECRET,
+        errorRedirect,
+        onSignIn: ({ profile }) => ({ id: profile.sub }),
+      })
+      return new Hyper()
+        .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+        .use(auth)
+    }
+
+    const app1 = buildWithErr("/login#signin")
+    const r1 = await app1.fetch(new Request("http://localhost:3000/auth/acme/callback"))
+    expect(r1.status).toBe(302)
+    expect(r1.headers.get("location")).toBe("/login?error=oauth_missing_transaction#signin")
+
+    const app2 = buildWithErr("/login?tab=sso#signin")
+    const r2 = await app2.fetch(new Request("http://localhost:3000/auth/acme/callback"))
+    expect(r2.status).toBe(302)
+    expect(r2.headers.get("location")).toBe("/login?tab=sso&error=oauth_missing_transaction#signin")
+  })
+
+  test("OIDC UserInfo sub mismatch/missing fails closed, HTTP failure falls back, and claims are not overwritten", async () => {
+    let userinfoResponse: () => Response = () => Response.json({ sub: "other_user", name: "Evil" })
+
+    const uiFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      expect(init?.redirect).toBe("error")
+      if (url === `${idpUrl}/userinfo`) return userinfoResponse()
+      return fetch(input, init)
+    }) as typeof fetch
+
+    let capturedProfile: Record<string, unknown> | undefined
+    const auth = oauth({
+      providers: [
+        oidc({
+          id: "acme",
+          issuer: idpUrl,
+          clientId: CLIENT_ID,
+          clientSecret: CLIENT_SECRET,
+        }),
+      ],
+      redirectBase: "http://localhost:3000",
+      cookieSecret: SECRET,
+      fetch: uiFetch,
+      onSignIn: ({ profile }) => {
+        capturedProfile = profile as unknown as Record<string, unknown>
+        return { id: profile.sub, email: profile.email, name: profile.name }
+      },
+    })
+    const app = new Hyper()
+      .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+      .use(auth)
+
+    const runWithIdToken = async () => {
+      const l = await app.fetch(new Request("http://localhost:3000/auth/acme"))
+      const loc = new URL(l.headers.get("location")!)
+      const now = Math.floor(Date.now() / 1000)
+      // Omit `name` in ID token so `loadProfile` calls UserInfo.
+      issuedCode = {
+        challenge: loc.searchParams.get("code_challenge")!,
+        nonce: loc.searchParams.get("nonce")!,
+        redirectUri: loc.searchParams.get("redirect_uri")!,
+        sub: "u_real",
+        email: "real@example.com",
+        overrideIdToken: signRs256(goodKeys.privateKey, "key-1", {
+          iss: idpUrl,
+          aud: CLIENT_ID,
+          sub: "u_real",
+          email: "real@example.com",
+          email_verified: true,
+          nonce: loc.searchParams.get("nonce")!,
+          iat: now,
+          exp: now + 300,
+        }),
+      }
+      return app.fetch(
+        new Request(
+          `http://localhost:3000/auth/acme/callback?code=valid_code&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+          { headers: { cookie: cookiePair(l, "hyper.oauth")!.split(";")[0]! } },
+        ),
+      )
+    }
+
+    // 1. Mismatched `sub` in UserInfo must fail closed (not swallowed by fallback catch).
+    userinfoResponse = () => Response.json({ sub: "u_attacker", name: "Attacker" })
+    const mismatchRes = await runWithIdToken()
+    expect(mismatchRes.status).toBe(500)
+    expect(cookiePair(mismatchRes, "hyper.sid")).toBeUndefined()
+
+    // 2. Missing `sub` in UserInfo must fail closed.
+    userinfoResponse = () => Response.json({ name: "No Sub" })
+    const missingSubRes = await runWithIdToken()
+    expect(missingSubRes.status).toBe(500)
+    expect(cookiePair(missingSubRes, "hyper.sid")).toBeUndefined()
+
+    // 3. HTTP error from UserInfo falls back to verified ID-token claims.
+    userinfoResponse = () => new Response("upstream down", { status: 503 })
+    const fallbackRes = await runWithIdToken()
+    expect(fallbackRes.status).toBe(302)
+    expect(capturedProfile?.email).toBe("real@example.com")
+
+    // 4. Matching `sub` fills missing `name` without overwriting ID-token `email` or copying extra/proto keys.
+    userinfoResponse = () =>
+      new Response(
+        '{"sub":"u_real","name":"Ada Lovelace","email":"spoofed@evil.example","admin":true,"__proto__":{"polluted":true}}',
+        { headers: { "content-type": "application/json" } },
+      )
+    const mergedRes = await runWithIdToken()
+    expect(mergedRes.status).toBe(302)
+    expect(capturedProfile?.email).toBe("real@example.com")
+    expect(capturedProfile?.name).toBe("Ada Lovelace")
+    expect((capturedProfile?.raw as Record<string, unknown>)?.admin).toBeUndefined()
+    expect(({} as { polluted?: unknown }).polluted).toBeUndefined()
+  })
+
+  test("microsoft() enforces consumers vs organizations tenant classes", async () => {
+    const MSA_TID = "9188040d-6c67-4c5b-b112-36a304b66dad"
+    const ORG_TID = "11111111-2222-3333-4444-555555555555"
+
+    const testMicrosoftTenant = async (
+      tenant: "consumers" | "organizations",
+      returnedTid: string,
+    ) => {
+      let expectedNonce = ""
+      const msFetch: typeof fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        expect(init?.redirect).toBe("error")
+        if (
+          url ===
+          `https://login.microsoftonline.com/${tenant}/v2.0/.well-known/openid-configuration`
+        ) {
+          return Response.json({
+            issuer: "https://login.microsoftonline.com/{tenantid}/v2.0",
+            authorization_endpoint: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/authorize`,
+            token_endpoint: `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`,
+            jwks_uri: `${idpUrl}/.well-known/jwks.json`,
+          })
+        }
+        if (url === `https://login.microsoftonline.com/${tenant}/oauth2/v2.0/token`) {
+          const now = Math.floor(Date.now() / 1000)
+          return Response.json({
+            access_token: "at_ms",
+            token_type: "Bearer",
+            id_token: signRs256(goodKeys.privateKey, "key-1", {
+              iss: `https://login.microsoftonline.com/${returnedTid}/v2.0`,
+              tid: returnedTid,
+              aud: CLIENT_ID,
+              sub: "ms_sub",
+              nonce: expectedNonce,
+              iat: now,
+              exp: now + 300,
+            }),
+          })
+        }
+        return fetch(input, init)
+      }) as typeof fetch
+
+      const auth = oauth({
+        providers: [microsoft({ tenant, clientId: CLIENT_ID, clientSecret: CLIENT_SECRET })],
+        redirectBase: "http://localhost:3000",
+        cookieSecret: SECRET,
+        fetch: msFetch,
+        onSignIn: ({ profile }) => ({ id: profile.sub }),
+      })
+      const app = new Hyper()
+        .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+        .use(auth)
+
+      const loginRes = await app.fetch(new Request("http://localhost:3000/auth/microsoft"))
+      const loc = new URL(loginRes.headers.get("location")!)
+      expectedNonce = loc.searchParams.get("nonce")!
+      return app.fetch(
+        new Request(
+          `http://localhost:3000/auth/microsoft/callback?code=valid&state=${encodeURIComponent(loc.searchParams.get("state")!)}`,
+          { headers: { cookie: cookiePair(loginRes, "hyper.oauth")!.split(";")[0]! } },
+        ),
+      )
+    }
+
+    expect((await testMicrosoftTenant("consumers", MSA_TID)).status).toBe(302)
+    expect((await testMicrosoftTenant("consumers", ORG_TID)).status).toBe(401)
+    expect((await testMicrosoftTenant("organizations", ORG_TID)).status).toBe(302)
+    expect((await testMicrosoftTenant("organizations", MSA_TID)).status).toBe(401)
+  })
+
+  test("upstream fetches enforce redirect:error and guard non-object/non-array JSON responses", async () => {
+    const seenRedirects: Array<RequestRedirect | undefined> = []
+
+    // Token endpoint returning JSON `null` fails with 401 oauth_invalid_token_response
+    const nullTokenFetch: typeof fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      seenRedirects.push(init?.redirect)
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url === "https://github.com/login/oauth/access_token") {
+        return new Response("null", { headers: { "content-type": "application/json" } })
+      }
+      return new Response("not found", { status: 404 })
+    }) as typeof fetch
+
+    const ghAuth = oauth({
+      providers: [github({ clientId: "id", clientSecret: "sec" })],
+      redirectBase: "http://localhost:3000",
+      cookieSecret: SECRET,
+      fetch: nullTokenFetch,
+      onSignIn: ({ profile }) => ({ id: profile.sub }),
+    })
+    const ghApp = new Hyper()
+      .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+      .use(ghAuth)
+    const ghLogin = await ghApp.fetch(new Request("http://localhost:3000/auth/github"))
+    const ghState = new URL(ghLogin.headers.get("location")!).searchParams.get("state")!
+    const ghCb = await ghApp.fetch(
+      new Request(`http://localhost:3000/auth/github/callback?code=c&state=${ghState}`, {
+        headers: { cookie: cookiePair(ghLogin, "hyper.oauth")!.split(";")[0]! },
+      }),
+    )
+    expect(ghCb.status).toBe(401)
+    expect(seenRedirects).toEqual(["error"])
+
+    // Linear GraphQL enforces redirect: "error" and rejects `null` JSON payload cleanly
+    const linearRedirects: Array<RequestRedirect | undefined> = []
+    const linearFetch: typeof fetch = (async (
+      input: string | URL | Request,
+      init?: RequestInit,
+    ) => {
+      linearRedirects.push(init?.redirect)
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+      if (url === "https://api.linear.app/oauth/token") {
+        return Response.json({ access_token: "lin_tok", token_type: "Bearer" })
+      }
+      if (url === "https://api.linear.app/graphql") {
+        return new Response("null", { headers: { "content-type": "application/json" } })
+      }
+      return new Response("not found", { status: 404 })
+    }) as typeof fetch
+
+    const linAuth = oauth({
+      providers: [linear({ clientId: "id", clientSecret: "sec" })],
+      redirectBase: "http://localhost:3000",
+      cookieSecret: SECRET,
+      fetch: linearFetch,
+      onSignIn: ({ profile }) => ({ id: profile.sub }),
+    })
+    const linApp = new Hyper()
+      .use(session({ secret: SECRET, store: memorySessions(), secure: false }))
+      .use(linAuth)
+    const linLogin = await linApp.fetch(new Request("http://localhost:3000/auth/linear"))
+    const linState = new URL(linLogin.headers.get("location")!).searchParams.get("state")!
+    const linCb = await linApp.fetch(
+      new Request(`http://localhost:3000/auth/linear/callback?code=c&state=${linState}`, {
+        headers: { cookie: cookiePair(linLogin, "hyper.oauth")!.split(";")[0]! },
+      }),
+    )
+    expect(linCb.status).toBe(500)
+    expect(linearRedirects).toEqual(["error", "error"])
   })
 })

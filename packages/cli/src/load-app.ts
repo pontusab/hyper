@@ -77,19 +77,23 @@ function resolveFromCwd(spec: string): string | null {
  * Resolve a Hyper component module from the user's local install (preferred)
  * or fall back to a workspace-resolved import (monorepo dev case).
  *
- * `name` is a registry component name (`"openapi"`, `"mcp"`, `"client"`, …).
+ * `name` is a registry component name (`"core"`, `"openapi"`, `"mcp"`, `"client"`, …).
+ * Optional `subpath` targets a nested entry point (e.g. `"codegen"` or `"fuzz"`).
  *
  * Resolution order:
- *   1. `<cwd>/<baseDir>/<name>/index.ts`  (user's installed copy)
- *   2. `@hyper/<name>` from `<cwd>`       (the project's own dependency or alias)
- *   3. `@hyper/<name>` from the CLI       (workspace dev)
+ *   1. `<cwd>/<baseDir>/<name>/<subpath || "index">.ts`  (user's installed copy)
+ *   2. `@hyper/<name>(/<subpath>)?` from `<cwd>`         (the project's own dependency or alias)
+ *   3. `@hyper/<name>(/<subpath>)?` from the CLI         (workspace dev)
  *
  * Returns `null` if none work.
  */
-export async function loadComponentModule<T>(name: string): Promise<T | null> {
+export async function loadComponentModule<T>(name: string, subpath?: string): Promise<T | null> {
   const config = await readConfig()
-  const local = resolve(process.cwd(), config.baseDir, name, "index.ts")
-  for (const spec of [local, resolveFromCwd(`@hyper/${name}`), `@hyper/${name}`]) {
+  const cleanSub = subpath?.replace(/^\/+/, "")
+  const localFile = cleanSub ? `${cleanSub}.ts` : "index.ts"
+  const pkgSpec = cleanSub ? `@hyper/${name}/${cleanSub}` : `@hyper/${name}`
+  const local = resolve(process.cwd(), config.baseDir, name, localFile)
+  for (const spec of [local, resolveFromCwd(pkgSpec), pkgSpec]) {
     if (spec === null) continue
     try {
       return (await import(spec)) as T

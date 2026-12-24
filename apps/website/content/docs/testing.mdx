@@ -50,35 +50,36 @@ describe("orders", () => {
 })
 ```
 
-| Helper                                                | Purpose                                                                                       |
-| ----------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `call(app, method, path, init?)`                      | Sends a typed request (`json`, `query`, `auth`, `cookie`) to `app.fetch()`.                   |
-| `fakeRequest(method, path, init?)`                    | Builds a `Request` with JSON/form serialization, cookies, and auth headers.                   |
-| `assertResponse(res)`                                 | Fluent matchers: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`.                |
-| `asUser(id \| user)`                                  | A signed-in user for `app.invoke({ ctx: asUser("ann") })`. It replaces what `.derive()` sets. |
-| `useTestClock(testClock(start?))` / `advanceTime(ms)` | Deterministic clock for TTL, rate-limit, and session tests.                                   |
-| `memoryDb()` / `memoryKv()` / `memoryRateLimiter()`   | In-memory test doubles with zero external I/O.                                                |
-| `captureEvents(app)`                                  | Records the method, route, and status of every response, including errors.                    |
-| `mockPlugin(name, hooks)`                             | Replaces a production plugin in `app.test(...)`.                                              |
-| `snapshotManifest(app)`                               | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift.               |
+| Helper                                                | Purpose                                                                                             |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `call(app, method, path, init?)`                      | Sends a typed request (`json`, `query`, `auth`, `cookie`) to `app.fetch()`.                         |
+| `fakeRequest(method, path, init?)`                    | Builds a `Request` with JSON/form serialization, cookies, and auth headers.                         |
+| `assertResponse(res)`                                 | Fluent matchers: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`.                      |
+| `asUser(id \| user)`                                  | A signed-in user for `invoke(api, { ..., ctx: asUser("ann") })`. It replaces what `.derive()` sets. |
+| `useTestClock(testClock(start?))` / `advanceTime(ms)` | Deterministic clock for TTL, rate-limit, and session tests.                                         |
+| `memoryDb()` / `memoryKv()` / `memoryRateLimiter()`   | In-memory test doubles with zero external I/O.                                                      |
+| `captureEvents(app)`                                  | Records the method, route, and status of every response, including errors.                          |
+| `mockPlugin(name, hooks)`                             | Replaces a production plugin in `testApp(api, ...)`.                                                |
+| `snapshotManifest(app)`                               | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift.                     |
 
-## Scoped clones with `app.test()`
+## Scoped clones with `testApp()`
 
-Create an isolated clone of your built app with overridden env vars, decorators, or swapped plugins without mutating the production singleton:
+Create an isolated clone of your app with overridden env vars, decorators, or swapped plugins without mutating the production singleton:
 
 ```ts title="test/billing.test.ts"
 import { test, expect } from "bun:test"
+import { testApp } from "@hyper/core"
 import { memoryDb } from "@hyper/testing"
 import api from "../src/app"
 
 test("uses in-memory db override", async () => {
-  const testApp = api.build().test({
+  await using clone = testApp(api, {
     env: { NODE_ENV: "test" },
     decorate: [() => ({ db: memoryDb() })],
     plugins: { skip: ["otel"] },
   })
 
-  const res = await testApp.fetch(new Request("http://test/health"))
+  const res = await clone.fetch(new Request("http://test/health"))
   expect(res.status).toBe(200)
 })
 ```

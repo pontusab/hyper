@@ -59,6 +59,20 @@ export interface RegistryClientOptions {
 }
 
 const DEFAULT_URL = "https://hyperjs.ai"
+const COMPONENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
+const COMPONENT_VERSION_RE = /^[0-9A-Za-z._+-]+$/
+
+function validateComponentSpec(name: string, version?: string): void {
+  if (!COMPONENT_NAME_RE.test(name)) {
+    throw new RegistryError(`invalid component name: ${JSON.stringify(name)}`)
+  }
+  if (
+    version !== undefined &&
+    (!COMPONENT_VERSION_RE.test(version) || version.includes("..") || version.includes("/"))
+  ) {
+    throw new RegistryError(`invalid component version: ${JSON.stringify(version)}`)
+  }
+}
 
 export class RegistryError extends Error {
   override readonly name = "RegistryError"
@@ -100,6 +114,7 @@ export function createRegistryClient(opts: RegistryClientOptions = {}): Registry
       return snap.index
     },
     async getComponent(name, version) {
+      validateComponentSpec(name, version)
       const slug = version ? `${name}@${version}` : name
       const remote = await tryFetch<RegistryComponent>(`/r/${slug}.json`)
       if (remote) return remote

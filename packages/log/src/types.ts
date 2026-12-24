@@ -38,6 +38,7 @@ export interface LogDrain {
   write(event: LogEvent): void | Promise<void>
   flush?(): void | Promise<void>
   close?(): void | Promise<void>
+  [Symbol.asyncDispose]?(): Promise<void>
 }
 
 export interface LogConfig {

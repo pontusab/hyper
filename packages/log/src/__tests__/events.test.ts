@@ -157,6 +157,44 @@ describe("redact()", () => {
     const shared = { a: 1 }
     expect(redact({ x: shared, y: shared })).toEqual({ x: { a: 1 }, y: { a: 1 } })
   })
+
+  test("guards against __proto__ pollution and caps recursion depth", () => {
+    const payload = JSON.parse('{"__proto__":{"polluted":true,"password":"secret"},"ok":1}')
+    const out = redact(payload) as Record<string, unknown>
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(Object.getPrototypeOf(out)).toBe(Object.prototype)
+    expect(Object.hasOwn(out, "__proto__")).toBe(true)
+    expect((out as Record<string, Record<string, unknown>>)["__proto__"]!.password).toBe(
+      "[REDACTED]",
+    )
+
+    let deep: Record<string, unknown> = { leaf: true }
+    for (let i = 0; i < 40; i++) deep = { next: deep }
+    const masked = redact(deep) as Record<string, unknown>
+    let cursor: unknown = masked
+    let sawMaxDepth = false
+    for (let i = 0; i < 40; i++) {
+      if (cursor === "[MaxDepth]") {
+        sawMaxDepth = true
+        break
+      }
+      cursor = (cursor as Record<string, unknown>).next
+    }
+    expect(sawMaxDepth).toBe(true)
+  })
+
+  test("builder prevents clobbering core envelope keys and guards __proto__", async () => {
+    const payload = JSON.parse('{"__proto__":{"polluted":true}}')
+    const out = await events((l) => {
+      l.set({ ts: "evil", level: "fatal", msg: "spoofed", ok: true })
+      l.set(payload)
+    })
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined()
+    expect(out.events[0]!.level).toBe("info")
+    expect(out.events[0]!.msg).toBe("request")
+    expect(out.events[0]!.ts).not.toBe("evil")
+    expect(out.events[0]!.ok).toBe(true)
+  })
 })
 
 describe("drains", () => {
@@ -206,5 +244,65 @@ describe("drains", () => {
     } finally {
       mock.mockRestore()
     }
+  })
+
+  test("axiomDrain rejects empty credentials, encodes dataset, bounds queue/concurrency, and supports asyncDispose", async () => {
+    expect(() => axiomDrain({ dataset: "", token: "t" })).toThrow(/dataset/)
+    expect(() => axiomDrain({ dataset: "d", token: "   " })).toThrow(/token/)
+
+    let inFlight = 0
+    let maxSeenInFlight = 0
+    let seenUrl = ""
+    let sawSignal = false
+    let bodyCancelled = false
+    const mock = spyOn(globalThis, "fetch").mockImplementation((async (
+      url: string,
+      init: RequestInit,
+    ) => {
+      seenUrl = url
+      sawSignal = init.signal instanceof AbortSignal
+      inFlight += 1
+      maxSeenInFlight = Math.max(maxSeenInFlight, inFlight)
+      await Bun.sleep(15)
+      inFlight -= 1
+      const stream = new ReadableStream({
+        cancel() {
+          bodyCancelled = true
+        },
+      })
+      return new Response(stream)
+    }) as never)
+    try {
+      await using drain = axiomDrain({
+        dataset: "prod/logs?x=1",
+        token: "secret-tok",
+        batchSize: 1,
+        maxQueueSize: 5,
+        maxInFlight: 2,
+        timeoutMs: 2_000,
+      })
+      for (let i = 0; i < 10; i++) {
+        drain.write({ ts: "", level: "info", i })
+      }
+    } finally {
+      mock.mockRestore()
+    }
+    expect(seenUrl).toBe("https://api.axiom.co/v1/datasets/prod%2Flogs%3Fx%3D1/ingest")
+    expect(sawSignal).toBe(true)
+    expect(bodyCancelled).toBe(true)
+    expect(maxSeenInFlight).toBeLessThanOrEqual(2)
+  })
+
+  test("fileDrain enforces maxPendingBytes cap and supports asyncDispose", async () => {
+    const path = join(dir, "capped.log")
+    {
+      await using drain = fileDrain(path, { maxPendingBytes: 120 })
+      // Oversized single line (> 120 bytes) is dropped instead of growing unboundedly.
+      await drain.write({ ts: "", level: "info", big: "x".repeat(200) })
+      await drain.write({ ts: "", level: "info", ok: true })
+    }
+    const content = await Bun.file(path).text()
+    expect(content).toContain('"ok":true')
+    expect(content).not.toContain("xxxxxxxx")
   })
 })

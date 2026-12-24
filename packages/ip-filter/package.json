@@ -1,6 +1,6 @@
 {
   "name": "@hyper/ip-filter",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Pre-compiled IPv4/IPv6 CIDR allowlist & denylist middleware and plugin for Hyper.",
   "hyper": {

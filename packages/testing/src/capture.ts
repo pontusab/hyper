@@ -9,7 +9,13 @@
  * @hyper/log's `captureDrain` for full fidelity.
  */
 
-import type { HyperApp, HyperPlugin, Route, TestOverrides } from "@hyper/core"
+import {
+  type HyperApp,
+  type HyperPlugin,
+  type Route,
+  type TestOverrides,
+  testApp,
+} from "@hyper/core"
 
 export interface CapturedEvent {
   readonly method: string
@@ -65,7 +71,7 @@ export function captureEvents(
     },
   }
   const existing = opts.plugins ?? {}
-  const app = base.test({
+  const app = testApp(base, {
     ...opts,
     plugins: { ...existing, add: [...(existing.add ?? []), plugin] },
   })

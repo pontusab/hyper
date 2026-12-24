@@ -252,4 +252,28 @@ describe("@hyper/session lifecycle", () => {
     expect(await store.get("s2")).toEqual({ u: 2 })
     expect(await store.get("s3")).toEqual({ u: 3 })
   })
+
+  test("SessionHandle encapsulates internal state and never exposes the signing secret", async () => {
+    const SECRET = "super-secret-session-signing-key-value-32chars"
+    const a = new Hyper()
+      .use(session({ secret: SECRET }))
+      .get("/inspect", ({ ctx }) => {
+        ctx.session?.set("uid", "u1")
+        return {
+          keys: Object.keys(ctx.session ?? {}),
+          json: JSON.stringify(ctx.session),
+          hasSecretProp: "_secret" in (ctx.session ?? {}),
+        }
+      })
+      .build()
+    const res = await a.fetch(new Request("http://local/inspect"))
+    const body = (await res.json()) as {
+      keys: string[]
+      json: string
+      hasSecretProp: boolean
+    }
+    expect(body.keys).toEqual([])
+    expect(body.hasSecretProp).toBe(false)
+    expect(body.json).not.toContain(SECRET)
+  })
 })

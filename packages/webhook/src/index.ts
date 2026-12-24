@@ -72,9 +72,13 @@ export interface WebhookVerifyResult {
   readonly id?: string
 }
 
-const INVALID_INIT: ResponseInit = {
-  status: 401,
-  headers: new Headers({ "content-type": "application/json" }),
+let cachedInvalidInit: ResponseInit | null = null
+
+function getInvalidInit(): ResponseInit {
+  return (cachedInvalidInit ??= {
+    status: 401,
+    headers: new Headers({ "content-type": "application/json" }),
+  })
 }
 
 const UTF8_DECODER = new TextDecoder()
@@ -349,7 +353,7 @@ function webhookAtPath(config: WebhookPluginConfig): HyperPlugin {
         if (!result.ok) {
           return new Response(
             `{"error":"invalid_webhook","code":${JSON.stringify(result.code ?? "invalid_signature")}}`,
-            INVALID_INIT,
+            getInvalidInit(),
           )
         }
         VERIFIED_BY_REQ.set(req, createVerifiedWebhook(provider, rawBody, result))
@@ -399,7 +403,7 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
     if (!result.ok) {
       return new Response(
         `{"error":"invalid_webhook","code":${JSON.stringify(result.code ?? "invalid_signature")}}`,
-        INVALID_INIT,
+        getInvalidInit(),
       )
     }
 

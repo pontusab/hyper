@@ -88,7 +88,7 @@ export type { Finding, Level }
 
 async function audit(app: HyperApp): Promise<readonly Finding[]> {
   const out: Finding[] = []
-  const cfg = app.__config
+  const cfg = app.config
   const security = cfg.security ?? {}
 
   push(out, "sec-headers", security.headers !== false, "Default security headers enabled", {
@@ -236,7 +236,11 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
   }
 
   const longTimeouts = app.routeList.filter(
-    (r: Route) => typeof r.meta.timeoutMs === "number" && (r.meta.timeoutMs as number) > timeout,
+    (r: Route) =>
+      Number.isFinite(timeout) &&
+      timeout > 0 &&
+      typeof r.meta.timeoutMs === "number" &&
+      r.meta.timeoutMs > timeout,
   )
   if (longTimeouts.length > 0) {
     out.push({

@@ -8,7 +8,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
-import { type Middleware, isThenable } from "@hyper/core"
+import { type Middleware, isThenable, tagMiddleware } from "@hyper/core"
 
 export interface ApiKeyInfo {
   readonly id: string
@@ -258,6 +258,5 @@ export function apiKey(config: ApiKeyConfig): Middleware {
     if (digestHex !== null) writeCache(digestHex, info)
     return finish(info, ctx, next)
   }
-  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/api-key"
-  return mw
+  return tagMiddleware(mw, "@hyper/api-key")
 }

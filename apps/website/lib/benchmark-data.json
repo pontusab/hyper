@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-22",
+  "date": "2026-12-23",
   "bunVersion": "1.5.0",
   "nodeVersion": "v26.15.1",
   "platform": "darwin/arm64",
@@ -15,12 +15,12 @@
       "name": "Hyper",
       "runtime": "Bun AOT",
       "plaintextRps": 511875,
-      "jsonRps": 310063,
-      "paramsQueryRps": 283500,
-      "jsonPostRps": 215484,
-      "realWorldRps": 249492,
-      "memoryMb": 32,
-      "bundleKb": 41.4
+      "jsonRps": 319763,
+      "paramsQueryRps": 294942,
+      "jsonPostRps": 219600,
+      "realWorldRps": 257271,
+      "memoryMb": 32.1,
+      "bundleKb": 23.4
     },
     {
       "id": "elysia-v2",

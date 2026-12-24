@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, spyOn, test } from "bun:test"
-import { Hyper, HyperError } from "@hyper/core"
+import { Hyper, HyperError, setRequestId } from "@hyper/core"
 import * as Sentry from "@sentry/bun"
 import { sentry } from "../index.ts"
 
@@ -119,5 +119,59 @@ describe("@hyper/sentry", () => {
     expect(res.status).toBe(500)
     expect(await res.text()).not.toContain("callback failed")
     expect(events.map((e) => e.exception?.values?.[0]?.value)).toEqual(["boom"])
+  })
+
+  test("attaches request_id tag from both ctx.requestId and setRequestId(ctx, ...)", async () => {
+    const appWithCtxId = new Hyper()
+      .derive(() => ({ requestId: "req_from_ctx" }))
+      .use(sentry(Sentry))
+      .get("/boom", () => {
+        throw new Error("ctx-boom")
+      })
+
+    await get(appWithCtxId, "/boom")
+    expect(events).toHaveLength(1)
+    expect(events[0]?.tags?.request_id).toBe("req_from_ctx")
+
+    events.length = 0
+    const appWithWeakMapId = new Hyper()
+      .use({
+        name: "req-id-setter",
+        request: {
+          before({ ctx }) {
+            setRequestId(ctx, "req_from_weakmap")
+          },
+        },
+      })
+      .use(sentry(Sentry))
+      .get("/boom", () => {
+        throw new Error("wm-boom")
+      })
+
+    await get(appWithWeakMapId, "/boom")
+    expect(events).toHaveLength(1)
+    expect(events[0]?.tags?.request_id).toBe("req_from_weakmap")
+  })
+
+  test("ignores 413 body-limit errors", async () => {
+    const app = new Hyper({ security: { bodyLimitBytes: 32 } })
+      .use(sentry(Sentry))
+      .post("/upload", ({ body }) => ({ body }))
+      .get("/bun-413", () => {
+        throw new Error("Request body exceeded maxRequestBodySize")
+      })
+
+    const r1 = await app.fetch(
+      new Request("http://local/upload", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ data: "x".repeat(200) }),
+      }),
+    )
+    expect(r1.status).toBe(413)
+
+    await get(app, "/bun-413")
+    await Sentry.flush(100)
+    expect(events).toHaveLength(0)
   })
 })

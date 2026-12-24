@@ -74,7 +74,7 @@ const BOOLEAN_FLAGS = new Set([
 ])
 
 /** Short flags that take a value argument (e.g. `-t api`, `-d my-app`, `-C dir`). */
-const VALUE_SHORT_FLAGS = new Set(["t", "d", "o", "p", "c", "C", "m", "n"])
+const VALUE_SHORT_FLAGS = new Set(["t", "d", "p", "c", "C", "m", "n"])
 
 /** Short-to-long flag aliases normalized alongside the short key. */
 const SHORT_ALIASES: Readonly<Record<string, string>> = {
@@ -170,7 +170,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         }
         continue
       }
-      if (short.length === 1 && VALUE_SHORT_FLAGS.has(short) && short !== "o") {
+      if (short.length === 1 && VALUE_SHORT_FLAGS.has(short)) {
         if (next !== undefined && !next.startsWith("-")) {
           flags[short] = next
           const long = SHORT_ALIASES[short]

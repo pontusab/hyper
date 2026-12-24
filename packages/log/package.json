@@ -1,6 +1,6 @@
 {
   "name": "@hyper/log",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "module",
   "description": "Wide-event structured logger for Hyper — the reference plugin.",
   "hyper": {

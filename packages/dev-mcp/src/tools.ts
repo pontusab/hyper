@@ -5,7 +5,7 @@
  * routes (meta.internal) are never surfaced here.
  */
 
-import type { HyperApp, Route } from "@hyper/core"
+import { type HttpMethod, type HyperApp, HyperError, type Route, invoke } from "@hyper/core"
 import type { DevRecorder, RecordedRequest } from "./recorder.ts"
 
 export interface DevTool {
@@ -15,7 +15,145 @@ export interface DevTool {
   readonly call: (args: Record<string, unknown>) => Promise<unknown> | unknown
 }
 
-export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] {
+const ALLOWED_METHODS: ReadonlySet<string> = new Set<HttpMethod>([
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+])
+
+const MAX_MASK_DEPTH = 64
+
+function badParams(message: string): HyperError {
+  return new HyperError({ status: 400, code: "invalid_params", message })
+}
+
+function requireMethod(raw: unknown): HttpMethod {
+  if (typeof raw !== "string") throw badParams("`method` must be a string.")
+  const upper = raw.toUpperCase()
+  if (!ALLOWED_METHODS.has(upper)) {
+    throw badParams(`Unsupported HTTP method "${raw}".`)
+  }
+  return upper as HttpMethod
+}
+
+function requireString(raw: unknown, field: string): string {
+  if (typeof raw !== "string" || raw.length === 0) {
+    throw badParams(`\`${field}\` must be a non-empty string.`)
+  }
+  return raw
+}
+
+function optionalLimit(raw: unknown, fallback = 50): number {
+  if (raw === undefined) return fallback
+  if (typeof raw !== "number" || !Number.isFinite(raw)) {
+    throw badParams("`limit` must be a finite number.")
+  }
+  return raw
+}
+
+function optionalStringRecord(raw: unknown, field: string): Record<string, string> | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw badParams(`\`${field}\` must be an object.`)
+  }
+  const out: Record<string, string> = {}
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v !== "string") {
+      throw badParams(`\`${field}.${k}\` must be a string.`)
+    }
+    out[k] = v
+  }
+  return out
+}
+
+function optionalRecord(raw: unknown, field: string): Record<string, unknown> | undefined {
+  if (raw === undefined) return undefined
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    throw badParams(`\`${field}\` must be an object.`)
+  }
+  return raw as Record<string, unknown>
+}
+
+function resolveTargetPathname(rawPath: string, params?: Record<string, string>): string {
+  const prefixed = rawPath.startsWith("/") ? rawPath : `/${rawPath}`
+  const substituted = params
+    ? prefixed.replace(/:([A-Za-z0-9_]+)/g, (full, k: string) => {
+        const v = params[k]
+        return v !== undefined ? encodeURIComponent(v) : full
+      })
+    : prefixed
+  try {
+    return new URL(`http://local${substituted}`).pathname
+  } catch {
+    throw badParams("Invalid route `path`.")
+  }
+}
+
+function routePatternMatches(pattern: string, pathname: string): boolean {
+  if (pattern === pathname) return true
+  const pSegs = pattern.replace(/\/+$/, "").split("/")
+  const tSegs = pathname.replace(/\/+$/, "").split("/")
+  for (let i = 0; i < pSegs.length; i++) {
+    const p = pSegs[i]!
+    if (p === "*" || p.startsWith("*")) return true
+    if (i >= tSegs.length) return false
+    if (p.startsWith(":")) {
+      if (tSegs[i]!.length === 0) return false
+      continue
+    }
+    if (p !== tSegs[i]) return false
+  }
+  return pSegs.length === tSegs.length
+}
+
+function assertAllowedTarget(
+  app: HyperApp,
+  method: HttpMethod,
+  rawPath: string,
+  params: Record<string, string> | undefined,
+  basePath: string,
+): void {
+  const resolvedPathname = resolveTargetPathname(rawPath, params)
+  const rawPathname = resolveTargetPathname(rawPath)
+  const normalizedBase = basePath.replace(/\/+$/, "") || "/"
+  const normalizedResolved = resolvedPathname.replace(/\/+$/, "") || "/"
+  if (
+    normalizedResolved === normalizedBase ||
+    normalizedResolved.startsWith(`${normalizedBase}/`)
+  ) {
+    throw new HyperError({
+      status: 403,
+      code: "forbidden_route",
+      message: "Refusing to invoke dev-mcp endpoint.",
+    })
+  }
+  for (const r of app.routeList) {
+    if (!r.meta.internal) continue
+    if (r.method !== method && !(method === "HEAD" && r.method === "GET")) continue
+    if (
+      r.path === rawPathname ||
+      routePatternMatches(r.path, resolvedPathname) ||
+      routePatternMatches(r.path, rawPathname)
+    ) {
+      throw new HyperError({
+        status: 403,
+        code: "forbidden_route",
+        message: "Refusing to invoke internal route.",
+      })
+    }
+  }
+}
+
+export function buildTools(
+  app: HyperApp,
+  rec: DevRecorder,
+  opts?: { readonly basePath?: string },
+): readonly DevTool[] {
+  const basePath = opts?.basePath ?? "/.hyper/mcp"
   return [
     {
       name: "list_routes",
@@ -43,10 +181,9 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         required: ["method", "path"],
       },
       call: (args) => {
-        const { method, path } = args as { method: string; path: string }
-        const r = publicRoutes(app).find(
-          (x) => x.method.toUpperCase() === method.toUpperCase() && x.path === path,
-        )
+        const method = requireMethod(args.method)
+        const path = requireString(args.path, "path")
+        const r = publicRoutes(app).find((x) => x.method === method && x.path === path)
         if (!r) return { error: "route_not_found" }
         return {
           method: r.method,
@@ -68,7 +205,7 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         type: "object",
         properties: { limit: { type: "integer", minimum: 1, maximum: 200 } },
       },
-      call: (args) => rec.requests((args?.limit as number) ?? 50).map(maskRequest),
+      call: (args) => rec.requests(optionalLimit(args.limit, 50)).map(maskRequest),
     },
     {
       name: "recent_errors",
@@ -77,7 +214,7 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         type: "object",
         properties: { limit: { type: "integer", minimum: 1, maximum: 200 } },
       },
-      call: (args) => rec.errors((args?.limit as number) ?? 50),
+      call: (args) => rec.errors(optionalLimit(args.limit, 50)),
     },
     {
       name: "invoke_route",
@@ -96,16 +233,15 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         required: ["method", "path"],
       },
       call: async (args) => {
-        const { method, path, params, query, body, headers } = args as {
-          method: string
-          path: string
-          params?: Record<string, string>
-          query?: Record<string, unknown>
-          body?: unknown
-          headers?: Record<string, string>
-        }
-        return app.invoke({
-          method: method.toUpperCase() as "GET",
+        const method = requireMethod(args.method)
+        const path = requireString(args.path, "path")
+        const params = optionalStringRecord(args.params, "params")
+        const query = optionalRecord(args.query, "query")
+        const headers = optionalStringRecord(args.headers, "headers")
+        const body = args.body
+        assertAllowedTarget(app, method, path, params, basePath)
+        return invoke(app, {
+          method,
           path,
           ...(params && { params }),
           ...(query && { query }),
@@ -123,11 +259,13 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
         required: ["id"],
       },
       call: async (args) => {
-        const { id } = args as { id: string }
+        const id = requireString(args.id, "id")
         const r = rec.find(id)
         if (!r) return { error: "request_not_found" }
-        return app.invoke({
-          method: r.method as "GET",
+        const method = requireMethod(r.method)
+        assertAllowedTarget(app, method, r.path, undefined, basePath)
+        return invoke(app, {
+          method,
           path: r.path,
           query: Object.fromEntries(Object.entries(r.query)),
           headers: r.headers,
@@ -143,24 +281,55 @@ export function buildTools(app: HyperApp, rec: DevRecorder): readonly DevTool[] 
 const SECRET_NAME =
   /^(authorization|proxy-authorization|cookie|set-cookie|.*(password|passwd|secret|token|api[-_]?key|credential).*)$/i
 
+function headerValue(headers: Record<string, string>, name: string): string | undefined {
+  const direct = headers[name]
+  if (direct !== undefined) return direct
+  const lower = name.toLowerCase()
+  for (const [k, v] of Object.entries(headers)) {
+    if (k.toLowerCase() === lower) return v
+  }
+  return undefined
+}
+
+function maskBody(body: string, headers: Record<string, string>): string {
+  if (body.length === 0) return ""
+  const mediaType =
+    headerValue(headers, "content-type")?.split(";", 1)[0]?.trim().toLowerCase() ?? ""
+  if (mediaType === "application/x-www-form-urlencoded") {
+    const out = new URLSearchParams()
+    for (const [k, v] of new URLSearchParams(body)) {
+      out.append(k, SECRET_NAME.test(k) ? "[redacted]" : v)
+    }
+    return out.toString()
+  }
+  const parsed = safeParseJson(body)
+  if (parsed !== null && typeof parsed === "object") {
+    return JSON.stringify(mask(parsed))
+  }
+  return "[redacted]"
+}
+
 /** `replay_request` still uses the real values; an agent only needs to see the shape. */
 function maskRequest(r: RecordedRequest): RecordedRequest {
-  const parsed = r.body === undefined ? undefined : safeParseJson(r.body)
   return {
     ...r,
     headers: mask(r.headers) as Record<string, string>,
     query: mask(r.query) as Record<string, string>,
     ...(r.body !== undefined && {
-      body: typeof parsed === "object" ? JSON.stringify(mask(parsed)) : r.body,
+      body: maskBody(r.body, r.headers),
     }),
   }
 }
 
-function mask(value: unknown): unknown {
+function mask(value: unknown, depth = 0): unknown {
   if (value === null || typeof value !== "object") return value
-  if (Array.isArray(value)) return value.map(mask)
+  if (depth >= MAX_MASK_DEPTH) return "[max-depth]"
+  if (Array.isArray(value)) return value.map((item) => mask(item, depth + 1))
   return Object.fromEntries(
-    Object.entries(value).map(([k, v]) => [k, SECRET_NAME.test(k) ? "[redacted]" : mask(v)]),
+    Object.entries(value).map(([k, v]) => [
+      k,
+      SECRET_NAME.test(k) ? "[redacted]" : mask(v, depth + 1),
+    ]),
   )
 }
 

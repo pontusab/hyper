@@ -11,22 +11,27 @@
 import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
+type QueryMethod = (q: unknown, ...rest: readonly unknown[]) => Promise<unknown>
 
 /**
  * Minimal interface so we don't depend on drizzle-orm types.
- * Works against any object exposing an `execute(query)` or similar.
+ * Works against any object exposing an `execute(query)` or `run(query)` method.
  */
 interface ExecutableDb {
-  execute?: (q: unknown, ...rest: any[]) => Promise<unknown>
-  run?: (q: unknown, ...rest: any[]) => Promise<unknown>
+  execute?: QueryMethod
+  run?: QueryMethod
 }
 
 export function wrapDrizzle<Db extends ExecutableDb>(db: Db, getLog: GetLog): Db {
-  const hook = async (method: "execute" | "run", q: unknown, rest: unknown[]) => {
+  const hook = async (method: "execute" | "run", q: unknown, rest: readonly unknown[]) => {
+    const fn = db[method]
+    if (typeof fn !== "function") {
+      throw new TypeError(`wrapDrizzle: db.${method} is not a function`)
+    }
     const start = performance.now()
     const log = getLog()
     try {
-      const out = await (db[method] as any).call(db, q, ...rest)
+      const out = await fn.call(db, q, ...rest)
       log
         ?.child("db.query")
         .set({ method, took_ms: performance.now() - start })
@@ -42,12 +47,12 @@ export function wrapDrizzle<Db extends ExecutableDb>(db: Db, getLog: GetLog): Db
     }
   }
   // Inherit from the client. Spreading it would drop class methods such as `select()`.
-  const patched = Object.create(db) as Db
+  const patched = Object.create(db) as Db & ExecutableDb
   if (typeof db.execute === "function") {
-    ;(patched as any).execute = (q: unknown, ...rest: any[]) => hook("execute", q, rest)
+    patched.execute = (q: unknown, ...rest: readonly unknown[]) => hook("execute", q, rest)
   }
   if (typeof db.run === "function") {
-    ;(patched as any).run = (q: unknown, ...rest: any[]) => hook("run", q, rest)
+    patched.run = (q: unknown, ...rest: readonly unknown[]) => hook("run", q, rest)
   }
   return patched
 }

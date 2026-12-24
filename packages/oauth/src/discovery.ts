@@ -54,12 +54,17 @@ export function createDiscoveryClient(opts: {
   const refresh = async () => {
     const res = await opts.fetchFn(discoveryUrl, {
       headers: { accept: "application/json" },
+      redirect: "error",
       signal: AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
     })
     if (!res.ok) {
       throw new Error(`OIDC discovery failed (${res.status}) for ${expectedIssuer}`)
     }
-    const raw = (await res.json()) as Record<string, unknown>
+    const parsed = (await res.json()) as unknown
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      throw new Error(`OIDC discovery document is not a JSON object for ${expectedIssuer}`)
+    }
+    const raw = parsed as Record<string, unknown>
     if (
       typeof raw.issuer !== "string" ||
       typeof raw.authorization_endpoint !== "string" ||

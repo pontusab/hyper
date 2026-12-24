@@ -1,3 +1,5 @@
+/** `hyper typecheck` — run Bun's built-in TypeScript checker against the project. */
+
 import { spawn } from "node:child_process"
 import type { ParsedArgs } from "../args.ts"
 

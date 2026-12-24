@@ -5,6 +5,7 @@
  * Child builders emit their own events but inherit parent fields.
  */
 
+import { setSafeProp } from "./redact.ts"
 import type { LogBuilder, LogDrain, LogEvent, LogLevel } from "./types.ts"
 
 const LEVEL_ORDER: Record<LogLevel, number> = {
@@ -36,6 +37,13 @@ function formatIsoCached(ms: number): string {
   return cachedIsoStr
 }
 
+function assignSafe(target: Record<string, unknown>, source: Record<string, unknown>): void {
+  for (const k in source) {
+    if (!Object.hasOwn(source, k)) continue
+    setSafeProp(target, k, source[k])
+  }
+}
+
 class LogBuilderImpl implements LogBuilder {
   readonly #opts: BuilderOptions
   readonly #fields: Record<string, unknown>
@@ -50,7 +58,10 @@ class LogBuilderImpl implements LogBuilder {
 
   /** A separate event with the fields so far. The request event still follows. */
   #event(level: LogLevel, msg: string, f: Record<string, unknown> | undefined): void {
-    const event = createLogBuilder({ ...this.#opts, parentFields: { ...this.#fields, ...f } })
+    const merged: Record<string, unknown> = {}
+    assignSafe(merged, this.#fields)
+    if (f) assignSafe(merged, f)
+    const event = createLogBuilder({ ...this.#opts, parentFields: merged })
     event.level(level).finish(msg)
   }
 
@@ -67,7 +78,9 @@ class LogBuilderImpl implements LogBuilder {
     if (msg !== undefined) rawEvent.msg = msg
     const fields = this.#fields
     for (const k in fields) {
-      rawEvent[k] = fields[k]
+      if (!Object.hasOwn(fields, k)) continue
+      if (k === "ts" || k === "level" || k === "msg") continue
+      setSafeProp(rawEvent, k, fields[k])
     }
     let event: LogEvent
     try {
@@ -93,7 +106,7 @@ class LogBuilderImpl implements LogBuilder {
   }
 
   set(f: Record<string, unknown>): LogBuilder {
-    Object.assign(this.#fields, f)
+    assignSafe(this.#fields, f)
     return this
   }
 
@@ -103,13 +116,15 @@ class LogBuilderImpl implements LogBuilder {
   }
 
   child(scope: string): LogBuilder {
+    const copied: Record<string, unknown> = {}
+    assignSafe(copied, this.#fields)
     return createLogBuilder({
       drains: this.#opts.drains,
       minLevel: this.#opts.minLevel,
       clock: this.#opts.clock,
       render: this.#opts.render,
       sample: this.#opts.sample,
-      parentFields: { ...this.#fields },
+      parentFields: copied,
       scope,
     })
   }
@@ -132,6 +147,7 @@ class LogBuilderImpl implements LogBuilder {
 }
 
 export function createLogBuilder(opts: BuilderOptions): LogBuilder {
-  const fields: Record<string, unknown> = opts.parentFields ? { ...opts.parentFields } : {}
+  const fields: Record<string, unknown> = {}
+  if (opts.parentFields) assignSafe(fields, opts.parentFields)
   return new LogBuilderImpl(opts, fields)
 }

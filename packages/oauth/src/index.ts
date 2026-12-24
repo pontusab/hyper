@@ -9,11 +9,10 @@
 
 import { type AuthExtension, RequestAuth, authExtension } from "@hyper/auth"
 import type { JwtPayload } from "@hyper/auth-jwt"
-import { type AppContext, HyperError, redirect } from "@hyper/core"
+import { type AppContext, HyperError, redirect, timingSafeEqualStr } from "@hyper/core"
 import type { SessionHandle } from "@hyper/session"
 import {
   assertSecureUrl,
-  constantTimeEqual,
   createPkcePair,
   isLoopbackUrl,
   randomToken,
@@ -158,10 +157,62 @@ function oauthProblem(
   status: number,
   code: string,
   message: string,
-  clearHeader: string,
+  clearHeader?: string,
 ): Response {
   const res = Response.json({ error: { status, code, message } }, { status })
-  return withClearedCookie(res, clearHeader)
+  return clearHeader ? withClearedCookie(res, clearHeader) : res
+}
+
+interface CompiledOAuthRuntime<U extends object> {
+  readonly basePath: string
+  readonly sessionKey: string
+  readonly successRedirect: string
+  readonly errorRedirect: string | undefined
+  readonly cookieName: string
+  readonly ttlMs: number
+  readonly maxAgeSec: number
+  readonly secureFlag: string
+  readonly clearTxCookie: string
+  readonly secretBuf: Buffer
+  readonly fetchFn: typeof fetch
+  readonly redirectRoot: string
+  readonly allowInsecureHttp: boolean | undefined
+  readonly onSignIn: OAuthConfig<U>["onSignIn"]
+}
+
+function redirectUriFor<U extends object>(
+  rt: CompiledOAuthRuntime<U>,
+  providerId: string,
+  override?: string,
+): string {
+  return override ?? `${rt.redirectRoot}${rt.basePath}/${providerId}/callback`
+}
+
+function failCallback<U extends object>(
+  rt: CompiledOAuthRuntime<U>,
+  status: number,
+  code: string,
+  message: string,
+  opts?: { readonly clearCookie?: boolean },
+): Response {
+  const shouldClear = opts?.clearCookie ?? true
+  if (rt.errorRedirect) {
+    const target = rt.errorRedirect.startsWith("/")
+      ? (() => {
+          const u = new URL(rt.errorRedirect, "https://hyper.invalid")
+          u.searchParams.set("error", code)
+          return `${u.pathname}${u.search}${u.hash}`
+        })()
+      : (() => {
+          const u = new URL(rt.errorRedirect)
+          u.searchParams.set("error", code)
+          return u.href
+        })()
+    const res = redirect(target, 302)
+    res.headers.set("cache-control", "no-store")
+    return shouldClear ? withClearedCookie(res, rt.clearTxCookie) : res
+  }
+  return oauthProblem(status, code, message, shouldClear ? rt.clearTxCookie : undefined)
 }
 
 async function exchangeCode(args: {
@@ -201,6 +252,7 @@ async function exchangeCode(args: {
     method: "POST",
     headers,
     body: body.toString(),
+    redirect: "error",
     signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
   })
 
@@ -215,7 +267,15 @@ async function exchangeCode(args: {
     })
   }
 
-  const raw = (await res.json()) as Record<string, unknown>
+  const parsed = (await res.json()) as unknown
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new HyperError({
+      status: 401,
+      code: "oauth_invalid_token_response",
+      message: "Identity provider returned an invalid token response.",
+    })
+  }
+  const raw = parsed as Record<string, unknown>
   if (typeof raw.error === "string") {
     console.error(`@hyper/oauth: provider "${args.provider.id}" returned error "${raw.error}"`)
     throw new HyperError({
@@ -241,6 +301,208 @@ async function exchangeCode(args: {
     ...(typeof raw.id_token === "string" && { idToken: raw.id_token }),
     ...(typeof raw.scope === "string" && { scope: raw.scope }),
     raw,
+  }
+}
+
+async function handleLogin<U extends object>(
+  rt: CompiledOAuthRuntime<U>,
+  provider: OAuthProvider,
+  req: Request,
+  redirectUriOverride?: string,
+): Promise<Response> {
+  const endpoints = await provider.resolveEndpoints(rt.fetchFn)
+  const { verifier, challenge } = createPkcePair()
+  const state = randomToken(32)
+  const nonce = randomToken(32)
+  const reqUrl = new URL(req.url)
+  const requestedReturnTo = reqUrl.searchParams.get("returnTo")
+  const safeReturnTo = requestedReturnTo ? sanitizeReturnTo(requestedReturnTo, "") : ""
+  const returnTo = safeReturnTo || undefined
+
+  const tx = signTransaction(
+    {
+      provider: provider.id,
+      state,
+      verifier,
+      nonce,
+      ...(returnTo !== undefined && { returnTo }),
+      exp: Date.now() + rt.ttlMs,
+    },
+    rt.secretBuf,
+  )
+
+  const authUrl = new URL(endpoints.authorizationEndpoint)
+  // Apply provider extraParams first so protocol-mandated params cannot be overridden.
+  if (provider.extraParams) {
+    for (const [k, v] of Object.entries(provider.extraParams)) {
+      authUrl.searchParams.set(k, v)
+    }
+  }
+  authUrl.searchParams.set("response_type", "code")
+  authUrl.searchParams.set("client_id", provider.clientId)
+  authUrl.searchParams.set("redirect_uri", redirectUriFor(rt, provider.id, redirectUriOverride))
+  authUrl.searchParams.set("state", state)
+  authUrl.searchParams.set("code_challenge", challenge)
+  authUrl.searchParams.set("code_challenge_method", "S256")
+  if (provider.scopes.length > 0) {
+    authUrl.searchParams.set("scope", provider.scopes.join(" "))
+  }
+  if (provider.oidc) {
+    authUrl.searchParams.set("nonce", nonce)
+  }
+
+  const res = redirect(authUrl.href, 302)
+  res.headers.append(
+    "set-cookie",
+    `${rt.cookieName}=${tx}; Path=/; Max-Age=${rt.maxAgeSec}; HttpOnly; SameSite=Lax${rt.secureFlag}`,
+  )
+  res.headers.set("cache-control", "no-store")
+  return res
+}
+
+async function handleCallback<U extends object>(
+  rt: CompiledOAuthRuntime<U>,
+  provider: OAuthProvider,
+  req: Request,
+  ctx: AppContext,
+  redirectUriOverride?: string,
+): Promise<Response> {
+  const sess = getSessionHandle(ctx)
+  const url = new URL(req.url)
+  const rawTx = readCookie(req, rt.cookieName)
+  if (!rawTx) {
+    return failCallback(rt, 400, "oauth_missing_transaction", "Missing OAuth transaction cookie.")
+  }
+
+  const tx = verifyTransaction(rawTx, rt.secretBuf)
+  if (!tx || tx.provider !== provider.id) {
+    return failCallback(
+      rt,
+      400,
+      "oauth_invalid_transaction",
+      "Invalid or expired OAuth transaction.",
+    )
+  }
+
+  // Verify `state` before acting on `?error=` or clearing the transaction cookie so an
+  // attacker cannot abort an in-flight login via forged `?error=` redirects.
+  const state = url.searchParams.get("state")
+  const providerError = url.searchParams.get("error")
+  if (!state || !timingSafeEqualStr(state, tx.state)) {
+    return failCallback(rt, 400, "oauth_state_mismatch", "Invalid OAuth state parameter.", {
+      clearCookie: !providerError,
+    })
+  }
+
+  if (providerError) {
+    return failCallback(rt, 401, "oauth_denied", "Sign-in was cancelled or denied.")
+  }
+
+  const code = url.searchParams.get("code")
+  if (!code) {
+    return failCallback(rt, 400, "oauth_missing_code", "Missing OAuth authorization code.")
+  }
+
+  try {
+    const endpoints = await provider.resolveEndpoints(rt.fetchFn)
+
+    // RFC 9207: verify `iss` callback parameter when both sides carry it.
+    const callbackIss = url.searchParams.get("iss")
+    if (callbackIss !== null && endpoints.issuer !== undefined) {
+      if (callbackIss.replace(/\/+$/, "") !== endpoints.issuer.replace(/\/+$/, "")) {
+        return failCallback(rt, 400, "oauth_issuer_mismatch", "OAuth issuer mismatch.")
+      }
+    }
+
+    const tokens = await exchangeCode({
+      provider,
+      tokenEndpoint: endpoints.tokenEndpoint,
+      code,
+      verifier: tx.verifier,
+      redirectUri: redirectUriFor(rt, provider.id, redirectUriOverride),
+      fetchFn: rt.fetchFn,
+    })
+
+    let idTokenClaims: JwtPayload | undefined
+    if (provider.oidc) {
+      if (!tokens.idToken) {
+        return failCallback(
+          rt,
+          401,
+          "oauth_missing_id_token",
+          "Identity provider did not return an ID token.",
+        )
+      }
+      if (!endpoints.verifyIdToken) {
+        return failCallback(
+          rt,
+          500,
+          "oauth_verifier_unavailable",
+          "ID token verifier is not configured.",
+        )
+      }
+      try {
+        idTokenClaims = await endpoints.verifyIdToken(tokens.idToken)
+      } catch (err) {
+        console.error(
+          `@hyper/oauth: ID token verification failed for "${provider.id}": ${
+            err instanceof Error ? err.message : String(err)
+          }`,
+        )
+        return failCallback(rt, 401, "oauth_invalid_id_token", "Invalid ID token.")
+      }
+      const claimNonce = idTokenClaims.nonce
+      if (typeof claimNonce !== "string" || !timingSafeEqualStr(claimNonce, tx.nonce)) {
+        return failCallback(rt, 401, "oauth_nonce_mismatch", "ID token nonce mismatch.")
+      }
+    }
+
+    const profile = await provider.loadProfile({
+      tokens,
+      ...(idTokenClaims !== undefined && { idTokenClaims }),
+      ...(endpoints.userinfoEndpoint !== undefined && {
+        userinfoEndpoint: endpoints.userinfoEndpoint,
+      }),
+      fetchFn: rt.fetchFn,
+    })
+
+    const result = await rt.onSignIn({
+      provider: provider.id,
+      profile,
+      tokens,
+      ...(idTokenClaims !== undefined && { idTokenClaims }),
+      ctx,
+      req,
+    })
+
+    const user = isWrappedResult(result) ? result.user : result
+    if (!user || typeof user !== "object") {
+      console.error(`@hyper/oauth: onSignIn returned a non-object user for "${provider.id}".`)
+      return failCallback(rt, 500, "oauth_invalid_user", "Sign-in failed.")
+    }
+
+    const customRedirect = isWrappedResult(result) ? result.redirectTo : undefined
+    const destination = customRedirect
+      ? validateRedirectTarget(customRedirect, "redirectTo", {
+          allowInsecureHttp: rt.allowInsecureHttp,
+        })
+      : tx.returnTo
+        ? sanitizeReturnTo(tx.returnTo, rt.successRedirect)
+        : rt.successRedirect
+
+    // Rotate session ID on login to prevent session fixation and rotate CSRF tokens.
+    sess.regenerate()
+    sess.set(rt.sessionKey, user)
+
+    const res = redirect(destination, 302)
+    res.headers.set("cache-control", "no-store")
+    return withClearedCookie(res, rt.clearTxCookie)
+  } catch (err) {
+    if (err instanceof HyperError) {
+      return failCallback(rt, err.status, err.code ?? "oauth_error", err.message)
+    }
+    console.error(`@hyper/oauth: callback failed for "${provider.id}":`, err)
+    return failCallback(rt, 500, "oauth_callback_failed", "Sign-in failed.")
   }
 }
 
@@ -289,31 +551,23 @@ export function oauth<U extends object>(config: OAuthConfig<U>): OAuthExtension<
   const cookieName = config.cookieName ?? "hyper.oauth"
   const ttlMs = config.transactionTtlMs ?? DEFAULT_TRANSACTION_TTL_MS
   const secureCookie = config.secureCookie ?? !isLoopbackUrl(baseUrl)
-  const secretBuf = Buffer.from(config.cookieSecret, "utf8")
-  const fetchFn = config.fetch ?? globalThis.fetch
-  const redirectRoot = `${baseUrl.origin}${baseUrl.pathname.replace(/\/+$/, "")}`
-
   const secureFlag = secureCookie ? "; Secure" : ""
-  const maxAgeSec = Math.max(1, Math.floor(ttlMs / 1000))
-  const clearTxCookie = `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`
 
-  const redirectUriFor = (providerId: string, override?: string): string =>
-    override ?? `${redirectRoot}${basePath}/${providerId}/callback`
-
-  const failCallback = (status: number, code: string, message: string): Response => {
-    if (errorRedirect) {
-      const target = errorRedirect.startsWith("/")
-        ? `${errorRedirect}${errorRedirect.includes("?") ? "&" : "?"}error=${encodeURIComponent(code)}`
-        : (() => {
-            const u = new URL(errorRedirect)
-            u.searchParams.set("error", code)
-            return u.href
-          })()
-      const res = redirect(target, 302)
-      res.headers.set("cache-control", "no-store")
-      return withClearedCookie(res, clearTxCookie)
-    }
-    return oauthProblem(status, code, message, clearTxCookie)
+  const rt: CompiledOAuthRuntime<U> = {
+    basePath,
+    sessionKey,
+    successRedirect,
+    errorRedirect,
+    cookieName,
+    ttlMs,
+    maxAgeSec: Math.max(1, Math.floor(ttlMs / 1000)),
+    secureFlag,
+    clearTxCookie: `${cookieName}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax${secureFlag}`,
+    secretBuf: Buffer.from(config.cookieSecret, "utf8"),
+    fetchFn: config.fetch ?? globalThis.fetch,
+    redirectRoot: `${baseUrl.origin}${baseUrl.pathname.replace(/\/+$/, "")}`,
+    allowInsecureHttp: config.allowInsecureHttp,
+    onSignIn: config.onSignIn,
   }
 
   const authKey = {}
@@ -338,193 +592,6 @@ export function oauth<U extends object>(config: OAuthConfig<U>): OAuthExtension<
     }),
   )
 
-  const handleLogin = async (
-    provider: OAuthProvider,
-    req: Request,
-    redirectUriOverride?: string,
-  ): Promise<Response> => {
-    const endpoints = await provider.resolveEndpoints(fetchFn)
-    const { verifier, challenge } = createPkcePair()
-    const state = randomToken(32)
-    const nonce = randomToken(32)
-    const reqUrl = new URL(req.url)
-    const requestedReturnTo = reqUrl.searchParams.get("returnTo")
-    const safeReturnTo = requestedReturnTo ? sanitizeReturnTo(requestedReturnTo, "") : ""
-    const returnTo = safeReturnTo || undefined
-
-    const tx = signTransaction(
-      {
-        provider: provider.id,
-        state,
-        verifier,
-        nonce,
-        ...(returnTo !== undefined && { returnTo }),
-        exp: Date.now() + ttlMs,
-      },
-      secretBuf,
-    )
-
-    const authUrl = new URL(endpoints.authorizationEndpoint)
-    authUrl.searchParams.set("response_type", "code")
-    authUrl.searchParams.set("client_id", provider.clientId)
-    authUrl.searchParams.set("redirect_uri", redirectUriFor(provider.id, redirectUriOverride))
-    authUrl.searchParams.set("state", state)
-    authUrl.searchParams.set("code_challenge", challenge)
-    authUrl.searchParams.set("code_challenge_method", "S256")
-    if (provider.scopes.length > 0) {
-      authUrl.searchParams.set("scope", provider.scopes.join(" "))
-    }
-    if (provider.oidc) {
-      authUrl.searchParams.set("nonce", nonce)
-    }
-    if (provider.extraParams) {
-      for (const [k, v] of Object.entries(provider.extraParams)) {
-        authUrl.searchParams.set(k, v)
-      }
-    }
-
-    const res = redirect(authUrl.href, 302)
-    res.headers.append(
-      "set-cookie",
-      `${cookieName}=${tx}; Path=/; Max-Age=${maxAgeSec}; HttpOnly; SameSite=Lax${secureFlag}`,
-    )
-    res.headers.set("cache-control", "no-store")
-    return res
-  }
-
-  const handleCallback = async (
-    provider: OAuthProvider,
-    req: Request,
-    ctx: AppContext,
-    redirectUriOverride?: string,
-  ): Promise<Response> => {
-    const sess = getSessionHandle(ctx)
-    const url = new URL(req.url)
-    const rawTx = readCookie(req, cookieName)
-    if (!rawTx) {
-      return failCallback(400, "oauth_missing_transaction", "Missing OAuth transaction cookie.")
-    }
-
-    const tx = verifyTransaction(rawTx, secretBuf)
-    if (!tx || tx.provider !== provider.id) {
-      return failCallback(400, "oauth_invalid_transaction", "Invalid or expired OAuth transaction.")
-    }
-
-    const providerError = url.searchParams.get("error")
-    if (providerError) {
-      return failCallback(401, "oauth_denied", "Sign-in was cancelled or denied.")
-    }
-
-    const state = url.searchParams.get("state")
-    const code = url.searchParams.get("code")
-    if (!state || !constantTimeEqual(state, tx.state)) {
-      return failCallback(400, "oauth_state_mismatch", "Invalid OAuth state parameter.")
-    }
-    if (!code) {
-      return failCallback(400, "oauth_missing_code", "Missing OAuth authorization code.")
-    }
-
-    try {
-      const endpoints = await provider.resolveEndpoints(fetchFn)
-
-      // RFC 9207: verify `iss` callback parameter when both sides carry it.
-      const callbackIss = url.searchParams.get("iss")
-      if (callbackIss !== null && endpoints.issuer !== undefined) {
-        if (callbackIss.replace(/\/+$/, "") !== endpoints.issuer.replace(/\/+$/, "")) {
-          return failCallback(400, "oauth_issuer_mismatch", "OAuth issuer mismatch.")
-        }
-      }
-
-      const tokens = await exchangeCode({
-        provider,
-        tokenEndpoint: endpoints.tokenEndpoint,
-        code,
-        verifier: tx.verifier,
-        redirectUri: redirectUriFor(provider.id, redirectUriOverride),
-        fetchFn,
-      })
-
-      let idTokenClaims: JwtPayload | undefined
-      if (provider.oidc) {
-        if (!tokens.idToken) {
-          return failCallback(
-            401,
-            "oauth_missing_id_token",
-            "Identity provider did not return an ID token.",
-          )
-        }
-        if (!endpoints.verifyIdToken) {
-          return failCallback(
-            500,
-            "oauth_verifier_unavailable",
-            "ID token verifier is not configured.",
-          )
-        }
-        try {
-          idTokenClaims = await endpoints.verifyIdToken(tokens.idToken)
-        } catch (err) {
-          console.error(
-            `@hyper/oauth: ID token verification failed for "${provider.id}": ${
-              err instanceof Error ? err.message : String(err)
-            }`,
-          )
-          return failCallback(401, "oauth_invalid_id_token", "Invalid ID token.")
-        }
-        const claimNonce = idTokenClaims.nonce
-        if (typeof claimNonce !== "string" || !constantTimeEqual(claimNonce, tx.nonce)) {
-          return failCallback(401, "oauth_nonce_mismatch", "ID token nonce mismatch.")
-        }
-      }
-
-      const profile = await provider.loadProfile({
-        tokens,
-        ...(idTokenClaims !== undefined && { idTokenClaims }),
-        ...(endpoints.userinfoEndpoint !== undefined && {
-          userinfoEndpoint: endpoints.userinfoEndpoint,
-        }),
-        fetchFn,
-      })
-
-      const result = await config.onSignIn({
-        provider: provider.id,
-        profile,
-        tokens,
-        ...(idTokenClaims !== undefined && { idTokenClaims }),
-        ctx,
-        req,
-      })
-
-      const user = isWrappedResult(result) ? result.user : result
-      if (!user || typeof user !== "object") {
-        console.error(`@hyper/oauth: onSignIn returned a non-object user for "${provider.id}".`)
-        return failCallback(500, "oauth_invalid_user", "Sign-in failed.")
-      }
-
-      const customRedirect = isWrappedResult(result) ? result.redirectTo : undefined
-      const destination = customRedirect
-        ? validateRedirectTarget(customRedirect, "redirectTo", {
-            allowInsecureHttp: config.allowInsecureHttp,
-          })
-        : tx.returnTo
-          ? sanitizeReturnTo(tx.returnTo, successRedirect)
-          : successRedirect
-
-      // Rotate session ID on login to prevent session fixation and rotate CSRF tokens.
-      sess.regenerate()
-      sess.set(sessionKey, user)
-
-      const res = redirect(destination, 302)
-      res.headers.set("cache-control", "no-store")
-      return withClearedCookie(res, clearTxCookie)
-    } catch (err) {
-      if (err instanceof HyperError) {
-        return failCallback(err.status, err.code ?? "oauth_error", err.message)
-      }
-      console.error(`@hyper/oauth: callback failed for "${provider.id}":`, err)
-      return failCallback(500, "oauth_callback_failed", "Sign-in failed.")
-    }
-  }
-
   const handlers = (
     providerId: string,
     opts?: { readonly redirectUri?: string },
@@ -539,8 +606,8 @@ export function oauth<U extends object>(config: OAuthConfig<U>): OAuthExtension<
         }).href
       : undefined
     return {
-      login: ({ req }) => handleLogin(provider, req, override),
-      callback: ({ req, ctx }) => handleCallback(provider, req, ctx, override),
+      login: ({ req }) => handleLogin(rt, provider, req, override),
+      callback: ({ req, ctx }) => handleCallback(rt, provider, req, ctx, override),
     }
   }
 
@@ -555,7 +622,7 @@ export function oauth<U extends object>(config: OAuthConfig<U>): OAuthExtension<
           message: "Unknown auth provider.",
         })
       }
-      return handleLogin(provider, req)
+      return handleLogin(rt, provider, req)
     })
 
     app.get(`${basePath}/:provider/callback`, { meta }, async ({ params, req, ctx }) => {
@@ -567,7 +634,7 @@ export function oauth<U extends object>(config: OAuthConfig<U>): OAuthExtension<
           message: "Unknown auth provider.",
         })
       }
-      return handleCallback(provider, req, ctx)
+      return handleCallback(rt, provider, req, ctx)
     })
 
     app.post(`${basePath}/logout`, { meta }, ({ ctx }) => {

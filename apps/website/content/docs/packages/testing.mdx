@@ -18,6 +18,7 @@ bun add -d @hyper/testing
 
 ```ts title="test/users.test.ts"
 import { describe, expect, test } from "bun:test"
+import { testApp } from "@hyper/core"
 import {
   assertResponse,
   call,
@@ -30,11 +31,11 @@ import api from "../src/app"
 
 describe("users", () => {
   test("creates a user and returns 201", async () => {
-    const testApp = api.build().test({
+    await using clone = testApp(api, {
       decorate: [() => ({ db: memoryDb() })],
     })
 
-    const res = await call(testApp, "POST", "/users", {
+    const res = await call(clone, "POST", "/users", {
       json: { email: "ada@example.com" },
     })
 
@@ -58,7 +59,7 @@ describe("users", () => {
 | ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `call(app, method, path, init?)`                | Invokes `app.fetch()` with `fakeRequest` (`json`, `query`, `auth`, `cookie`, `headers`, `ip`).                                                      |
 | `assertResponse(res)`                           | Fluent chain: `.hasStatus()`, `.hasHeader()`, `.hasCookie()`, `.hasJson()`, `.hasText()`, `.isError()`.                                             |
-| `asUser(id \| user)` / `mockCtx` / `mockPlugin` | `asUser()` signs in for `app.invoke({ ctx })`. The others stub `ctx` and plugins in `app.test()`.                                                   |
+| `asUser(id \| user)` / `mockCtx` / `mockPlugin` | `asUser()` signs in for `invoke(api, { ..., ctx })`. The others stub `ctx` and plugins in `testApp(api, ...)`.                                      |
 | `useTestClock` / `advanceTime`                  | Deterministic clock override for TTL and expiry tests.                                                                                              |
 | `memoryDb` / `memoryKv` / `memoryRateLimiter`   | Fast in-memory test doubles.                                                                                                                        |
 | `captureEvents(app)`                            | Records the method, route, and status of every response, including errors and `404`.                                                                |

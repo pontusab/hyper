@@ -9,7 +9,23 @@ import { type ParsedArgs, isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp, loadComponentModule, loadInstalledConverters } from "../load-app.ts"
 
+function parsePort(raw: string | boolean | undefined): number | null {
+  if (raw === undefined) return 5174
+  if (typeof raw === "boolean") return null
+  const trimmed = raw.trim()
+  if (!/^\d+$/.test(trimmed)) return null
+  const port = Number(trimmed)
+  return Number.isInteger(port) && port >= 0 && port <= 65_535 ? port : null
+}
+
 export async function runMcp(args: ParsedArgs): Promise<number> {
+  if (args.flags.port !== undefined && parsePort(args.flags.port) === null) {
+    console.error(
+      `error: invalid --port "${String(args.flags.port)}" (expected an integer between 0 and 65535)`,
+    )
+    return 2
+  }
+
   const entry = await resolveEntry(args.positional)
   if (!entry) {
     console.error("error: no entry file found")
@@ -27,7 +43,12 @@ export async function runMcp(args: ParsedArgs): Promise<number> {
   }
 
   if (args.flags.manifest === true) {
-    const manifest = app.toMCPManifest({ converters: await loadInstalledConverters() })
+    const core = await loadComponentModule<typeof import("@hyper/core")>("core")
+    if (!core) {
+      console.error("error: cannot find @hyper/core (run `hyper add core` first?)")
+      return 2
+    }
+    const manifest = core.toMCPManifest(app, { converters: await loadInstalledConverters() })
     console.log(JSON.stringify(manifest, null, 2))
     return 0
   }
@@ -42,12 +63,27 @@ export async function runMcp(args: ParsedArgs): Promise<number> {
     return 0
   }
 
+  const rawPort = args.flags.port ?? process.env.PORT
+  const port = parsePort(rawPort)
+  if (port === null) {
+    console.error(
+      `error: invalid --port "${String(rawPort)}" (expected an integer between 0 and 65535)`,
+    )
+    return 2
+  }
+
   const server = mod.mcpServer(app, { converters: await loadInstalledConverters() })
-  const port = Number(args.flags.port ?? process.env.PORT ?? 5174)
   const hostname = typeof args.flags.host === "string" ? args.flags.host : "localhost"
   const bun = Bun.serve({ port, hostname, fetch: server.handle })
   console.log(`MCP server listening on http://${bun.hostname}:${bun.port}`)
-  process.on("SIGTERM", () => bun.stop(false))
-  process.on("SIGINT", () => bun.stop(false))
-  return await new Promise<number>(() => {})
+  return await new Promise<number>((resolve) => {
+    const shutdown = (): void => {
+      process.off("SIGTERM", shutdown)
+      process.off("SIGINT", shutdown)
+      bun.stop(false)
+      resolve(0)
+    }
+    process.on("SIGTERM", shutdown)
+    process.on("SIGINT", shutdown)
+  })
 }

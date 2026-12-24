@@ -5,13 +5,18 @@
  *   - RFC 6750 Bearer `WWW-Authenticate` challenges (`401` + `403 insufficient_scope`)
  */
 
+import { DEFAULT_SECURITY, applyDefaultHeaders } from "@hyper/core"
+
 const WELL_KNOWN_PREFIX = "/.well-known/oauth-protected-resource"
 
 export interface McpOAuthPrincipal {
   readonly sub?: string
   /** Granted scopes (array or space-delimited string, e.g. JWT `scope` / `scp`). */
   readonly scopes?: readonly string[] | string
-  /** Token audience (`aud` claim). When returned, MUST include `oauth.resource` (RFC 8707). */
+  /**
+   * Token audience (`aud` claim). MUST include `oauth.resource` (RFC 8707)
+   * unless `oauth.allowMissingAudience` is explicitly enabled.
+   */
   readonly audience?: string | readonly string[]
 }
 
@@ -49,6 +54,13 @@ export interface McpOAuthConfig {
   readonly toolScopes?: Readonly<Record<string, readonly string[]>>
   /** Default scopes required on every authenticated MCP request. */
   readonly requiredScopes?: readonly string[]
+  /**
+   * Allow tokens whose `verifyToken` result omits `audience`.
+   * Defaults to `false` (fail closed per RFC 8707).
+   * Risk: enabling this allows access tokens minted for another API to be replayed
+   * against this MCP server unless `verifyToken` already enforces audience binding.
+   */
+  readonly allowMissingAudience?: boolean
   /** Allow non-HTTPS URLs for non-loopback hosts (private networks only). Defaults to `false`. */
   readonly allowInsecureHttp?: boolean
 }
@@ -144,8 +156,12 @@ function normalizeResourceForAudience(uri: string): string {
   }
 }
 
-function audienceMatches(aud: McpOAuthPrincipal["audience"], expectedResource: string): boolean {
-  if (aud === undefined) return true
+function audienceMatches(
+  aud: McpOAuthPrincipal["audience"],
+  expectedResource: string,
+  allowMissingAudience: boolean,
+): boolean {
+  if (aud === undefined) return allowMissingAudience
   const target = normalizeResourceForAudience(expectedResource)
   const candidates = typeof aud === "string" ? [aud] : Array.isArray(aud) ? aud : []
   return candidates.some(
@@ -212,11 +228,17 @@ function buildMetadataDoc(config: MetadataConfig): {
  * the well-known document at the origin root.
  */
 export function protectedResourceMetadata(config: MetadataConfig): Response {
-  const { doc } = buildMetadataDoc(config)
-  return Response.json(doc, {
+  const { resourceUrl, doc } = buildMetadataDoc(config)
+  const https = resourceUrl.protocol === "https:"
+  const emitHsts =
+    https &&
+    DEFAULT_SECURITY.hstsEnv !== false &&
+    (process.env.NODE_ENV ?? "development") === DEFAULT_SECURITY.hstsEnv
+  const res = Response.json(doc, {
     status: 200,
     headers: { "cache-control": "public, max-age=300" },
   })
+  return applyDefaultHeaders(res, { https, emitHsts })
 }
 
 export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
@@ -288,6 +310,7 @@ export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
     )
 
   const requiredBaseScopes = config.requiredScopes ?? []
+  const allowMissingAudience = config.allowMissingAudience === true
 
   const authenticate: CompiledMcpOAuth["authenticate"] = async (req) => {
     const token = extractBearerToken(req)
@@ -310,8 +333,8 @@ export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
       return { ok: false, response: unauthorized("invalid_token") }
     }
 
-    // RFC 8707: reject tokens minted for a different resource audience.
-    if (!audienceMatches(principal.audience, config.resource)) {
+    // RFC 8707: reject tokens minted for a different resource audience (or missing `aud` unless opted in).
+    if (!audienceMatches(principal.audience, config.resource, allowMissingAudience)) {
       return { ok: false, response: unauthorized("invalid_token") }
     }
 

@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
 import { mkdtempSync, rmSync } from "node:fs"
 import { join } from "node:path"
-import { Hyper, app, created, notFound, ok, route } from "@hyper/core"
+import { Hyper, app, created, notFound, ok, route, toClientManifest } from "@hyper/core"
 import { applyPathParams, createClient } from "../client.ts"
 import { generateClient } from "../codegen.ts"
 import { queryOptions } from "../tanstack-query.ts"
@@ -89,7 +89,7 @@ describe("codegen", () => {
       ],
     })
     const out = generateClient({
-      manifest: a.toClientManifest(),
+      manifest: toClientManifest(a),
       baseUrl: "http://localhost:3000",
       rootName: "api",
     })
@@ -116,7 +116,7 @@ describe("codegen", () => {
       ],
     })
     const out = generateClient({
-      manifest: a.toClientManifest(),
+      manifest: toClientManifest(a),
       baseUrl: "http://localhost:3000",
       rootName: "api",
       resultTypes: true,
@@ -179,7 +179,7 @@ describe("generated client", () => {
   async function load(resultTypes: boolean, check?: string) {
     const dir = mkdtempSync(join(import.meta.dir, "generated-"))
     try {
-      const out = generateClient({ manifest: a.toClientManifest(), resultTypes })
+      const out = generateClient({ manifest: toClientManifest(a), resultTypes })
       await Bun.write(join(dir, "client.js"), out.runtime)
       await Bun.write(join(dir, "client.d.ts"), out.declaration)
       const mod = (await import(join(dir, "client.js"))) as Generated
@@ -225,11 +225,11 @@ describe("generated client", () => {
 
   test("refuses two routes with the same name, and a name inside another", () => {
     const named = (x: string, y: string) =>
-      new Hyper()
-        .get("/a", { meta: { name: x } }, () => ok({}))
-        .get("/b", { meta: { name: y } }, () => ok({}))
-        .build()
-        .toClientManifest()
+      toClientManifest(
+        new Hyper()
+          .get("/a", { meta: { name: x } }, () => ok({}))
+          .get("/b", { meta: { name: y } }, () => ok({})),
+      )
     for (const [x, y] of [
       ["users.get", "users.get"],
       ["users", "users.get"],

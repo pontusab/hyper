@@ -6,7 +6,8 @@
  *   - Safe relative `returnTo` sanitization (blocks open redirects)
  */
 
-import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto"
+import { createHash, createHmac, randomBytes } from "node:crypto"
+import { timingSafeEqualStr } from "@hyper/core"
 
 export const MIN_OAUTH_SECRET_BYTES = 32
 
@@ -14,8 +15,15 @@ export function validateOAuthSecret(
   secret: string | undefined,
   opts: { readonly allowShort?: boolean } = {},
 ): void {
-  if (opts.allowShort) return
   const bytes = secret === undefined ? 0 : Buffer.byteLength(secret, "utf8")
+  if (bytes === 0) {
+    throw new Error(
+      "@hyper/oauth: cookieSecret must not be empty. " +
+        "Why: an empty HMAC secret lets anyone forge OAuth transaction cookies. " +
+        "Fix: pass a non-empty 32+ byte secret (e.g. `openssl rand -base64 48`).",
+    )
+  }
+  if (opts.allowShort) return
   if (bytes < MIN_OAUTH_SECRET_BYTES) {
     throw new Error(
       `@hyper/oauth: cookieSecret is ${bytes} bytes; minimum is ${MIN_OAUTH_SECRET_BYTES}. ` +
@@ -66,13 +74,6 @@ export function createPkcePair(): { readonly verifier: string; readonly challeng
   return { verifier, challenge }
 }
 
-export function constantTimeEqual(a: string, b: string): boolean {
-  const bufA = Buffer.from(a, "utf8")
-  const bufB = Buffer.from(b, "utf8")
-  if (bufA.byteLength !== bufB.byteLength) return false
-  return timingSafeEqual(bufA, bufB)
-}
-
 export interface TransactionPayload {
   readonly provider: string
   readonly state: string
@@ -96,7 +97,7 @@ export function verifyTransaction(raw: string, secretBuf: Buffer): TransactionPa
   if (!encoded || !providedSig) return null
 
   const expectedSig = createHmac("sha256", secretBuf).update(encoded).digest("base64url")
-  if (!constantTimeEqual(providedSig, expectedSig)) return null
+  if (!timingSafeEqualStr(providedSig, expectedSig)) return null
 
   try {
     const parsed = JSON.parse(Buffer.from(encoded, "base64url").toString("utf8")) as unknown

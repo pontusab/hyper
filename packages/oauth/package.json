@@ -1,6 +1,6 @@
 {
   "name": "@hyper/oauth",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Zero-dependency OAuth 2.1 and OpenID Connect sign-in for Hyper, with PKCE, JWKS verification, session rotation, and ctx.auth.",
   "hyper": {

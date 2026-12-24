@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, createError, created, ok, route } from "@hyper/core"
+import { app, createError, created, ok, route, testApp } from "@hyper/core"
 import { signJwtHS256 } from "../auth.ts"
 import { fuzzRoute } from "../fuzz.ts"
 import {
@@ -111,7 +111,7 @@ describe("@hyper/testing — app.test() + captureEvents + mockPlugin", () => {
 
   test("mockPlugin can short-circuit via preRoute", async () => {
     const base = makeApp()
-    const a = base.test({
+    const a = testApp(base, {
       plugins: {
         add: [
           mockPlugin({
@@ -126,7 +126,7 @@ describe("@hyper/testing — app.test() + captureEvents + mockPlugin", () => {
     expect(await res.text()).toBe("bonked")
   })
 
-  test("app.test({ plugins: { skip } }) removes named plugins", async () => {
+  test("testApp({ plugins: { skip } }) removes named plugins", async () => {
     const base = app({
       routes: [ping],
       plugins: [
@@ -134,7 +134,7 @@ describe("@hyper/testing — app.test() + captureEvents + mockPlugin", () => {
       ],
     })
     expect((await base.fetch(fakeRequest("GET", "/ping"))).status).toBe(403)
-    const cleared = base.test({ plugins: { skip: ["alpha"] } })
+    const cleared = testApp(base, { plugins: { skip: ["alpha"] } })
     expect((await cleared.fetch(fakeRequest("GET", "/ping"))).status).toBe(200)
   })
 })

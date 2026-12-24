@@ -1,3 +1,6 @@
+/** `hyper env` — validate declared env schemas against the environment without leaking values. */
+
+import type { StandardSchemaV1 } from "@hyper/core"
 import { type ParsedArgs, isJson } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp, loadComponentModule } from "../load-app.ts"
@@ -28,8 +31,13 @@ export async function runEnvCheck(args: ParsedArgs): Promise<number> {
       console.error("error: cannot find @hyper/core (run `hyper add core` first?)")
       return 2
     }
-    const cfg = app.__config
-    const schemas = collectEnvSchemas(cfg)
+    const cfg = app.config
+    const envConfigs = (cfg.plugins ?? [])
+      .filter((p) => p.envConfig !== undefined)
+      .map((p) => p.envConfig!)
+    const schemas = envConfigs
+      .map((c) => c.schema)
+      .filter((s): s is StandardSchemaV1 => s !== undefined)
     if (schemas.length === 0) {
       if (isJson(args.flags)) {
         console.log(JSON.stringify({ ok: true, schema: false, keys: [] }))
@@ -39,8 +47,12 @@ export async function runEnvCheck(args: ParsedArgs): Promise<number> {
       return 0
     }
 
-    const source = cfg.env?.source ?? process.env
-    const merged = await core.parseEnv(schemas, source as Record<string, string | undefined>)
+    const explicitSources = envConfigs
+      .map((c) => c.source)
+      .filter((s): s is Record<string, string | undefined> => s !== undefined)
+    const source: Record<string, string | undefined> =
+      explicitSources.length > 0 ? Object.assign({}, ...explicitSources) : process.env
+    const merged = await core.parseEnv(schemas, source)
 
     if (unsafe) {
       console.log(JSON.stringify({ ...merged }, null, 2))
@@ -61,7 +73,7 @@ export async function runEnvCheck(args: ParsedArgs): Promise<number> {
             error: {
               name: e.name,
               message: e.message,
-              issues: (e as unknown as { issues?: unknown }).issues,
+              issues: "issues" in e ? e.issues : undefined,
             },
           }
         : { error: { message: String(e) } }
@@ -69,17 +81,6 @@ export async function runEnvCheck(args: ParsedArgs): Promise<number> {
     else console.error("env check failed:", JSON.stringify(body, null, 2))
     return 1
   }
-}
-
-function collectEnvSchemas(cfg: {
-  env?: { schema?: unknown } | { schema?: unknown }[]
-}): import("@hyper/core").StandardSchemaV1[] {
-  const schemas: import("@hyper/core").StandardSchemaV1[] = []
-  const envCfg = (cfg as { env?: { schema?: unknown } }).env
-  if (envCfg && typeof envCfg === "object" && "schema" in envCfg && envCfg.schema) {
-    schemas.push(envCfg.schema as import("@hyper/core").StandardSchemaV1)
-  }
-  return schemas
 }
 
 function collectKeys(obj: Record<string, unknown>, prefix = ""): string[] {

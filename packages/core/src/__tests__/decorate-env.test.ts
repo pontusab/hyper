@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { app, getSecretPaths, ok, route, useEnv } from "../index.ts"
-import type { StandardSchemaV1 } from "../standard-schema.ts"
+import { app, decorate, defineEnv, getSecretPaths, ok, route, useEnv } from "../index.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
 
 // Bare Standard Schema for env
 function envSchema(): StandardSchemaV1<unknown, { NODE_ENV: string }> {
@@ -27,7 +27,7 @@ describe("decorate + env", () => {
     // test we stub the ctx directly via app's decorate factory.
     const a = app({
       routes: [r],
-      decorate: [() => ({ db: { kind: "memory" } })],
+      plugins: [decorate(() => ({ db: { kind: "memory" } }))],
     })
     const res = await a.fetch(new Request("http://localhost/db"))
     // The handler ctx (route.handle gets typed ctx) isn't automatically
@@ -44,7 +44,7 @@ describe("decorate + env", () => {
     })
     const a = app({
       routes: [r],
-      env: { schema, source: { NODE_ENV: "test" } },
+      plugins: [defineEnv({ schema, source: { NODE_ENV: "test" } })],
     })
     const res = await a.fetch(new Request("http://localhost/env"))
     expect(res.status).toBe(200)
@@ -56,7 +56,7 @@ describe("decorate + env", () => {
     const schema = envSchema()
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
-      env: { schema, source: {} },
+      plugins: [defineEnv({ schema, source: {} })],
     })
     const res = await a.fetch(new Request("http://localhost/"))
     expect(res.status).toBe(500)
@@ -86,7 +86,7 @@ describe("decorate + env", () => {
     const r = route.get("/env").handle(() => ok({ secrets: getSecretPaths(useEnv()) ?? [] }))
     const a = app({
       routes: [r],
-      env: { schema, secrets: ["NODE_ENV"], source: { NODE_ENV: "prod" } },
+      plugins: [defineEnv({ schema, secrets: ["NODE_ENV"], source: { NODE_ENV: "prod" } })],
     })
     const res = await a.fetch(new Request("http://localhost/env"))
     expect(await res.json()).toEqual({ secrets: ["NODE_ENV"] })

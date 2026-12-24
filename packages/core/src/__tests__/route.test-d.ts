@@ -4,9 +4,9 @@
  * that schema → ctx inference flows.
  */
 import { expectTypeOf } from "expect-type"
-import type { PathParams } from "../hyper.ts"
+import type { PathParams } from "../routing/hyper.ts"
 import { route } from "../index.ts"
-import type { StandardSchemaV1 } from "../standard-schema.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
 
 type Obj<T> = StandardSchemaV1<unknown, T>
 
@@ -56,9 +56,68 @@ expectTypeOf<PathParams<"/posts/:y-:m-:d">>().toEqualTypeOf<{
 }>()
 
 // Mixed segments flow through the Hyper verb-shortcut handler ctx too.
-import { Hyper } from "../hyper.ts"
+import { Hyper } from "../routing/hyper.ts"
+import {
+  type TypedResponse,
+  app,
+  badRequest,
+  created,
+  invoke,
+  noContent,
+  notFound,
+  ok,
+  testApp,
+  toClientManifest,
+  toMCPManifest,
+  toOpenAPI,
+} from "../index.ts"
+
 const _verbCheck = new Hyper().get("/r/:name@:version.json", ({ params }) => {
   expectTypeOf(params).toEqualTypeOf<{ name: string; version: string }>()
   return { name: params.name, version: params.version }
 })
 void _verbCheck
+
+// Full RouteBuilder chain: params + query + body + headers -> HandlerCtx
+const querySchema: Obj<{ page: number }> = null as unknown as Obj<{ page: number }>
+const headersSchema: Obj<{ "x-req-id": string }> = null as unknown as Obj<{ "x-req-id": string }>
+const fullRoute = route
+  .put("/users/:id")
+  .params(paramSchema)
+  .query(querySchema)
+  .body(bodySchema)
+  .headers(headersSchema)
+  .handle(({ params, query, body, headers }) => {
+    expectTypeOf(params).toEqualTypeOf<{ id: string }>()
+    expectTypeOf(query).toEqualTypeOf<{ page: number }>()
+    expectTypeOf(body).toEqualTypeOf<{ email: string }>()
+    expectTypeOf(headers).toEqualTypeOf<{ "x-req-id": string }>()
+    return ok({ updated: true })
+  })
+expectTypeOf(fullRoute.method).toEqualTypeOf<"PUT">()
+
+// TypedResponse<Status, Body> narrowing on response helpers
+expectTypeOf(ok({ ok: true })).toEqualTypeOf<TypedResponse<200, { ok: boolean }>>()
+expectTypeOf(created({ id: "1" })).toEqualTypeOf<TypedResponse<201, { id: string }>>()
+expectTypeOf(noContent()).toEqualTypeOf<TypedResponse<204, null>>()
+expectTypeOf(notFound({ code: "missing" })).toEqualTypeOf<TypedResponse<404, { code: string }>>()
+expectTypeOf(badRequest({ code: "bad" })).toEqualTypeOf<TypedResponse<400, { code: string }>>()
+
+// Standalone tooling accepts both HyperApp and Hyper (AppLike)
+const builtApp = app({ routes: [r, g] })
+const fluentApp = new Hyper().use([r, g])
+
+const _toolingCheck = () => {
+  void invoke(builtApp, { method: "GET", path: "/users/:id", params: { id: "1" } })
+  void invoke(fluentApp, { method: "GET", path: "/users/:id", params: { id: "1" } })
+  void testApp(builtApp, { decorate: () => ({ test: true }) })
+  void testApp(fluentApp, { decorate: () => ({ test: true }) })
+  void toOpenAPI(builtApp, { title: "t", version: "1.0.0" })
+  void toOpenAPI(fluentApp, { title: "t", version: "1.0.0" })
+  void toOpenAPI([r, g], { title: "t", version: "1.0.0" })
+  void toMCPManifest(builtApp)
+  void toMCPManifest(fluentApp)
+  void toClientManifest(builtApp)
+  void toClientManifest(fluentApp)
+}
+void _toolingCheck

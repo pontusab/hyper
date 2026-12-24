@@ -9,6 +9,7 @@
  */
 
 import {
+  type JsonWebKeyInput,
   KeyObject,
   createHmac,
   createPublicKey,
@@ -92,7 +93,7 @@ export function toPublicKey(key: string | PublicJwk | KeyObject): KeyObject {
   let out: KeyObject
   if (key instanceof KeyObject) out = key.type === "private" ? createPublicKey(key) : key
   else if (typeof key === "string") out = createPublicKey(key)
-  else out = createPublicKey({ key: key as never, format: "jwk" })
+  else out = createPublicKey({ key: key as JsonWebKeyInput["key"], format: "jwk" })
   const bits = out.asymmetricKeyDetails?.modulusLength
   if (bits !== undefined && bits < MIN_RSA_BITS) {
     throw new Error(`@hyper/auth-jwt: RSA key is ${bits} bits; minimum is ${MIN_RSA_BITS}.`)

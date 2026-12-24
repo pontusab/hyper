@@ -26,6 +26,8 @@ export interface EnvMergeResult {
   readonly preserved: readonly string[]
 }
 
+const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/
+
 /**
  * Merge a flat record of `KEY -> value-template` into an existing `.env`
  * file body. Existing keys are preserved verbatim; new keys are appended
@@ -46,6 +48,9 @@ export function mergeEnvFile(
   // Stable order: alphabetical by key, so re-runs produce reproducible diffs.
   const keys = Object.keys(vars).sort()
   for (const key of keys) {
+    if (!ENV_KEY_RE.test(key)) {
+      throw new Error(`Invalid environment variable key: ${JSON.stringify(key)}`)
+    }
     if (known.has(key)) {
       preserved.push(key)
       continue
@@ -126,5 +131,9 @@ function resolveInterpolations(template: string): string {
 function formatValue(value: string): string {
   if (value === "") return ""
   if (/^[A-Za-z0-9_./:+\-=]+$/.test(value)) return value
-  return `"${value.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`
+  return `"${value
+    .replace(/\\/g, "\\\\")
+    .replace(/"/g, '\\"')
+    .replace(/\r/g, "\\r")
+    .replace(/\n/g, "\\n")}"`
 }

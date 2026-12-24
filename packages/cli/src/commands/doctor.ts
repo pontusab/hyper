@@ -27,7 +27,12 @@ import {
   writeTsConfig,
 } from "../config/index.ts"
 import { resolveEntry } from "../entry.ts"
-import { createRegistryClient } from "../registry/index.ts"
+import {
+  compareVersions,
+  createRegistryClient,
+  resolveProjectPath,
+  sha256,
+} from "../registry/index.ts"
 import { createUI, resolveMode } from "../ui/index.ts"
 
 type Status = "pass" | "warn" | "fail" | "fixed"
@@ -48,22 +53,6 @@ async function exists(p: string): Promise<boolean> {
   }
 }
 
-async function sha256(s: string): Promise<string> {
-  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
-  return Array.from(new Uint8Array(buf))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("")
-}
-
-function compareSemver(actual: string, min: string): number {
-  const a = actual.split(".").map((x) => Number.parseInt(x, 10) || 0)
-  const b = min.split(".").map((x) => Number.parseInt(x, 10) || 0)
-  for (let i = 0; i < 3; i++) {
-    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0)
-  }
-  return 0
-}
-
 export async function runDoctor(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
   const ui = createUI(mode)
@@ -80,7 +69,7 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
       message: "Bun runtime not detected",
       fix: "Install Bun >= 1.5.0 from https://bun.sh",
     })
-  } else if (compareSemver(bunVersion, "1.5.0") < 0) {
+  } else if (compareVersions(bunVersion, "1.5.0") < 0) {
     checks.push({
       id: "bun-runtime",
       status: "fail",
@@ -205,10 +194,15 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
   } else {
     let missingFiles = 0
     let driftedFiles = 0
+    let unsafeFiles = 0
     for (const name of installedNames) {
       const comp = lock.components[name]!
       for (const f of comp.files) {
-        const abs = resolve(cwd, f.path)
+        const abs = resolveProjectPath(cwd, f.path)
+        if (abs === null) {
+          unsafeFiles++
+          continue
+        }
         if (!(await exists(abs))) {
           missingFiles++
           continue
@@ -217,7 +211,14 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
         if ((await sha256(raw)) !== f.sha256) driftedFiles++
       }
     }
-    if (missingFiles > 0) {
+    if (unsafeFiles > 0) {
+      checks.push({
+        id: "components",
+        status: "fail",
+        message: `${unsafeFiles} lockfile path(s) point outside the project root`,
+        fix: "Inspect hyper.lock.json and remove tampered or invalid file paths",
+      })
+    } else if (missingFiles > 0) {
       checks.push({
         id: "components",
         status: "fail",

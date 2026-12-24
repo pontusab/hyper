@@ -11,7 +11,7 @@
 export { createLogBuilder } from "./builder.ts"
 export { wrapQueries } from "./wrap-queries.ts"
 export { axiomDrain, fileDrain, memoryDrain, stdoutDrain } from "./drains.ts"
-export type { AxiomDrainConfig } from "./drains.ts"
+export type { AxiomDrainConfig, FileDrainConfig } from "./drains.ts"
 export { log } from "./plugin.ts"
 export type { HyperLogPluginConfig } from "./plugin.ts"
 export { DEFAULT_REDACT, redact } from "./redact.ts"

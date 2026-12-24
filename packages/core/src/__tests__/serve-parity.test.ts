@@ -5,7 +5,7 @@
 import { describe, expect, test } from "bun:test"
 import { serve } from "../adapters/bun.ts"
 import { DEFAULT_RESPONSE_HEADERS, Hyper, route } from "../index.ts"
-import { shadowedPaths } from "../router.ts"
+import { shadowedPaths } from "../runtime/router.ts"
 
 function rng(seed: number) {
   let a = seed

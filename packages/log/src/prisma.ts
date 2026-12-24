@@ -9,7 +9,21 @@ import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
 
-export function prismaLogExtension(getLog: GetLog): any {
+export interface PrismaOperationParams {
+  readonly model?: string
+  readonly operation: string
+  readonly args: unknown
+  readonly query: (args: unknown) => Promise<unknown>
+}
+
+export interface PrismaLogExtension {
+  readonly name: "@hyper/log"
+  readonly query: {
+    readonly $allOperations: (params: PrismaOperationParams) => Promise<unknown>
+  }
+}
+
+export function prismaLogExtension(getLog: GetLog): PrismaLogExtension {
   return {
     name: "@hyper/log",
     query: {
@@ -18,12 +32,7 @@ export function prismaLogExtension(getLog: GetLog): any {
         operation,
         query,
         args,
-      }: {
-        model?: string
-        operation: string
-        query: (args: any) => Promise<unknown>
-        args: any
-      }): Promise<unknown> => {
+      }: PrismaOperationParams): Promise<unknown> => {
         const start = performance.now()
         const log = getLog()
         try {

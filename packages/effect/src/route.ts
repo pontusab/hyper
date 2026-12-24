@@ -2,8 +2,8 @@
 
 import {
   type AppContext,
+  BODY_RUNTIME,
   type BunFileLike,
-  type CallableRoute,
   type HandlerCtx,
   type HandlerReturn,
   type HttpMethod,
@@ -13,27 +13,31 @@ import {
   type Route,
   RouteBuilder,
   type RouteExample,
+  type RouteHandler,
   type RouteMeta,
   type StandardSchemaV1,
+  type TypedRoute,
 } from "@hyper/core"
 import { Context, Effect, Layer, type ManagedRuntime } from "effect"
 import type { EffectErrorMap, EffectErrorMapper, EffectErrorResult } from "./errors.ts"
+import { type EffectMiddleware, applyMixedMiddleware, normalizeEffectFn } from "./middleware.ts"
 import {
-  type EffectMiddleware,
-  composeEffectMiddlewares,
-  isEffectMiddleware,
-  isGeneratorFunction,
-} from "./middleware.ts"
-import {
-  ACTIVE_EFFECT_ENV,
-  type ActiveEffectEnv,
+  type EffectRouteMeta,
   EffectRuntimeHolder,
   type RunEffectOptions,
+  getActiveEffectEnv,
+  getActiveFiberContext,
+  getEmptyRuntimeHolder,
+  mergeRunOpts,
   runEffectFast,
+  runEffectWithContext,
+  runEffectWithMergedHolder,
+  setEffectRouteMeta,
 } from "./runtime.ts"
 import {
   type EffectOrStandardSchema,
   type InferEffectOrStandard,
+  convertSchemaRecord,
   toStandardSchema,
 } from "./schema.ts"
 import type { HyperRequestServices } from "./services.ts"
@@ -99,16 +103,15 @@ export function effectHandler<
     | EffectGeneratorReturn<R, unknown, HandlerReturn>,
   opts: EffectHandlerOptions<R, ELayer> = {},
 ): (ctx: Ctx) => HandlerReturn | Promise<HandlerReturn> {
-  const holder = new EffectRuntimeHolder<R>({
-    ...(opts.runtime !== undefined && { runtime: opts.runtime }),
-    ...(opts.layer !== undefined && { layer: opts.layer }),
-  })
-  const normalized: (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, unknown> =
-    isGeneratorFunction(fn)
-      ? (Effect.fnUntraced(fn) as unknown as (
-          ctx: Ctx,
-        ) => Effect.Effect<HandlerReturn, unknown, unknown>)
-      : (fn as (ctx: Ctx) => Effect.Effect<HandlerReturn, unknown, unknown>)
+  const holder =
+    opts.runtime !== undefined || opts.layer !== undefined
+      ? new EffectRuntimeHolder<R>({
+          ...(opts.runtime !== undefined && { runtime: opts.runtime }),
+          ...(opts.layer !== undefined && { layer: opts.layer }),
+        })
+      : (getEmptyRuntimeHolder() as unknown as EffectRuntimeHolder<R>)
+
+  const normalized = normalizeEffectFn<[Ctx], Effect.Effect<HandlerReturn, unknown, unknown>>(fn)
 
   return (ctx: Ctx): HandlerReturn | Promise<HandlerReturn> => {
     const eff = normalized(ctx)
@@ -122,8 +125,7 @@ interface EffectRouteBuilderState<R> {
   readonly body?: StandardSchemaV1 | undefined
   readonly headers?: StandardSchemaV1 | undefined
   readonly meta: RouteMeta
-  readonly plainMiddleware: readonly Middleware[]
-  readonly effectMiddleware: readonly EffectMiddleware[]
+  readonly middleware: readonly (Middleware | EffectMiddleware)[]
   readonly throws?: Record<number, StandardSchemaV1> | undefined
   readonly errors?: Record<string, StandardSchemaV1> | undefined
   readonly layer?: Layer.Layer<R, unknown, never> | undefined
@@ -133,8 +135,6 @@ interface EffectRouteBuilderState<R> {
   readonly onDefect?:
     ((defect: unknown, ctx: InternalHandlerCtx) => EffectErrorResult | undefined) | undefined
   readonly trace?: boolean | undefined
-  readonly provideRequestContext?: boolean | undefined
-  readonly interruptOnAbort?: boolean | undefined
 }
 
 /** Effect-native fluent route builder mirroring `@hyper/core`'s `RouteBuilder`. */
@@ -155,8 +155,7 @@ export class EffectRouteBuilder<
     path: string,
     state: EffectRouteBuilderState<R> = {
       meta: {},
-      plainMiddleware: [],
-      effectMiddleware: [],
+      middleware: [],
       errorMap: {},
     },
   ) {
@@ -230,26 +229,18 @@ export class EffectRouteBuilder<
   throws(
     map: Record<number, EffectOrStandardSchema>,
   ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
-    const converted: Record<number, StandardSchemaV1> = { ...(this.#state.throws ?? {}) }
-    for (const [k, v] of Object.entries(map)) {
-      converted[Number(k)] = toStandardSchema(v)
-    }
     return new EffectRouteBuilder(this.#method, this.#path, {
       ...this.#state,
-      throws: converted,
+      throws: convertSchemaRecord(map, this.#state.throws),
     })
   }
 
   errors(
     map: Record<string, EffectOrStandardSchema>,
   ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, R> {
-    const converted: Record<string, StandardSchemaV1> = { ...(this.#state.errors ?? {}) }
-    for (const [k, v] of Object.entries(map)) {
-      converted[k] = toStandardSchema(v)
-    }
     return new EffectRouteBuilder(this.#method, this.#path, {
       ...this.#state,
-      errors: converted,
+      errors: convertSchemaRecord(map, this.#state.errors),
     })
   }
 
@@ -281,7 +272,7 @@ export class EffectRouteBuilder<
     return this.provide(Layer.succeed(service, impl))
   }
 
-  /** Map a tagged Effect error (`_tag === tag`) to an HTTP response / status / HyperError. */
+  /** Map a tagged Effect error (`_tag`) to an HTTP response / status / HyperError. */
   catchTag<const Tag extends string, E = unknown>(
     tag: Tag,
     mapper: EffectErrorMapper<E>,
@@ -336,15 +327,9 @@ export class EffectRouteBuilder<
   use(
     mw: Middleware | EffectMiddleware,
   ): EffectRouteBuilder<M, Params, Query, Body, HeadersT, any> {
-    if (isEffectMiddleware(mw)) {
-      return new EffectRouteBuilder(this.#method, this.#path, {
-        ...this.#state,
-        effectMiddleware: [...this.#state.effectMiddleware, mw],
-      })
-    }
     return new EffectRouteBuilder(this.#method, this.#path, {
       ...this.#state,
-      plainMiddleware: [...this.#state.plainMiddleware, mw],
+      middleware: [...this.#state.middleware, mw],
     })
   }
 
@@ -353,15 +338,24 @@ export class EffectRouteBuilder<
     fnOrEffect:
       | ((ctx: HandlerCtx<Params, Query, Body, HeadersT>) => EffectHandlerReturn<R>)
       | Effect.Effect<HandlerReturn, unknown, R | HyperRequestServices>,
-  ): CallableRoute<M, Params, Query, Body, HeadersT, HandlerReturn> {
-    const fn: (ictx: InternalHandlerCtx) => unknown = Effect.isEffect(fnOrEffect)
-      ? () => fnOrEffect
-      : isGeneratorFunction(fnOrEffect)
-        ? (Effect.fnUntraced(fnOrEffect) as unknown as (ictx: InternalHandlerCtx) => unknown)
-        : (fnOrEffect as unknown as (ictx: InternalHandlerCtx) => unknown)
+  ): TypedRoute<M, Params, Query, Body, HeadersT, HandlerReturn> {
+    const fn = normalizeEffectFn<[InternalHandlerCtx], unknown>(
+      fnOrEffect as
+        ((ctx: InternalHandlerCtx) => unknown) | Effect.Effect<HandlerReturn, unknown, unknown>,
+    )
 
     const s = this.#state
-    let rb: RouteBuilder = new RouteBuilder(this.#method, this.#path)
+    const hasBody =
+      this.#method === "POST" ||
+      this.#method === "PUT" ||
+      this.#method === "PATCH" ||
+      this.#method === "DELETE"
+    let rb: RouteBuilder = new RouteBuilder(
+      this.#method,
+      this.#path,
+      undefined,
+      hasBody ? { body: BODY_RUNTIME } : undefined,
+    )
     if (s.params !== undefined) rb = rb.params(s.params)
     if (s.query !== undefined) rb = rb.query(s.query)
     if (s.body !== undefined) rb = rb.body(s.body)
@@ -369,68 +363,100 @@ export class EffectRouteBuilder<
     if (Object.keys(s.meta).length > 0) rb = rb.meta(s.meta)
     if (s.throws !== undefined) rb = rb.throws(s.throws)
     if (s.errors !== undefined) rb = rb.errors(s.errors)
-    for (const mw of s.plainMiddleware) rb = rb.use(mw)
-
-    const composedBase =
-      s.effectMiddleware.length > 0
-        ? composeEffectMiddlewares(s.effectMiddleware, fn, this.#path)
-        : fn
 
     const hasOwnLayer = s.layer !== undefined
-    const hasOwnErrors =
-      Object.keys(s.errorMap).length > 0 || s.onError !== undefined || s.onDefect !== undefined
-    const holder = hasOwnLayer
-      ? new EffectRuntimeHolder<R>({ layer: s.layer })
-      : new EffectRuntimeHolder<never>()
-    const runOpts: RunEffectOptions = {
-      ...(Object.keys(s.errorMap).length > 0 && { errors: s.errorMap as EffectErrorMap }),
-      ...(s.onError !== undefined && { onError: s.onError }),
-      ...(s.onDefect !== undefined && { onDefect: s.onDefect }),
-      ...(s.trace !== undefined && { trace: s.trace }),
-      ...(s.provideRequestContext !== undefined && {
-        provideRequestContext: s.provideRequestContext,
-      }),
-      ...(s.interruptOnAbort !== undefined && { interruptOnAbort: s.interruptOnAbort }),
+    const ownHolder = hasOwnLayer ? new EffectRuntimeHolder<R>({ layer: s.layer }) : undefined
+    const hasErrorOverrides =
+      Object.keys(s.errorMap).length > 0 ||
+      s.onError !== undefined ||
+      s.onDefect !== undefined ||
+      s.trace !== undefined
+
+    const scopedOverrides: Partial<RunEffectOptions> | undefined = hasErrorOverrides
+      ? {
+          ...(Object.keys(s.errorMap).length > 0 && { errors: s.errorMap as EffectErrorMap }),
+          ...(s.onError !== undefined && { onError: s.onError }),
+          ...(s.onDefect !== undefined && { onDefect: s.onDefect }),
+          ...(s.trace !== undefined && { trace: s.trace }),
+        }
+      : undefined
+
+    const fallbackRunOpts: RunEffectOptions = {
+      ...(scopedOverrides ?? {}),
       routePath: this.#path,
     }
 
-    const wrapped = (ictx: HandlerCtx): HandlerReturn | Promise<HandlerReturn> => {
-      const out = composedBase(ictx as unknown as InternalHandlerCtx)
-      if (Effect.isEffect(out)) {
-        const activeEnv =
-          !hasOwnLayer && !hasOwnErrors
-            ? ((ictx as unknown as Record<PropertyKey, unknown>)[ACTIVE_EFFECT_ENV] as
-                ActiveEffectEnv | undefined)
-            : undefined
-        return runEffectFast(
-          out as Effect.Effect<HandlerReturn, unknown, unknown>,
-          activeEnv?.holder ?? holder,
-          ictx as unknown as InternalHandlerCtx,
-          activeEnv?.opts ?? runOpts,
-        )
+    const wrapRouteEffect = (
+      targetFn: (ictx: InternalHandlerCtx) => unknown,
+      path: string,
+      inheritedMeta?: Pick<EffectRouteMeta, "scopedOpts" | "ownHolder">,
+    ): RouteHandler => {
+      const effectiveScopedOpts = inheritedMeta?.scopedOpts ?? scopedOverrides
+      const effectiveOwnHolder = inheritedMeta?.ownHolder ?? ownHolder
+      const localFallback: RunEffectOptions =
+        path === this.#path ? fallbackRunOpts : { ...(effectiveScopedOpts ?? {}), routePath: path }
+
+      const wrapped: RouteHandler = (
+        ictx: InternalHandlerCtx,
+      ): HandlerReturn | Promise<HandlerReturn> => {
+        const out = targetFn(ictx)
+        if (Effect.isEffect(out)) {
+          const activeEnv = getActiveEffectEnv(ictx)
+          const activeFiberCtx = getActiveFiberContext(ictx)
+          const opts =
+            activeEnv !== undefined
+              ? mergeRunOpts(activeEnv.opts, effectiveScopedOpts)
+              : localFallback
+          const eff = out as Effect.Effect<HandlerReturn, unknown, unknown>
+
+          if (effectiveOwnHolder !== undefined) {
+            const runOpts =
+              activeFiberCtx !== undefined && effectiveScopedOpts?.trace !== true
+                ? { ...opts, trace: false }
+                : opts
+            return runEffectWithMergedHolder(
+              eff,
+              effectiveOwnHolder,
+              activeFiberCtx,
+              activeEnv?.holder,
+              ictx,
+              runOpts,
+            )
+          }
+
+          if (activeFiberCtx !== undefined) {
+            return runEffectWithContext(eff, activeFiberCtx, ictx, {
+              ...opts,
+              trace: effectiveScopedOpts?.trace === true,
+            })
+          }
+          return runEffectFast(eff, activeEnv?.holder ?? getEmptyRuntimeHolder(), ictx, opts)
+        }
+        return out as HandlerReturn | Promise<HandlerReturn>
       }
-      return out as HandlerReturn | Promise<HandlerReturn>
+
+      setEffectRouteMeta(wrapped, {
+        rawHandler: targetFn,
+        ...(effectiveScopedOpts !== undefined && { scopedOpts: effectiveScopedOpts }),
+        ...(effectiveOwnHolder !== undefined && { ownHolder: effectiveOwnHolder }),
+      })
+      return wrapped
     }
 
-    if (!hasOwnLayer && !hasOwnErrors) {
-      ;(wrapped as unknown as Record<PropertyKey, unknown>)[RAW_EFFECT_HANDLER] = composedBase
-    }
+    const baseRoute = rb.handle(
+      wrapRouteEffect(fn, this.#path) as unknown as (
+        ctx: HandlerCtx,
+      ) => HandlerReturn | Promise<HandlerReturn>,
+    )
 
-    return rb.handle(wrapped) as unknown as CallableRoute<
-      M,
-      Params,
-      Query,
-      Body,
-      HeadersT,
-      HandlerReturn
-    >
+    const finalRoute =
+      s.middleware.length > 0
+        ? applyMixedMiddleware(baseRoute, s.middleware, this.#path, wrapRouteEffect, this.#path)
+        : baseRoute
+
+    return finalRoute as unknown as TypedRoute<M, Params, Query, Body, HeadersT, HandlerReturn>
   }
 }
-
-/** Internal symbol carrying the unwrapped Effect handler before plugin binding. */
-export const RAW_EFFECT_HANDLER: unique symbol = Symbol.for(
-  "@hyper/effect/RawHandler",
-) as unknown as typeof RAW_EFFECT_HANDLER
 
 /** Effect-native `route` factory mirroring `@hyper/core`'s `route`. */
 export const effectRoute: {

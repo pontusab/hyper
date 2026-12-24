@@ -1,0 +1,236 @@
+/**
+ * Fail-closed sub-app mounting for `Hyper.use(prefix, subApp)`.
+ *
+ * Root-only configuration (`defineEnv()`, `security`, `formatError`, `websocket`,
+ * app-wide plugin hooks) throws at mount time rather than being silently dropped,
+ * while scoped `decorate()`, `derive()`, plugin `dispose`, and per-route hooks
+ * (`before`, `after`, `onError`) stay strictly isolated to the mounted prefix.
+ */
+
+import { coerce } from "../http/response.ts"
+import { currentEnv } from "../schema/env.ts"
+import { isThenable } from "../schema/standard.ts"
+import type { AppContext, HandlerReturn, HyperApp, Route } from "../types.ts"
+import { type Middleware, applyMiddleware, tagMiddleware } from "./middleware.ts"
+import type { HyperPlugin, PluginDeriveFn } from "./plugins.ts"
+
+export interface MountedSubApp {
+  readonly routes: Route[]
+  readonly rootPlugins: HyperPlugin[]
+}
+
+export function mountSubApp(
+  built: HyperApp,
+  parentPrefix: string,
+  parentMiddleware: readonly Middleware[],
+  joinPaths: (prefix: string, rest: string) => string,
+): MountedSubApp {
+  const subCfg = built.config
+
+  if (subCfg.security && Object.keys(subCfg.security).length > 0) {
+    throw new Error(
+      "Hyper.use: mounted sub-app overrides `security`, which only applies to the root app. " +
+        "Why: silently dropping security overrides can weaken protection without warning. " +
+        "Fix: configure `security` on the root app instead.",
+    )
+  }
+  if (subCfg.formatError !== undefined) {
+    throw new Error(
+      "Hyper.use: mounted sub-app sets `formatError`, which only applies to the root app. " +
+        "Why: error formatting is app-wide and silently dropping it would change wire responses without warning. " +
+        "Fix: configure `formatError` on the root app instead.",
+    )
+  }
+  if (subCfg.websocket !== undefined) {
+    throw new Error(
+      "Hyper.use: mounted sub-app sets `websocket` server limits, which only apply to the root app. " +
+        "Why: `Bun.serve({ websocket })` options are server-wide. " +
+        "Fix: configure `websocket` options on the root app (`.ws()` routes themselves mount normally on sub-apps).",
+    )
+  }
+
+  const scopedPlugins: HyperPlugin[] = []
+  const subDerives: PluginDeriveFn[] = []
+  const rootPlugins: HyperPlugin[] = []
+
+  for (const p of subCfg.plugins ?? []) {
+    if (p.loadEnv !== undefined) {
+      throw new Error(
+        "Hyper.use: mounted sub-app declares `env`, which only runs on the root app. " +
+          "Why: silently dropping it leaves env unvalidated and `useEnv()` empty. " +
+          "Fix: declare `env` on the root app instead.",
+      )
+    }
+
+    const appWide: string[] = []
+    if (p.request?.preRoute) appWide.push("request.preRoute")
+    if (p.request?.onNotFound) appWide.push("request.onNotFound")
+    if (p.request?.onResponse) appWide.push("request.onResponse")
+    if (p.context && p.scope !== "scoped") appWide.push("context")
+    if (p.build) appWide.push("build")
+    if (appWide.length > 0 || p.scope === "root") {
+      throw new Error(
+        `Hyper.use: mounted sub-app has plugin "${p.name}" with app-wide hooks (${appWide.join(", ") || "root"}). ` +
+          "Why: silently dropping them disables protection such as webhook checks, CORS, or CSP, and they can't be scoped to a mounted prefix. " +
+          `Fix: register "${p.name}" on the root app instead.`,
+      )
+    }
+
+    if (p.scope === "scoped" && p.context) {
+      // Scoped `decorate()` plugins run once at parent boot and dispose on parent shutdown.
+      rootPlugins.push(p)
+    } else if (p.dispose) {
+      rootPlugins.push({ name: p.name, dispose: p.dispose })
+    }
+
+    if (p.derive) subDerives.push(p.derive)
+    if (p.request?.before || p.request?.after || p.request?.onError) {
+      scopedPlugins.push(p)
+    }
+  }
+
+  const deriveMw = subDerives.length > 0 ? wrapSubDerives(subDerives) : null
+  const routes: Route[] = []
+  for (const r of built.routeList) {
+    const combined = joinPaths(parentPrefix, r.path)
+    const prefixedRoute = combined === r.path ? r : { ...r, path: combined }
+    const subWrappers: Middleware[] = []
+    if (deriveMw !== null) subWrappers.push(deriveMw)
+    for (const p of scopedPlugins) {
+      subWrappers.push(wrapSubPluginHooks(p, prefixedRoute))
+    }
+    const wrapped = subWrappers.length > 0 ? applyMiddleware(r, subWrappers, combined) : r
+    routes.push(applyMiddleware(wrapped, parentMiddleware, combined))
+  }
+
+  return { routes, rootPlugins }
+}
+
+function copyOwnProps(target: Record<string, unknown>, source: object): void {
+  const rec = source as Record<string, unknown>
+  const keys = Object.keys(rec)
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!
+    target[k] = rec[k]
+  }
+}
+
+function wrapSubDerives(derives: readonly PluginDeriveFn[]): Middleware {
+  const mw: Middleware = ({ req, ctx, next }) => {
+    const env = currentEnv()
+    const target = ctx as unknown as Record<string, unknown>
+    for (let i = 0; i < derives.length; i++) {
+      const added = derives[i]!({ ctx, env, req })
+      if (isThenable<object>(added)) {
+        return finishSubDerives(added, derives, i + 1, target, ctx, env, req, next)
+      }
+      if (added && typeof added === "object") copyOwnProps(target, added)
+    }
+    return next()
+  }
+  return tagMiddleware(mw, "@hyper/core:derive")
+}
+
+async function finishSubDerives(
+  first: PromiseLike<object>,
+  derives: readonly PluginDeriveFn[],
+  startIndex: number,
+  target: Record<string, unknown>,
+  ctx: AppContext,
+  env: Record<string, unknown>,
+  req: Request,
+  next: () => HandlerReturn | Promise<HandlerReturn>,
+): Promise<HandlerReturn> {
+  const firstVal = await first
+  if (firstVal && typeof firstVal === "object") copyOwnProps(target, firstVal)
+  for (let i = startIndex; i < derives.length; i++) {
+    const added = await derives[i]!({ ctx, env, req })
+    if (added && typeof added === "object") copyOwnProps(target, added)
+  }
+  return next()
+}
+
+function wrapSubPluginHooks(plugin: HyperPlugin, baseRoute: Route): Middleware {
+  const before = plugin.request?.before
+  const after = plugin.request?.after
+  const onError = plugin.request?.onError
+
+  const runError = (
+    req: Request,
+    ctx: AppContext,
+    error: unknown,
+    route: Route,
+  ): Promise<never> | never => {
+    if (!onError) throw error
+    try {
+      const r = onError({ req, ctx, error, route })
+      if (isThenable(r)) {
+        return Promise.resolve(r).then(
+          () => {
+            throw error
+          },
+          (hookError) => {
+            console.error("hyper: onError hook failed", hookError)
+            throw error
+          },
+        )
+      }
+    } catch (hookError) {
+      console.error("hyper: onError hook failed", hookError)
+    }
+    throw error
+  }
+
+  const finish = (
+    req: Request,
+    ctx: AppContext,
+    out: HandlerReturn,
+    route: Route,
+  ): HandlerReturn | Promise<HandlerReturn> => {
+    if (!after) return out
+    const res = out instanceof Response ? out : coerce(out, false)
+    const r = after({ req, ctx, res, route })
+    return isThenable(r) ? Promise.resolve(r).then(() => res) : res
+  }
+
+  const mw: Middleware = ({ req, ctx, path, next }) => {
+    const route = path === baseRoute.path ? baseRoute : { ...baseRoute, path }
+    const invokeNext = (): HandlerReturn | Promise<HandlerReturn> => {
+      let out: HandlerReturn | Promise<HandlerReturn>
+      try {
+        out = next()
+      } catch (error) {
+        return runError(req, ctx, error, route)
+      }
+      if (isThenable<HandlerReturn>(out)) {
+        return Promise.resolve(out)
+          .then((v) => finish(req, ctx, v, route))
+          .catch((error) => runError(req, ctx, error, route))
+      }
+      try {
+        const done = finish(req, ctx, out, route)
+        if (isThenable<HandlerReturn>(done)) {
+          return Promise.resolve(done).catch((error) => runError(req, ctx, error, route))
+        }
+        return done
+      } catch (error) {
+        return runError(req, ctx, error, route)
+      }
+    }
+
+    if (!before) return invokeNext()
+    try {
+      const b = before({ req, ctx, route })
+      if (isThenable(b)) {
+        return Promise.resolve(b).then(
+          () => invokeNext(),
+          (error) => runError(req, ctx, error, route),
+        )
+      }
+    } catch (error) {
+      return runError(req, ctx, error, route)
+    }
+    return invokeNext()
+  }
+  return tagMiddleware(mw, plugin.name)
+}

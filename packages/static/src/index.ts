@@ -13,9 +13,9 @@
  *   new Hyper().use(staticFiles({ root: "./public", spa: true }))
  */
 
-import { realpath, stat } from "node:fs/promises"
-import { resolve, sep } from "node:path"
-import { type HyperPlugin, acceptsEncoding, requestPathname } from "@hyper/core"
+import { type HyperPlugin, requestPathname } from "@hyper/core"
+import { buildDefaultCacheControl, createFileResponder } from "./http.ts"
+import { type DotfilesPolicy, createSandbox, hasDotSegment, statSafe } from "./sandbox.ts"
 
 export interface StaticConfig {
   /** Directory on disk to serve files from. */
@@ -30,7 +30,7 @@ export interface StaticConfig {
    */
   readonly spa?: boolean | string
   /** How to handle dotfile path segments (e.g. `.env`, `.git`). Default: "deny". */
-  readonly dotfiles?: "deny" | "ignore" | "allow"
+  readonly dotfiles?: DotfilesPolicy
   /** Emit weak ETags (`size-mtime`) and respond `304` to `If-None-Match`. Default: true. */
   readonly etag?: boolean
   /** Emit `Last-Modified` and respond `304` to `If-Modified-Since`. Default: true. */
@@ -59,96 +59,13 @@ export interface StaticConfig {
   readonly headers?: Readonly<Record<string, string>>
 }
 
-const PRECOMPRESSED_CANDIDATES: ReadonlyArray<readonly [string, string]> = [
-  ["zstd", ".zst"],
-  ["br", ".br"],
-  ["gzip", ".gz"],
-]
-
 function normalizePrefix(prefix: string | undefined): string {
   if (!prefix || prefix === "/") return "/"
-  let p = prefix.startsWith("/") ? prefix : `/${prefix}`
-  while (p.length > 1 && p.endsWith("/")) p = p.slice(0, -1)
-  return p
-}
-
-function hasDotSegment(relPath: string): boolean {
-  let start = 0
-  const len = relPath.length
-  while (start < len) {
-    let end = relPath.indexOf("/", start)
-    if (end === -1) end = len
-    if (end > start && relPath.charCodeAt(start) === 46 /* '.' */) {
-      return true
-    }
-    start = end + 1
+  let normalized = prefix.startsWith("/") ? prefix : `/${prefix}`
+  while (normalized.length > 1 && normalized.endsWith("/")) {
+    normalized = normalized.slice(0, -1)
   }
-  return false
-}
-
-function matchesIfNoneMatch(header: string, etag: string): boolean {
-  const trimmed = header.trim()
-  if (trimmed === "*") return true
-  const target = etag.startsWith("W/") ? etag.slice(2) : etag
-  let start = 0
-  const len = trimmed.length
-  while (start < len) {
-    let end = trimmed.indexOf(",", start)
-    if (end === -1) end = len
-    let tag = trimmed.slice(start, end).trim()
-    if (tag.startsWith("W/")) tag = tag.slice(2)
-    if (tag === target) return true
-    start = end + 1
-  }
-  return false
-}
-
-function parseByteRange(
-  rangeHeader: string,
-  size: number,
-): { readonly start: number; readonly end: number } | "invalid" | null {
-  if (!rangeHeader.startsWith("bytes=")) return null
-  const spec = rangeHeader.slice(6).trim()
-  // Only single-range requests are served as 206; multi-range falls back to full body.
-  if (spec.includes(",")) return null
-  const dash = spec.indexOf("-")
-  if (dash === -1) return "invalid"
-  const startStr = spec.slice(0, dash).trim()
-  const endStr = spec.slice(dash + 1).trim()
-
-  let start: number
-  let end: number
-  if (startStr === "") {
-    const suffix = Number(endStr)
-    if (!Number.isInteger(suffix) || suffix <= 0) return "invalid"
-    start = Math.max(0, size - suffix)
-    end = size - 1
-  } else {
-    start = Number(startStr)
-    if (!Number.isInteger(start) || start < 0) return "invalid"
-    if (endStr === "") {
-      end = size - 1
-    } else {
-      end = Number(endStr)
-      if (!Number.isInteger(end) || end < start) return "invalid"
-      if (end >= size) end = size - 1
-    }
-  }
-  if (start >= size || start > end) return "invalid"
-  return { start, end }
-}
-
-function buildDefaultCacheControl(maxAge: number, immutable: boolean): string | null {
-  if (maxAge <= 0 && !immutable) return null
-  return immutable ? `public, max-age=${maxAge}, immutable` : `public, max-age=${maxAge}`
-}
-
-async function statSafe(path: string): Promise<import("node:fs").Stats | null> {
-  try {
-    return await stat(path)
-  } catch {
-    return null
-  }
+  return normalized
 }
 
 /**
@@ -177,26 +94,8 @@ function createHandler(
     )
   }
 
-  const rootDir = resolve(config.root)
-  const rootPrefix = rootDir.endsWith(sep) ? rootDir : rootDir + sep
-  const followSymlinks = config.followSymlinks === true
-  let realRootPromise: Promise<string> | null = null
-  const getRealRoot = (): Promise<string> => {
-    if (realRootPromise === null) {
-      realRootPromise = realpath(rootDir).catch(() => rootDir)
-    }
-    return realRootPromise
-  }
-  const isInsideRealRoot = async (absPath: string): Promise<boolean> => {
-    if (followSymlinks) return true
-    try {
-      const [realRoot, realTarget] = await Promise.all([getRealRoot(), realpath(absPath)])
-      const realPrefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep
-      return realTarget === realRoot || realTarget.startsWith(realPrefix)
-    } catch {
-      return false
-    }
-  }
+  const dotfiles = config.dotfiles ?? "deny"
+  const sandbox = createSandbox(config.root, config.followSymlinks === true, dotfiles)
   const prefix = normalizePrefix(config.prefix)
   const prefixWithSlash = prefix === "/" ? "/" : `${prefix}/`
   const indexFiles: readonly string[] =
@@ -209,130 +108,20 @@ function createHandler(
           : config.index
   const spaFallback =
     config.spa === true ? "index.html" : typeof config.spa === "string" ? config.spa : null
-  const dotfiles = config.dotfiles ?? "deny"
-  const useEtag = config.etag ?? true
-  const useLastModified = config.lastModified ?? true
-  const precompressed = config.precompressed ?? false
-  const enableRange = config.range ?? true
-  const defaultCacheControl =
-    typeof config.cacheControl === "string"
-      ? config.cacheControl
-      : buildDefaultCacheControl(config.maxAge ?? 0, config.immutable ?? false)
-  const cacheControlFn = typeof config.cacheControl === "function" ? config.cacheControl : null
-  const extraHeaderEntries: ReadonlyArray<readonly [string, string]> = config.headers
-    ? Object.entries(config.headers)
-    : []
 
-  const resolveSafe = (rel: string): string | null => {
-    const abs = resolve(rootDir, rel)
-    if (abs !== rootDir && !abs.startsWith(rootPrefix)) return null
-    return abs
-  }
-
-  const respondFile = async (
-    req: Request,
-    absPath: string,
-    relPath: string,
-    fileStat: import("node:fs").Stats,
-    isHead: boolean,
-  ): Promise<Response> => {
-    let servePath = absPath
-    let serveSize = fileStat.size
-    let encoding: string | null = null
-
-    if (precompressed) {
-      const rawAe = req.headers.get("accept-encoding")
-      if (rawAe) {
-        const accepted = PRECOMPRESSED_CANDIDATES.filter(([name]) => acceptsEncoding(rawAe, name))
-        const stats = await Promise.all(accepted.map(([, ext]) => statSafe(absPath + ext)))
-        // Whole seconds, because some file systems and archives store no more than that.
-        const sourceSec = Math.floor(fileStat.mtimeMs / 1000)
-        for (const [i, compStat] of stats.entries()) {
-          if (!compStat?.isFile() || compStat.size >= serveSize) continue
-          if (Math.floor(compStat.mtimeMs / 1000) < sourceSec) continue
-          const candidate = absPath + accepted[i]![1]
-          if (!(await isInsideRealRoot(candidate))) continue
-          servePath = candidate
-          serveSize = compStat.size
-          encoding = accepted[i]![0]
-        }
-      }
-    }
-
-    const headers = new Headers()
-    const baseFile = Bun.file(absPath)
-    if (baseFile.type) headers.set("content-type", baseFile.type)
-
-    const cc = cacheControlFn ? cacheControlFn(relPath) : defaultCacheControl
-    if (cc) headers.set("cache-control", cc)
-
-    if (encoding !== null) {
-      headers.set("content-encoding", encoding)
-      headers.append("vary", "Accept-Encoding")
-    } else if (precompressed) {
-      headers.append("vary", "Accept-Encoding")
-    }
-
-    for (let i = 0; i < extraHeaderEntries.length; i++) {
-      const pair = extraHeaderEntries[i]!
-      headers.set(pair[0], pair[1])
-    }
-
-    const mtimeMs = Math.floor(fileStat.mtimeMs)
-    const etagVal = useEtag
-      ? `W/"${serveSize.toString(16)}-${mtimeMs.toString(16)}${encoding ? `-${encoding}` : ""}"`
-      : null
-    if (etagVal !== null) headers.set("etag", etagVal)
-
-    const lastModStr = useLastModified ? new Date(mtimeMs).toUTCString() : null
-    if (lastModStr !== null) headers.set("last-modified", lastModStr)
-
-    // Conditional GET / HEAD checks
-    const inm = req.headers.get("if-none-match")
-    if (etagVal !== null && inm !== null && matchesIfNoneMatch(inm, etagVal)) {
-      return new Response(null, { status: 304, headers })
-    }
-    if (inm === null && lastModStr !== null) {
-      const ims = req.headers.get("if-modified-since")
-      if (ims !== null) {
-        const imsTime = Date.parse(ims)
-        if (!Number.isNaN(imsTime) && Math.floor(mtimeMs / 1000) * 1000 <= imsTime) {
-          return new Response(null, { status: 304, headers })
-        }
-      }
-    }
-
-    if (enableRange) headers.set("accept-ranges", "bytes")
-
-    const fileHandle = servePath === absPath ? baseFile : Bun.file(servePath)
-
-    if (enableRange && serveSize > 0) {
-      const rangeHeader = req.headers.get("range")
-      // A client resuming a download sends the date it has. If the file changed since, a part of
-      // the new one would be glued to the old one. Weak ETags aren't exact enough to compare.
-      const ifRange = req.headers.get("if-range")
-      const unchanged = ifRange === null || ifRange === headers.get("last-modified")
-      if (rangeHeader !== null && unchanged) {
-        const parsed = parseByteRange(rangeHeader, serveSize)
-        if (parsed === "invalid") {
-          headers.set("content-range", `bytes */${serveSize}`)
-          return new Response(null, { status: 416, headers })
-        }
-        if (parsed !== null) {
-          const chunkLen = parsed.end - parsed.start + 1
-          headers.set("content-range", `bytes ${parsed.start}-${parsed.end}/${serveSize}`)
-          headers.set("content-length", chunkLen.toString())
-          return new Response(isHead ? null : fileHandle.slice(parsed.start, parsed.end + 1), {
-            status: 206,
-            headers,
-          })
-        }
-      }
-    }
-
-    headers.set("content-length", serveSize.toString())
-    return new Response(isHead ? null : fileHandle, { status: 200, headers })
-  }
+  const respondFile = createFileResponder({
+    sandbox,
+    useEtag: config.etag ?? true,
+    useLastModified: config.lastModified ?? true,
+    precompressed: config.precompressed ?? false,
+    enableRange: config.range ?? true,
+    defaultCacheControl:
+      typeof config.cacheControl === "string"
+        ? config.cacheControl
+        : buildDefaultCacheControl(config.maxAge ?? 0, config.immutable ?? false),
+    cacheControlFn: typeof config.cacheControl === "function" ? config.cacheControl : null,
+    extraHeaderEntries: config.headers ? Object.entries(config.headers) : [],
+  })
 
   return async (req, stage) => {
     const refuse = (text: string, status: number): Response | undefined =>
@@ -378,23 +167,27 @@ function createHandler(
       if (dotfiles === "ignore") return undefined
     }
 
-    const abs = resolveSafe(normalizedRel)
+    const abs = sandbox.resolveSafe(normalizedRel)
     if (abs === null) return refuse("Forbidden", 403)
 
-    const s = stage === "rest" ? null : await statSafe(abs)
-    if (s?.isFile()) {
-      if (!(await isInsideRealRoot(abs))) return new Response("Forbidden", { status: 403 })
-      return respondFile(req, abs, normalizedRel, s, isHead)
+    const fileStat = stage === "rest" ? null : await statSafe(abs)
+    if (fileStat?.isFile()) {
+      const targetCheck = await sandbox.checkTarget(abs)
+      if (targetCheck === "outside") return new Response("Forbidden", { status: 403 })
+      if (targetCheck === "dotfile") {
+        return dotfiles === "deny" ? new Response("Forbidden", { status: 403 }) : undefined
+      }
+      return respondFile(req, abs, normalizedRel, fileStat, isHead)
     }
 
-    if (s?.isDirectory() && indexFiles.length > 0) {
+    if (fileStat?.isDirectory() && indexFiles.length > 0) {
       for (let i = 0; i < indexFiles.length; i++) {
         const idxName = indexFiles[i]!
         const idxRel = normalizedRel ? `${normalizedRel.replace(/\/+$/, "")}/${idxName}` : idxName
-        const idxAbs = resolveSafe(idxRel)
+        const idxAbs = sandbox.resolveSafe(idxRel)
         if (idxAbs === null) continue
         const idxStat = await statSafe(idxAbs)
-        if (idxStat?.isFile() && (await isInsideRealRoot(idxAbs))) {
+        if (idxStat?.isFile() && (await sandbox.checkTarget(idxAbs)) === "ok") {
           return respondFile(req, idxAbs, idxRel, idxStat, isHead)
         }
       }
@@ -405,10 +198,10 @@ function createHandler(
       const lastSeg = lastSlash === -1 ? normalizedRel : normalizedRel.slice(lastSlash + 1)
       // Do not serve SPA HTML for missing asset files with extensions (e.g. `.js`, `.css`, `.png`).
       if (!lastSeg.includes(".")) {
-        const spaAbs = resolveSafe(spaFallback)
+        const spaAbs = sandbox.resolveSafe(spaFallback)
         if (spaAbs !== null) {
           const spaStat = await statSafe(spaAbs)
-          if (spaStat?.isFile() && (await isInsideRealRoot(spaAbs))) {
+          if (spaStat?.isFile() && (await sandbox.checkTarget(spaAbs)) === "ok") {
             return respondFile(req, spaAbs, spaFallback, spaStat, isHead)
           }
         }

@@ -16,7 +16,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test"
 import { Hyper, group, hyper, ok, route } from "../index.ts"
-import type { StandardSchemaV1 } from "../standard-schema.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
 
 // ---------------------------------------------------------------------
 // Basic verbs + string shortcut

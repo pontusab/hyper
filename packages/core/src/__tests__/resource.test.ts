@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, resource, route, runExamples } from "../index.ts"
+import { app, invoke, resource, route, runExamples, toMCPManifest, toOpenAPI } from "../index.ts"
 
 describe("resource()", () => {
   test("emits list/get/create/update/remove when handlers provided", async () => {
@@ -31,14 +31,14 @@ describe("resource()", () => {
       "POST /users",
     ])
 
-    const list = await a.invoke({ method: "GET", path: "/users" })
+    const list = await invoke(a, { method: "GET", path: "/users" })
     expect(list.status).toBe(200)
     expect((list.data as { id: string }[])[0]!.id).toBe("u1")
 
-    const get = await a.invoke({ method: "GET", path: "/users/:id", params: { id: "u1" } })
+    const get = await invoke(a, { method: "GET", path: "/users/:id", params: { id: "u1" } })
     expect((get.data as { name: string }).name).toBe("Ada")
 
-    const mcp = a.toMCPManifest()
+    const mcp = toMCPManifest(a)
     expect(mcp.tools.map((t) => t.name).sort()).toEqual([
       "users.create",
       "users.get",
@@ -57,7 +57,7 @@ describe(".deprecated() / .version() / .example()", () => {
     const a = app({ routes: [r] })
     const res = await a.fetch(new Request("http://local/legacy"))
     expect(res.headers.get("Sunset")).toBeTruthy()
-    const oa = a.toOpenAPI()
+    const oa = toOpenAPI(a)
     expect(oa.paths["/legacy"]!.get?.deprecated).toBe(true)
   })
 

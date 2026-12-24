@@ -13,10 +13,12 @@ import {
   clientIp,
   file,
   group,
+  invoke,
   redirect,
   requestPathname,
   route,
   setClientIp,
+  timingSafeEqualStr,
   sse,
 } from "../index.ts"
 
@@ -229,7 +231,7 @@ describe("invoke()", () => {
       .get("/profile", { meta: { internal: true } }, () => "internal")
     for (const id of ["..", ".", ""]) {
       await expect(
-        a.invoke({ method: "GET", path: "/users/:id/profile", params: { id } }),
+        invoke(a, { method: "GET", path: "/users/:id/profile", params: { id } }),
       ).rejects.toThrow("Path param")
     }
   })
@@ -467,5 +469,21 @@ describe("boundary hardening", () => {
     const a = new Hyper().get("/r", ({ query }) => redirect(String(query.to ?? "/")))
     const bad = await a.fetch(new Request("http://local/r?to=https://a.test%0d%0aX-Injected:1"))
     expect(bad.status).toBe(400)
+  })
+
+  test("timingSafeEqualStr handles multi-byte UTF-8 inputs of equal UTF-16 length without throwing", () => {
+    expect(timingSafeEqualStr("éa", "aa")).toBe(false)
+    expect(timingSafeEqualStr("éa", "éa")).toBe(true)
+    expect(timingSafeEqualStr("secret", "secret")).toBe(true)
+    expect(timingSafeEqualStr("secret", "secreX")).toBe(false)
+  })
+
+  test("static string shorthand respects security: { headers: false }", async () => {
+    const a = new Hyper({ security: { headers: false } }).get("/hi", "hello")
+    const res = await a.fetch(new Request("http://local/hi"))
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe("hello")
+    expect(res.headers.get("content-type")).toBe("text/plain; charset=utf-8")
+    expect(res.headers.get("x-content-type-options")).toBeNull()
   })
 })

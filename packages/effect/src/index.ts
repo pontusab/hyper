@@ -7,15 +7,10 @@
  * 3.1/3.2 projection, fiber-interrupting SSE/streaming, and `.withLayer()` tests.
  */
 
-// Plugin & Effect-native Hyper builder
-export {
-  EffectHyper,
-  HyperServer,
-  effectPlugin,
-  hyperEffect,
-  serveEffect,
-  serverLayer,
-} from "./plugin.ts"
+// Plugin, Effect-native Hyper builder, and server lifecycle
+export { EffectHyper } from "./hyper.ts"
+export { effectPlugin, hyperEffect } from "./plugin.ts"
+export { HyperServer, serveEffect, serverLayer } from "./server.ts"
 export type {
   EffectAnyHandlerReturn,
   EffectPlugin,
@@ -34,7 +29,7 @@ export type {
   RouteProvidedServices,
   ServeEffectTarget,
   TypedEffectErrorMap,
-} from "./plugin.ts"
+} from "./types.ts"
 
 // Per-route builders & handler wrapper
 export { EffectRouteBuilder, effectHandler, effectRoute } from "./route.ts"

@@ -67,6 +67,18 @@ describe("wrapBunSql", () => {
   test("works without a logger", async () => {
     expect([...(await wrapBunSql(raw, () => undefined)`SELECT 1 AS x`)]).toEqual([{ x: 1 }])
   })
+
+  test("preserves this-binding for non-intercepted methods on target objects", () => {
+    const { getLog } = recorder()
+    const fnWithMethod = Object.assign(() => {}, {
+      marker: "ok",
+      checkThis() {
+        return this.marker
+      },
+    })
+    const wrapped = wrapBunSql(fnWithMethod, getLog)
+    expect(wrapped.checkThis()).toBe("ok")
+  })
 })
 
 test("wrapQueries times methods and keeps classes with private fields working", async () => {
@@ -91,6 +103,26 @@ test("wrapQueries times methods and keeps classes with private fields working", 
     ["list", "info"],
     ["fail", "error"],
   ])
+})
+
+test("wrapQueries captures getLog() at invocation time", async () => {
+  const { events, getLog } = recorder()
+  let active: ReturnType<typeof getLog> = getLog()
+  const repo = wrapQueries(
+    {
+      async slow() {
+        await Bun.sleep(10)
+        return "done"
+      },
+    },
+    () => active,
+  )
+  const pending = repo.slow()
+  // Clear ambient logger before the promise settles; invocation-time logger must still record.
+  active = undefined
+  expect(await pending).toBe("done")
+  expect(events).toHaveLength(1)
+  expect(events[0]!.method).toBe("slow")
 })
 
 test("the Prisma extension times queries and rethrows", async () => {
@@ -146,5 +178,51 @@ describe("wrapAiModel", () => {
       })
       expect(JSON.stringify(events[i])).not.toContain("hi")
     }
+  })
+
+  test("emits on mid-stream error, consumer cancel, and preserves private-slot method binding", async () => {
+    const { events, getLog } = recorder()
+    class PrivateModel {
+      readonly modelId = "m-priv"
+      readonly provider = "p"
+      #tag = "bound-ok"
+      getTag() {
+        return this.#tag
+      }
+      async doStream(mode: "error" | "cancel") {
+        let i = 0
+        return {
+          stream: new ReadableStream({
+            pull(controller) {
+              if (mode === "error" && i === 1) {
+                controller.error(new Error("stream broke"))
+                return
+              }
+              controller.enqueue({ type: "text", text: `chunk-${i++}` })
+            },
+          }),
+        }
+      }
+    }
+
+    const wrapped = wrapAiModel(new PrivateModel(), getLog)
+    expect(wrapped.getTag()).toBe("bound-ok")
+
+    // Mid-stream error
+    const errRes = await wrapped.doStream("error")
+    const errReader = errRes.stream.getReader()
+    expect((await errReader.read()).done).toBe(false)
+    await expect(errReader.read()).rejects.toThrow("stream broke")
+
+    // Mid-stream cancel
+    const cancelRes = await wrapped.doStream("cancel")
+    const cancelReader = cancelRes.stream.getReader()
+    await cancelReader.read()
+    await cancelReader.cancel("client left")
+
+    expect(events).toHaveLength(2)
+    expect(events[0]).toMatchObject({ kind: "stream", level: "error" })
+    expect(events[0]!.err).toContain("stream broke")
+    expect(events[1]).toMatchObject({ kind: "stream", level: "info" })
   })
 })

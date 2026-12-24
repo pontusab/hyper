@@ -244,4 +244,112 @@ describe("@hyper/static", () => {
       await rm(outside, { recursive: true, force: true })
     }
   })
+
+  test("does not poison realRootPromise when root is created after the first request", async () => {
+    const base = await mkdtemp(join(tmpdir(), "hyper-static-late-"))
+    const realParent = join(base, "real-parent")
+    const linkParent = join(base, "link-parent")
+    const lateRoot = join(linkParent, "public")
+    try {
+      await mkdir(realParent, { recursive: true })
+      await symlink(realParent, linkParent)
+
+      const app = new Hyper().use(staticFiles({ root: lateRoot }))
+
+      // First request before lateRoot exists should not poison realRootPromise.
+      const before = await app.fetch(new Request("http://local/hello.txt"))
+      expect(before.status).toBe(404)
+
+      await mkdir(join(realParent, "public"), { recursive: true })
+      await writeFile(join(realParent, "public", "hello.txt"), "hello-late")
+
+      const after = await app.fetch(new Request("http://local/hello.txt"))
+      expect(after.status).toBe(200)
+      expect(await after.text()).toBe("hello-late")
+    } finally {
+      await rm(base, { recursive: true, force: true })
+    }
+  })
+
+  test("blocks symlinks inside root pointing to dotfiles unless dotfiles: allow", async () => {
+    const dotLink = join(root, "public-alias.txt")
+    try {
+      await symlink(join(root, ".env"), dotLink)
+
+      const denied = new Hyper().use(staticFiles({ root }))
+      const resDenied = await denied.fetch(new Request("http://local/public-alias.txt"))
+      expect(resDenied.status).toBe(403)
+      expect(await resDenied.text()).not.toContain("SECRET=1")
+
+      const ignored = new Hyper().use(staticFiles({ root, dotfiles: "ignore" }))
+      const resIgnored = await ignored.fetch(new Request("http://local/public-alias.txt"))
+      expect(resIgnored.status).toBe(404)
+
+      const allowed = new Hyper().use(staticFiles({ root, dotfiles: "allow" }))
+      const resAllowed = await allowed.fetch(new Request("http://local/public-alias.txt"))
+      expect(resAllowed.status).toBe(200)
+      expect(await resAllowed.text()).toBe("SECRET=1")
+    } finally {
+      await rm(dotLink, { force: true })
+    }
+  })
+
+  test("merges config.headers safely: skips server and appends vary/set-cookie", async () => {
+    const app = new Hyper().use(
+      staticFiles({
+        root,
+        precompressed: true,
+        headers: {
+          Server: "secret-server/1.0",
+          Vary: "Origin",
+          "Set-Cookie": "a=1; Path=/",
+          "X-Frame-Options": "DENY",
+        },
+      }),
+    )
+
+    const res = await app.fetch(
+      new Request("http://local/app.js", { headers: { "accept-encoding": "gzip" } }),
+    )
+    expect(res.status).toBe(200)
+    expect(res.headers.get("server")).toBeNull()
+    expect(res.headers.get("vary")).toContain("Accept-Encoding")
+    expect(res.headers.get("vary")).toContain("Origin")
+    expect(res.headers.getSetCookie()).toContain("a=1; Path=/")
+    expect(res.headers.get("x-frame-options")).toBe("DENY")
+  })
+
+  test("416 returns minimal headers without content-encoding, etag, or immutable cache-control", async () => {
+    const app = new Hyper().use(
+      staticFiles({ root, precompressed: true, maxAge: 31_536_000, immutable: true }),
+    )
+
+    const res = await app.fetch(
+      new Request("http://local/app.js", {
+        headers: { "accept-encoding": "gzip", range: "bytes=999999-1000000" },
+      }),
+    )
+    expect(res.status).toBe(416)
+    expect(res.headers.get("content-range")).toMatch(/^bytes \*\/\d+$/)
+    expect(res.headers.get("accept-ranges")).toBe("bytes")
+    expect(res.headers.get("vary")).toBe("Accept-Encoding")
+    expect(res.headers.get("content-encoding")).toBeNull()
+    expect(res.headers.get("etag")).toBeNull()
+    expect(res.headers.get("cache-control")).toBeNull()
+  })
+
+  test("parseByteRange rejects hex, scientific notation, and unsafe integers with 416", async () => {
+    const app = new Hyper().use(staticFiles({ root }))
+    for (const badRange of [
+      "bytes=0x0-5",
+      "bytes=0-1e2",
+      "bytes=-1e1",
+      "bytes=99999999999999999999-",
+    ]) {
+      const res = await app.fetch(
+        new Request("http://local/sub/data.txt", { headers: { range: badRange } }),
+      )
+      expect(res.status, badRange).toBe(416)
+    }
+  })
 })

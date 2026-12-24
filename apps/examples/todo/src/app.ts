@@ -1,4 +1,4 @@
-import { type HyperApp, app, conflict, created, notFound, ok, route } from "@hyper/core"
+import { type HyperApp, app, conflict, created, decorate, notFound, ok, route } from "@hyper/core"
 import { log } from "@hyper/log"
 import { CreateTodo, TodoParams } from "./schemas.ts"
 import { type TodoStore, memoryStore } from "./store.ts"
@@ -43,8 +43,7 @@ const remove = route
 
 const a: HyperApp = app({
   routes: [health, list, create, toggle, remove],
-  decorate: [() => ({ store: memoryStore() })],
-  plugins: [log({ service: "todo-example" })],
+  plugins: [decorate(() => ({ store: memoryStore() })), log({ service: "todo-example" })],
 })
 
 export default a

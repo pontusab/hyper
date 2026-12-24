@@ -1,6 +1,6 @@
 {
   "name": "@hyper/sentry",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Reports unexpected errors to Sentry, named after the route.",
   "hyper": {

@@ -16,9 +16,7 @@ import {
 import { Cause, Data, Effect, Option, Result, Schema } from "effect"
 
 /** Brand symbol attached to Effect errors that carry native HTTP metadata. */
-export const HTTP_ERROR_BRAND: unique symbol = Symbol.for(
-  "@hyper/effect/HttpError",
-) as unknown as typeof HTTP_ERROR_BRAND
+export const HTTP_ERROR_BRAND: unique symbol = Symbol.for("@hyper/effect/HttpError")
 
 /** Fields accepted by `HttpError` and `TaggedHttpError`. */
 export interface HttpErrorFields {
@@ -39,7 +37,27 @@ export interface HttpErrorFields {
  * `Effect.catchTag("HttpError", ...)`, and `yield* Effect.fail(httpError(...))`
  * while automatically projecting to a Hyper wire error at the HTTP boundary.
  */
-export class HttpError extends Error {
+export interface HttpError extends Error {
+  readonly [HTTP_ERROR_BRAND]: true
+  readonly _tag: "HttpError"
+  readonly status: number
+  readonly code?: string
+  readonly why?: string
+  readonly fix?: string
+  readonly links?: readonly string[]
+  readonly details?: Record<string, unknown>
+  asEffect(): Effect.Effect<never, HttpError>
+  [Symbol.iterator](): Effect.EffectIterator<Effect.Effect<never, HttpError>>
+  toHyperError(): HyperError
+}
+
+export interface HttpErrorConstructor {
+  new (fields: HttpErrorFields): HttpError
+  readonly prototype: HttpError
+}
+
+export const HttpError: HttpErrorConstructor = class HttpError extends Error implements HttpError {
+  readonly [HTTP_ERROR_BRAND] = true as const
   readonly _tag = "HttpError" as const
   readonly status: number
   readonly code?: string
@@ -57,7 +75,6 @@ export class HttpError extends Error {
     if (fields.fix !== undefined) this.fix = fields.fix
     if (fields.links !== undefined) this.links = fields.links
     if (fields.details !== undefined) this.details = fields.details
-    ;(this as unknown as Record<PropertyKey, unknown>)[HTTP_ERROR_BRAND] = true
   }
 
   asEffect(): Effect.Effect<never, HttpError> {
@@ -340,12 +357,14 @@ export function causeToResponse(
     }
 
     if (Cause.isTimeoutError(err)) {
+      logUnhandled(err)
       return errorResponse(
         new HyperError({
           status: 504,
           code: "request_timeout",
-          message: err.message || "Operation timed out.",
+          message: "Operation timed out.",
           why: "An Effect timeout expired before the operation completed.",
+          cause: err,
         }),
       )
     }

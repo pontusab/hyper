@@ -1,29 +1,64 @@
-/** Effect-native middleware (`effectMiddleware`) and zero-generic context providers (`effectProvide`). */
+/** Effect-native middleware (`effectMiddleware`), providers (`effectProvide`), and mixed-chain composition. */
 
 import {
   type AppContext,
   type HandlerReturn,
+  type HttpMethod,
   type InternalHandlerCtx,
   type Middleware,
   type MiddlewareArgs,
+  type Route,
+  type RouteHandler,
+  applyMiddleware,
   isThenable,
+  middlewareTag,
+  tagMiddleware,
 } from "@hyper/core"
 import { type Context, Effect } from "effect"
-import { EffectRuntimeHolder, type RunEffectOptions, runEffectFast } from "./runtime.ts"
+import {
+  type EffectRouteMeta,
+  type RunEffectOptions,
+  getActiveEffectEnv,
+  getActiveFiberContext,
+  getEffectRouteMeta,
+  getEmptyRuntimeHolder,
+  mergeRunOpts,
+  restoreActiveFiberContext,
+  runEffectFast,
+  runEffectWithContext,
+  setActiveFiberContext,
+} from "./runtime.ts"
 import type { HyperRequestServices } from "./services.ts"
 
 /** Symbol tagging a Hyper `Middleware` that carries an Effect-native runner. */
-export const EFFECT_MIDDLEWARE_BRAND: unique symbol = Symbol.for(
-  "@hyper/effect/Middleware",
-) as unknown as typeof EFFECT_MIDDLEWARE_BRAND
+export const EFFECT_MIDDLEWARE_BRAND: unique symbol = Symbol.for("@hyper/effect/Middleware")
 
-const GeneratorFunctionCtor = Object.getPrototypeOf(function* () {}).constructor
+type AnyCtor = abstract new (...args: never[]) => unknown
+
+let generatorFunctionCtor: AnyCtor | undefined
 
 /** Runtime guard for native `function*` generator functions. */
 export function isGeneratorFunction(
   u: unknown,
 ): u is (...args: readonly any[]) => Generator<any, any, any> {
-  return typeof u === "function" && u instanceof GeneratorFunctionCtor
+  if (typeof u !== "function") return false
+  generatorFunctionCtor ??= Object.getPrototypeOf(function* () {}).constructor as AnyCtor
+  return u instanceof generatorFunctionCtor
+}
+
+/** Normalize a direct `Effect`, native `function*` generator, or plain function into a callable function. */
+export function normalizeEffectFn<Args extends readonly unknown[], Out>(
+  fnOrEffect:
+    | ((...args: Args) => Out | Generator<Effect.Effect<any, any, any>, any, any>)
+    | Effect.Effect<any, any, any>,
+): (...args: Args) => Out {
+  if (Effect.isEffect(fnOrEffect)) {
+    return () => fnOrEffect as unknown as Out
+  }
+  if (isGeneratorFunction(fnOrEffect)) {
+    return Effect.fnUntraced(fnOrEffect) as unknown as (...args: Args) => Out
+  }
+  return fnOrEffect as (...args: Args) => Out
 }
 
 /** Arguments passed to an `effectMiddleware` function. */
@@ -82,8 +117,7 @@ export function isEffectMiddleware(u: unknown): u is EffectMiddleware {
   )
 }
 
-/** Lift a Hyper handler return (`Effect | Promise | value`) into an `Effect`. */
-export function liftToEffect(value: unknown): Effect.Effect<HandlerReturn, unknown, unknown> {
+function liftToEffect(value: unknown): Effect.Effect<HandlerReturn, unknown, unknown> {
   if (Effect.isEffect(value)) {
     return value as Effect.Effect<HandlerReturn, unknown, unknown>
   }
@@ -96,8 +130,6 @@ export function liftToEffect(value: unknown): Effect.Effect<HandlerReturn, unkno
   return Effect.succeed(value as HandlerReturn)
 }
 
-const DEFAULT_FALLBACK_HOLDER = new EffectRuntimeHolder<never>()
-
 /** Define Effect-native before/after middleware wrapping `next()` (`function*` or `Effect`-returning). */
 export function effectMiddleware<
   RReq = never,
@@ -109,60 +141,77 @@ export function effectMiddleware<
   fn: EffectMiddlewareFn<C, I, E, RReq | HyperRequestServices>,
   fallbackOpts?: RunEffectOptions,
 ): EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides, E> {
-  const normalizedFn: (
-    args: EffectMiddlewareArgs<C, I>,
-  ) => Effect.Effect<HandlerReturn, unknown, unknown> = isGeneratorFunction(fn)
-    ? (Effect.fnUntraced(fn) as unknown as (
-        args: EffectMiddlewareArgs<C, I>,
-      ) => Effect.Effect<HandlerReturn, unknown, unknown>)
-    : (fn as (args: EffectMiddlewareArgs<C, I>) => Effect.Effect<HandlerReturn, unknown, unknown>)
+  const normalizedFn = normalizeEffectFn<
+    [EffectMiddlewareArgs<C, I>],
+    Effect.Effect<HandlerReturn, unknown, unknown>
+  >(fn)
 
   // Fallback wrapper when mounted directly onto a plain Hyper route.
   const mw: Middleware<C, I> = (args: MiddlewareArgs<C, I>) => {
+    let cachedUrl: URL | undefined
+    let cachedCookies: Bun.CookieMap | undefined
+    let cachedResponseHeaders: Headers | undefined
+
     const ictx: InternalHandlerCtx = isInternalHandlerCtx(args.input)
       ? args.input
       : {
           req: args.req,
           get url() {
-            return new URL(args.req.url)
+            return (cachedUrl ??= new URL(args.req.url))
           },
           params: args.params,
           query: undefined,
           headers: undefined,
           body: undefined,
           ctx: args.ctx as unknown as AppContext,
-          cookies: () => new Bun.CookieMap(args.req.headers.get("cookie") ?? ""),
-          responseHeaders: new Headers(),
+          cookies: () =>
+            (cachedCookies ??= new Bun.CookieMap(args.req.headers.get("cookie") ?? "")),
+          get responseHeaders() {
+            return (cachedResponseHeaders ??= new Headers())
+          },
         }
 
-    const eff = normalizedFn({
-      ctx: args.ctx,
-      input: args.input,
-      req: args.req,
-      get url() {
-        return ictx.url
-      },
-      path: args.path,
-      params: args.params,
-      cookies: () => ictx.cookies(),
-      next: (mapped?: I) =>
-        Effect.suspend(() => {
-          try {
-            return liftToEffect(args.next(mapped))
-          } catch (e) {
-            return Effect.fail(e)
-          }
-        }) as Effect.Effect<HandlerReturn, unknown, never>,
+    const eff = Effect.suspend(() => {
+      try {
+        return normalizedFn({
+          ctx: args.ctx,
+          input: args.input,
+          req: args.req,
+          get url() {
+            return ictx.url
+          },
+          path: args.path,
+          params: args.params,
+          cookies: () => ictx.cookies(),
+          next: (mapped?: I) =>
+            Effect.suspend(() => {
+              try {
+                return liftToEffect(args.next(mapped))
+              } catch (e) {
+                return Effect.fail(e)
+              }
+            }) as Effect.Effect<HandlerReturn, unknown, never>,
+        })
+      } catch (e) {
+        return Effect.fail(e)
+      }
     })
 
-    return runEffectFast(eff, DEFAULT_FALLBACK_HOLDER, ictx, {
+    const activeEnv = getActiveEffectEnv(ictx)
+    const ownOpts: RunEffectOptions = {
       routePath: args.path,
       ...fallbackOpts,
-    })
+    }
+    const opts = activeEnv !== undefined ? mergeRunOpts(activeEnv.opts, ownOpts) : ownOpts
+    const activeFiberCtx = getActiveFiberContext(ictx)
+    if (activeFiberCtx !== undefined) {
+      return runEffectWithContext(eff, activeFiberCtx, ictx, { ...opts, trace: false })
+    }
+    return runEffectFast(eff, activeEnv?.holder ?? getEmptyRuntimeHolder(), ictx, opts)
   }
 
   ;(mw as unknown as Record<PropertyKey, unknown>)[EFFECT_MIDDLEWARE_BRAND] = normalizedFn
-  ;(mw as unknown as { __hyperTag?: string }).__hyperTag = fn.name || "effectMiddleware"
+  tagMiddleware(mw, fn.name || "effectMiddleware")
 
   return mw as unknown as EffectMiddleware<C, I, Exclude<RReq, HyperRequestServices>, RProvides, E>
 }
@@ -203,23 +252,25 @@ export function effectProvide<I, S, C = AppContext, In = unknown>(
   ) => Effect.Effect<S, any, any> | Generator<Effect.Effect<any, any, any>, S, any>,
   fallbackOpts?: RunEffectOptions,
 ): EffectMiddleware<C, In, any, I, any> {
-  const resolveValue: (args: EffectProvideArgs<C, In>) => Effect.Effect<S, unknown, unknown> =
-    isGeneratorFunction(fn)
-      ? (Effect.fnUntraced(fn) as unknown as (
-          args: EffectProvideArgs<C, In>,
-        ) => Effect.Effect<S, unknown, unknown>)
-      : (fn as (args: EffectProvideArgs<C, In>) => Effect.Effect<S, unknown, unknown>)
+  const resolveValue = normalizeEffectFn<
+    [EffectProvideArgs<C, In>],
+    Effect.Effect<S, unknown, unknown>
+  >(fn)
 
-  return effectMiddleware<unknown, I, C, In, unknown>(
+  const mw = effectMiddleware<unknown, I, C, In, unknown>(
     (args) =>
       Effect.flatMap(resolveValue(args), (value) =>
         Effect.provideService(args.next(), service, value),
       ),
     fallbackOpts,
   )
+  const label =
+    fn.name || (typeof service.key === "string" ? `effectProvide(${service.key})` : "effectProvide")
+  tagMiddleware(mw, label)
+  return mw
 }
 
-/** Compose Effect middlewares around a base handler in a single Effect fiber. */
+/** Compose Effect middlewares around a base handler in a single re-entrant Effect fiber. */
 export function composeEffectMiddlewares(
   middlewares: readonly EffectMiddleware[],
   baseHandler: (ictx: InternalHandlerCtx) => unknown,
@@ -245,26 +296,187 @@ export function composeEffectMiddlewares(
   ): Effect.Effect<HandlerReturn, unknown, unknown> {
     if (index >= len) return runLeaf(ictx)
     const fn = fns[index]!
-    return fn({
-      ctx: ictx.ctx,
-      input: currentInput,
-      req: ictx.req,
-      get url() {
-        return ictx.url
-      },
-      path,
-      params: ictx.params,
-      cookies: () => ictx.cookies(),
-      next: (mapped?: unknown) =>
-        dispatch(ictx, index + 1, mapped !== undefined ? mapped : currentInput) as Effect.Effect<
-          HandlerReturn,
-          unknown,
-          never
-        >,
+    return Effect.suspend(() => {
+      try {
+        return fn({
+          ctx: ictx.ctx,
+          input: currentInput,
+          req: ictx.req,
+          get url() {
+            return ictx.url
+          },
+          path,
+          params: ictx.params,
+          cookies: () => ictx.cookies(),
+          next: (mapped?: unknown) =>
+            dispatch(
+              ictx,
+              index + 1,
+              mapped !== undefined ? mapped : currentInput,
+            ) as Effect.Effect<HandlerReturn, unknown, never>,
+        })
+      } catch (e) {
+        return Effect.fail(e)
+      }
     })
   }
 
   return (ictx: InternalHandlerCtx) => dispatch(ictx, 0, ictx)
+}
+
+function bridgeEffectContextToPlain(
+  plainFn: (ictx: InternalHandlerCtx) => unknown,
+): (ictx: InternalHandlerCtx) => Effect.Effect<HandlerReturn, unknown, unknown> {
+  return (ictx) =>
+    Effect.flatMap(Effect.context<never>(), (currentCtx) =>
+      Effect.suspend(() => {
+        const prev = getActiveFiberContext(ictx)
+        setActiveFiberContext(ictx, currentCtx as Context.Context<unknown>)
+        let result: unknown
+        try {
+          result = plainFn(ictx)
+        } catch (e) {
+          restoreActiveFiberContext(ictx, prev)
+          return Effect.fail(e)
+        }
+        if (Effect.isEffect(result)) {
+          return (result as Effect.Effect<HandlerReturn, unknown, unknown>).pipe(
+            Effect.ensuring(Effect.sync(() => restoreActiveFiberContext(ictx, prev))),
+          )
+        }
+        if (isThenable<HandlerReturn>(result)) {
+          return Effect.tryPromise({
+            try: () => Promise.resolve(result),
+            catch: (e) => e,
+          }).pipe(Effect.ensuring(Effect.sync(() => restoreActiveFiberContext(ictx, prev))))
+        }
+        restoreActiveFiberContext(ictx, prev)
+        return Effect.succeed(result as HandlerReturn)
+      }),
+    )
+}
+
+function compilePlainSegment(
+  plainMws: readonly Middleware[],
+  inner: RouteHandler,
+  path: string,
+): RouteHandler {
+  const fakeRoute: Route = {
+    method: "GET",
+    path,
+    kind: "fn",
+    meta: {},
+    handler: inner,
+  }
+  return applyMiddleware(fakeRoute, plainMws, path).handler
+}
+
+type MiddlewareSegment =
+  | { readonly kind: "effect"; readonly items: EffectMiddleware[] }
+  | { readonly kind: "plain"; readonly items: Middleware[] }
+
+function groupMiddlewareSegments(
+  middlewares: readonly (Middleware | EffectMiddleware)[],
+): MiddlewareSegment[] {
+  const segments: MiddlewareSegment[] = []
+  for (const mw of middlewares) {
+    const kind = isEffectMiddleware(mw) ? "effect" : "plain"
+    const last = segments[segments.length - 1]
+    if (last !== undefined && last.kind === kind) {
+      ;(last.items as unknown[]).push(mw)
+    } else if (kind === "effect") {
+      segments.push({ kind: "effect", items: [mw as EffectMiddleware] })
+    } else {
+      segments.push({ kind: "plain", items: [mw as Middleware] })
+    }
+  }
+  return segments
+}
+
+/**
+ * Wrap a `Route` with an ordered mix of plain `Middleware` and `EffectMiddleware`,
+ * preserving exact registration order, single-fiber Effect segments, and `middlewareTags`.
+ */
+export function applyMixedMiddleware<M extends HttpMethod>(
+  route: Route<M>,
+  middleware: readonly (Middleware | EffectMiddleware)[],
+  fullPath: string,
+  wrapEffect: (
+    fn: (ictx: InternalHandlerCtx) => unknown,
+    path: string,
+    inheritedMeta?: Pick<EffectRouteMeta, "scopedOpts" | "ownHolder">,
+  ) => RouteHandler,
+  outputPath: string = route.path,
+): Route<M> {
+  if (middleware.length === 0) {
+    return route.path === outputPath ? route : { ...route, path: outputPath }
+  }
+
+  let hasEffect = false
+  for (let i = 0; i < middleware.length; i++) {
+    if (isEffectMiddleware(middleware[i])) {
+      hasEffect = true
+      break
+    }
+  }
+
+  if (!hasEffect) {
+    const wrapped = applyMiddleware(route, middleware as readonly Middleware[], fullPath)
+    return wrapped.path === outputPath ? wrapped : { ...wrapped, path: outputPath }
+  }
+
+  const meta = route.kind === "static" ? undefined : getEffectRouteMeta(route.handler)
+  const inheritedMeta: Pick<EffectRouteMeta, "scopedOpts" | "ownHolder"> | undefined =
+    meta !== undefined && (meta.scopedOpts !== undefined || meta.ownHolder !== undefined)
+      ? {
+          ...(meta.scopedOpts !== undefined && { scopedOpts: meta.scopedOpts }),
+          ...(meta.ownHolder !== undefined && { ownHolder: meta.ownHolder }),
+        }
+      : undefined
+
+  let currentHandler: (ictx: InternalHandlerCtx) => unknown
+  let currentIsRawEffect: boolean
+
+  if (route.kind === "static" && route.staticResponse !== undefined) {
+    const staticRes = route.staticResponse
+    currentHandler = () => staticRes.clone()
+    currentIsRawEffect = false
+  } else if (meta !== undefined) {
+    currentHandler = meta.rawHandler
+    currentIsRawEffect = true
+  } else {
+    currentHandler = route.handler as (ictx: InternalHandlerCtx) => unknown
+    currentIsRawEffect = false
+  }
+
+  const segments = groupMiddlewareSegments(middleware)
+  for (let i = segments.length - 1; i >= 0; i--) {
+    const seg = segments[i]!
+    if (seg.kind === "effect") {
+      const leaf = currentIsRawEffect ? currentHandler : bridgeEffectContextToPlain(currentHandler)
+      currentHandler = composeEffectMiddlewares(seg.items, leaf, fullPath)
+      currentIsRawEffect = true
+    } else {
+      const inner: RouteHandler = currentIsRawEffect
+        ? wrapEffect(currentHandler, fullPath, inheritedMeta)
+        : (currentHandler as RouteHandler)
+      currentHandler = compilePlainSegment(seg.items, inner, fullPath)
+      currentIsRawEffect = false
+    }
+  }
+
+  const finalHandler: RouteHandler = currentIsRawEffect
+    ? wrapEffect(currentHandler, fullPath, inheritedMeta)
+    : (currentHandler as RouteHandler)
+
+  const { staticResponse: _dropped, ...rest } = route
+  return {
+    ...rest,
+    path: outputPath,
+    kind: "fn",
+    handler: finalHandler,
+    middlewareTags: [...middleware.map(middlewareTag), ...(route.middlewareTags ?? [])],
+  }
 }
 
 function isInternalHandlerCtx(u: unknown): u is InternalHandlerCtx {

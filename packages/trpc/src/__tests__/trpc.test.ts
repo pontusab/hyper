@@ -1,5 +1,5 @@
 import { describe, expect, spyOn, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { app, invoke, route } from "@hyper/core"
 import { trpcHandler, trpcToHyper } from "../index.ts"
 
 // A fake router matching the structural shape tRPC exposes.
@@ -81,7 +81,7 @@ describe("trpcToHyper", () => {
     const router = fakeRouter()
     const routes = trpcToHyper(router, { prefix: "/trpc" })
     const a = app({ routes })
-    const res = await a.invoke({
+    const res = await invoke(a, {
       method: "POST",
       path: "/trpc/hello",
       body: { input: { name: "Ada" } },
@@ -104,7 +104,7 @@ describe("trpcHandler (route-mounted)", () => {
       }),
     )
     const a = app({ routes: [r] })
-    const res = await a.invoke({
+    const res = await invoke(a, {
       method: "POST",
       path: "/trpc/:proc",
       params: { proc: "bump" },
@@ -126,7 +126,7 @@ describe("trpcHandler (route-mounted)", () => {
       }),
     )
     const a = app({ routes: [r] })
-    const res = await a.invoke({
+    const res = await invoke(a, {
       method: "POST",
       path: "/trpc/:proc",
       params: { proc: "nope" },

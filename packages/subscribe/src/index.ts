@@ -12,7 +12,7 @@
  */
 
 import { route, sse } from "@hyper/core"
-import type { CallableRoute, RouteMeta, SseEvent } from "@hyper/core"
+import type { RouteMeta, SseEvent, TypedRoute } from "@hyper/core"
 
 export interface SubscribeEvent<T = unknown> {
   readonly event?: string
@@ -49,7 +49,7 @@ export function subscribe<T>(
   path: string,
   handler: SubscribeHandler<T>,
   opts: SubscribeOptions = {},
-): CallableRoute {
+): TypedRoute {
   const meta: RouteMeta = {
     ...(opts.name && { name: opts.name }),
     ...(opts.description && { description: opts.description }),
@@ -89,7 +89,7 @@ export function subscribe<T>(
         },
       }
       return sse(source, opts.keepAliveMs !== undefined ? { keepAliveMs: opts.keepAliveMs } : {})
-    }) as unknown as CallableRoute
+    }) as unknown as TypedRoute
 }
 
 /**

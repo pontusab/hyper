@@ -27,6 +27,7 @@ export const CATEGORY_ORDER: readonly ComponentCategory[] = [
 const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   core: "Core",
   effect: "Core",
+  env: "Core",
 
   "auth-jwt": "Auth & Security",
   "api-key": "Auth & Security",

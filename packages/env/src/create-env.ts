@@ -104,7 +104,7 @@ interface EnvMetaRecord {
   readonly clientKeys: ReadonlySet<string>
   readonly secretKeys: readonly string[]
   readonly schemas: Readonly<Record<string, StandardSchemaV1>>
-  readonly source: Readonly<Record<string, string | undefined>>
+  readonly explicitSource: Readonly<Record<string, string | undefined>> | undefined
   readonly emptyStringAsUndefined: boolean
 }
 
@@ -122,18 +122,18 @@ function detectIsServer(): boolean {
 /**
  * Redact the raw value from a third-party validator's error message so secrets
  * never leak into logs or crash output (e.g. `Invalid URL: Received "postgres://…"`).
+ *
+ * Quoted occurrences are always replaced; unquoted substring replacement only runs
+ * for values of length >= 4 so 1–3 char invalid secrets do not corrupt static error
+ * text or act as a character-presence oracle.
  */
-function redactErrorMessage(
-  message: string,
-  rawValue: string | undefined,
-  isSecret: boolean,
-): string {
+function redactErrorMessage(message: string, rawValue: string | undefined): string {
   let out = message.replace(/(received\s+)"[\s\S]*$/i, "$1[redacted]")
   if (rawValue === undefined || rawValue === "") return out
   out = out
     .replaceAll(JSON.stringify(rawValue), "[redacted]")
     .replaceAll(`"${rawValue}"`, "[redacted]")
-  if (isSecret || rawValue.length >= 4) {
+  if (rawValue.length >= 4) {
     out = out.replaceAll(rawValue, "[redacted]")
   }
   return out
@@ -142,11 +142,8 @@ function redactErrorMessage(
 function formatIssueMessage(
   issues: readonly { readonly message: string }[],
   rawValue: string | undefined,
-  isSecret: boolean,
 ): string {
-  return issues
-    .map((issue) => redactErrorMessage(String(issue.message), rawValue, isSecret))
-    .join("; ")
+  return issues.map((issue) => redactErrorMessage(String(issue.message), rawValue)).join("; ")
 }
 
 function collectMergedSchemas(options: {
@@ -167,6 +164,11 @@ function collectMergedSchemas(options: {
   if (options.extends) {
     for (const preset of options.extends) {
       for (const [key, schema] of Object.entries(preset.server)) {
+        if (options.clientPrefix && key.startsWith(options.clientPrefix)) {
+          throw new Error(
+            `Preset "${preset.name}" server env variable "${key}" must not start with clientPrefix "${options.clientPrefix}". Move it to \`client\` or rename it.`,
+          )
+        }
         merged[key] = schema
         serverKeys.add(key)
       }
@@ -182,7 +184,6 @@ function collectMergedSchemas(options: {
       }
       merged[key] = schema
       serverKeys.add(key)
-      clientKeys.delete(key)
     }
   }
 
@@ -202,9 +203,13 @@ function collectMergedSchemas(options: {
           `Client env variable "${key}" cannot be marked with secret(). Move secrets to \`server\`.`,
         )
       }
+      if (serverKeys.has(key)) {
+        throw new Error(
+          `Environment variable "${key}" cannot be declared in both \`server\`/\`extends\` and \`client\`.`,
+        )
+      }
       merged[key] = schema
       clientKeys.add(key)
-      serverKeys.delete(key)
     }
   }
 
@@ -302,6 +307,84 @@ function wrapEnvProxy<T extends Record<string, unknown>>(
   })
 }
 
+interface PreparedEnvSetup {
+  readonly emptyAsUndef: boolean
+  readonly strict: boolean
+  readonly isServer: boolean
+  readonly source: Readonly<Record<string, string | undefined>>
+  readonly explicitSource: Readonly<Record<string, string | undefined>> | undefined
+  readonly merged: Record<string, StandardSchemaV1>
+  readonly serverKeys: Set<string>
+  readonly clientKeys: Set<string>
+  readonly secretKeys: string[]
+  readonly keys: string[]
+}
+
+function prepareEnvSetup(options: {
+  readonly server?: EnvSchemaShape | undefined
+  readonly client?: EnvSchemaShape | undefined
+  readonly clientPrefix?: string | undefined
+  readonly extends?: readonly EnvPreset[] | undefined
+  readonly source?: Readonly<Record<string, string | undefined>> | undefined
+  readonly emptyStringAsUndefined?: boolean | undefined
+  readonly strict?: boolean | undefined
+  readonly isServer?: boolean | undefined
+}): PreparedEnvSetup {
+  const emptyAsUndef = options.emptyStringAsUndefined ?? true
+  const strict = options.strict ?? true
+  const isServer = options.isServer ?? detectIsServer()
+  const source = options.source ?? defaultSource()
+  const { merged, serverKeys, clientKeys, secretKeys } = collectMergedSchemas(options)
+  return {
+    emptyAsUndef,
+    strict,
+    isServer,
+    source,
+    explicitSource: options.source,
+    merged,
+    serverKeys,
+    clientKeys,
+    secretKeys,
+    keys: Object.keys(merged),
+  }
+}
+
+function finalizeEnv<T extends Record<string, unknown>>(
+  setup: PreparedEnvSetup,
+  parsed: Record<string, unknown>,
+): T {
+  const meta: EnvMetaRecord = {
+    keys: setup.keys,
+    serverKeys: setup.serverKeys,
+    clientKeys: setup.clientKeys,
+    secretKeys: setup.secretKeys,
+    schemas: setup.merged,
+    explicitSource: setup.explicitSource,
+    emptyStringAsUndefined: setup.emptyAsUndef,
+  }
+  return wrapEnvProxy(parsed, meta, { strict: setup.strict, isServer: setup.isServer }) as T
+}
+
+function finalizeSkipValidation<T extends Record<string, unknown>>(setup: PreparedEnvSetup): T {
+  const parsed: Record<string, unknown> = {}
+  for (const key of setup.keys) {
+    if (!setup.isServer && setup.serverKeys.has(key)) continue
+    const raw = setup.source[key]
+    parsed[key] = setup.emptyAsUndef && raw === "" ? undefined : raw
+  }
+  return finalizeEnv<T>(setup, parsed)
+}
+
+function raiseValidationIssues(
+  issues: readonly EnvValidationIssue[],
+  onValidationError: ((error: EnvValidationError) => never) | undefined,
+): void {
+  if (issues.length === 0) return
+  const err = new EnvValidationError(issues)
+  if (onValidationError) onValidationError(err)
+  throw err
+}
+
 /**
  * Validate and freeze environment variables synchronously at startup.
  *
@@ -316,45 +399,21 @@ export function createEnv<
 >(
   options: CreateEnvOptions<TServer, TClient, TExtends, TPrefix>,
 ): CreateEnvResult<TServer, TClient, TExtends> {
-  const emptyAsUndef = options.emptyStringAsUndefined ?? true
-  const strict = options.strict ?? true
-  const isServer = options.isServer ?? detectIsServer()
-  const source = options.source ?? defaultSource()
-  const { merged, serverKeys, clientKeys, secretKeys } = collectMergedSchemas(options)
-
-  const parsed: Record<string, unknown> = {}
-  const keys = Object.keys(merged)
+  const setup = prepareEnvSetup(options)
 
   if (options.skipValidation) {
-    for (const key of keys) {
-      if (!isServer && serverKeys.has(key)) continue
-      const raw = source[key]
-      parsed[key] = emptyAsUndef && raw === "" ? undefined : raw
-    }
-    const meta: EnvMetaRecord = {
-      keys,
-      serverKeys,
-      clientKeys,
-      secretKeys,
-      schemas: merged,
-      source,
-      emptyStringAsUndefined: emptyAsUndef,
-    }
-    return wrapEnvProxy(parsed, meta, { strict, isServer }) as CreateEnvResult<
-      TServer,
-      TClient,
-      TExtends
-    >
+    return finalizeSkipValidation<CreateEnvResult<TServer, TClient, TExtends>>(setup)
   }
 
+  const parsed: Record<string, unknown> = {}
   const issues: EnvValidationIssue[] = []
 
-  for (const key of keys) {
-    if (!isServer && serverKeys.has(key)) continue
-    const schema = merged[key]!
+  for (const key of setup.keys) {
+    if (!setup.isServer && setup.serverKeys.has(key)) continue
+    const schema = setup.merged[key]!
     const isSecret = getFieldMeta(schema)?.secret === true
-    const raw = source[key]
-    const input = emptyAsUndef && raw === "" ? undefined : raw
+    const raw = setup.source[key]
+    const input = setup.emptyAsUndef && raw === "" ? undefined : raw
     const result = schema["~standard"].validate(input)
     if (result instanceof Promise) {
       throw new Error(
@@ -364,7 +423,7 @@ export function createEnv<
     if (result.issues) {
       issues.push({
         key,
-        message: formatIssueMessage(result.issues, raw, isSecret),
+        message: formatIssueMessage(result.issues, raw),
         isSecret,
       })
     } else {
@@ -372,27 +431,8 @@ export function createEnv<
     }
   }
 
-  if (issues.length > 0) {
-    const err = new EnvValidationError(issues)
-    if (options.onValidationError) options.onValidationError(err)
-    throw err
-  }
-
-  const meta: EnvMetaRecord = {
-    keys,
-    serverKeys,
-    clientKeys,
-    secretKeys,
-    schemas: merged,
-    source,
-    emptyStringAsUndefined: emptyAsUndef,
-  }
-
-  return wrapEnvProxy(parsed, meta, { strict, isServer }) as CreateEnvResult<
-    TServer,
-    TClient,
-    TExtends
-  >
+  raiseValidationIssues(issues, options.onValidationError)
+  return finalizeEnv<CreateEnvResult<TServer, TClient, TExtends>>(setup, parsed)
 }
 
 /**
@@ -406,50 +446,26 @@ export async function createEnvAsync<
 >(
   options: CreateEnvOptions<TServer, TClient, TExtends, TPrefix>,
 ): Promise<CreateEnvResult<TServer, TClient, TExtends>> {
-  const emptyAsUndef = options.emptyStringAsUndefined ?? true
-  const strict = options.strict ?? true
-  const isServer = options.isServer ?? detectIsServer()
-  const source = options.source ?? defaultSource()
-  const { merged, serverKeys, clientKeys, secretKeys } = collectMergedSchemas(options)
-
-  const parsed: Record<string, unknown> = {}
-  const keys = Object.keys(merged)
+  const setup = prepareEnvSetup(options)
 
   if (options.skipValidation) {
-    for (const key of keys) {
-      if (!isServer && serverKeys.has(key)) continue
-      const raw = source[key]
-      parsed[key] = emptyAsUndef && raw === "" ? undefined : raw
-    }
-    const meta: EnvMetaRecord = {
-      keys,
-      serverKeys,
-      clientKeys,
-      secretKeys,
-      schemas: merged,
-      source,
-      emptyStringAsUndefined: emptyAsUndef,
-    }
-    return wrapEnvProxy(parsed, meta, { strict, isServer }) as CreateEnvResult<
-      TServer,
-      TClient,
-      TExtends
-    >
+    return finalizeSkipValidation<CreateEnvResult<TServer, TClient, TExtends>>(setup)
   }
 
+  const parsed: Record<string, unknown> = {}
   const issues: EnvValidationIssue[] = []
 
-  for (const key of keys) {
-    if (!isServer && serverKeys.has(key)) continue
-    const schema = merged[key]!
+  for (const key of setup.keys) {
+    if (!setup.isServer && setup.serverKeys.has(key)) continue
+    const schema = setup.merged[key]!
     const isSecret = getFieldMeta(schema)?.secret === true
-    const raw = source[key]
-    const input = emptyAsUndef && raw === "" ? undefined : raw
+    const raw = setup.source[key]
+    const input = setup.emptyAsUndef && raw === "" ? undefined : raw
     const result = await schema["~standard"].validate(input)
     if (result.issues) {
       issues.push({
         key,
-        message: formatIssueMessage(result.issues, raw, isSecret),
+        message: formatIssueMessage(result.issues, raw),
         isSecret,
       })
     } else {
@@ -457,27 +473,8 @@ export async function createEnvAsync<
     }
   }
 
-  if (issues.length > 0) {
-    const err = new EnvValidationError(issues)
-    if (options.onValidationError) options.onValidationError(err)
-    throw err
-  }
-
-  const meta: EnvMetaRecord = {
-    keys,
-    serverKeys,
-    clientKeys,
-    secretKeys,
-    schemas: merged,
-    source,
-    emptyStringAsUndefined: emptyAsUndef,
-  }
-
-  return wrapEnvProxy(parsed, meta, { strict, isServer }) as CreateEnvResult<
-    TServer,
-    TClient,
-    TExtends
-  >
+  raiseValidationIssues(issues, options.onValidationError)
+  return finalizeEnv<CreateEnvResult<TServer, TClient, TExtends>>(setup, parsed)
 }
 
 function readMeta(env: object): EnvMetaRecord {
@@ -535,6 +532,19 @@ function formatExampleValue(value: unknown): string {
   return String(value)
 }
 
+function pickDeclaredSource(
+  source: Readonly<Record<string, string | undefined>>,
+  keys: readonly string[],
+): Record<string, string | undefined> {
+  const picked: Record<string, string | undefined> = {}
+  for (const key of keys) {
+    if (Object.hasOwn(source, key)) {
+      picked[key] = source[key]
+    }
+  }
+  return picked
+}
+
 /**
  * Bridge a `createEnv()` object into `new Hyper().env(hyperEnv(env))`.
  *
@@ -545,7 +555,7 @@ function formatExampleValue(value: unknown): string {
 export function hyperEnv(env: object): {
   readonly schema: StandardSchemaV1
   readonly secrets: readonly string[]
-  readonly source: Record<string, string | undefined>
+  readonly source?: Record<string, string | undefined>
 } {
   const meta = readMeta(env)
   const combinedSchema: StandardSchemaV1 = {
@@ -561,14 +571,13 @@ export function hyperEnv(env: object): {
         const issues: { readonly message: string; readonly path: readonly string[] }[] = []
         for (const key of meta.keys) {
           const schema = meta.schemas[key]!
-          const isSecret = getFieldMeta(schema)?.secret === true
           const raw = src[key]
           const val = meta.emptyStringAsUndefined && raw === "" ? undefined : raw
           const res = await schema["~standard"].validate(val)
           if (res.issues) {
             issues.push({
               path: [key],
-              message: formatIssueMessage(res.issues, raw, isSecret),
+              message: formatIssueMessage(res.issues, raw),
             })
           } else {
             out[key] = res.value
@@ -579,9 +588,16 @@ export function hyperEnv(env: object): {
     },
   }
 
+  if (meta.explicitSource !== undefined) {
+    return {
+      schema: combinedSchema,
+      secrets: [...meta.secretKeys],
+      source: pickDeclaredSource(meta.explicitSource, meta.keys),
+    }
+  }
+
   return {
     schema: combinedSchema,
     secrets: [...meta.secretKeys],
-    source: { ...meta.source },
   }
 }

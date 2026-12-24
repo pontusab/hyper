@@ -19,21 +19,10 @@ import { basename, dirname, relative, resolve } from "node:path"
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { printBanner } from "../banner.ts"
 import { defaultConfig, patchTsConfig, readLock, writeConfig, writeLock } from "../config/index.ts"
-import { applyComponents, createRegistryClient } from "../registry/index.ts"
+import { applyComponents, createRegistryClient, rewriteFile } from "../registry/index.ts"
 import { TEMPLATES } from "../templates.ts"
 import { INIT_ADDON_PICKS, createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
-
-async function readOwnVersion(): Promise<string> {
-  try {
-    const url = new URL("../../package.json", import.meta.url)
-    const raw = await readFile(url, "utf8")
-    const v = (JSON.parse(raw) as { version?: string }).version
-    if (typeof v === "string" && v.length > 0) return v
-  } catch {
-    // Fallback when package.json cannot be read (e.g. standalone binary).
-  }
-  return "latest"
-}
+import { readCliVersion } from "./version.ts"
 
 function sanitizePkgName(raw: string): string {
   const cleaned = raw
@@ -55,7 +44,7 @@ function parseAddFlag(raw: string | boolean | undefined): string[] {
 export async function runInit(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
   const ui = createUI(mode)
-  const cliVersion = await readOwnVersion()
+  const cliVersion = await readCliVersion()
 
   const explicitTemplate = stringFlag(args.flags, "template", "t") ?? args.positional[0]
   const explicitDir = stringFlag(args.flags, "dir", "d")
@@ -219,8 +208,13 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     if (rel === "package.json" || rel === "README.md" || rel === "src/app.ts") {
       final = final.replaceAll("my-hyper-app", appName)
     }
-    if (rel === "src/app.ts" && alias !== "@hyper") {
-      final = final.replaceAll('"@hyper/', `"${alias}/`)
+    if (rel.endsWith(".ts") && alias !== "@hyper") {
+      final = rewriteFile(final, {
+        alias,
+        targetPath: rel,
+        baseDir,
+        subpathsByComponent: new Map(),
+      })
     }
     await writeFile(abs, final)
     writtenFiles.push(abs)

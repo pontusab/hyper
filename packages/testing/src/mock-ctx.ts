@@ -1,6 +1,6 @@
 /**
- * `mockCtx(overrides)` — build a typed AppContext stub for calling a
- * route as a plain async function via `route.callable({ ctx })`.
+ * `mockCtx(overrides)` — build a typed `AppContext` stub for in-process route
+ * invocation via `invoke(api, { ..., ctx: mockCtx(...) })`.
  *
  * The type-level augmentation on `AppContext` is respected: if your app
  * declares `interface AppContext { db: Db; user?: User }`, then

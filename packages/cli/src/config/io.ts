@@ -24,10 +24,6 @@ import {
   SCHEMA_URL,
 } from "./types.ts"
 
-export interface ConfigIO {
-  readonly cwd: string
-}
-
 export function configPath(cwd: string = process.cwd()): string {
   return resolve(cwd, CONFIG_FILENAME)
 }

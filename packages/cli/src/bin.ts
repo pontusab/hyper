@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+/** Executable entry point for the `hyper` CLI. */
 import { resolve } from "node:path"
 import { boolFlag, parseArgs, stringFlag } from "./args.ts"
 import { runAdd } from "./commands/add.ts"

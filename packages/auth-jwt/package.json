@@ -1,6 +1,6 @@
 {
   "name": "@hyper/auth-jwt",
-  "version": "1.2.1",
+  "version": "1.2.2",
   "type": "module",
   "description": "JWT auth middleware + .auth() route builder sugar for Hyper.",
   "hyper": {

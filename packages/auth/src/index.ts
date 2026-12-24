@@ -12,6 +12,7 @@ import {
   type Hyper,
   HyperError,
   type Middleware,
+  tagMiddleware,
 } from "@hyper/core"
 
 export interface AuthSource<S extends object> {
@@ -103,6 +104,5 @@ export function requireSession(): Middleware {
     await auth.require()
     return next()
   }
-  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/auth"
-  return mw
+  return tagMiddleware(mw, "@hyper/auth")
 }

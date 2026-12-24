@@ -1,0 +1,159 @@
+/**
+ * `Bun.serve` lifecycle, startup banner, and graceful `SIGTERM`/`SIGINT` draining
+ * shared by `Hyper.listen()` and `Hyper.close()`.
+ */
+
+import type { Server, TLSOptions } from "bun"
+import { largestBodyLimit } from "../adapters/bun.ts"
+import { type WsServerOptions, createBunWebSocketHandler } from "../http/ws.ts"
+import { DEFAULT_SECURITY } from "../security/defaults.ts"
+import type { HyperApp } from "../types.ts"
+
+export interface ListenOptions {
+  readonly port?: number
+  readonly hostname?: string
+  /** `Bun.serve` idle timeout in seconds. Default: `10`. */
+  readonly idleTimeout?: number
+  /** `Bun.serve` development mode. Omitted defers to Bun's default. */
+  readonly development?: boolean
+  /** Enable HTTP/2 in `Bun.serve` (typically paired with `tls`). */
+  readonly http2?: boolean
+  /** Also listen for HTTP/3 on the same port (experimental in Bun 1.5; requires `tls`). */
+  readonly http3?: boolean
+  /** TLS certificate and key options for HTTPS / HTTP/2. */
+  readonly tls?: TLSOptions
+  /** Enable `SO_REUSEPORT` for multi-process scaling. */
+  readonly reusePort?: boolean
+  /** Native `Bun.serve` `maxRequestBodySize` in bytes. Defaults to the largest route limit. */
+  readonly maxRequestBodySize?: number
+  /** Server-level WebSocket resource limits (overrides `new Hyper({ websocket })`). */
+  readonly websocket?: WsServerOptions
+  /** Print the startup banner. Default: `true` outside production. */
+  readonly banner?: boolean
+  /** Wire `SIGTERM`/`SIGINT` graceful draining. Default: `true`. */
+  readonly drain?: boolean
+  /** Maximum ms to wait for in-flight requests during signal shutdown. Default: `9_000`. */
+  readonly drainTimeoutMs?: number
+}
+
+export interface ServerDefaults {
+  readonly name: string
+  readonly version: string
+  readonly port?: number
+  readonly hostname?: string
+  readonly idleTimeout?: number
+  readonly development?: boolean
+  readonly http2?: boolean
+  readonly http3?: boolean
+  readonly tls?: TLSOptions
+  readonly reusePort?: boolean
+  readonly maxRequestBodySize?: number
+  readonly websocket?: WsServerOptions
+  readonly bodyLimitBytes?: number
+}
+
+export interface DrainableServer {
+  close(drain?: boolean, drainLimitMs?: number): Promise<void>
+}
+
+const activeServers = new Map<DrainableServer, number>()
+let drainInstalled = false
+
+function installDrainHandlersOnce(): void {
+  if (drainInstalled) return
+  drainInstalled = true
+  const shutdown = (signal: string): void => {
+    const entries = [...activeServers.entries()]
+    activeServers.clear()
+    Promise.allSettled(entries.map(([s, limit]) => s.close(true, limit))).finally(() => {
+      process.exit(signal === "SIGINT" ? 130 : 143)
+    })
+  }
+  process.on("SIGTERM", () => shutdown("SIGTERM"))
+  process.on("SIGINT", () => shutdown("SIGINT"))
+}
+
+export function startServer(
+  owner: DrainableServer,
+  built: HyperApp,
+  defaults: ServerDefaults,
+  opts: ListenOptions,
+): Server<unknown> {
+  const isProd = process.env.NODE_ENV === "production"
+  const port = opts.port ?? defaults.port ?? Number(process.env.PORT ?? 3000)
+  const hostname = opts.hostname ?? defaults.hostname ?? (isProd ? "0.0.0.0" : "localhost")
+  const idleTimeout = opts.idleTimeout ?? defaults.idleTimeout ?? 10
+  const maxRequestBodySize =
+    opts.maxRequestBodySize ?? defaults.maxRequestBodySize ?? largestBodyLimit(built)
+  const development = opts.development ?? defaults.development
+  const http2 = opts.http2 ?? defaults.http2
+  const http3 = opts.http3 ?? defaults.http3
+  const tls = opts.tls ?? defaults.tls
+  const reusePort = opts.reusePort ?? defaults.reusePort
+  const bannerOn = opts.banner ?? !isProd
+  const drainOn = opts.drain !== false
+
+  const wsHandler = built.websocket
+    ? opts.websocket
+      ? createBunWebSocketHandler(
+          { ...defaults.websocket, ...opts.websocket },
+          defaults.bodyLimitBytes ?? DEFAULT_SECURITY.bodyLimitBytes,
+        )
+      : built.websocket
+    : undefined
+
+  const server = Bun.serve({
+    port,
+    hostname,
+    routes: built.routes as Record<string, Response>,
+    fetch: built.fetch,
+    idleTimeout,
+    maxRequestBodySize,
+    ...(wsHandler !== undefined && { websocket: wsHandler }),
+    ...(development !== undefined && { development }),
+    ...(http2 !== undefined && { http2 }),
+    ...(http3 !== undefined && { http3 }),
+    ...(tls !== undefined && { tls }),
+    ...(reusePort !== undefined && { reusePort }),
+  } as Parameters<typeof Bun.serve>[0])
+
+  if (bannerOn) {
+    const n = built.routeList.length
+    const scheme = tls ? "https" : "http"
+    const proto = `${http2 ? " [h2]" : ""}${http3 ? " [h3]" : ""}`
+    console.log(
+      `${defaults.name} ${defaults.version} listening on ${scheme}://${server.hostname}:${server.port}${proto} (${n} ${n === 1 ? "route" : "routes"})`,
+    )
+  }
+
+  if (drainOn) {
+    activeServers.set(owner, opts.drainTimeoutMs ?? 9_000)
+    installDrainHandlersOnce()
+  }
+
+  return server
+}
+
+export async function stopServer(
+  owner: DrainableServer,
+  server: Server<unknown> | undefined,
+  drain = true,
+  drainLimitMs?: number,
+): Promise<void> {
+  if (!server) return
+  activeServers.delete(owner)
+  const stopped = server.stop(!drain)
+  if (drain && drainLimitMs !== undefined) {
+    let limit: ReturnType<typeof setTimeout> | undefined
+    const expired = new Promise<void>((resolve) => {
+      limit = setTimeout(() => resolve(server.stop(true)), drainLimitMs)
+    })
+    try {
+      await Promise.race([stopped, expired])
+    } finally {
+      clearTimeout(limit)
+    }
+  } else {
+    await stopped
+  }
+}

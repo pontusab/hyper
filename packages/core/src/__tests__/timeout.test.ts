@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test"
-import { app } from "../app.ts"
-import { route } from "../route.ts"
-import { settle, withTimeout } from "../timeout.ts"
+import { app } from "../runtime/app.ts"
+import { route } from "../routing/route.ts"
+import { settle, withTimeout } from "../security/timeout.ts"
 
 const never = <T>(): Promise<T> => new Promise<T>(() => {})
 const code = (e: unknown): string | undefined => (e as { code?: string }).code

@@ -7,18 +7,18 @@
  * `meta.trpc.type`.
  */
 
-import { type CallableRoute, route } from "@hyper/core"
+import { type TypedRoute, route } from "@hyper/core"
 import { callProcedure, proceduresOf, statusOf } from "./call.ts"
 import type { TrpcRouterLike, TrpcToHyperOptions } from "./types.ts"
 
 export function trpcToHyper(
   router: TrpcRouterLike,
   opts: TrpcToHyperOptions = {},
-): readonly CallableRoute[] {
+): readonly TypedRoute[] {
   const prefix = (opts.prefix ?? "/trpc").replace(/\/+$/, "")
   const procedures = proceduresOf(router)
 
-  const routes: CallableRoute[] = []
+  const routes: TypedRoute[] = []
   for (const [procName, proc] of Object.entries(procedures)) {
     const type = proc._def?.type ?? "mutation"
     const meta = {
@@ -46,7 +46,7 @@ export function trpcToHyper(
           const { code, message } = e as { code: string; message: string }
           return Response.json({ error: { code, message } }, { status })
         }
-      }) as CallableRoute
+      }) as TypedRoute
     routes.push(r)
   }
   return routes

@@ -4,7 +4,14 @@
  * stable structure. A breaking change to any surface fails the snapshot.
  */
 
-import type { HyperApp, ManifestConfig, Route } from "@hyper/core"
+import {
+  type HyperApp,
+  type ManifestConfig,
+  type Route,
+  toClientManifest,
+  toMCPManifest,
+  toOpenAPI,
+} from "@hyper/core"
 
 export interface ManifestSnapshot {
   readonly openapi: unknown
@@ -21,9 +28,9 @@ export interface ManifestSnapshot {
 export function snapshotManifest(app: HyperApp, config: ManifestConfig = {}): ManifestSnapshot {
   const schemas = undescribedSchemas(app.routeList, config)
   return {
-    openapi: app.toOpenAPI({ title: "snapshot", version: "0.0.0", ...config }),
-    mcp: app.toMCPManifest(config),
-    client: app.toClientManifest(config),
+    openapi: toOpenAPI(app, { title: "snapshot", version: "0.0.0", ...config }),
+    mcp: toMCPManifest(app, config),
+    client: toClientManifest(app, config),
     ...(Object.keys(schemas).length > 0 && { schemas }),
   }
 }

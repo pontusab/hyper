@@ -63,13 +63,14 @@ describe("@hyper/dev-mcp", () => {
     ])
   })
 
-  test("list_routes omits internal routes", async () => {
+  test("list_routes omits internal routes and omits structuredContent for array output", async () => {
     const r = await call("tools/call", { name: "list_routes" })
-    const routes = (
-      r.result as {
-        structuredContent: { path: string }[]
-      }
-    ).structuredContent
+    const result = r.result as {
+      content: { type: string; text: string }[]
+      structuredContent?: unknown
+    }
+    expect(result.structuredContent).toBeUndefined()
+    const routes = JSON.parse(result.content[0]!.text) as { path: string }[]
     expect(routes.map((x) => x.path)).toEqual(["/hi"])
   })
 
@@ -79,7 +80,12 @@ describe("@hyper/dev-mcp", () => {
       name: "recent_requests",
       arguments: { limit: 10 },
     })
-    const list = (r.result as { structuredContent: { path: string }[] }).structuredContent
+    const result = r.result as {
+      content: { type: string; text: string }[]
+      structuredContent?: unknown
+    }
+    expect(result.structuredContent).toBeUndefined()
+    const list = JSON.parse(result.content[0]!.text) as { path: string }[]
     expect(list[0]?.path).toBe("/hi")
   })
 
@@ -242,5 +248,249 @@ describe("@hyper/dev-mcp", () => {
         )
       ).status,
     ).toBe(413)
+  })
+
+  test("masks form-urlencoded bodies, redacts non-JSON text bodies, and caps masking depth at 64", async () => {
+    const rec = new DevRecorder()
+    const formRoute = route.post("/form").handle(() => "ok")
+    const textRoute = route.post("/raw").handle(() => "ok")
+    const b = app({
+      routes: [formRoute, textRoute],
+      plugins: [devMcp({ enabled: true, recorder: rec })],
+    })
+
+    await fetchLocal(
+      new Request("http://localhost/form", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded; charset=utf-8" },
+        body: "email=ada%40example.com&password=super_secret_pw&api_key=sk_live_999",
+      }),
+      b,
+    )
+
+    await fetchLocal(
+      new Request("http://localhost/raw", {
+        method: "POST",
+        headers: { "content-type": "text/plain" },
+        body: "Authorization: Bearer raw_plain_secret_xyz",
+      }),
+      b,
+    )
+
+    // Deeply nested object (> 64 levels) pushed directly to verify recursion depth cap.
+    let nested: Record<string, unknown> = { password: "deep_secret" }
+    for (let i = 0; i < 80; i++) nested = { child: nested }
+    rec.push({
+      id: "deep-1",
+      method: "POST",
+      path: "/deep",
+      status: 200,
+      durationMs: 1,
+      startedAt: Date.now(),
+      headers: { "content-type": "application/json" },
+      query: {},
+      body: JSON.stringify(nested),
+    })
+
+    const shown = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "recent_requests", arguments: { limit: 10 } },
+        }),
+      }),
+      b,
+    )
+    const body = (await shown.json()) as {
+      result: { content: { text: string }[]; structuredContent?: unknown }
+    }
+    const items = JSON.parse(body.result.content[0]!.text) as { path: string; body?: string }[]
+
+    const deepItem = items.find((x) => x.path === "/deep")!
+    expect(deepItem.body).toContain("[max-depth]")
+    expect(deepItem.body).not.toContain("deep_secret")
+
+    const textItem = items.find((x) => x.path === "/raw")!
+    expect(textItem.body).toBe("[redacted]")
+    expect(textItem.body).not.toContain("raw_plain_secret_xyz")
+
+    const formItem = items.find((x) => x.path === "/form")!
+    const formParams = new URLSearchParams(formItem.body)
+    expect(formParams.get("email")).toBe("ada@example.com")
+    expect(formParams.get("password")).toBe("[redacted]")
+    expect(formParams.get("api_key")).toBe("[redacted]")
+    expect(formItem.body).not.toContain("super_secret_pw")
+    expect(formItem.body).not.toContain("sk_live_999")
+  })
+
+  test("isolates internal routes and dev-mcp base path in invoke_route, before, and onError", async () => {
+    let internalExecuted = false
+    const rec = new DevRecorder()
+    const pub = route.get("/pub").handle(() => "pub")
+    const internalOk = route
+      .get("/__internal/:id")
+      .meta({ internal: true })
+      .handle(() => {
+        internalExecuted = true
+        return "secret_internal"
+      })
+    const internalBoom = route
+      .get("/__internal_boom")
+      .meta({ internal: true })
+      .handle(() => {
+        throw new Error("internal_secret_crash")
+      })
+    const b = app({
+      routes: [pub, internalOk, internalBoom],
+      plugins: [devMcp({ enabled: true, recorder: rec })],
+    })
+
+    // Trigger internal route error — must NOT be recorded in recent_errors or recent_requests.
+    await fetchLocal(new Request("http://localhost/__internal_boom"), b)
+    expect(rec.errors(10)).toHaveLength(0)
+    expect(rec.requests(10)).toHaveLength(0)
+
+    const callOnB = async (params: unknown) => {
+      const res = await fetchLocal(
+        new Request("http://localhost/.hyper/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params }),
+        }),
+        b,
+      )
+      return (await res.json()) as { result?: unknown; error?: { code: number; message: string } }
+    }
+
+    // Rejects internal routes (exact, parameterized, traversal) and dev-mcp base path.
+    for (const target of [
+      { method: "GET", path: "/__internal/42" },
+      { method: "GET", path: "/__internal/:id", params: { id: "42" } },
+      { method: "GET", path: "/pub/../__internal/42" },
+      { method: "POST", path: "/.hyper/mcp" },
+    ]) {
+      const res = await callOnB({ name: "invoke_route", arguments: target })
+      expect(res.error?.code).toBe(-32000)
+      expect(internalExecuted).toBe(false)
+    }
+  })
+
+  test("validates tool arguments, clamps RingBuffer limits, and enforces strict headers/origins", async () => {
+    // Recorder clamps negative, fractional, NaN, and Infinity limits without RangeError.
+    const rec = new DevRecorder()
+    rec.push({
+      id: "r1",
+      method: "GET",
+      path: "/a",
+      status: 200,
+      durationMs: 1,
+      startedAt: Date.now(),
+      headers: {},
+      query: {},
+    })
+    expect(rec.requests(-5)).toEqual([])
+    expect(rec.requests(0.5)).toEqual([])
+    expect(rec.requests(1.9)).toHaveLength(1)
+    expect(rec.requests(Number.NaN)).toHaveLength(1)
+    expect(rec.errors(-1)).toEqual([])
+
+    // Invalid tool arguments return -32602.
+    const badMethod = await call("tools/call", {
+      name: "invoke_route",
+      arguments: { method: "BREW", path: "/hi" },
+    })
+    expect((badMethod.error as { code: number }).code).toBe(-32602)
+
+    const badPath = await call("tools/call", {
+      name: "get_route",
+      arguments: { method: "GET", path: 123 },
+    })
+    expect((badPath.error as { code: number }).code).toBe(-32602)
+
+    const badLimit = await call("tools/call", {
+      name: "recent_requests",
+      arguments: { limit: "ten" },
+    })
+    expect((badLimit.error as { code: number }).code).toBe(-32602)
+
+    // Case-insensitive exact Content-Type, Host, and http(s) Origin checks.
+    const mixedCaseOk = await fetchLocal(
+      new Request("http://LOCALHOST:3000/.hyper/mcp", {
+        method: "POST",
+        headers: {
+          host: "LOCALHOST:3000",
+          "content-type": "Application/JSON; charset=utf-8",
+        },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(mixedCaseOk.status).toBe(200)
+
+    const prefixCtRejected = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json-patch+json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(prefixCtRejected.status).toBe(415)
+
+    for (const origin of ["ws://localhost:3000", "ftp://localhost", "file://localhost"]) {
+      const denied = await fetchLocal(
+        new Request("http://localhost/.hyper/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json", origin },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        }),
+      )
+      expect(denied.status).toBe(403)
+    }
+
+    // Unreadable/oversized body without Content-Length omits `body` instead of storing `""`.
+    const oversizedRec = new DevRecorder()
+    const upload = route.post("/upload").handle(() => "ok")
+    const uploadApp = app({
+      routes: [upload],
+      plugins: [devMcp({ enabled: true, recorder: oversizedRec })],
+    })
+    await fetchLocal(
+      new Request("http://localhost/upload", {
+        method: "POST",
+        body: "a".repeat(70_000),
+      }),
+      uploadApp,
+    )
+    expect(oversizedRec.requests(1)[0]?.body).toBeUndefined()
+
+    // Non-HyperError thrown inside a tool call does not leak internal error messages.
+    class ExplodingRecorder extends DevRecorder {
+      override requests(): never {
+        throw new Error("internal_recorder_secret_leak")
+      }
+    }
+    const explodingApp = app({
+      routes: [hi],
+      plugins: [devMcp({ enabled: true, recorder: new ExplodingRecorder() })],
+    })
+    const errRes = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "recent_requests" },
+        }),
+      }),
+      explodingApp,
+    )
+    const errBody = (await errRes.json()) as { error: { code: number; message: string } }
+    expect(errBody.error.code).toBe(-32603)
+    expect(errBody.error.message).toBe("internal error")
   })
 })

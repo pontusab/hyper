@@ -409,6 +409,101 @@ describe("@hyper/mcp security", () => {
     )
     expect(deep.status).toBe(400)
   })
+
+  test("applies baseline security headers on all MCP responses and respects security.headers: false", async () => {
+    const okRes = await srv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(okRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(okRes.headers.get("x-frame-options")).toBe("DENY")
+
+    const deniedRes = await srv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", origin: "https://evil.example" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(deniedRes.status).toBe(403)
+    expect(deniedRes.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(deniedRes.headers.get("x-frame-options")).toBe("DENY")
+
+    const noHeadersApp = app({
+      security: { headers: false },
+      routes: [
+        route
+          .get("/items")
+          .meta({ name: "items", mcp: { description: "Items" } })
+          .handle(() => ok([])),
+      ],
+    })
+    const noHeadersSrv = mcpServer(noHeadersApp)
+    const noHeadersRes = await noHeadersSrv.handle(
+      new Request("http://local/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      }),
+    )
+    expect(noHeadersRes.headers.get("x-content-type-options")).toBeNull()
+  })
+
+  test("does not leak duck-typed error objects with numeric .code or crash on null throws", async () => {
+    let throwValue: unknown = { code: 23505, message: "secret_db_constraint_leak", data: "secret" }
+    const guarded = mcpServer(built, {
+      authorize: () => {
+        throw throwValue
+      },
+    })
+
+    const send = () =>
+      guarded.handle(
+        new Request("http://local/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 1,
+            method: "tools/call",
+            params: { name: "open" },
+          }),
+        }),
+      )
+
+    const duckRes = await send()
+    const duckBody = (await duckRes.json()) as {
+      error: { code: number; message: string; data?: unknown }
+    }
+    expect(duckBody.error.code).toBe(-32603)
+    expect(duckBody.error.message).toBe("internal error")
+    expect(duckBody.error.data).toBeUndefined()
+
+    for (const primitive of [null, undefined]) {
+      throwValue = primitive
+      const primRes = await send()
+      const primBody = (await primRes.json()) as { error: { code: number; message: string } }
+      expect(primBody.error.code).toBe(-32603)
+      expect(primBody.error.message).toBe("internal error")
+    }
+  })
+
+  test("rejects non-http(s) loopback origins and non-exact application/json content types", async () => {
+    for (const origin of ["ws://localhost:3000", "ftp://localhost", "file://localhost"]) {
+      expect((await rpc("ping", undefined, { origin })).status).toBe(403)
+    }
+
+    for (const ct of ["application/json-patch+json", "application/jsonx", "text/plain"]) {
+      expect((await rpc("ping", undefined, { "content-type": ct })).status).toBe(415)
+    }
+
+    expect(
+      (await rpc("ping", undefined, { "content-type": "Application/JSON; charset=utf-8" })).status,
+    ).toBe(200)
+  })
 })
 
 describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => {
@@ -506,6 +601,8 @@ describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => 
 
     const standalone = protectedResourceMetadata(oauthConfig)
     expect(standalone.status).toBe(200)
+    expect(standalone.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(standalone.headers.get("x-frame-options")).toBe("DENY")
     expect((await standalone.json()).resource).toBe("https://api.example.com/mcp")
   })
 
@@ -686,5 +783,54 @@ describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => 
       const expected = i % 4 === 0 ? 200 : i % 4 === 1 ? 401 : i % 4 === 2 ? 403 : 200
       expect(results[i]!.status).toBe(expected)
     }
+  })
+
+  test("RFC 8707 fails closed when principal omits audience unless allowMissingAudience is enabled", async () => {
+    const a = buildApp()
+    const verifyToken = (token: string) => {
+      if (token === "no-aud") return { sub: "u_no_aud", scopes: ["users:read"] }
+      if (token === "wrong-aud") {
+        return { sub: "u_wrong", audience: "https://other.example.com", scopes: ["users:read"] }
+      }
+      return null
+    }
+
+    const strictSrv = mcpServer(a, {
+      oauth: {
+        resource: "https://api.example.com/mcp",
+        authorizationServers: ["https://auth.example.com"],
+        verifyToken,
+      },
+    })
+
+    const post = (target: ReturnType<typeof mcpServer>, token: string) =>
+      target.handle(
+        new Request("https://api.example.com/mcp", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${token}`,
+          },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+        }),
+      )
+
+    const rejected = await post(strictSrv, "no-aud")
+    expect(rejected.status).toBe(401)
+    expect(rejected.headers.get("www-authenticate")).toContain('error="invalid_token"')
+    expect(rejected.headers.get("x-content-type-options")).toBe("nosniff")
+
+    const optInSrv = mcpServer(a, {
+      oauth: {
+        resource: "https://api.example.com/mcp",
+        authorizationServers: ["https://auth.example.com"],
+        allowMissingAudience: true,
+        verifyToken,
+      },
+    })
+
+    expect((await post(optInSrv, "no-aud")).status).toBe(200)
+    // Explicit wrong audience is still rejected even when allowMissingAudience is true.
+    expect((await post(optInSrv, "wrong-aud")).status).toBe(401)
   })
 })

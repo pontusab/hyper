@@ -10,10 +10,17 @@
 import type { LogBuilder } from "./types.ts"
 
 type GetLog = () => LogBuilder | undefined
-type BunSql = (...args: any[]) => any
+type BunSql = (...args: never[]) => unknown
 
 /** Methods that hand a new `sql` to their callback. */
-const SCOPED = new Set<PropertyKey>(["begin", "transaction", "savepoint", "beginDistributed"])
+function isScopedMethod(prop: PropertyKey): boolean {
+  return (
+    prop === "begin" ||
+    prop === "transaction" ||
+    prop === "savepoint" ||
+    prop === "beginDistributed"
+  )
+}
 
 export function wrapBunSql<S extends BunSql>(sql: S, getLog: GetLog): S {
   return new Proxy(sql, {
@@ -25,22 +32,26 @@ export function wrapBunSql<S extends BunSql>(sql: S, getLog: GetLog): S {
     get(target, prop) {
       const v = Reflect.get(target, prop, target)
       if (typeof v !== "function") return v
+      const fn = v as (...args: unknown[]) => unknown
       if (prop === "unsafe" || prop === "file") {
-        return (...args: unknown[]) => timed(v.apply(target, args), getLog)
+        return (...args: unknown[]) => timed(fn.apply(target, args), getLog)
       }
       if (prop === "reserve") {
-        return async (...args: unknown[]) => wrapBunSql(await v.apply(target, args), getLog)
+        return async (...args: unknown[]) =>
+          wrapBunSql((await fn.apply(target, args)) as BunSql, getLog)
       }
-      if (SCOPED.has(prop)) {
+      if (isScopedMethod(prop)) {
         return (...args: unknown[]) =>
-          v.apply(
+          fn.apply(
             target,
             args.map((a) =>
-              typeof a === "function" ? (tx: BunSql) => a(wrapBunSql(tx, getLog)) : a,
+              typeof a === "function"
+                ? (tx: BunSql) => (a as (tx: BunSql) => unknown)(wrapBunSql(tx, getLog))
+                : a,
             ),
           )
       }
-      return v
+      return fn.bind(target)
     },
   })
 }

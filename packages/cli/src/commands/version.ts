@@ -1,3 +1,5 @@
+/** `hyper version` — print CLI, Bun runtime, and platform version details. */
+
 import { readFile } from "node:fs/promises"
 import { type ParsedArgs, isJson } from "../args.ts"
 import { createUI, resolveMode } from "../ui/index.ts"

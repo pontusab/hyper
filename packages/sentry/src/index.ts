@@ -8,7 +8,7 @@
  * Call `Sentry.init()` in a file loaded with `--preload`, before the app is imported.
  */
 
-import { type HyperPlugin, type RequestArgs, isClientError } from "@hyper/core"
+import { type HyperPlugin, type RequestArgs, getRequestId, isClientError } from "@hyper/core"
 import type * as SentryBun from "@sentry/bun"
 
 /** The parts of the Sentry SDK used here. Pass the whole module: `sentry(Sentry)`. */
@@ -48,8 +48,8 @@ export function sentry(sdk: SentrySdk, config: SentryConfig = {}): HyperPlugin {
         sdk.withScope((scope) => {
           // The pattern, not the URL, so `/users/1` and `/users/2` are one issue.
           if (route) scope.setTransactionName(`${route.method} ${route.path}`)
-          const requestId = (ctx as { _logRequestId?: unknown })._logRequestId
-          if (typeof requestId === "string") scope.setTag("request_id", requestId)
+          const requestId = getRequestId(ctx)
+          if (requestId !== undefined) scope.setTag("request_id", requestId)
           try {
             const who = user?.({ req, ctx })
             if (who) scope.setUser(who)

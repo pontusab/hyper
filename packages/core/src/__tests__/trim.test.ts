@@ -3,8 +3,8 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { FORBIDDEN_JSON_KEYS, assertNoProtoKeys, timingSafeEqualStr } from "../index.ts"
-import { parseJsonBody } from "../request.ts"
-import { isForbiddenJsonKey } from "../security.ts"
+import { parseJsonBody } from "../http/request.ts"
+import { isForbiddenJsonKey } from "../security/defaults.ts"
 
 describe("bun compile --trim", () => {
   // One "constructor" literal or `node:crypto` import anywhere in core undoes this.
@@ -39,6 +39,47 @@ describe("bun compile --trim", () => {
       await rm(dir, { recursive: true, force: true })
     }
   }, 60_000)
+
+  test("bare GET app() tree-shakes body parsing, ws, env, projections, invoke, testApp, and Hyper", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-bundle-"))
+    try {
+      const entry = join(dir, "hello.ts")
+      const core = JSON.stringify(join(import.meta.dir, "../index.ts"))
+      await writeFile(
+        entry,
+        `import { app, route } from ${core}\nexport default app({ routes: [route.get("/").handle(() => "hi")] })\n`,
+      )
+      const built = await Bun.build({
+        entrypoints: [entry],
+        minify: true,
+        target: "bun",
+        metafile: true,
+      })
+      expect(built.success).toBe(true)
+      const out = Object.values(built.metafile.outputs)[0]!
+      const kept = Object.entries(out.inputs)
+        .filter(([, info]) => info.bytesInOutput > 0)
+        .map(([path]) => path)
+
+      for (const dropped of [
+        "http/request.ts",
+        "http/ws.ts",
+        "schema/env.ts",
+        "schema/context.ts",
+        "tooling/invoke.ts",
+        "tooling/test.ts",
+        "tooling/projection.ts",
+        "runtime/sub-app.ts",
+        "runtime/server.ts",
+        "routing/hyper.ts",
+      ]) {
+        expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
+      }
+      expect(out.bytes).toBeLessThan(26_000)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("guards rewritten for --trim behave the same", () => {

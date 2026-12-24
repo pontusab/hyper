@@ -1,6 +1,6 @@
 /** Query lists, `invoke()` inputs, empty bodies, and the `onNotFound` hook. */
 import { describe, expect, test } from "bun:test"
-import { Hyper, type StandardSchemaV1, ok } from "../index.ts"
+import { Hyper, type StandardSchemaV1, invoke as invokeApp, ok } from "../index.ts"
 
 type Query = Record<string, unknown>
 
@@ -83,9 +83,9 @@ describe("invoke()", () => {
     .get("/nothing", () => ok(null))
     .build()
   const invoke = async (path: string, more: object = {}) =>
-    (await app.invoke({ method: "GET", path, ...more })).data
+    (await invokeApp(app, { method: "GET", path, ...more })).data
   const echo = async (body: unknown, headers?: Record<string, string>) =>
-    (await app.invoke({ method: "POST", path: "/echo", body, ...(headers && { headers }) }))
+    (await invokeApp(app, { method: "POST", path: "/echo", body, ...(headers && { headers }) }))
       .data as { type: string; body: unknown }
 
   test("ctx replaces derived values, for that call only", async () => {
@@ -100,8 +100,8 @@ describe("invoke()", () => {
       .use({ name: "h", request: { onResponse: ({ res }) => void statuses.push(res.status) } })
       .get("/", ({ ctx }) => (ctx as { n?: number }).n ?? 0)
       .build()
-    await hooked.invoke({ method: "GET", path: "/", ctx: { n: 1 } as never })
-    await hooked.invoke({ method: "GET", path: "/none", ctx: { n: 1 } as never })
+    await invokeApp(hooked, { method: "GET", path: "/", ctx: { n: 1 } as never })
+    await invokeApp(hooked, { method: "GET", path: "/none", ctx: { n: 1 } as never })
     expect(statuses).toEqual([200, 404])
   })
 

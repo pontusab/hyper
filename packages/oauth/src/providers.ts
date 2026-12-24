@@ -79,6 +79,11 @@ export interface OidcProviderConfig {
    * When set, `id_token.iss` must equal this template with `{tenantid}` replaced by `id_token.tid`.
    */
   readonly multiTenantTemplate?: string
+  /**
+   * Optional validator for the `tid` claim on multi-tenant OIDC ID tokens
+   * (used by `microsoft()` to enforce `consumers` vs `organizations` tenant classes).
+   */
+  readonly validateTenantId?: (tid: string) => boolean
 }
 
 export interface PresetProviderConfig {
@@ -134,6 +139,7 @@ async function fetchJson(
 ): Promise<Record<string, unknown>> {
   const res = await fetchFn(url, {
     headers: { accept: "application/json", ...headers },
+    redirect: "error",
     signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   })
   if (!res.ok) {
@@ -148,6 +154,7 @@ async function fetchJson(
 
 const TENANT_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const MULTI_TENANT_MICROSOFT = new Set(["common", "organizations", "consumers"])
+const MSA_TENANT_ID = "9188040d-6c67-4c5b-b112-36a304b66dad"
 
 /** Generic OpenID Connect Discovery 1.0 provider (verifies ID tokens via JWKS). */
 export function oidc(config: OidcProviderConfig): OAuthProvider {
@@ -158,6 +165,7 @@ export function oidc(config: OidcProviderConfig): OAuthProvider {
   const scopes = config.scopes ?? ["openid", "email", "profile"]
   const isOidc = scopes.includes("openid")
   const multiTenantTemplate = config.multiTenantTemplate
+  const validateTenantId = config.validateTenantId
 
   let discovery: DiscoveryClient | null = null
 
@@ -190,6 +198,9 @@ export function oidc(config: OidcProviderConfig): OAuthProvider {
             if (typeof tid !== "string" || !TENANT_ID_RE.test(tid)) {
               throw new Error("multi-tenant ID token missing valid `tid` claim")
             }
+            if (validateTenantId !== undefined && !validateTenantId(tid)) {
+              throw new Error(`multi-tenant ID token tenant "${tid}" is not permitted`)
+            }
             const expectedIss = multiTenantTemplate.replace("{tenantid}", tid)
             if (verified.payload.iss !== expectedIss) {
               throw new Error(`multi-tenant issuer mismatch: expected "${expectedIss}"`)
@@ -201,22 +212,45 @@ export function oidc(config: OidcProviderConfig): OAuthProvider {
     },
     async loadProfile({ tokens, idTokenClaims, userinfoEndpoint, fetchFn }) {
       const base: Record<string, unknown> = idTokenClaims ? { ...idTokenClaims } : {}
+      const hasBaseSub = typeof base.sub === "string" && base.sub.length > 0
       if (userinfoEndpoint && (!base.email || !base.name)) {
+        let info: Record<string, unknown> | undefined
         try {
-          const info = await fetchJson(fetchFn, userinfoEndpoint, {
+          info = await fetchJson(fetchFn, userinfoEndpoint, {
             authorization: `Bearer ${tokens.accessToken}`,
           })
-          // OIDC Core §5.3.4: userinfo `sub` MUST match ID token `sub` when both exist.
-          if (
-            typeof base.sub === "string" &&
-            typeof info.sub === "string" &&
-            info.sub !== base.sub
-          ) {
-            throw new Error("OIDC userinfo `sub` did not match ID token `sub`.")
-          }
-          Object.assign(base, info, base.sub ? { sub: base.sub } : {})
         } catch (err) {
-          if (!base.sub) throw err
+          if (!hasBaseSub) throw err
+        }
+        if (info !== undefined) {
+          // OIDC Core §5.3.4: UserInfo MUST include `sub` and it MUST match ID token `sub`.
+          if (hasBaseSub) {
+            if (typeof info.sub !== "string" || info.sub !== base.sub) {
+              throw new Error("OIDC userinfo `sub` did not match ID token `sub`.")
+            }
+          } else if (typeof info.sub === "string" && info.sub.length > 0) {
+            base.sub = info.sub
+          }
+          // Merge only allow-listed missing profile fields without overwriting ID-token claims.
+          if (base.email === undefined && typeof info.email === "string") {
+            base.email = info.email
+            if (base.email_verified === undefined && typeof info.email_verified === "boolean") {
+              base.email_verified = info.email_verified
+            }
+          } else if (
+            base.email !== undefined &&
+            base.email_verified === undefined &&
+            (info.email === undefined || info.email === base.email) &&
+            typeof info.email_verified === "boolean"
+          ) {
+            base.email_verified = info.email_verified
+          }
+          if (base.name === undefined && typeof info.name === "string") {
+            base.name = info.name
+          }
+          if (base.picture === undefined && typeof info.picture === "string") {
+            base.picture = info.picture
+          }
         }
       }
       return profileFromClaims(base)
@@ -281,12 +315,19 @@ export function microsoft(
 ): OAuthProvider {
   const tenant = config.tenant ?? "common"
   const isMultiTenant = MULTI_TENANT_MICROSOFT.has(tenant)
+  const validateTenantId =
+    tenant === "consumers"
+      ? (tid: string) => tid.toLowerCase() === MSA_TENANT_ID
+      : tenant === "organizations"
+        ? (tid: string) => tid.toLowerCase() !== MSA_TENANT_ID
+        : undefined
   return oidc({
     id: "microsoft",
     issuer: `https://login.microsoftonline.com/${encodeURIComponent(tenant)}/v2.0`,
     ...(isMultiTenant && {
       multiTenantTemplate: "https://login.microsoftonline.com/{tenantid}/v2.0",
     }),
+    ...(validateTenantId !== undefined && { validateTenantId }),
     clientId: config.clientId,
     ...(config.clientSecret !== undefined && { clientSecret: config.clientSecret }),
     scopes: config.scopes ?? ["openid", "email", "profile"],
@@ -323,19 +364,28 @@ export function github(config: PresetProviderConfig): OAuthProvider {
       if (!email && scopes.includes("user:email")) {
         const res = await fetchFn("https://api.github.com/user/emails", {
           headers: { accept: "application/json", ...headers },
+          redirect: "error",
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         })
         if (res.ok) {
-          const emails = (await res.json()) as ReadonlyArray<{
-            readonly email?: string
-            readonly primary?: boolean
-            readonly verified?: boolean
-          }>
-          const primary =
-            emails.find((e) => e.primary && e.verified) ?? emails.find((e) => e.verified)
-          if (primary?.email) {
-            email = primary.email
-            emailVerified = true
+          const parsed = (await res.json()) as unknown
+          if (Array.isArray(parsed)) {
+            const emails = parsed.filter(
+              (
+                e,
+              ): e is {
+                readonly email?: string
+                readonly primary?: boolean
+                readonly verified?: boolean
+              } => e !== null && typeof e === "object" && !Array.isArray(e),
+            )
+            const primary =
+              emails.find((e) => e.primary === true && e.verified === true) ??
+              emails.find((e) => e.verified === true)
+            if (typeof primary?.email === "string" && primary.email.length > 0) {
+              email = primary.email
+              emailVerified = true
+            }
           }
         }
       }
@@ -415,14 +465,24 @@ export function linear(config: PresetProviderConfig): OAuthProvider {
           accept: "application/json",
         },
         body: JSON.stringify({ query: "{ viewer { id email name avatarUrl } }" }),
+        redirect: "error",
         signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
       if (!res.ok) throw new Error(`Linear GraphQL responded with HTTP ${res.status}`)
-      const json = (await res.json()) as {
-        readonly data?: { readonly viewer?: Record<string, unknown> }
+      const parsed = (await res.json()) as unknown
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+        throw new Error("@hyper/oauth: Linear GraphQL returned a non-object JSON payload.")
       }
-      const viewer = json.data?.viewer
-      if (!viewer || typeof viewer.id !== "string") {
+      const data = (parsed as Record<string, unknown>).data
+      const rawViewer =
+        data && typeof data === "object" && !Array.isArray(data)
+          ? (data as Record<string, unknown>).viewer
+          : undefined
+      if (!rawViewer || typeof rawViewer !== "object" || Array.isArray(rawViewer)) {
+        throw new Error("@hyper/oauth: Linear viewer payload missing `id`.")
+      }
+      const viewer = rawViewer as Record<string, unknown>
+      if (typeof viewer.id !== "string" || viewer.id.length === 0) {
         throw new Error("@hyper/oauth: Linear viewer payload missing `id`.")
       }
       return {

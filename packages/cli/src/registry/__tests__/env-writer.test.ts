@@ -80,4 +80,19 @@ BAR="value with # hash"
     expect(r.merged).toContain("EXIST=1\n\n# Added by `hyper add`")
     expect(r.merged.endsWith("\n")).toBe(true)
   })
+
+  test("rejects invalid env var keys", () => {
+    for (const badKey of ["", "123ABC", "FOO=BAR", "FOO\nINJECTED=1", "FOO-BAR", " A"]) {
+      expect(() => mergeEnvFile("", { [badKey]: "val" })).toThrow(
+        /Invalid environment variable key/,
+      )
+    }
+  })
+
+  test("escapes CR and LF in values to prevent .env line injection", () => {
+    const r = mergeEnvFile("", { SECRET: "line1\r\nINJECTED=evil\nline3" })
+    expect(r.merged).toContain('SECRET="line1\\r\\nINJECTED=evil\\nline3"\n')
+    const lines = r.merged.split("\n")
+    expect(lines.some((l) => l.startsWith("INJECTED="))).toBe(false)
+  })
 })

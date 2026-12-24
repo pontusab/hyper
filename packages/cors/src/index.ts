@@ -67,9 +67,13 @@ function isPreflight(req: Request): boolean {
   return req.method === "OPTIONS" && req.headers.has("access-control-request-method")
 }
 
-const PREFLIGHT_DENIED_INIT: ResponseInit = {
-  status: 204,
-  headers: new Headers({ vary: "Origin, Access-Control-Request-Headers" }),
+let cachedPreflightDeniedInit: ResponseInit | null = null
+
+function getPreflightDeniedInit(): ResponseInit {
+  return (cachedPreflightDeniedInit ??= {
+    status: 204,
+    headers: new Headers({ vary: "Origin, Access-Control-Request-Headers" }),
+  })
 }
 
 export function cors(config: CorsConfig): HyperPlugin {
@@ -100,10 +104,10 @@ export function cors(config: CorsConfig): HyperPlugin {
       preRoute({ req }) {
         if (!isPreflight(req)) return
         const origin = req.headers.get("origin")
-        if (!origin) return new Response(null, PREFLIGHT_DENIED_INIT)
+        if (!origin) return new Response(null, getPreflightDeniedInit())
         if (wildcardPreflightInit !== null) return new Response(null, wildcardPreflightInit)
         const allowed = resolveOrigin(origin)
-        if (!allowed) return new Response(null, PREFLIGHT_DENIED_INIT)
+        if (!allowed) return new Response(null, getPreflightDeniedInit())
         const headers = new Headers({
           vary: "Origin, Access-Control-Request-Headers",
           "access-control-allow-origin": allowed,

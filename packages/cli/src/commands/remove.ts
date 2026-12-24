@@ -7,10 +7,10 @@
  */
 
 import { readFile, readdir, rm } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { dirname, resolve, sep } from "node:path"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { createRegistryClient, sha256 } from "../registry/index.ts"
+import { createRegistryClient, resolveProjectPath, sha256 } from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 export async function runRemove(args: ParsedArgs): Promise<number> {
@@ -110,17 +110,35 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
   }
 
   const cwd = process.cwd()
-  const filesToRemove: string[] = []
+  const filesToRemove: { readonly rel: string; readonly abs: string }[] = []
+  const unsafePaths: { readonly path: string; readonly component: string }[] = []
   const edited: { path: string; component: string }[] = []
   for (const name of targets) {
     const entry = lock.components[name]!
     for (const f of entry.files) {
-      filesToRemove.push(f.path)
-      const contents = await readFile(resolve(cwd, f.path), "utf8").catch(() => null)
+      const abs = resolveProjectPath(cwd, f.path)
+      if (abs === null) {
+        unsafePaths.push({ path: f.path, component: name })
+        continue
+      }
+      filesToRemove.push({ rel: f.path, abs })
+      const contents = await readFile(abs, "utf8").catch(() => null)
       if (contents !== null && (await sha256(contents)) !== f.sha256) {
         edited.push({ path: f.path, component: name })
       }
     }
+  }
+
+  if (unsafePaths.length > 0) {
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: "unsafe-lockfile-paths", paths: unsafePaths }, null, 2))
+    } else {
+      ui.error("Refusing to remove paths outside the project root", {
+        detail: unsafePaths.map((p) => `${p.path} (${p.component})`).join(", "),
+        hint: "Inspect hyper.lock.json for tampered or corrupted file paths.",
+      })
+    }
+    return 1
   }
 
   if (edited.length > 0 && !force) {
@@ -152,16 +170,16 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
 
   const dirsToPrune = new Set<string>()
   if (!dryRun) {
-    for (const rel of filesToRemove) {
-      const abs = resolve(cwd, rel)
-      await rm(abs, { force: true })
-      dirsToPrune.add(dirname(abs))
+    for (const file of filesToRemove) {
+      await rm(file.abs, { force: true })
+      dirsToPrune.add(dirname(file.abs))
     }
-    // Clean up empty directories under baseDir.
+    // Clean up empty directories strictly under baseDir.
     const baseAbs = resolve(cwd, config.baseDir)
+    const basePrefix = baseAbs.endsWith(sep) ? baseAbs : baseAbs + sep
     for (const dir of [...dirsToPrune].sort((a, b) => b.length - a.length)) {
       let cur = dir
-      while (cur.startsWith(baseAbs) && cur !== baseAbs) {
+      while (cur.startsWith(basePrefix)) {
         const entries = await readdir(cur).catch(() => null)
         if (!entries || entries.length > 0) break
         await rm(cur, { recursive: true, force: true })
@@ -174,19 +192,20 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
     await writeLock({ ...lock, components: remaining }, cwd)
   }
 
+  const removedRelPaths = filesToRemove.map((f) => f.rel)
   if (isJson(args.flags)) {
-    console.log(JSON.stringify({ removed: targets, files: filesToRemove, dryRun }, null, 2))
+    console.log(JSON.stringify({ removed: targets, files: removedRelPaths, dryRun }, null, 2))
     return 0
   }
 
   const s = ui.out
   const tag = dryRun ? s.yellow("(dry-run) ") : ""
   console.log(`${tag}${s.green(s.sym.ok)} ${s.bold("removed:")} ${s.cyan(targets.join(", "))}`)
-  for (const rel of filesToRemove.slice(0, 25)) {
+  for (const rel of removedRelPaths.slice(0, 25)) {
     console.log(`  ${s.red("-")} ${rel}`)
   }
-  if (filesToRemove.length > 25) {
-    console.log(`  ${s.dim(`… (${filesToRemove.length - 25} more)`)}`)
+  if (removedRelPaths.length > 25) {
+    console.log(`  ${s.dim(`… (${removedRelPaths.length - 25} more)`)}`)
   }
   return 0
 }

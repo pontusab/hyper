@@ -1,6 +1,6 @@
 {
   "name": "@hyper/cors",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "type": "module",
   "description": "Minimal, strict CORS middleware for Hyper.",
   "hyper": {

@@ -70,7 +70,7 @@ Typed error:
 throw createError({ status: 409, code: "duplicate_email", message: "Email already in use" })
 ```
 
-Test, without opening a socket:
+Test, without opening a socket (or use standalone `invoke(app, ...)` and `testApp(app, ...)` from `@hyper/core` for ctx/env/decorator overrides):
 
 ```ts
 import { expect, test } from "bun:test"

@@ -53,7 +53,9 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
   }
   const base = config.path ?? "/.hyper/mcp"
   const recorder = config.recorder ?? new DevRecorder()
-  const allowed = new Set([...LOOPBACK, ...(config.allowedHosts ?? [])])
+  const allowed = new Set(
+    [...LOOPBACK, ...(config.allowedHosts ?? [])].map((h) => h.trim().toLowerCase()),
+  )
   let tools: readonly DevTool[] = []
   let appRef: HyperApp | undefined
 
@@ -65,7 +67,7 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
     name: "@hyper/dev-mcp",
     build(app) {
       appRef = app
-      tools = buildTools(app, recorder)
+      tools = buildTools(app, recorder, { basePath: base })
     },
     request: {
       preRoute({ req }) {
@@ -81,34 +83,22 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
           })
         }
         // Browsers can send other types cross-origin without a preflight.
-        if (!req.headers.get("content-type")?.startsWith("application/json")) {
+        if (!isJsonContentType(req.headers.get("content-type"))) {
           return Response.json({ error: "unsupported_media_type" }, { status: 415 })
         }
         const headerVersion = req.headers.get("mcp-protocol-version")
         if (headerVersion !== null && !SUPPORTED_MCP_PROTOCOLS.has(headerVersion)) {
-          return new Response(
-            JSON.stringify({
-              jsonrpc: "2.0",
-              id: null,
-              error: {
-                code: -32600,
-                message: `unsupported MCP-Protocol-Version: ${headerVersion}`,
-              },
-            }),
-            { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
+          return rpcErrorResponse(
+            null,
+            -32600,
+            `unsupported MCP-Protocol-Version: ${headerVersion}`,
+            400,
           )
         }
         return parseJsonBody(req, { maxBytes: MAX_RECORDED_BODY }).then(
           (body) => {
             if (!isValidJsonRpc(body)) {
-              return new Response(
-                JSON.stringify({
-                  jsonrpc: "2.0",
-                  id: null,
-                  error: { code: -32600, message: "bad request" },
-                }),
-                { status: 400, headers: { "content-type": "application/json; charset=utf-8" } },
-              )
+              return rpcErrorResponse(null, -32600, "bad request", 400)
             }
             return handle(body, tools)
           },
@@ -118,27 +108,22 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
               e instanceof PrototypePollutionError || e instanceof HyperError
                 ? e.message
                 : "bad request"
-            return new Response(
-              JSON.stringify({
-                jsonrpc: "2.0",
-                id: null,
-                error: { code: -32600, message },
-              }),
-              { status, headers: { "content-type": "application/json; charset=utf-8" } },
-            )
+            return rpcErrorResponse(null, -32600, message, status)
           },
         )
       },
-      async before({ req }) {
+      async before({ req, route }) {
+        if (route?.meta.internal || requestPathname(req) === base) return
         requestIds.set(req, crypto.randomUUID())
         startTimes.set(req, performance.now())
         // By `after`, the body has been consumed.
         const size = Number(req.headers.get("content-length") ?? 0)
         if (req.body && size <= MAX_RECORDED_BODY) {
-          bodies.set(
-            req,
-            await readTextBody(req.clone(), { maxBytes: MAX_RECORDED_BODY }).catch(() => ""),
-          )
+          try {
+            bodies.set(req, await readTextBody(req.clone(), { maxBytes: MAX_RECORDED_BODY }))
+          } catch {
+            // Omit unreadable or oversized bodies instead of storing "".
+          }
         }
       },
       after({ req, res, route }) {
@@ -161,6 +146,7 @@ export function devMcp(config: DevMcpConfig = {}): HyperPlugin {
         })
       },
       onError({ req, error, route }) {
+        if (route?.meta.internal || requestPathname(req) === base) return
         recorder.pushError({
           id: requestIds.get(req) ?? crypto.randomUUID(),
           method: req.method,
@@ -251,50 +237,43 @@ async function handle(rpc: JsonRpc, tools: readonly DevTool[]): Promise<Response
     case "tools/call": {
       const p =
         rpc.params && typeof rpc.params === "object"
-          ? (rpc.params as { name?: unknown; arguments?: Record<string, unknown> })
+          ? (rpc.params as { name?: unknown; arguments?: unknown })
           : undefined
+      const id = rpc.id ?? null
       if (typeof p?.name !== "string" || p.name.length === 0) {
-        return json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? null,
-          error: { code: -32602, message: "missing tool name" },
-        })
+        return rpcErrorResponse(id, -32602, "missing tool name")
+      }
+      if (
+        p.arguments !== undefined &&
+        (p.arguments === null || typeof p.arguments !== "object" || Array.isArray(p.arguments))
+      ) {
+        return rpcErrorResponse(id, -32602, "arguments must be an object")
       }
       const tool = tools.find((t) => t.name === p.name)
       if (!tool) {
-        return json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? null,
-          error: { code: -32601, message: `unknown tool: ${p.name}` },
-        })
+        return rpcErrorResponse(id, -32601, `unknown tool: ${p.name}`)
       }
       try {
-        const value = await tool.call(p.arguments ?? {})
+        const value = await tool.call((p.arguments as Record<string, unknown> | undefined) ?? {})
+        const isRecord = value !== null && typeof value === "object" && !Array.isArray(value)
         return json({
           jsonrpc: "2.0",
-          id: rpc.id ?? null,
+          id,
           result: {
             content: [{ type: "text", text: JSON.stringify(value) }],
-            structuredContent: value,
+            ...(isRecord && { structuredContent: value }),
           },
         })
       } catch (e) {
-        return json({
-          jsonrpc: "2.0",
-          id: rpc.id ?? null,
-          error: {
-            code: -32000,
-            message: e instanceof Error ? e.message : String(e),
-          },
-        })
+        if (e instanceof HyperError) {
+          return rpcErrorResponse(id, e.status === 400 ? -32602 : -32000, e.message)
+        }
+        console.error("hyper: dev-mcp tool call failed:", e)
+        return rpcErrorResponse(id, -32603, "internal error")
       }
     }
     default:
-      return json({
-        jsonrpc: "2.0",
-        id: rpc.id ?? null,
-        error: { code: -32601, message: `unknown method: ${rpc.method}` },
-      })
+      return rpcErrorResponse(rpc.id ?? null, -32601, `unknown method: ${rpc.method}`)
   }
 }
 
@@ -304,8 +283,25 @@ function json(o: unknown, extraHeaders?: Record<string, string>): Response {
   })
 }
 
+function rpcErrorResponse(
+  id: string | number | null,
+  code: number,
+  message: string,
+  status = 200,
+): Response {
+  return new Response(JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } }), {
+    status,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  })
+}
+
+function isJsonContentType(header: string | null): boolean {
+  if (!header) return false
+  return header.split(";", 1)[0]!.trim().toLowerCase() === "application/json"
+}
+
 function extractHostName(rawHost: string): string {
-  const trimmed = rawHost.trim()
+  const trimmed = rawHost.trim().toLowerCase()
   if (trimmed.startsWith("[")) {
     const close = trimmed.indexOf("]")
     return close > 1 ? trimmed.slice(1, close) : trimmed
@@ -319,8 +315,7 @@ function whyDenied(req: Request, allowed: ReadonlySet<string>): string | null {
   if (ip === null) {
     return "Can't see the caller's IP. Pass the server along: `fetch: (req, server) => app.fetch(req, server)`."
   }
-  const normalizedIp = ip.toLowerCase().startsWith("::ffff:") ? ip.slice(7) : ip
-  if (!normalizedIp.startsWith("127.") && !allowed.has(normalizedIp) && !allowed.has(ip)) {
+  if (!ip.startsWith("127.") && !allowed.has(ip)) {
     return `${ip} is not a local address.`
   }
   // DNS rebinding points an attacker's domain at 127.0.0.1, so a local socket isn't enough.
@@ -328,7 +323,12 @@ function whyDenied(req: Request, allowed: ReadonlySet<string>): string | null {
   if (!allowed.has(host)) return `Host "${host}" is not allowed.`
   const origin = req.headers.get("origin")
   if (origin !== null) {
-    const name = URL.canParse(origin) ? extractHostName(new URL(origin).host) : origin
+    if (!URL.canParse(origin)) return `Origin "${origin}" is not allowed.`
+    const parsed = new URL(origin)
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return `Origin "${origin}" is not allowed.`
+    }
+    const name = extractHostName(parsed.host)
     if (!allowed.has(name)) return `Origin "${origin}" is not allowed.`
   }
   return null

@@ -25,11 +25,11 @@ export default new Hyper().use(devMcp()).get("/users/:id", ({ params }) => ok({ 
 
 ## Built-in dev tools
 
-| Tool              | Purpose                                                                           |
-| ----------------- | --------------------------------------------------------------------------------- |
-| `list_routes`     | Lists registered public routes, methods, and schema metadata.                     |
-| `recent_requests` | Returns recent recorded requests, statuses, and durations from `DevRecorder`.     |
-| `invoke_route`    | Invokes a route handler in-process via `app.invoke()` without leaving the server. |
+| Tool              | Purpose                                                                       |
+| ----------------- | ----------------------------------------------------------------------------- |
+| `list_routes`     | Lists registered public routes, methods, and schema metadata.                 |
+| `recent_requests` | Returns recent recorded requests, statuses, and durations from `DevRecorder`. |
+| `invoke_route`    | Invokes a route handler in-process via `invoke()` without leaving the server. |
 
 ## Who can connect
 

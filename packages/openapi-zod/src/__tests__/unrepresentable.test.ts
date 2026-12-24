@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test"
-import { Hyper } from "@hyper/core"
+import { Hyper, toClientManifest, toMCPManifest } from "@hyper/core"
 import { generate } from "@hyper/openapi"
 import { z } from "zod"
 import { zodConverter } from "../index.ts"
@@ -28,7 +28,7 @@ test("a date doesn't remove the schema of the whole object", () => {
 
 test("MCP tools and generated clients describe it too", () => {
   const properties = { title: { type: "string" }, due: date }
-  const tool = app.toMCPManifest().tools[0]!
+  const tool = toMCPManifest(app).tools[0]!
   expect(tool.inputSchema.properties.body).toMatchObject({ properties })
-  expect(app.toClientManifest().routes[0]!.body).toMatchObject({ jsonSchema: { properties } })
+  expect(toClientManifest(app).routes[0]!.body).toMatchObject({ jsonSchema: { properties } })
 })

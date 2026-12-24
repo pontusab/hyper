@@ -1,5 +1,15 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, app, created, group, notFound, ok, route } from "@hyper/core"
+import {
+  Hyper,
+  app,
+  clientIp,
+  created,
+  group,
+  notFound,
+  ok,
+  route,
+  tagMiddleware,
+} from "@hyper/core"
 import { generate as generateOpenAPI } from "@hyper/openapi"
 import { Cause, Context, Data, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
 import {
@@ -1319,5 +1329,160 @@ describe("@hyper/effect — streaming & serveEffect", () => {
     expect(await (await built.fetch(new Request("http://local/default"))).json()).toEqual({
       path: "/default",
     })
+  })
+})
+
+describe("@hyper/effect — security & audit regressions", () => {
+  test("EffectHyper.use(effectRoute) and .router() enforce registered effectMiddleware and expose middlewareTags", async () => {
+    const authGuard = tagMiddleware(
+      effectMiddleware(function* ({ req, next }) {
+        if (req.headers.get("authorization") !== "Bearer ok") {
+          return yield* Effect.fail(httpError({ status: 401, message: "unauthorized" }))
+        }
+        return yield* next()
+      }),
+      "@hyper/effect:auth",
+    )
+
+    const modRoute = effectRoute.get("/mod").handle(() => Effect.succeed({ ok: "mod" }))
+    const built = hyperEffect()
+      .use(authGuard)
+      .use(modRoute)
+      .router({ admin: route.get("/admin").handle(() => ({ ok: "admin" })) })
+      .build()
+
+    expect((await built.fetch(new Request("http://local/mod"))).status).toBe(401)
+    expect((await built.fetch(new Request("http://local/admin"))).status).toBe(401)
+
+    const authed = await built.fetch(
+      new Request("http://local/mod", { headers: { authorization: "Bearer ok" } }),
+    )
+    expect(authed.status).toBe(200)
+    expect(await authed.json()).toEqual({ ok: "mod" })
+
+    const modEntry = built.routeList.find((r) => r.path === "/mod")
+    expect(modEntry?.middlewareTags).toContain("@hyper/effect:auth")
+  })
+
+  test("mixing plain Middleware and EffectMiddleware preserves exact registration order", async () => {
+    const order: string[] = []
+    const effectFirst = effectMiddleware(function* ({ next }) {
+      order.push("effect:before")
+      const res = yield* next()
+      order.push("effect:after")
+      return res
+    })
+    const plainSecond = async ({ next }: { next: () => Promise<unknown> | unknown }) => {
+      order.push("plain:before")
+      const res = await next()
+      order.push("plain:after")
+      return res
+    }
+
+    const built = hyperEffect()
+      .use(effectFirst)
+      .use(plainSecond)
+      .get("/ordered", () => {
+        order.push("handler")
+        return Effect.succeed({ ok: true })
+      })
+      .build()
+
+    const res = await built.fetch(new Request("http://local/ordered"))
+    expect(res.status).toBe(200)
+    expect(order).toEqual([
+      "effect:before",
+      "plain:before",
+      "handler",
+      "plain:after",
+      "effect:after",
+    ])
+  })
+
+  test("#mountEffectSubApp fails closed on root-only config and isolates sub-app error maps", async () => {
+    const badSub = hyperEffect()
+      .security({ headers: false })
+      .get("/x", () => Effect.succeed("x"))
+    expect(() => hyperEffect().use("/sub", badSub).build()).toThrow()
+
+    class SubOnlyError extends Data.TaggedError("SubOnlyError")<{ readonly why: string }> {}
+    const sub = hyperEffect({ errors: { SubOnlyError: 418 } }).get("/fail", () =>
+      Effect.fail(new SubOnlyError({ why: "teapot" })),
+    )
+    const parent = hyperEffect()
+      .use("/sub", sub)
+      .get("/root-fail", () => Effect.fail(new SubOnlyError({ why: "unmapped" })))
+      .build()
+
+    expect((await parent.fetch(new Request("http://local/sub/fail"))).status).toBe(418)
+    expect((await parent.fetch(new Request("http://local/root-fail"))).status).toBe(500)
+  })
+
+  test("effectSse strips CR/LF/NUL from id & event and splits data on bare CR", async () => {
+    const built = hyperEffect()
+      .get("/events", () =>
+        effectSse(
+          Stream.make({
+            id: "1\r\nevent: forged",
+            event: "msg\nfoo\0bar",
+            data: "line1\rline2\r\nline3",
+            retry: Number.NaN,
+          }),
+        ),
+      )
+      .build()
+
+    const res = await built.fetch(new Request("http://local/events"))
+    const body = await res.text()
+    expect(body).not.toContain("\nevent: forged")
+    expect(body).not.toContain("retry:")
+    expect(body).toContain("id: 1event: forged\n")
+    expect(body).toContain("event: msgfoobar\n")
+    expect(body).toContain("data: line1\ndata: line2\ndata: line3\n")
+  })
+
+  test("TimeoutError returns static 504 message without leaking internal error details", async () => {
+    const built = hyperEffect()
+      .get("/timeout", () => Effect.fail(new Cause.TimeoutError("pg://db.internal:5432 timed out")))
+      .build()
+
+    const res = await built.fetch(new Request("http://local/timeout"))
+    expect(res.status).toBe(504)
+    const body = (await res.json()) as { error?: { message?: string } }
+    expect(body.error?.message).toBe("Operation timed out.")
+    expect(JSON.stringify(body)).not.toContain("db.internal")
+  })
+
+  test("effectRoute with .catchTag() still inherits the parent app Layer", async () => {
+    class Greeting extends Context.Service<Greeting, { readonly text: string }>()("Greeting") {}
+    class Boom extends Data.TaggedError("Boom")<{}> {}
+
+    const r = effectRoute
+      .get("/greet")
+      .require<Greeting>()
+      .catchTag("Boom", () => ok({ recovered: true }))
+      .handle(function* ({ query }) {
+        if ((query as { fail?: string }).fail === "1") return yield* Effect.fail(new Boom())
+        const g = yield* Greeting
+        return { text: g.text }
+      })
+
+    const built = hyperEffect().provideService(Greeting, { text: "hello" }).use(r).build()
+
+    expect(await (await built.fetch(new Request("http://local/greet"))).json()).toEqual({
+      text: "hello",
+    })
+    expect(await (await built.fetch(new Request("http://local/greet?fail=1"))).json()).toEqual({
+      recovered: true,
+    })
+  })
+
+  test("EffectHyper.fetch forwards server argument so clientIp() resolves peer IP", async () => {
+    const server = hyperEffect().get("/ip", ({ req }) => Effect.succeed({ ip: clientIp(req) }))
+    const fakeBunServer = {
+      requestIP: () => ({ address: "203.0.113.42", family: "IPv4", port: 12345 }),
+    }
+    const res = await server.fetch(new Request("http://local/ip"), fakeBunServer)
+    expect(await res.json()).toEqual({ ip: "203.0.113.42" })
   })
 })

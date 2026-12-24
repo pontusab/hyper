@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { Hyper, getSecretPaths, ok } from "@hyper/core"
+import { Hyper, getSecretPaths, ok, testApp, useEnv } from "@hyper/core"
 import { log } from "@hyper/log"
 import * as v from "valibot"
 import {
@@ -463,5 +463,129 @@ describe("@hyper/env Standard Schema interop, presets, and .env.example", () => 
     expect(example).toContain("JWT_SECRET=")
     expect(example).not.toContain(liveSecret)
     expect(example).not.toContain("postgres://user:pass")
+  })
+})
+
+describe("@hyper/env audit regressions", () => {
+  test("secret() enforces minLength on trimmed value (rejects whitespace-padded short secrets)", () => {
+    expect(() =>
+      createEnv({
+        source: { JWT_SECRET: "               a" },
+        server: { JWT_SECRET: secret(e.string(), { minLength: 16 }) },
+      }),
+    ).toThrow(EnvValidationError)
+
+    // Post-validation check on schema returning whitespace-padded string also fails.
+    const paddingSchema = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        validate: () => ({ value: "               a" }),
+      },
+    }
+    expect(() =>
+      createEnv({
+        source: { JWT_SECRET: "valid-input-longer-than-16" },
+        server: { JWT_SECRET: secret(paddingSchema, { minLength: 16 }) },
+      }),
+    ).toThrow(EnvValidationError)
+  })
+
+  test("e.int() and e.port() reject objects, arrays, and booleans instead of coercing to 0", () => {
+    const intSchema = e.int()
+    const portSchema = e.port({ allowZero: true })
+
+    for (const bad of [{}, [], true, false]) {
+      const intRes = intSchema["~standard"].validate(bad)
+      expect("issues" in intRes && intRes.issues && intRes.issues.length > 0).toBe(true)
+
+      const portRes = portSchema["~standard"].validate(bad)
+      expect("issues" in portRes && portRes.issues && portRes.issues.length > 0).toBe(true)
+    }
+  })
+
+  test("redactErrorMessage redacts quoted 1-3 char secrets without corrupting static error text", () => {
+    const echoingSchema = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        validate(val: unknown) {
+          return { issues: [{ message: `Expected secret matching format; got "${String(val)}"` }] }
+        },
+      },
+    }
+
+    let errMsg = ""
+    try {
+      createEnv({
+        source: { API_KEY: "e" },
+        server: { API_KEY: secret(echoingSchema) },
+      })
+    } catch (err) {
+      errMsg = (err as Error).message
+    }
+    expect(errMsg).toContain("Expected secret matching format; got [redacted]")
+    expect(errMsg).not.toContain('got "e"')
+  })
+
+  test("hyperEnv() omits source when no explicit source was passed and supports testApp({ env })", async () => {
+    const env = createEnv({
+      server: {
+        HYPER_TEST_DEFAULT_PORT: e.port({ default: 3000 }),
+      },
+    })
+
+    const bridged = hyperEnv(env)
+    expect("source" in bridged).toBe(false)
+    expect(bridged.source).toBeUndefined()
+
+    const app = new Hyper().env(bridged).get("/port", () => {
+      const current = useEnv<{ HYPER_TEST_DEFAULT_PORT: number }>()
+      return ok({ port: current.HYPER_TEST_DEFAULT_PORT })
+    })
+
+    const isolated = testApp(app, { env: { HYPER_TEST_DEFAULT_PORT: "4567" } })
+    const res = await isolated.fetch(new Request("http://localhost/port"))
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ port: 4567 })
+  })
+
+  test("hyperEnv() copies only declared keys when an explicit source was passed", () => {
+    const env = createEnv({
+      source: {
+        PORT: "8080",
+        UNRELATED_HOST_SECRET: "should-not-be-copied",
+      },
+      server: {
+        PORT: e.port(),
+      },
+    })
+
+    const bridged = hyperEnv(env)
+    expect(bridged.source).toEqual({ PORT: "8080" })
+    expect("UNRELATED_HOST_SECRET" in (bridged.source ?? {})).toBe(false)
+  })
+
+  test("enforces clientPrefix on extends presets and rejects server/extends vs client key overlap", () => {
+    const badPreset = defineEnvPreset("badPreset", {
+      PUBLIC_TOKEN: e.string(),
+    })
+
+    expect(() =>
+      createEnv({
+        source: { PUBLIC_TOKEN: "abc" },
+        clientPrefix: "PUBLIC_",
+        extends: [badPreset],
+      }),
+    ).toThrow(/must not start with clientPrefix/)
+
+    expect(() =>
+      createEnv({
+        source: { PUBLIC_TOKEN: "abc" },
+        clientPrefix: "PUBLIC_",
+        extends: [badPreset],
+        client: { PUBLIC_TOKEN: e.string() },
+      }),
+    ).toThrow(/must not start with clientPrefix|cannot be declared in both/)
   })
 })

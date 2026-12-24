@@ -2,7 +2,7 @@
  * `hyper openapi [out]` — emits openapi.json for the current app.
  *
  * Dynamically imports @hyper/openapi so consumers without it installed
- * don't incur the dependency. Falls back to `app.toOpenAPI()` (core).
+ * don't incur the dependency. Falls back to `toOpenAPI(app)` from `@hyper/core`.
  */
 
 import { mkdir, writeFile } from "node:fs/promises"
@@ -50,7 +50,12 @@ export async function runOpenapi(args: ParsedArgs): Promise<number> {
       ...(openapiVersion !== undefined && { openapiVersion }),
     })
   } else {
-    doc = app.toOpenAPI({
+    const core = await loadComponentModule<typeof import("@hyper/core")>("core")
+    if (!core) {
+      console.error("error: cannot find @hyper/core (run `hyper add core` first?)")
+      return 2
+    }
+    doc = core.toOpenAPI(app, {
       ...(typeof args.flags.title === "string" && { title: args.flags.title }),
       ...(typeof args.flags.version === "string" && { version: args.flags.version }),
       ...(openapiVersion !== undefined && { openapiVersion }),

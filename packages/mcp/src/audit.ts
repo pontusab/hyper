@@ -2,7 +2,7 @@
  * Audit — list the MCP-exposed surface and whether each tool requires auth.
  */
 
-import type { HyperApp, Route } from "@hyper/core"
+import { type HyperApp, type Route, toMCPManifest } from "@hyper/core"
 
 export interface AuditReport {
   readonly exposedCount: number
@@ -35,7 +35,7 @@ function requiresAuth(route: Route): boolean {
 }
 
 export function auditMcp(app: HyperApp): AuditReport {
-  const manifest = app.toMCPManifest()
+  const manifest = toMCPManifest(app)
   const byPath = new Map(app.routeList.map((r) => [`${r.method} ${r.path}`, r]))
   const tools = manifest.tools.map((t) => {
     const route = byPath.get(`${t.method} ${t.path}`)

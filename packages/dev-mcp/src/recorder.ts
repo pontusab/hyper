@@ -30,62 +30,74 @@ export interface RecordedError {
 
 const MAX = 200
 
-export class DevRecorder {
-  #requests: Array<RecordedRequest | undefined> = new Array(MAX)
-  #reqHead = 0
-  #reqCount = 0
-  #errors: Array<RecordedError | undefined> = new Array(MAX)
-  #errHead = 0
-  #errCount = 0
+class RingBuffer<T> {
+  readonly #capacity: number
+  readonly #items: Array<T | undefined>
+  #head = 0
+  #count = 0
 
-  push(r: RecordedRequest): void {
-    this.#requests[this.#reqHead] = r
-    this.#reqHead = (this.#reqHead + 1) % MAX
-    if (this.#reqCount < MAX) this.#reqCount++
+  constructor(capacity: number) {
+    this.#capacity = capacity
+    this.#items = new Array(capacity)
   }
-  pushError(e: RecordedError): void {
-    this.#errors[this.#errHead] = e
-    this.#errHead = (this.#errHead + 1) % MAX
-    if (this.#errCount < MAX) this.#errCount++
+
+  push(item: T): void {
+    this.#items[this.#head] = item
+    this.#head = (this.#head + 1) % this.#capacity
+    if (this.#count < this.#capacity) this.#count++
   }
-  requests(limit = 50): readonly RecordedRequest[] {
-    const n = limit < this.#reqCount ? limit : this.#reqCount
-    const out: RecordedRequest[] = new Array(n)
-    let idx = this.#reqHead - 1
+
+  recent(limit = 50): readonly T[] {
+    const n = Math.max(0, Math.min(Math.trunc(Number.isFinite(limit) ? limit : 50), this.#count))
+    const out: T[] = new Array(n)
+    let idx = this.#head - 1
     for (let i = 0; i < n; i++) {
-      if (idx < 0) idx = MAX - 1
-      out[i] = this.#requests[idx]!
+      if (idx < 0) idx = this.#capacity - 1
+      out[i] = this.#items[idx]!
       idx--
     }
     return out
   }
-  errors(limit = 50): readonly RecordedError[] {
-    const n = limit < this.#errCount ? limit : this.#errCount
-    const out: RecordedError[] = new Array(n)
-    let idx = this.#errHead - 1
-    for (let i = 0; i < n; i++) {
-      if (idx < 0) idx = MAX - 1
-      out[i] = this.#errors[idx]!
-      idx--
-    }
-    return out
-  }
-  find(id: string): RecordedRequest | undefined {
-    let idx = this.#reqHead - 1
-    for (let i = 0; i < this.#reqCount; i++) {
-      if (idx < 0) idx = MAX - 1
-      const item = this.#requests[idx]
-      if (item !== undefined && item.id === id) return item
+
+  find(predicate: (item: T) => boolean): T | undefined {
+    let idx = this.#head - 1
+    for (let i = 0; i < this.#count; i++) {
+      if (idx < 0) idx = this.#capacity - 1
+      const item = this.#items[idx]
+      if (item !== undefined && predicate(item)) return item
       idx--
     }
     return undefined
   }
+
   clear(): void {
-    this.#requests.fill(undefined)
-    this.#reqHead = 0
-    this.#reqCount = 0
-    this.#errors.fill(undefined)
-    this.#errHead = 0
-    this.#errCount = 0
+    this.#items.fill(undefined)
+    this.#head = 0
+    this.#count = 0
+  }
+}
+
+export class DevRecorder {
+  readonly #requests = new RingBuffer<RecordedRequest>(MAX)
+  readonly #errors = new RingBuffer<RecordedError>(MAX)
+
+  push(r: RecordedRequest): void {
+    this.#requests.push(r)
+  }
+  pushError(e: RecordedError): void {
+    this.#errors.push(e)
+  }
+  requests(limit = 50): readonly RecordedRequest[] {
+    return this.#requests.recent(limit)
+  }
+  errors(limit = 50): readonly RecordedError[] {
+    return this.#errors.recent(limit)
+  }
+  find(id: string): RecordedRequest | undefined {
+    return this.#requests.find((item) => item.id === id)
+  }
+  clear(): void {
+    this.#requests.clear()
+    this.#errors.clear()
   }
 }

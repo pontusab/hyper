@@ -4,9 +4,12 @@ import {
   type StandardSchemaV1,
   app,
   createError as createHyperError,
+  getRequestId,
   hyper,
+  invoke,
   problemJson,
   sse,
+  testApp,
 } from "@hyper/core"
 import { type WideEvent, createError as createEvlogError, defineEvlog, initLogger } from "evlog"
 import { createDrainPipeline } from "evlog/pipeline"
@@ -599,8 +602,8 @@ describe("@hyper/evlog", () => {
     expect(rStatic.status).toBe(200)
     expect(await rStatic.text()).toBe("hello")
 
-    // 2. app.invoke()
-    const invoked = await server.invoke({ method: "GET", path: "/v1/sub" })
+    // 2. invoke()
+    const invoked = await invoke(server, { method: "GET", path: "/v1/sub" })
     expect(invoked.status).toBe(200)
     expect(invoked.data).toEqual({ sub: true })
 
@@ -648,7 +651,7 @@ describe("@hyper/evlog", () => {
     expect(events).toHaveLength(1)
     expect(events[0]!.lowLevel).toBe(true)
 
-    const skipped = a.test({ plugins: { skip: ["@hyper/evlog"] } })
+    const skipped = testApp(a, { plugins: { skip: ["@hyper/evlog"] } })
     const r2 = await skipped.fetch(new Request("http://localhost/low"))
     // Handler calls useLogger(), which throws when plugin is skipped -> 500, and no new event drained.
     expect(r2.status).toBe(500)
@@ -1283,5 +1286,71 @@ describe("@hyper/evlog pressure & security audit tests", () => {
     expect(events.find((e) => e.requestId === "live-head")!.status).toBe(200)
     expect(events.find((e) => e.requestId === "live-405")!.status).toBe(405)
     expect(events.find((e) => e.requestId === "live-404")!.status).toBe(404)
+  })
+
+  test("binds request ID via WeakMap without leaking _logRequestId on ctx", async () => {
+    const { events, drain } = collectEvents()
+    let ctxKeys: string[] = []
+    let resolvedId: string | undefined
+
+    const server = hyper()
+      .use(evlog({ service: "no-leak", silent: true, drain }))
+      .get("/keys", ({ ctx }) => {
+        ctxKeys = Object.keys(ctx)
+        resolvedId = getRequestId(ctx)
+        return { ok: true }
+      })
+
+    await server.fetch(
+      new Request("http://localhost/keys", { headers: { "x-request-id": "req-clean-1" } }),
+    )
+    expect(ctxKeys).not.toContain("_logRequestId")
+    expect(resolvedId).toBe("req-clean-1")
+    expect(events[0]!.requestId).toBe("req-clean-1")
+  })
+
+  test("defers initLogger until build() and collects envConfig.secrets across all plugins", async () => {
+    const { events: aEvents, drain: aDrain } = collectEvents()
+    const { events: bEvents, drain: bDrain } = collectEvents()
+
+    // Constructing an unbooted plugin must NOT overwrite the active global logger.
+    initLogger({ env: { service: "active-svc" }, silent: true, drain: aDrain })
+    const unbooted = evlogPlugin({ service: "unbooted-svc", silent: true, drain: bDrain })
+    expect(unbooted.name).toBe("@hyper/evlog")
+
+    const activeServer = hyper()
+      .use(evlog())
+      .get("/active", () => ({ ok: true }))
+    await activeServer.fetch(new Request("http://localhost/active"))
+    expect(aEvents).toHaveLength(1)
+    expect(aEvents[0]!.service).toBe("active-svc")
+    expect(bEvents).toHaveLength(0)
+
+    // Collects secrets across multiple envConfig plugins when built.
+    const multiServer = app({
+      routes: [
+        {
+          method: "GET",
+          path: "/multi",
+          meta: {},
+          kind: "fn",
+          handler: () => {
+            useLogger().set({ FIRST_SECRET: "s1", SECOND_SECRET: "s2", visible: "ok" })
+            return { ok: true }
+          },
+        },
+      ],
+      plugins: [
+        { name: "env-1", envConfig: { secrets: ["FIRST_SECRET"] } },
+        { name: "env-2", envConfig: { secrets: ["SECOND_SECRET"] } },
+        unbooted,
+      ],
+    })
+    await multiServer.fetch(new Request("http://localhost/multi"))
+    expect(bEvents).toHaveLength(1)
+    expect(bEvents[0]!.service).toBe("unbooted-svc")
+    expect(bEvents[0]!.FIRST_SECRET).toBe("[REDACTED]")
+    expect(bEvents[0]!.SECOND_SECRET).toBe("[REDACTED]")
+    expect(bEvents[0]!.visible).toBe("ok")
   })
 })

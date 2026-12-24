@@ -102,17 +102,18 @@ export default new Hyper()
   })
 ```
 
-## Testing with `app.test()`
+## Testing with `testApp()`
 
-Swap the production database decorator for `memoryDb()` or a test container inside `app.test()` without modifying `src/app.ts`:
+Swap the production database decorator for `memoryDb()` or a test container inside `testApp()` without modifying `src/app.ts`:
 
 ```ts title="test/users.test.ts"
 import { expect, test } from "bun:test"
+import { testApp } from "@hyper/core"
 import { memoryDb } from "@hyper/testing"
 import api from "../src/app"
 
 test("returns users from test db", async () => {
-  const clone = api.build().test({
+  await using clone = testApp(api, {
     decorate: [() => ({ db: memoryDb() })],
   })
   const res = await clone.fetch(new Request("http://test/health"))

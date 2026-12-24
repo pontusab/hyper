@@ -64,9 +64,19 @@ describe("parseCron", () => {
     "",
     "@every 0s",
     "@every soon",
+    "@every 999999999999999d",
     "SAT-MON",
   ])("refuses %p", (expression) => {
     expect(() => parseCron(expression)).toThrow(/@hyper\/cron/)
+  })
+
+  test("bounds timezone formatter cache cleanly across >128 timezones", () => {
+    const s = parseCron("0 12 * * *")
+    const zones = Intl.supportedValuesOf("timeZone").slice(0, 150)
+    const from = new Date("2026-06-15T00:00:00Z")
+    for (const tz of zones) {
+      expect(s.nextRun(from, tz)).toBeInstanceOf(Date)
+    }
   })
 })
 
@@ -165,5 +175,51 @@ describe("jobs", () => {
     })
     const res = await app.fetch(new Request("http://local/"))
     expect(await res.json()).toEqual({ active: false, missing: '@hyper/cron: unknown job "b".' })
+  })
+
+  test("validates maxRuns and timezone eagerly and enforces maxRuns: 0 and concurrency bounds", async () => {
+    expect(() =>
+      createCron({ name: "neg", schedule: "@hourly", maxRuns: -1, run: () => {} }),
+    ).toThrow(/maxRuns/)
+    expect(() =>
+      createCron({ name: "frac", schedule: "@hourly", maxRuns: 1.5, run: () => {} }),
+    ).toThrow(/maxRuns/)
+    expect(() =>
+      createCron({ name: "tz", schedule: "@hourly", timezone: "Invalid/Zone", run: () => {} }),
+    ).toThrow(/invalid timezone/)
+    expect(() =>
+      cron({ name: "tz-plugin", schedule: "@hourly", timezone: "Invalid/Zone", run: () => {} }),
+    ).toThrow(/invalid timezone/)
+
+    let zeroCount = 0
+    const zeroJob = createCron({
+      name: "zero",
+      schedule: "@every 5ms",
+      maxRuns: 0,
+      runOnInit: true,
+      run: () => {
+        zeroCount += 1
+      },
+    })
+    zeroJob.start()
+    await zeroJob.trigger()
+    await Bun.sleep(20)
+    expect(zeroCount).toBe(0)
+    expect(zeroJob.stats()).toMatchObject({ runs: 0, active: false })
+
+    let concurrentCount = 0
+    const capped = createCron({
+      name: "capped",
+      schedule: "@hourly",
+      preventOverlap: false,
+      maxRuns: 2,
+      run: async () => {
+        concurrentCount += 1
+        await Bun.sleep(10)
+      },
+    })
+    await Promise.all([capped.trigger(), capped.trigger(), capped.trigger(), capped.trigger()])
+    expect(concurrentCount).toBe(2)
+    expect(capped.stats().runs).toBe(2)
   })
 })

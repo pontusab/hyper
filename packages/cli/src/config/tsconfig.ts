@@ -3,9 +3,9 @@
  * and trailing commas) — many bun/node projects use a JSONC tsconfig.
  *
  * We only need to:
- *   - read `compilerOptions.paths`
- *   - upsert `<alias>/*` mappings under `paths`
- *   - write back with comments and trailing commas preserved
+ *   - read `compilerOptions.paths` and `compilerOptions.lib`
+ *   - upsert `<alias>/*` mappings under `paths` and ensure DOM libs
+ *   - write back as pretty-printed JSON
  *
  * Strategy: read as JSONC into a JS object, mutate, write back with
  * `JSON.stringify(_, null, 2)`. Comments/trailing commas are stripped on
@@ -30,34 +30,16 @@ export interface TsConfig {
   [k: string]: unknown
 }
 
-/** Parse JSONC by stripping `//` line comments, `/* *\/` block comments, and trailing commas. */
-export function parseJsonc(input: string): unknown {
-  let s = input
-  // Strip line comments. Beware of "//" inside strings; we handle that by not
-  // touching characters inside double-quoted spans.
-  let out = ""
-  let i = 0
+function skipWhitespaceAndComments(s: string, start: number): number {
+  let i = start
   while (i < s.length) {
     const c = s[i]
-    if (c === '"') {
-      // Copy entire string literal (incl. escape sequences) verbatim.
-      const start = i
+    if (c === " " || c === "\t" || c === "\r" || c === "\n") {
       i++
-      while (i < s.length) {
-        if (s[i] === "\\") {
-          i += 2
-          continue
-        }
-        if (s[i] === '"') {
-          i++
-          break
-        }
-        i++
-      }
-      out += s.slice(start, i)
       continue
     }
     if (c === "/" && s[i + 1] === "/") {
+      i += 2
       while (i < s.length && s[i] !== "\n") i++
       continue
     }
@@ -67,13 +49,56 @@ export function parseJsonc(input: string): unknown {
       i += 2
       continue
     }
+    break
+  }
+  return i
+}
+
+/** Parse JSONC by stripping `//` line comments, `/* *\/` block comments, and trailing commas outside strings. */
+export function parseJsonc(input: string): unknown {
+  let out = ""
+  let i = 0
+  while (i < input.length) {
+    const c = input[i]
+    if (c === '"') {
+      // Copy entire string literal (incl. escape sequences) verbatim.
+      const start = i
+      i++
+      while (i < input.length) {
+        if (input[i] === "\\") {
+          i += 2
+          continue
+        }
+        if (input[i] === '"') {
+          i++
+          break
+        }
+        i++
+      }
+      out += input.slice(start, i)
+      continue
+    }
+    if (c === "/" && input[i + 1] === "/") {
+      while (i < input.length && input[i] !== "\n") i++
+      continue
+    }
+    if (c === "/" && input[i + 1] === "*") {
+      i += 2
+      while (i < input.length && !(input[i] === "*" && input[i + 1] === "/")) i++
+      i += 2
+      continue
+    }
+    if (c === ",") {
+      const next = skipWhitespaceAndComments(input, i + 1)
+      if (input[next] === "}" || input[next] === "]") {
+        i++
+        continue
+      }
+    }
     out += c
     i++
   }
-  s = out
-  // Strip trailing commas before `}` or `]`.
-  s = s.replace(/,(\s*[}\]])/g, "$1")
-  return JSON.parse(s) as unknown
+  return JSON.parse(out) as unknown
 }
 
 export async function readTsConfig(cwd: string = process.cwd()): Promise<{

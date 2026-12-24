@@ -20,8 +20,12 @@ export type InferEffectOrStandard<S, Fallback> =
       ? T
       : Fallback
 
-/** WeakMap preserving the original Effect Schema for OpenAPI JSON Schema export. */
-const WRAPPED_EFFECT_SCHEMAS = new WeakMap<object, EffectDecoderSchema<unknown>>()
+/** Lazily allocated WeakMap preserving the original Effect Schema for OpenAPI JSON Schema export. */
+let wrappedEffectSchemas: WeakMap<object, EffectDecoderSchema<unknown>> | undefined
+
+function getWrappedEffectSchemas(): WeakMap<object, EffectDecoderSchema<unknown>> {
+  return (wrappedEffectSchemas ??= new WeakMap())
+}
 
 /** Narrowing guard for Effect `Schema` values. */
 export function isEffectSchema(u: unknown): u is EffectDecoderSchema<unknown> {
@@ -43,15 +47,15 @@ export function effectSchema<S extends EffectDecoderSchema<unknown>>(
   const stdMeta = (std as unknown as { "~standard": Record<string, unknown> })["~standard"]
   if (stdMeta && typeof stdMeta === "object" && !("jsonSchema" in stdMeta)) {
     const rawTop = schema as unknown as Schema.Top
-    let cachedJs:
+    let cachedJsonSchema:
       | {
           readonly input: (opts: { readonly target: string }) => Record<string, unknown>
           readonly output: (opts: { readonly target: string }) => Record<string, unknown>
         }
       | undefined
-    const getJs = () => {
-      if (cachedJs === undefined) {
-        const sjs = Schema.toStandardJSONSchemaV1(rawTop) as unknown as {
+    const getJsonSchema = () => {
+      if (cachedJsonSchema === undefined) {
+        const standardJsonSchema = Schema.toStandardJSONSchemaV1(rawTop) as unknown as {
           readonly "~standard": {
             readonly jsonSchema: {
               readonly input: (opts: { readonly target: string }) => Record<string, unknown>
@@ -59,21 +63,21 @@ export function effectSchema<S extends EffectDecoderSchema<unknown>>(
             }
           }
         }
-        cachedJs = sjs["~standard"].jsonSchema
+        cachedJsonSchema = standardJsonSchema["~standard"].jsonSchema
       }
-      return cachedJs
+      return cachedJsonSchema
     }
     try {
       Object.defineProperty(stdMeta, "jsonSchema", {
         enumerable: true,
         configurable: true,
-        get: getJs,
+        get: getJsonSchema,
       })
     } catch {
-      // Frozen `~standard` object: `WRAPPED_EFFECT_SCHEMAS` still handles `effectSchemaConverter`.
+      // Frozen `~standard` object: `wrappedEffectSchemas` still handles `effectSchemaConverter`.
     }
   }
-  WRAPPED_EFFECT_SCHEMAS.set(std as object, schema)
+  getWrappedEffectSchemas().set(std as object, schema)
   return std as unknown as StandardSchemaV1<S["Encoded"], S["Type"]> & S
 }
 
@@ -84,7 +88,21 @@ export function effectSchema<S extends EffectDecoderSchema<unknown>>(
 export function toStandardSchema(schema: EffectOrStandardSchema): StandardSchemaV1 {
   if (isStandardSchema(schema)) return schema
   if (isEffectSchema(schema)) return effectSchema(schema)
-  return schema as unknown as StandardSchemaV1
+  throw new TypeError("Expected an Effect Schema or StandardSchemaV1 object.")
+}
+
+/** Convert a `throws` (HTTP status) or `errors` (code) schema map into `StandardSchemaV1` entries. */
+export function convertSchemaRecord<K extends string | number>(
+  record: Readonly<Record<K, EffectOrStandardSchema>>,
+  base?: Readonly<Record<K, StandardSchemaV1>>,
+): Record<K, StandardSchemaV1> {
+  const converted = { ...(base ?? {}) } as Record<K, StandardSchemaV1>
+  for (const [key, value] of Object.entries(record)) {
+    ;(converted as Record<string, StandardSchemaV1>)[key] = toStandardSchema(
+      value as EffectOrStandardSchema,
+    )
+  }
+  return converted
 }
 
 /** Structural mirror of `@hyper/openapi`'s `SchemaConverter` (avoids hard dep). */
@@ -99,18 +117,17 @@ export const effectSchemaConverter: EffectOpenApiConverter = {
   name: "effect-schema",
   canHandle(s: unknown): boolean {
     if (s === null || (typeof s !== "object" && typeof s !== "function")) return false
-    if (WRAPPED_EFFECT_SCHEMAS.has(s as object)) return true
+    if (wrappedEffectSchemas?.has(s as object)) return true
     if (Schema.isSchema(s)) return true
     const std = (s as { "~standard"?: { vendor?: unknown } })["~standard"]
     return std !== undefined && std.vendor === "effect" && "ast" in s
   },
   toJsonSchema(s: unknown): Record<string, unknown> {
-    const raw =
-      s !== null &&
-      (typeof s === "object" || typeof s === "function") &&
-      WRAPPED_EFFECT_SCHEMAS.has(s as object)
-        ? WRAPPED_EFFECT_SCHEMAS.get(s as object)!
-        : (s as Schema.Top)
+    const wrapped =
+      s !== null && (typeof s === "object" || typeof s === "function")
+        ? wrappedEffectSchemas?.get(s as object)
+        : undefined
+    const raw = (wrapped ?? s) as Schema.Top
     const doc = Schema.toJsonSchemaDocument(raw)
     const rawObj = doc.schema as Record<string, unknown>
     const schemaObj =

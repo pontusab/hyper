@@ -14,6 +14,17 @@ Hyper's components are copied into other people's projects, so an insecure defau
 - Fail closed on composition and auth checks: sub-app mounting (`sub-app.ts`) must preserve scoped guards or throw at startup for root-only config, auth verifiers reject every falsy return value, middleware chains stay re-entrant when `next()` is called more than once, and CSRF tokens stay bound to the active session ID and rotate on login/regeneration.
 - A security fix comes with a test that fails without it.
 
+## Code Style & Architecture
+
+Every package in this repo follows the same bar set by `@hyper/core`:
+
+- **Single-responsibility, domain-focused modules**: organize multi-file packages by clear domain boundaries (like `core/src/{runtime,routing,http,security,schema,tooling}/`), start each source file with a concise one-line docstring, and extract repeated wiring instead of copy-pasting blocks across handlers or verbs.
+- **No sloppy casts or leaky internals**: avoid `as any`, `as never`, and underscore-prefixed `_private` properties on objects exposed to handlers. Use `#private` class fields (so `Object.keys`, `JSON.stringify`, and logs can never leak secrets or internal state), typed interfaces, and `tagMiddleware(mw, "@hyper/<pkg>")` instead of mutating `__hyperTag`.
+- **Keep `"sideEffects": false` truthful**: never allocate `new Headers(...)` or run runtime work eagerly at module top level; lazily materialize prebaked headers/caches on first use.
+- **Clear, idiomatic names**: prefer readable names (`bodyLimitBytes`, `rejectProtoKeys`, `hasMiddleware`, `literalChars`) over cryptic abbreviations. Never trade readability for trivial byte savings.
+- **Safe HTTP & crypto primitives**: use `timingSafeEqualStr()` (byte-length checked, never UTF-16 `.length`) for string secret comparisons, preserve multi-value `Set-Cookie` headers via `getSetCookie()` + `append()` instead of `Headers.forEach` + `set()`, and strip `server` headers when merging user headers.
+- **Clean lifecycles & modern APIs**: keep per-instance / per-boot state isolated (never share mutable disposers across cloned apps), support `[Symbol.asyncDispose]()` on closeable handles, and prefer `@hyper/core`'s standalone APIs (`invoke()`, `testApp()`, `route.*`, `defineEnv()`, `decorate()`/`derive()`, `tagMiddleware()`).
+
 ## When you add a new package
 
 1. **Create `packages/<name>/`**:

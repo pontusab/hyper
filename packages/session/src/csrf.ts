@@ -19,8 +19,16 @@
  * `csrfGuard()` — it only acts when `ctx.session` is present.
  */
 
-import { randomBytes, timingSafeEqual } from "node:crypto"
-import { type HandlerReturn, type Middleware, coerce, createError, isThenable } from "@hyper/core"
+import { randomBytes } from "node:crypto"
+import {
+  type HandlerReturn,
+  type Middleware,
+  coerce,
+  createError,
+  isThenable,
+  tagMiddleware,
+  timingSafeEqualStr,
+} from "@hyper/core"
 
 /** Internal channel from `session()` to `csrfGuard()` for session-bound tokens. */
 export const CSRF_TOKEN: unique symbol = Symbol.for("@hyper/session/csrf-token")
@@ -68,7 +76,7 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
     const initialId = sess.id ?? ""
     // Only enforce CSRF on cookie-loaded sessions (new logins have no csrf cookie to echo yet).
     const isEstablished = initialId !== ""
-    const cookieToken = readCookie(req, cookieName)
+    const cookieToken = readCookieValue(req, cookieName)
 
     if (isEstablished && !exempt.has(req.method)) {
       const headerToken = req.headers.get(headerName)
@@ -76,8 +84,8 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
       const valid =
         cookieToken !== null &&
         headerToken !== null &&
-        constantTimeEq(cookieToken, headerToken) &&
-        (expected === null || (expected !== "" && constantTimeEq(cookieToken, expected)))
+        timingSafeEqualStr(cookieToken, headerToken) &&
+        (expected === null || (expected !== "" && timingSafeEqualStr(cookieToken, expected)))
       if (!valid) {
         throw createError({
           status: 403,
@@ -96,7 +104,7 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
           return cookieToken !== null ? clearToken(out) : out
         }
         if (nextToken === null) return out
-        if (cookieToken !== null && constantTimeEq(cookieToken, nextToken)) return out
+        if (cookieToken !== null && timingSafeEqualStr(cookieToken, nextToken)) return out
         return setToken(out, nextToken)
       }
       // Fallback for custom `ctx.session` objects not created by `@hyper/session`.
@@ -112,11 +120,11 @@ export function csrfGuard(config: CsrfConfig = {}): Middleware {
     }
     return syncCookie(out)
   }
-  ;(mw as unknown as { __hyperTag: string }).__hyperTag = "@hyper/session:csrf"
-  return mw
+  return tagMiddleware(mw, "@hyper/session:csrf")
 }
 
-function readCookie(req: Request, name: string): string | null {
+/** Read a single named cookie value from a request's `Cookie` header. */
+export function readCookieValue(req: Request, name: string): string | null {
   const header = req.headers.get("cookie")
   if (!header) return null
   const len = header.length
@@ -134,13 +142,6 @@ function readCookie(req: Request, name: string): string | null {
     i = semi + 1
   }
   return null
-}
-
-function constantTimeEq(a: string, b: string): boolean {
-  const ab = Buffer.from(a, "utf8")
-  const bb = Buffer.from(b, "utf8")
-  if (ab.length !== bb.length) return false
-  return timingSafeEqual(ab, bb)
 }
 
 function newToken(): string {

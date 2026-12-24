@@ -21,7 +21,7 @@
  * Both are pure functions — no I/O.
  */
 
-import { posix } from "node:path"
+import { isAbsolute, posix, resolve, sep } from "node:path"
 import type { RegistryFile } from "./types.ts"
 
 const MANIFEST_ALIAS = "@hyper"
@@ -125,14 +125,59 @@ export function resolveTarget(
   componentName: string,
   baseDir: string,
 ): ResolvedTarget {
+  if (file.path.includes("\0") || file.target?.includes("\0")) {
+    throw new Error(
+      `Registry component "${componentName}" tried to write an invalid path containing a null byte.`,
+    )
+  }
   const resolved = resolveUnchecked(file, componentName, baseDir)
-  const path = posix.normalize(toPosix(resolved.relPath))
-  if (path === ".." || path.startsWith("../") || posix.isAbsolute(path) || /^[a-z]:/i.test(path)) {
+  if (resolved.relPath.includes("\0")) {
+    throw new Error(
+      `Registry component "${componentName}" tried to write an invalid path containing a null byte.`,
+    )
+  }
+  const rawNormalized = posix.normalize(toPosix(resolved.relPath))
+  const path = rawNormalized.replace(/\/+$/, "")
+  if (
+    path === "" ||
+    path === "." ||
+    path === ".." ||
+    path.startsWith("../") ||
+    posix.isAbsolute(rawNormalized) ||
+    /^[a-z]:/i.test(path)
+  ) {
     throw new Error(
       `Registry component "${componentName}" tried to write outside the project: ${resolved.relPath}`,
     )
   }
-  return resolved
+  return { ...resolved, relPath: path }
+}
+
+/**
+ * Resolve a lockfile-recorded relative path inside `cwd`, rejecting `..`,
+ * absolute paths, drive prefixes, null bytes, and empty/root paths.
+ */
+export function resolveProjectPath(cwd: string, relPath: string): string | null {
+  if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) return null
+  const posixRel = toPosix(relPath)
+  if (posixRel.split("/").includes("..")) return null
+  const rawNormalized = posix.normalize(posixRel)
+  const normalized = rawNormalized.replace(/\/+$/, "")
+  if (
+    normalized === "" ||
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    posix.isAbsolute(rawNormalized) ||
+    /^[a-z]:/i.test(normalized)
+  ) {
+    return null
+  }
+  const root = resolve(cwd)
+  const prefix = root.endsWith(sep) ? root : root + sep
+  const abs = resolve(root, normalized)
+  if (!abs.startsWith(prefix)) return null
+  return abs
 }
 
 function resolveUnchecked(

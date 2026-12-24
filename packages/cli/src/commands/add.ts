@@ -212,16 +212,23 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
   // Offer or run peer dependency installation when required peer deps exist.
   const peers = Object.entries(outcome.peerDeps)
   if (!dryRun && peers.length > 0) {
-    const specs = peers.map(([k, v]) => `${k}@${v}`)
-    let shouldInstall = boolFlag(args.flags, "install")
-    if (!shouldInstall && mode.interactive) {
+    const invalidPeers = peers.filter(([k, v]) => !isValidPeerDep(k, v))
+    const validPeers = peers.filter(([k, v]) => isValidPeerDep(k, v))
+    if (invalidPeers.length > 0) {
+      ui.warn(
+        `Skipping invalid peer dependency spec(s): ${invalidPeers.map(([k, v]) => `${k}@${v}`).join(", ")}`,
+      )
+    }
+    const specs = validPeers.map(([k, v]) => `${k}@${v}`)
+    let shouldInstall = specs.length > 0 && boolFlag(args.flags, "install")
+    if (specs.length > 0 && !shouldInstall && mode.interactive) {
       const ans = await ui.confirm({
         message: `Install ${specs.join(", ")}?`,
         initialValue: true,
       })
       if (!isCancel(ans)) shouldInstall = ans
     }
-    if (shouldInstall) {
+    if (shouldInstall && specs.length > 0) {
       const isp = ui.spinner()
       isp.start("Installing peer dependencies…")
       const ok = await runBunAdd(process.cwd(), specs)
@@ -506,9 +513,23 @@ function printOutcome(
   }
 }
 
+const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+
+/** Validate an npm package name and version spec before passing to `bun add`. */
+export function isValidPeerDep(name: string, version: string): boolean {
+  if (name.length === 0 || name.length > 214) return false
+  if (name.startsWith("-") || /\s/.test(name) || name.includes("..")) return false
+  if (!NPM_PACKAGE_NAME_RE.test(name)) return false
+  if (version.length === 0 || version.startsWith("-") || /[\s\r\n\0]/.test(version)) return false
+  return true
+}
+
 async function runBunAdd(cwd: string, specs: readonly string[]): Promise<boolean> {
+  if (specs.length === 0 || specs.some((s) => s.startsWith("-") || /[\s\r\n\0]/.test(s))) {
+    return false
+  }
   return await new Promise<boolean>((res) => {
-    const child = spawn("bun", ["add", ...specs], { cwd, stdio: ["ignore", "pipe", "pipe"] })
+    const child = spawn("bun", ["add", "--", ...specs], { cwd, stdio: ["ignore", "pipe", "pipe"] })
     child.on("error", () => res(false))
     child.on("exit", (code) => res(code === 0))
   })

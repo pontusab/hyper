@@ -1,3 +1,5 @@
+/** `hyper dev` — run the app with Bun native hot reload and built-in typecheck. */
+
 import { type ChildProcess, spawn } from "node:child_process"
 import type { ParsedArgs } from "../args.ts"
 import { resolveEntry } from "../entry.ts"
@@ -36,9 +38,21 @@ export async function runDev(args: ParsedArgs): Promise<number> {
   process.on("SIGINT", cleanup)
   process.on("SIGTERM", cleanup)
   return new Promise<number>((res) => {
-    bun.on("exit", (code) => {
+    let settled = false
+    const finish = (code: number): void => {
+      if (settled) return
+      settled = true
+      process.off("SIGINT", cleanup)
+      process.off("SIGTERM", cleanup)
       for (const c of children) if (c !== bun) c.kill("SIGTERM")
-      res(code ?? 0)
+      res(code)
+    }
+    bun.on("error", (err) => {
+      console.error(`error: failed to start bun: ${err.message}`)
+      finish(1)
+    })
+    bun.on("exit", (code) => {
+      finish(code ?? 0)
     })
   })
 }

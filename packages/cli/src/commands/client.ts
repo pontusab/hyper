@@ -7,9 +7,8 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { resolve } from "node:path"
 import { type ParsedArgs, isJson } from "../args.ts"
-import { readConfig } from "../config/index.ts"
 import { resolveEntry } from "../entry.ts"
-import { loadApp, loadInstalledConverters } from "../load-app.ts"
+import { loadApp, loadComponentModule, loadInstalledConverters } from "../load-app.ts"
 
 export async function runClient(args: ParsedArgs): Promise<number> {
   const outDir = args.positional[0]
@@ -29,19 +28,13 @@ export async function runClient(args: ParsedArgs): Promise<number> {
     return 2
   }
 
-  // The codegen lives at <baseDir>/client/codegen.ts after `hyper add client`.
-  // We resolve it locally first, with @hyper/client as a fallback.
-  const config = await readConfig()
-  const local = resolve(process.cwd(), config.baseDir, "client/codegen.ts")
-  let mod: typeof import("@hyper/client/codegen") | null = null
-  for (const spec of [local, "@hyper/client/codegen"]) {
-    try {
-      mod = (await import(spec)) as typeof import("@hyper/client/codegen")
-      break
-    } catch {
-      // try next
-    }
+  const core = await loadComponentModule<typeof import("@hyper/core")>("core")
+  if (!core) {
+    console.error("error: cannot find @hyper/core (run `hyper add core` first?)")
+    return 2
   }
+
+  const mod = await loadComponentModule<typeof import("@hyper/client/codegen")>("client", "codegen")
   if (!mod) {
     console.error(
       "error: @hyper/client not installed in this project. Run `hyper add client` first.",
@@ -49,7 +42,7 @@ export async function runClient(args: ParsedArgs): Promise<number> {
     return 2
   }
   const baseUrl = typeof args.flags.baseUrl === "string" ? args.flags.baseUrl : ""
-  const manifest = app.toClientManifest({ converters: await loadInstalledConverters() })
+  const manifest = core.toClientManifest(app, { converters: await loadInstalledConverters() })
   let result: { runtime: string; declaration: string }
   try {
     result = mod.generateClient({

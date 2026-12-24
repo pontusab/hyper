@@ -1,0 +1,240 @@
+/**
+ * Immutable fluent route builder (`route.get(...).params(...).handle(...)`).
+ */
+
+import type { CookieMap } from "bun"
+import { prebakedJsonHeaders } from "../http/response.ts"
+import { type Middleware, compileRouteChain, explicitMiddlewareTag } from "../runtime/middleware.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
+import type {
+  AppContext,
+  HandlerReturn,
+  HttpMethod,
+  Route,
+  RouteCapabilities,
+  RouteExample,
+  RouteHandler,
+  RouteMeta,
+} from "../types.ts"
+
+export interface BuilderState {
+  readonly params?: StandardSchemaV1
+  readonly query?: StandardSchemaV1
+  readonly body?: StandardSchemaV1
+  readonly headers?: StandardSchemaV1
+  readonly meta: RouteMeta
+  readonly middleware: readonly Middleware[]
+  readonly errors?: Record<string, StandardSchemaV1>
+  readonly responses?: Record<number, StandardSchemaV1>
+  readonly throws?: Record<number, StandardSchemaV1>
+}
+
+export type InferIn<S> = S extends StandardSchemaV1<infer _I, infer O> ? O : unknown
+
+export interface HandlerCtx<
+  Params = unknown,
+  Query = unknown,
+  Body = unknown,
+  HeadersT = unknown,
+  Ctx extends AppContext = AppContext,
+> {
+  readonly req: Request
+  readonly url: URL
+  readonly params: Params
+  readonly query: Query
+  readonly body: Body
+  readonly headers: HeadersT
+  readonly cookies: () => CookieMap
+  /** Decorated and derived app context (`ctx.db`, `ctx.user`, etc.). */
+  readonly ctx: Ctx
+}
+
+/** Compile-time typed route carrying inferred input/output shapes with zero runtime overhead. */
+export interface TypedRoute<
+  M extends HttpMethod = HttpMethod,
+  Params = unknown,
+  Query = unknown,
+  Body = unknown,
+  HeadersT = unknown,
+  Output = unknown,
+> extends Route<M> {
+  readonly __hyperRoute?: {
+    readonly params: Params
+    readonly query: Query
+    readonly body: Body
+    readonly headers: HeadersT
+    readonly output: Output
+  }
+}
+
+type TypedHandler<P, Q, B, H, O extends HandlerReturn> = (
+  ctx: HandlerCtx<P, Q, B, H>,
+) => Promise<O> | O
+
+function assertNonNegative(name: string, n: number): void {
+  if (!Number.isFinite(n) || n < 0) {
+    throw new Error(`route.${name}(${n}): must be a non-negative finite number`)
+  }
+}
+
+export class RouteBuilder<
+  M extends HttpMethod = HttpMethod,
+  Params = unknown,
+  Query = unknown,
+  Body = unknown,
+  HeadersT = unknown,
+> {
+  readonly #method: M
+  readonly #path: string
+  readonly #state: BuilderState
+  readonly #caps: RouteCapabilities | undefined
+
+  constructor(
+    method: M,
+    path: string,
+    state: BuilderState = { meta: {}, middleware: [] },
+    capabilities?: RouteCapabilities,
+  ) {
+    this.#method = method
+    this.#path = path
+    this.#state = state
+    this.#caps = capabilities
+  }
+
+  #clone<P2 = Params, Q2 = Query, B2 = Body, H2 = HeadersT>(
+    patch: Partial<BuilderState>,
+  ): RouteBuilder<M, P2, Q2, B2, H2> {
+    return new RouteBuilder(this.#method, this.#path, { ...this.#state, ...patch }, this.#caps)
+  }
+
+  #meta(patch: Partial<RouteMeta>): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#clone({ meta: { ...this.#state.meta, ...patch } })
+  }
+
+  params<S extends StandardSchemaV1>(s: S): RouteBuilder<M, InferIn<S>, Query, Body, HeadersT> {
+    return this.#clone<InferIn<S>, Query, Body, HeadersT>({ params: s })
+  }
+
+  query<S extends StandardSchemaV1>(s: S): RouteBuilder<M, Params, InferIn<S>, Body, HeadersT> {
+    return this.#clone<Params, InferIn<S>, Body, HeadersT>({ query: s })
+  }
+
+  body<S extends StandardSchemaV1>(s: S): RouteBuilder<M, Params, Query, InferIn<S>, HeadersT> {
+    return this.#clone<Params, Query, InferIn<S>, HeadersT>({ body: s })
+  }
+
+  headers<S extends StandardSchemaV1>(s: S): RouteBuilder<M, Params, Query, Body, InferIn<S>> {
+    return this.#clone<Params, Query, Body, InferIn<S>>({ headers: s })
+  }
+
+  meta(meta: RouteMeta): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#meta(meta)
+  }
+
+  /** Mark deprecated — emits `Deprecation` / `Sunset` headers and flags OpenAPI + client docs. */
+  deprecated(
+    opts: boolean | { readonly reason?: string; readonly sunset?: Date | string } = true,
+  ): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    const value: RouteMeta["deprecated"] =
+      typeof opts === "boolean"
+        ? opts
+        : {
+            ...(opts.reason !== undefined && { reason: opts.reason }),
+            ...(opts.sunset !== undefined && {
+              sunset: opts.sunset instanceof Date ? opts.sunset.toUTCString() : opts.sunset,
+            }),
+          }
+    const headers: Record<string, string> = { ...this.#state.meta.headers }
+    if (typeof value === "object" && value.sunset) headers.Sunset = value.sunset
+    else if (value) headers.Deprecation = "true"
+    return this.#meta({ deprecated: value, headers })
+  }
+
+  version(v: string): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#meta({ version: v })
+  }
+
+  example(ex: RouteExample): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#meta({ examples: [...(this.#state.meta.examples ?? []), ex] })
+  }
+
+  /** Per-route timeout in ms (overrides `security.requestTimeoutMs`). */
+  timeout(ms: number): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    assertNonNegative("timeout", ms)
+    return this.#meta({ timeoutMs: ms })
+  }
+
+  /** Maximum body size in bytes (overrides `security.bodyLimitBytes`). */
+  bodyLimit(bytes: number): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    assertNonNegative("bodyLimit", bytes)
+    return this.#meta({ bodyLimitBytes: bytes })
+  }
+
+  /** Skip automatic body parsing so the handler can stream `req.body` directly. */
+  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#meta({ rawBody: true })
+  }
+
+  /** Mount a constant `Response` natively on `Bun.serve({ routes })` for zero-JS serving. */
+  staticResponse(res: Response): Route<M> {
+    const base: RouteHandler = () => res.clone()
+    return this.#finish(base, res)
+  }
+
+  /** Pre-serialize a constant JSON `Response` with baseline security headers baked in. */
+  staticJson(body: unknown, status = 200): Route<M> {
+    return this.staticResponse(
+      new Response(JSON.stringify(body), { status, headers: prebakedJsonHeaders() }),
+    )
+  }
+
+  actionable(): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#meta({ action: true })
+  }
+
+  use(mw: Middleware): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#clone({ middleware: [...this.#state.middleware, mw] })
+  }
+
+  responses(map: Record<number, StandardSchemaV1>): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#clone({ responses: { ...this.#state.responses, ...map } })
+  }
+
+  throws(map: Record<number, StandardSchemaV1>): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#clone({ throws: { ...this.#state.throws, ...map } })
+  }
+
+  errors(map: Record<string, StandardSchemaV1>): RouteBuilder<M, Params, Query, Body, HeadersT> {
+    return this.#clone({ errors: { ...this.#state.errors, ...map } })
+  }
+
+  handle<O extends HandlerReturn = HandlerReturn>(
+    fn: TypedHandler<Params, Query, Body, HeadersT, O>,
+  ): TypedRoute<M, Params, Query, Body, HeadersT, O> {
+    return this.#finish(fn as unknown as RouteHandler)
+  }
+
+  #finish(raw: RouteHandler, staticRes?: Response): Route<M> {
+    const { middleware, ...rest } = this.#state
+    const hasMw = middleware.length > 0
+    const handler = hasMw ? compileRouteChain(middleware, raw, this.#path) : raw
+    const tags = hasMw
+      ? middleware
+          .map((m) => explicitMiddlewareTag(m) ?? (staticRes ? m.name || "middleware" : undefined))
+          .filter((t): t is string => typeof t === "string")
+      : []
+    return {
+      ...rest,
+      method: this.#method,
+      path: this.#path,
+      handler,
+      ...(tags.length > 0 && { middlewareTags: tags }),
+      ...(this.#caps !== undefined && { capabilities: this.#caps }),
+      ...(staticRes !== undefined && !hasMw
+        ? { kind: "static" as const, staticResponse: staticRes }
+        : { kind: "fn" as const }),
+    }
+  }
+}
+
+export * as route from "./verbs.ts"

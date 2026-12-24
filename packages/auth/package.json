@@ -1,6 +1,6 @@
 {
   "name": "@hyper/auth",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Shared session context and route guard that Hyper's auth providers build on.",
   "hyper": {

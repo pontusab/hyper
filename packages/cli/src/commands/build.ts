@@ -1,3 +1,5 @@
+/** `hyper build` — compile ahead-of-time via `bun compile` or bundle with `Bun.build`. */
+
 import { spawn } from "node:child_process"
 import { mkdir, rm, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, extname, join, relative, resolve } from "node:path"
@@ -103,17 +105,17 @@ export async function runBuild(args: ParsedArgs): Promise<number> {
     if (code !== 0) return code
     artifacts = [outfile]
   } else {
-    const buildOpts: Record<string, unknown> = {
+    const buildOpts: Parameters<typeof Bun.build>[0] = {
       entrypoints: [entry],
       outdir: absOut,
       target: "bun",
       format: "esm",
       sourcemap: "linked",
       minify,
+      ...(dts ? { dts: true } : {}),
     }
-    if (dts) buildOpts.dts = true
 
-    const result = await Bun.build(buildOpts as unknown as Parameters<typeof Bun.build>[0])
+    const result = await Bun.build(buildOpts)
     if (!result.success) {
       for (const log of result.logs) console.error(log)
       return 1

@@ -11,7 +11,7 @@
  * plus the same middleware.
  */
 
-import { HyperError, RouteBuilder, applyMiddleware, isThenable } from "@hyper/core"
+import { HyperError, RouteBuilder, applyMiddleware, isThenable, tagMiddleware } from "@hyper/core"
 import type { AppContext, HyperPlugin, Middleware, MiddlewareArgs } from "@hyper/core"
 import { type JwksOptions, JwksUnavailableError, compileJwksVerifier } from "./jwks.ts"
 import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
@@ -90,11 +90,17 @@ declare module "@hyper/core" {
   }
 }
 
-const UNAUTH_HEADERS = new Headers({
-  "content-type": "application/json",
-  "www-authenticate": 'Bearer realm="hyper", error="invalid_token"',
-})
-const UNAUTH_INIT: ResponseInit = { status: 401, headers: UNAUTH_HEADERS }
+let cachedUnauthInit: ResponseInit | null = null
+
+function getUnauthInit(): ResponseInit {
+  return (cachedUnauthInit ??= {
+    status: 401,
+    headers: new Headers({
+      "content-type": "application/json",
+      "www-authenticate": 'Bearer realm="hyper", error="invalid_token"',
+    }),
+  })
+}
 
 export function authJwt(config: AuthJwtConfig): Middleware {
   const extract = config.extract ?? defaultExtract
@@ -137,8 +143,7 @@ export function authJwt(config: AuthJwtConfig): Middleware {
     }
     return next()
   }
-  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/auth-jwt"
-  return mw
+  return tagMiddleware(mw, "@hyper/auth-jwt")
 }
 
 function compileVerifier(config: AuthJwtConfig) {
@@ -184,7 +189,7 @@ function defaultExtract(req: Request): string | null {
 }
 
 function unauthorized(code: string): Response {
-  return new Response(`{"error":"unauthorized","code":${JSON.stringify(code)}}`, UNAUTH_INIT)
+  return new Response(`{"error":"unauthorized","code":${JSON.stringify(code)}}`, getUnauthInit())
 }
 
 /** Marks routes that `.auth()` already wrapped, so the plugin doesn't verify them twice. */

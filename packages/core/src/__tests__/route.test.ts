@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { app, route } from "../index.ts"
-import type { StandardSchemaV1 } from "../standard-schema.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
 
 // Minimal Standard Schema for tests so we don't depend on Zod at this layer.
 function objectSchema<T extends Record<string, string>>(shape: T): StandardSchemaV1<unknown, T> {

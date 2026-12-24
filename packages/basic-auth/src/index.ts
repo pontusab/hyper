@@ -7,7 +7,7 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
-import { type Middleware, isThenable } from "@hyper/core"
+import { type Middleware, isThenable, tagMiddleware } from "@hyper/core"
 
 export interface BasicAuthConfig {
   /** Single static username (paired with `password`). */
@@ -133,6 +133,5 @@ export function basicAuth(config: BasicAuthConfig): Middleware {
     ;(ctx as { basicUser?: string }).basicUser = creds.username
     return next()
   }
-  ;(mw as { __hyperTag?: string }).__hyperTag = "@hyper/basic-auth"
-  return mw
+  return tagMiddleware(mw, "@hyper/basic-auth")
 }

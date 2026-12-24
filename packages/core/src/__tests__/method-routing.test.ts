@@ -4,7 +4,15 @@
  */
 
 import { afterAll, describe, expect, spyOn, test } from "bun:test"
-import { Hyper, type HyperPlugin, HyperError, acceptsEncoding, ok, route } from "../index.ts"
+import {
+  Hyper,
+  type HyperPlugin,
+  HyperError,
+  acceptsEncoding,
+  invoke,
+  ok,
+  route,
+} from "../index.ts"
 
 const servers: { stop(force?: boolean): unknown }[] = []
 afterAll(() => {
@@ -216,7 +224,7 @@ describe("onResponse", () => {
       })
       .get("/", () => ok({}))
       .build()
-    await a.invoke({ method: "GET", path: "/" })
+    await invoke(a, { method: "GET", path: "/" })
     expect(seen).toBe(1)
   })
 })

@@ -238,9 +238,13 @@ export function compileIpMatcher(rules: readonly string[]): CompiledIpMatcher {
   }
 }
 
-const FORBIDDEN_INIT: ResponseInit = {
-  status: 403,
-  headers: new Headers({ "content-type": "application/json" }),
+let cachedForbiddenInit: ResponseInit | null = null
+
+function getForbiddenInit(): ResponseInit {
+  return (cachedForbiddenInit ??= {
+    status: 403,
+    headers: new Headers({ "content-type": "application/json" }),
+  })
 }
 
 function createChecker(config: IpFilterConfig): (req: Request) => Response | undefined {
@@ -249,7 +253,7 @@ function createChecker(config: IpFilterConfig): (req: Request) => Response | und
   const extractIp = config.getIp ?? ((req: Request) => clientIp(req, config))
   const onDenied =
     config.onDenied ??
-    (() => new Response('{"error":"forbidden","code":"ip_denied"}', FORBIDDEN_INIT))
+    (() => new Response('{"error":"forbidden","code":"ip_denied"}', getForbiddenInit()))
 
   return (req: Request): Response | undefined => {
     const ip = extractIp(req)

@@ -13,9 +13,7 @@
 
 import { spawn } from "node:child_process"
 import { writeFile } from "node:fs/promises"
-import { resolve } from "node:path"
 import { type ParsedArgs, isJson } from "../args.ts"
-import { readConfig } from "../config/index.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp, loadComponentModule } from "../load-app.ts"
 
@@ -37,6 +35,12 @@ export async function runTest(args: ParsedArgs): Promise<number> {
     error?: string
     time: number
   }> = []
+
+  const writeJunitIfRequested = async (): Promise<void> => {
+    if (reporter !== "junit") return
+    await writeFile(junitPath, toJunit(testResults))
+    if (!isJson(args.flags)) console.log(`junit report -> ${junitPath}`)
+  }
 
   const app = await loadApp(entry)
   if (app) {
@@ -70,21 +74,16 @@ export async function runTest(args: ParsedArgs): Promise<number> {
         if (f.error) console.log(`        ${f.error}`)
       }
     }
-    if (failing.length > 0) return 1
+    if (failing.length > 0) {
+      await writeJunitIfRequested()
+      return 1
+    }
 
     if (runFuzz) {
-      // testing/fuzz lives at <baseDir>/testing/fuzz.ts after `hyper add testing`.
-      const config = await readConfig()
-      const local = resolve(process.cwd(), config.baseDir, "testing/fuzz.ts")
-      let fuzz: typeof import("@hyper/testing/fuzz") | null = null
-      for (const spec of [local, "@hyper/testing/fuzz", "@hyper/testing/fuzz"]) {
-        try {
-          fuzz = (await import(spec)) as typeof import("@hyper/testing/fuzz")
-          break
-        } catch {
-          // try next
-        }
-      }
+      const fuzz = await loadComponentModule<typeof import("@hyper/testing/fuzz")>(
+        "testing",
+        "fuzz",
+      )
       if (!fuzz) {
         console.error("error: @hyper/testing not installed. Run `hyper add testing` first.")
         return 2
@@ -121,22 +120,25 @@ export async function runTest(args: ParsedArgs): Promise<number> {
       } else {
         console.log("fuzz: all routes clean")
       }
-      if (totalFailed > 0) return 1
+      if (totalFailed > 0) {
+        await writeJunitIfRequested()
+        return 1
+      }
     }
   }
 
   if (runTypes) {
     const code = await runSpawn("bun", ["check", "--no-script", "-p", "tsconfig.json"])
-    if (code !== 0) return code
+    if (code !== 0) {
+      await writeJunitIfRequested()
+      return code
+    }
   }
 
   const bunTestArgs = args.flags.aot === true ? ["test", "--aot"] : ["test"]
   const bunCode = await runSpawn("bun", bunTestArgs)
 
-  if (reporter === "junit") {
-    await writeFile(junitPath, toJunit(testResults))
-    if (!isJson(args.flags)) console.log(`junit report -> ${junitPath}`)
-  }
+  await writeJunitIfRequested()
 
   return bunCode
 }
