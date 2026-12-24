@@ -405,7 +405,7 @@
     },
     "packages/health": {
       "name": "@hyper/health",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
@@ -719,7 +719,7 @@
     },
     "packages/timing": {
       "name": "@hyper/timing",
-      "version": "1.2.0",
+      "version": "1.2.1",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@types/bun": "1.5.0",
