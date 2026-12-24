@@ -45,7 +45,7 @@ import { type HandlerCtx, RouteBuilder } from "./route.ts"
 
 export type { PathParams }
 
-export const VERSION: string = "1.5.0"
+export const VERSION: string = "1.6.0"
 
 export interface HyperOptions {
   /** Mount all routes registered on this instance under this prefix. */
