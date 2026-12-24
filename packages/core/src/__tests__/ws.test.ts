@@ -314,4 +314,31 @@ describe("Hyper .ws() WebSocket routes", () => {
       await openWs.close(false)
     }
   })
+
+  test("rejects deeply nested WebSocket JSON frames before JSON.parse", async () => {
+    const passthrough: StandardSchemaV1 = {
+      "~standard": { version: 1, vendor: "test", validate: (value) => ({ value }) },
+    }
+    const app = new Hyper().ws("/depth", {
+      message: passthrough,
+      onMessage({ message }) {
+        return { echoed: message }
+      },
+    })
+    app.listen({ port: 0, hostname: "127.0.0.1", banner: false, drain: false })
+    try {
+      const ws = connectWs(`ws://127.0.0.1:${app.server!.port}/depth`)
+      await new Promise<void>((resolve, reject) => {
+        ws.addEventListener("open", () => resolve(), { once: true })
+        ws.addEventListener("error", (e) => reject(e), { once: true })
+      })
+      // 100 levels exceeds default maxJsonDepth (64)
+      ws.send("[".repeat(100) + "]".repeat(100))
+      const reply = JSON.parse(await nextMessage(ws)) as { error?: { code?: string } }
+      expect(reply.error?.code).toBe("json_too_deep")
+      ws.close()
+    } finally {
+      await app.close(false)
+    }
+  })
 })

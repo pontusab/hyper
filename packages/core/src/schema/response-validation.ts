@@ -3,6 +3,7 @@
  * against declared `route.responses` Standard Schemas with 0 B cost when unused.
  */
 
+import { copyHeadersSafe } from "../http/response.ts"
 import type { HyperPlugin } from "../runtime/plugins.ts"
 import { HyperError } from "../security/error.ts"
 import type { HandlerReturn, Route } from "../types.ts"
@@ -89,6 +90,7 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
           const out = await origHandler(ictx)
 
           if (out instanceof Response) {
+            if (out.status === 204 || out.status === 304 || ictx.req.method === "HEAD") return out
             const schema = responses[out.status]
             if (!schema) return out
             if (!isJsonContentType(out.headers.get("content-type"))) return out
@@ -109,7 +111,8 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
               return out
             }
 
-            const headers = new Headers(out.headers)
+            const headers = new Headers()
+            copyHeadersSafe(out.headers, headers)
             headers.delete("content-length")
             return new Response(JSON.stringify(checked.value), {
               status: out.status,
@@ -118,7 +121,18 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
             })
           }
 
-          const status = out === undefined ? 204 : 200
+          // Skip streaming and file objects — only JSON-serializable returns are schema-checked.
+          if (
+            out !== null &&
+            typeof out === "object" &&
+            (out instanceof ReadableStream ||
+              out instanceof Blob ||
+              typeof (out as { stream?: unknown }).stream === "function")
+          ) {
+            return out
+          }
+
+          const status = out === undefined || out === null ? 204 : 200
           const schema = responses[status]
           if (!schema) return out
 

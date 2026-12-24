@@ -20,20 +20,17 @@ function envSchema(): StandardSchemaV1<unknown, { NODE_ENV: string }> {
 
 describe("decorate + env", () => {
   test("decorate() injects singletons into ctx", async () => {
-    const r = route.get("/db").handle((ctx) => {
-      return ok({ has: Boolean((ctx as unknown as { db?: unknown }).db) })
+    const r = route.get("/db").handle(({ ctx }) => {
+      const db = ctx.db as { kind: string } | undefined
+      return ok({ has: Boolean(db), kind: db?.kind ?? null })
     })
-    // Decorate is carried in AppContext via the app pipeline; for this
-    // test we stub the ctx directly via app's decorate factory.
     const a = app({
       routes: [r],
       plugins: [decorate(() => ({ db: { kind: "memory" } }))],
     })
     const res = await a.fetch(new Request("http://localhost/db"))
-    // The handler ctx (route.handle gets typed ctx) isn't automatically
-    // merged with AppContext; the InternalHandlerCtx.ctx carries it —
-    // verify via status + next test.
     expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ has: true, kind: "memory" })
   })
 
   test("env parses and is available via useEnv()", async () => {

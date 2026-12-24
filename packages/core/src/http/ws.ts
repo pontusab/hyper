@@ -17,6 +17,7 @@ import {
   DEFAULT_MAX_JSON_DEPTH,
   PrototypePollutionError,
   assertJsonDepth,
+  assertJsonDepthText,
   assertNoProtoKeys,
 } from "../security/defaults.ts"
 import { HyperError } from "../security/error.ts"
@@ -128,11 +129,13 @@ export interface WsSocketData {
   readonly messageSchema: StandardSchemaV1 | null
   readonly maxJsonDepth: number
   readonly rejectProtoKeys: boolean
-  readonly open?: (ctx: WsEventCtx<any, any, any, any>) => void | Promise<void>
-  readonly onMessage?: (ctx: WsMessageCtx<any, any, any, any, any>) => unknown | Promise<unknown>
-  readonly drain?: (ctx: WsEventCtx<any, any, any, any>) => void | Promise<void>
-  readonly close?: (ctx: WsCloseCtx<any, any, any, any>) => void | Promise<void>
-  readonly error?: (ctx: WsErrorCtx<any, any, any, any>) => void | Promise<void>
+  readonly open?: (ctx: WsEventCtx) => void | Promise<void>
+  readonly onMessage?: (
+    ctx: WsMessageCtx<Record<string, string>, unknown, unknown, unknown>,
+  ) => unknown | Promise<unknown>
+  readonly drain?: (ctx: WsEventCtx) => void | Promise<void>
+  readonly close?: (ctx: WsCloseCtx) => void | Promise<void>
+  readonly error?: (ctx: WsErrorCtx) => void | Promise<void>
 }
 
 const upgradeServers = new WeakMap<Request, UpgradeServer>()
@@ -272,6 +275,8 @@ function parseIncomingPayload(
   rejectProtoKeys: boolean,
 ): unknown {
   if (typeof raw !== "string") return raw
+  // Pre-parse text depth check prevents stack exhaustion before JSON.parse recurses.
+  if (maxJsonDepth > 0 && raw.length > maxJsonDepth * 2) assertJsonDepthText(raw, maxJsonDepth)
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)

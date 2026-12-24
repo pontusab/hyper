@@ -158,7 +158,10 @@ export async function disposePlugins(
   }
 }
 
-function collectContextDisposers(added: object, out: Array<() => PromiseLike<void> | void>): void {
+export function collectContextDisposers(
+  added: object,
+  out: Array<() => PromiseLike<void> | void>,
+): void {
   for (const v of Object.values(added)) {
     if (v === null || typeof v !== "object") continue
     const rec = v as Record<PropertyKey, unknown>
@@ -172,7 +175,9 @@ function collectContextDisposers(added: object, out: Array<() => PromiseLike<voi
   }
 }
 
-async function runDisposers(disposers: readonly (() => PromiseLike<void> | void)[]): Promise<void> {
+export async function runDisposers(
+  disposers: readonly (() => PromiseLike<void> | void)[],
+): Promise<void> {
   for (let i = disposers.length - 1; i >= 0; i--) {
     try {
       await disposers[i]!()

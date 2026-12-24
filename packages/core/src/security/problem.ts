@@ -2,6 +2,7 @@
  * RFC 9457 Problem Details (`application/problem+json`) response helpers and formatter.
  */
 
+import { copyHeadersSafe } from "../http/response.ts"
 import { extractPathname } from "../http/url.ts"
 import { DEFAULT_RESPONSE_HEADERS } from "./defaults.ts"
 import type { HyperError } from "./error.ts"
@@ -112,11 +113,7 @@ export function problem(status: number, init: ProblemInit = {}): Response {
     return new Response(JSON.stringify(body), { status, headers: getProblemHeaders() })
   }
   const headers = new Headers(getProblemHeaders())
-  const extra = new Headers(init.headers)
-  extra.forEach((v, k) => {
-    if (k !== "server" && k !== "set-cookie") headers.set(k, v)
-  })
-  for (const cookie of extra.getSetCookie?.() ?? []) headers.append("set-cookie", cookie)
+  copyHeadersSafe(new Headers(init.headers), headers)
   headers.set("content-type", PROBLEM_CONTENT_TYPE)
   return new Response(JSON.stringify(body), { status, headers })
 }

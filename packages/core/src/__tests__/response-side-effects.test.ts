@@ -6,6 +6,7 @@ import {
   type StandardSchemaV1,
   app,
   created,
+  group,
   invoke,
   ok,
   redirect,
@@ -408,5 +409,170 @@ describe("validateResponses() plugin", () => {
     } finally {
       await srv.close()
     }
+  })
+
+  test("handles null -> 204, HEAD, Blob/stream passthrough, and preserves multi-Set-Cookie", async () => {
+    const api = app({
+      plugins: [validateResponses()],
+      routes: [
+        route
+          .get("/null-204")
+          .responses({ 200: stripUserSchema })
+          .handle(() => null),
+        route
+          .get("/multi-cookie")
+          .responses({ 200: stripUserSchema })
+          .handle(() => {
+            const headers = new Headers({ "content-type": "application/json" })
+            headers.append("set-cookie", "a=1; Path=/")
+            headers.append("set-cookie", "b=2; Path=/")
+            headers.set("server", "should-strip")
+            return new Response(JSON.stringify({ id: "1", name: "Ada", secret: "nope" }), {
+              status: 200,
+              headers,
+            })
+          }),
+        route
+          .get("/blob")
+          .responses({ 200: stripUserSchema })
+          .handle(() => new Blob(["hello"], { type: "text/plain" })),
+      ],
+    })
+
+    // null coerces to 204, so 200 schema does not reject it
+    const rNull = await api.fetch(new Request("http://local/null-204"))
+    expect(rNull.status).toBe(204)
+
+    // HEAD on a validated JSON route succeeds without parsing an empty body
+    const rHead = await api.fetch(new Request("http://local/multi-cookie", { method: "HEAD" }))
+    expect(rHead.status).toBe(200)
+
+    // Validated Response preserves multi-value Set-Cookie, strips Server, and strips undeclared keys
+    const rMulti = await api.fetch(new Request("http://local/multi-cookie"))
+    expect(rMulti.status).toBe(200)
+    expect(await rMulti.json()).toEqual({ id: "1", name: "Ada" })
+    expect(rMulti.headers.get("server")).toBeNull()
+    expect(rMulti.headers.getSetCookie().length).toBe(2)
+
+    // Blob / file returns bypass JSON schema validation
+    const rBlob = await api.fetch(new Request("http://local/blob"))
+    expect(rBlob.status).toBe(200)
+    expect(await rBlob.text()).toBe("hello")
+  })
+})
+
+describe("audit regressions: sub-app isolation, route.derive context, static headers, group.call, ws depth", () => {
+  test("sub-app decorate() is strictly scoped to its sub-app and disposes on parent close", async () => {
+    const disposed: string[] = []
+    const subA = new Hyper()
+      .decorate(() => ({
+        service: "alpha",
+        handle: {
+          [Symbol.asyncDispose]: async () => {
+            disposed.push("alpha")
+          },
+        },
+      }))
+      .derive(({ ctx }) => ({ seenInDerive: ctx.service }))
+      .get("/info", ({ ctx }) => ({ service: ctx.service, seenInDerive: ctx.seenInDerive }))
+
+    const subB = new Hyper()
+      .decorate(() => ({
+        service: "beta",
+        handle: {
+          [Symbol.dispose]: () => {
+            disposed.push("beta")
+          },
+        },
+      }))
+      .derive(({ ctx }) => ({ seenInDerive: ctx.service }))
+      .get("/info", ({ ctx }) => ({ service: ctx.service, seenInDerive: ctx.seenInDerive }))
+
+    const root = new Hyper()
+      .get("/root", ({ ctx }) => ({ service: ctx.service ?? null }))
+      .use("/a", subA)
+      .use("/b", subB)
+
+    const rRoot = await root.fetch(new Request("http://local/root"))
+    expect(await rRoot.json()).toEqual({ service: null })
+
+    const rA = await root.fetch(new Request("http://local/a/info"))
+    expect(await rA.json()).toEqual({ service: "alpha", seenInDerive: "alpha" })
+
+    const rB = await root.fetch(new Request("http://local/b/info"))
+    expect(await rB.json()).toEqual({ service: "beta", seenInDerive: "beta" })
+
+    await root.close()
+    expect(disposed.sort()).toEqual(["alpha", "beta"])
+  })
+
+  test("RouteBuilder.derive() receives query, headers, cookies, and responseHeaders lazily", async () => {
+    const r = route
+      .get("/profile")
+      .derive(({ query, headers, cookies, responseHeaders }) => {
+        const q = query as Record<string, string>
+        const h = headers as Record<string, string>
+        const token = cookies().get("tok") ?? h["x-token"] ?? "none"
+        responseHeaders.set("x-derived-from", q.src ?? "default")
+        cookies().set("seen", token)
+        return { token }
+      })
+      .handle(({ ctx }) => ({ token: ctx.token }))
+
+    const api = app({ routes: [r] })
+    const res = await api.fetch(
+      new Request("http://local/profile?src=web", { headers: { cookie: "tok=abc" } }),
+    )
+    expect(await res.json()).toEqual({ token: "abc" })
+    expect(res.headers.get("x-derived-from")).toBe("web")
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("seen=abc"))).toBe(true)
+  })
+
+  test("staticResponse strips Server under MINIMAL_SECURITY and handles immutable overrides", async () => {
+    const api = app({
+      security: MINIMAL_SECURITY,
+      routes: [
+        route.get("/leaky").staticResponse(new Response("ok", { headers: { server: "nginx" } })),
+        route
+          .get("/redir")
+          .deprecated({ reason: "moved" })
+          .staticResponse(Response.redirect("https://example.com/", 301)),
+      ],
+    })
+
+    const server = Bun.serve({ port: 0, routes: api.routes, fetch: api.fetch })
+    try {
+      const base = `http://127.0.0.1:${server.port}`
+      const r1 = await fetch(`${base}/leaky`)
+      expect(await r1.text()).toBe("ok")
+      expect(r1.headers.get("server")).toBeNull()
+
+      const r2 = await fetch(`${base}/redir`, { redirect: "manual" })
+      expect(r2.status).toBe(301)
+      expect(r2.headers.get("deprecation")).toBe("true")
+    } finally {
+      await server.stop(true)
+    }
+  })
+
+  test("group.call() provides plain query/headers records and flushes response side effects", async () => {
+    const g = group("/g").add(
+      route.get("/echo").handle(({ query, headers, cookies, responseHeaders }) => {
+        cookies().set("g", "1")
+        responseHeaders.set("x-g", "ok")
+        return ok({
+          q: (query as Record<string, string>).page,
+          h: (headers as Record<string, string>)["x-test"],
+        })
+      }),
+    )
+
+    const res = await g.call<Response>("GET", "/g/echo", {
+      query: { page: "2" },
+      headers: { "x-test": "yes" },
+    })
+    expect(await res.json()).toEqual({ q: "2", h: "yes" })
+    expect(res.headers.get("x-g")).toBe("ok")
+    expect(res.headers.getSetCookie().some((c) => c.startsWith("g=1"))).toBe(true)
   })
 })

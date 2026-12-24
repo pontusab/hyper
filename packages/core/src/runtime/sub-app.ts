@@ -12,7 +12,12 @@ import { currentEnv } from "../schema/env.ts"
 import { isThenable } from "../schema/standard.ts"
 import type { AppContext, HandlerReturn, HyperApp, Route } from "../types.ts"
 import { type Middleware, applyMiddleware, tagMiddleware } from "./middleware.ts"
-import type { HyperPlugin, PluginDeriveFn } from "./plugins.ts"
+import {
+  type HyperPlugin,
+  type PluginDeriveFn,
+  collectContextDisposers,
+  runDisposers,
+} from "./plugins.ts"
 
 export interface MountedSubApp {
   readonly routes: Route[]
@@ -50,6 +55,7 @@ export function mountSubApp(
   }
 
   const scopedPlugins: HyperPlugin[] = []
+  const scopedDecorators: HyperPlugin[] = []
   const subDerives: PluginDeriveFn[] = []
   const rootPlugins: HyperPlugin[] = []
 
@@ -77,8 +83,9 @@ export function mountSubApp(
     }
 
     if (p.scope === "scoped" && p.context) {
-      // Scoped `decorate()` plugins run once at parent boot and dispose on parent shutdown.
-      rootPlugins.push(p)
+      // Keep sub-app `decorate()` isolated to this sub-app's routes while still booting/disposing with parent.
+      scopedDecorators.push(p)
+      if (p.dispose) rootPlugins.push({ name: p.name, dispose: p.dispose })
     } else if (p.dispose) {
       rootPlugins.push({ name: p.name, dispose: p.dispose })
     }
@@ -89,12 +96,44 @@ export function mountSubApp(
     }
   }
 
+  let decorateMw: Middleware | null = null
+  if (scopedDecorators.length > 0) {
+    const subStaticCtx: Record<string, unknown> = {}
+    const subDisposers: Array<() => PromiseLike<void> | void> = []
+    rootPlugins.push({
+      name: "@hyper/core:sub-app-decorate",
+      scope: "scoped",
+      async context(env) {
+        try {
+          for (const dp of scopedDecorators) {
+            const added = await dp.context!(env)
+            if (added && typeof added === "object") {
+              copyOwnProps(subStaticCtx, added)
+              collectContextDisposers(added, subDisposers)
+            }
+          }
+        } catch (err) {
+          await runDisposers(subDisposers)
+          subDisposers.length = 0
+          throw err
+        }
+        return {}
+      },
+      async dispose() {
+        await runDisposers(subDisposers)
+        subDisposers.length = 0
+      },
+    })
+    decorateMw = wrapSubDecorate(subStaticCtx)
+  }
+
   const deriveMw = subDerives.length > 0 ? wrapSubDerives(subDerives) : null
   const routes: Route[] = []
   for (const r of built.routeList) {
     const combined = joinPaths(parentPrefix, r.path)
     const prefixedRoute = combined === r.path ? r : { ...r, path: combined }
     const subWrappers: Middleware[] = []
+    if (decorateMw !== null) subWrappers.push(decorateMw)
     if (deriveMw !== null) subWrappers.push(deriveMw)
     for (const p of scopedPlugins) {
       subWrappers.push(wrapSubPluginHooks(p, prefixedRoute))
@@ -104,6 +143,14 @@ export function mountSubApp(
   }
 
   return { routes, rootPlugins }
+}
+
+function wrapSubDecorate(subStaticCtx: Record<string, unknown>): Middleware {
+  const mw: Middleware = ({ ctx, next }) => {
+    copyOwnProps(ctx as unknown as Record<string, unknown>, subStaticCtx)
+    return next()
+  }
+  return tagMiddleware(mw, "@hyper/core:decorate")
 }
 
 function copyOwnProps(target: Record<string, unknown>, source: object): void {

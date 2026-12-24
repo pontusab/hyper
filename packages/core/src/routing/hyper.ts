@@ -366,11 +366,13 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
         maxJsonDepth: this.#securityOverrides.maxJsonDepth ?? DEFAULT_SECURITY.maxJsonDepth,
         rejectProtoKeys:
           this.#securityOverrides.rejectProtoKeys ?? DEFAULT_SECURITY.rejectProtoKeys,
-        ...(opts.open && { open: opts.open }),
-        ...(opts.onMessage && { onMessage: opts.onMessage }),
-        ...(opts.drain && { drain: opts.drain }),
-        ...(opts.close && { close: opts.close }),
-        ...(opts.error && { error: opts.error }),
+        ...(opts.open && { open: opts.open as NonNullable<WsSocketData["open"]> }),
+        ...(opts.onMessage && {
+          onMessage: opts.onMessage as NonNullable<WsSocketData["onMessage"]>,
+        }),
+        ...(opts.drain && { drain: opts.drain as NonNullable<WsSocketData["drain"]> }),
+        ...(opts.close && { close: opts.close as NonNullable<WsSocketData["close"]> }),
+        ...(opts.error && { error: opts.error as NonNullable<WsSocketData["error"]> }),
       }
 
       const upgraded = upgradeServer.upgrade(req, {

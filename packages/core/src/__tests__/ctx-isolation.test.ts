@@ -63,9 +63,7 @@ describe.each(Object.keys(APPS))("ctx is private to each request: %s", (name) =>
   for (const transport of ["fetch", "server"] as const) {
     test.each(ROUTES)(`${transport}: %s %s`, async (method, path) => {
       const server =
-        transport === "server"
-          ? Bun.serve({ port: 0, routes: app.routes as Record<string, Response>, fetch: app.fetch })
-          : null
+        transport === "server" ? Bun.serve({ port: 0, routes: app.routes, fetch: app.fetch }) : null
       const send = async (user?: string) => {
         const init: RequestInit = {
           method,

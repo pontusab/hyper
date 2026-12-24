@@ -345,9 +345,13 @@ function mergeHeadersFromPrebaked(prebaked: Headers, input: HeadersInit | undefi
     return h
   }
   for (const k in input) {
-    if (k.length === 6 && (k === "server" || k.toLowerCase() === "server")) continue
+    if (!Object.hasOwn(input, k)) continue
+    const lower = k.toLowerCase()
+    if (lower === "server") continue
     const v = (input as Record<string, string>)[k]
-    if (v !== undefined) h.set(k, v)
+    if (v === undefined) continue
+    if (lower === "set-cookie") h.append(lower, v)
+    else h.set(k, v)
   }
   return h
 }

@@ -4,6 +4,7 @@
 
 import type { CookieMap } from "bun"
 import { prebakedJsonHeaders } from "../http/response.ts"
+import { RequestContext } from "../runtime/context.ts"
 import {
   type Middleware,
   compileRouteChain,
@@ -214,12 +215,32 @@ export class RouteBuilder<
   derive<A extends Record<string, unknown>>(
     fn: (args: {
       readonly req: Request
+      readonly url: URL
       readonly ctx: Ctx
       readonly params: Params
+      readonly query: Query
+      readonly headers: HeadersT
+      readonly cookies: () => CookieMap
+      readonly responseHeaders: Headers
     }) => A | Promise<A>,
   ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx & Readonly<A>> {
-    const mw: Middleware = async ({ req, ctx, params, next }) => {
-      const added = await fn({ req, ctx: ctx as Ctx, params: params as Params })
+    const mw: Middleware = async ({ req, ctx, params, input, next }) => {
+      const hctx =
+        input instanceof RequestContext
+          ? input
+          : new RequestContext(req, params, ctx, undefined, ctx)
+      const added = await fn(
+        hctx as unknown as {
+          readonly req: Request
+          readonly url: URL
+          readonly ctx: Ctx
+          readonly params: Params
+          readonly query: Query
+          readonly headers: HeadersT
+          readonly cookies: () => CookieMap
+          readonly responseHeaders: Headers
+        },
+      )
       if (added && typeof added === "object") Object.assign(ctx, added)
       return next()
     }

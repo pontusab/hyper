@@ -3,6 +3,7 @@
  * plain-object router trees (`fromPlainRouter()`), and shared path helpers.
  */
 
+import { RequestContext } from "../runtime/context.ts"
 import { type Middleware, applyMiddleware } from "../runtime/middleware.ts"
 import {
   type GroupConfigEntry,
@@ -112,19 +113,22 @@ export class GroupBuilder implements GroupConfigEntry {
     const full = joinPaths("", path)
     const match = routes.find((r) => r.method === method.toUpperCase() && r.path === full)
     if (!match) throw new Error(`group.call: no route ${method} ${full}`)
-    const req = input.req ?? new Request(`http://local${full}`, { method })
-    const result = await match.handler({
+    const req =
+      input.req ??
+      new Request(`http://local${full}`, {
+        method,
+        ...(input.headers !== undefined && { headers: input.headers }),
+      })
+    const ictx = new RequestContext(
       req,
-      url: new URL(req.url),
-      params: (input.params ?? {}) as Record<string, string>,
-      query: new URLSearchParams((input.query as Record<string, string> | undefined) ?? {}),
-      headers: new Headers(input.headers ?? {}),
-      body: input.body,
-      ctx: toAppContext({}),
-      cookies: () => new Bun.CookieMap(req.headers.get("cookie") ?? ""),
-      responseHeaders: new Headers(),
-    })
-    return result as T
+      (input.params ?? {}) as Record<string, string>,
+      toAppContext({}),
+      input.body,
+    )
+    if (input.query !== undefined) ictx.setParsedQuery(input.query)
+    if (input.headers !== undefined) ictx.setParsedHeaders(input.headers)
+    const result = await match.handler(ictx)
+    return (result instanceof Response ? ictx.applyResponseSideEffects(result) : result) as T
   }
 }
 

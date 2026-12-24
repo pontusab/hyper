@@ -184,7 +184,8 @@ function prepareStaticResponse(
   useHeaders: boolean,
   overrides: Readonly<Record<string, string>> | null,
 ): Response {
-  if (!useHeaders && overrides === null) return res
+  const hasServer = res.headers.has("server")
+  if (!useHeaders && overrides === null && !hasServer) return res
   const copy = res.clone()
   if (useHeaders) {
     return applyDefaultHeaders(copy, {
@@ -193,9 +194,24 @@ function prepareStaticResponse(
       ...(overrides !== null && { overrides }),
     })
   }
-  for (const k in overrides) {
-    const v = overrides[k]
-    if (v !== undefined) copy.headers.set(k.toLowerCase(), v)
+  const write = (headers: Headers): void => {
+    headers.delete("server")
+    if (overrides !== null) {
+      for (const k in overrides) {
+        if (!Object.hasOwn(overrides, k)) continue
+        const key = k.toLowerCase()
+        if (key === "server") continue
+        const v = overrides[k]
+        if (v !== undefined) headers.set(key, v)
+      }
+    }
   }
-  return copy
+  try {
+    write(copy.headers)
+    return copy
+  } catch {
+    const headers = new Headers(copy.headers)
+    write(headers)
+    return new Response(copy.body, { status: copy.status, statusText: copy.statusText, headers })
+  }
 }
