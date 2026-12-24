@@ -10,6 +10,7 @@
  *   - Server errors, `408`, `409`, `425` and `429` aren't stored, so a retry runs the handler.
  */
 
+import { createHash } from "node:crypto"
 import {
   type AppContext,
   type ClientIpOptions,
@@ -143,7 +144,7 @@ function keepLocked(
   }
   // Timers can't wait longer than this, and fire at once when asked to.
   const timer = setInterval(renew, Math.min(Math.max(1, lockMs / 2), 2 ** 31 - 1))
-  timer.unref()
+  timer.unref?.()
   return () => clearInterval(timer)
 }
 
@@ -249,7 +250,7 @@ async function hashBody(body: unknown): Promise<string> {
 
 /** Length-prefixed, so `["a", "bc"]` and `["ab", "c"]` differ. */
 function hash(parts: readonly (string | Uint8Array)[]): string {
-  const h = new Bun.CryptoHasher("sha256")
+  const h = createHash("sha256")
   for (const part of parts) h.update(`${part.length}:`).update(part)
   return h.digest("hex")
 }
