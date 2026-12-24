@@ -298,6 +298,12 @@ const modules = [
     path: "M15 2L5 15H14L13 26L23 13H14Z",
   },
   {
+    name: "neon",
+    category: "Integrations",
+    summary: "Verify Neon Managed Better Auth sessions on ctx.auth.",
+    path: "M4 24V4H24V24L15 16V24ZM8 20H11V9L20 17V8H8Z",
+  },
+  {
     name: "inngest",
     category: "Integrations",
     summary: "Serve durable Inngest functions and background workflows on Hyper.",

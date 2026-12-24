@@ -119,6 +119,7 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
   sentry: { scope: "io", tier: "io", tags: ["peer: @sentry/bun", "error hook", "I/O"] },
   stripe: { scope: "io", tier: "io", tags: ["peer: stripe", "billing routes", "I/O"] },
   supabase: { scope: "io", tier: "io", tags: ["0 deps", "JWKS/HMAC", "webhook"] },
+  neon: { scope: "io", tier: "io", tags: ["0 deps", "EdDSA JWKS", "ctx.auth"] },
   upstash: { scope: "io", tier: "io", tags: ["QStash/Redis", "network I/O"] },
   workos: { scope: "io", tier: "io", tags: ["peer: @workos-inc/node", "JWKS verify", "I/O"] },
 }

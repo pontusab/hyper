@@ -12,6 +12,7 @@ import {
   fly,
   getEnvSecrets,
   hyperEnv,
+  neonAuthEnv,
   nodeEnv,
   railway,
   render,
@@ -401,6 +402,7 @@ describe("@hyper/env Standard Schema interop, presets, and .env.example", () => 
         sentryEnv(),
         supabaseEnv(),
         clerkEnv(),
+        neonAuthEnv(),
         custom,
       ],
       source: {
@@ -415,6 +417,7 @@ describe("@hyper/env Standard Schema interop, presets, and .env.example", () => 
         SUPABASE_URL: "https://proj.supabase.co",
         SUPABASE_JWT_SECRET: "supabase_jwt_secret_123456",
         CLERK_SECRET_KEY: "sk_test_clerk_123456",
+        NEON_AUTH_BASE_URL: "https://ep-a-1.neonauth.us-east-2.aws.neon.tech/neondb/auth",
       },
       server: {
         PORT: e.port({ default: 3000 }),
@@ -434,6 +437,19 @@ describe("@hyper/env Standard Schema interop, presets, and .env.example", () => 
     expect(secrets).toContain("UPSTASH_REDIS_REST_TOKEN")
     expect(secrets).toContain("SUPABASE_JWT_SECRET")
     expect(secrets).toContain("CLERK_SECRET_KEY")
+    expect(secrets).not.toContain("NEON_AUTH_BASE_URL")
+  })
+
+  test("neonAuthEnv() requires an https base URL and leaves the JWKS URL optional", () => {
+    const base = "https://ep-a-1.neonauth.us-east-2.aws.neon.tech/neondb/auth"
+    const env = createEnv({ extends: [neonAuthEnv()], source: { NEON_AUTH_BASE_URL: base } })
+    expect(env.NEON_AUTH_BASE_URL).toBe(base)
+    expect(env.NEON_AUTH_JWKS_URL).toBeUndefined()
+    expect(getEnvSecrets(env)).toEqual([])
+
+    for (const source of [{}, { NEON_AUTH_BASE_URL: base.replace("https:", "http:") }]) {
+      expect(() => createEnv({ extends: [neonAuthEnv()], source })).toThrow(EnvValidationError)
+    }
   })
 
   test("generates documented .env.example without leaking real secret values", () => {
