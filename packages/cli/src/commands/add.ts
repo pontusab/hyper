@@ -234,7 +234,10 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       isp.start("Installing peer dependencies…")
       const ok = await runBunAdd(process.cwd(), specs)
       if (ok) isp.stop("Installed peer dependencies")
-      else isp.warn(`Install failed — run: bun add ${specs.join(" ")}`)
+      else {
+        const quoted = validPeers.map(([k, v]) => formatShellPeerSpec(k, v)).join(" ")
+        isp.warn(`Install failed — run: bun add ${quoted}`)
+      }
     }
   }
 
@@ -553,7 +556,8 @@ function isValidVersionRange(version: string): boolean {
   return true
 }
 
-function formatShellPeerSpec(name: string, version: string): string {
+/** Quote a validated `name@version` peer spec when it contains shell-significant range chars. */
+export function formatShellPeerSpec(name: string, version: string): string {
   const spec = `${name}@${version}`
   return /[\s|<>]/.test(spec) ? `'${spec}'` : spec
 }

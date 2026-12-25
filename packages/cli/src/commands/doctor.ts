@@ -34,6 +34,7 @@ import {
   sha256,
 } from "../registry/index.ts"
 import { createUI, resolveMode } from "../ui/index.ts"
+import { formatShellPeerSpec, isValidPeerDep } from "./add.ts"
 
 type Status = "pass" | "warn" | "fail" | "fixed"
 
@@ -242,7 +243,6 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
 
     // Check required peer deps against package.json
     const client = createRegistryClient({ url: config.registryUrl, offline: true })
-    const missingPeers: string[] = []
     let declaredDeps = new Set<string>()
     try {
       const pkg = JSON.parse(await readFile(resolve(cwd, "package.json"), "utf8")) as {
@@ -258,21 +258,25 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
     } catch {
       // no package.json
     }
+    const missingPeers: { readonly dep: string; readonly ver: string }[] = []
     for (const name of installedNames) {
       const manifest = await client.getComponent(name).catch(() => null)
       if (!manifest) continue
       for (const [dep, ver] of Object.entries(manifest.peerDeps)) {
         if (!declaredDeps.has(dep) && !(await exists(resolve(cwd, "node_modules", dep)))) {
-          missingPeers.push(`${dep}@${ver}`)
+          missingPeers.push({ dep, ver })
         }
       }
     }
     if (missingPeers.length > 0) {
+      const shellSpecs = missingPeers
+        .filter(({ dep, ver }) => isValidPeerDep(dep, ver))
+        .map(({ dep, ver }) => formatShellPeerSpec(dep, ver))
       checks.push({
         id: "peer-deps",
         status: "fail",
-        message: `Missing required peer dependency(s): ${missingPeers.join(", ")}`,
-        fix: `Run \`bun add ${missingPeers.join(" ")}\``,
+        message: `Missing required peer dependency(s): ${missingPeers.map(({ dep, ver }) => `${dep}@${ver}`).join(", ")}`,
+        ...(shellSpecs.length > 0 && { fix: `Run \`bun add ${shellSpecs.join(" ")}\`` }),
       })
     } else {
       checks.push({

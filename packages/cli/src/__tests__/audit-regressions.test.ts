@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { app, route } from "@hyper/core"
-import { isValidPeerDep } from "../commands/add.ts"
+import { formatShellPeerSpec, isValidPeerDep } from "../commands/add.ts"
 import { compressDir } from "../commands/compress.ts"
 import { runDoctor } from "../commands/doctor.ts"
 import { runInit } from "../commands/init.ts"
@@ -500,6 +500,64 @@ export default app({
     expect(isValidPeerDep("zod", "npm:evil-pkg@1.0.0")).toBe(false)
     expect(isValidPeerDep("__proto__", "^1.0.0")).toBe(false)
     expect(isValidPeerDep("zod", "1.0.0;rm -rf /")).toBe(false)
+
+    expect(formatShellPeerSpec("zod", "^3.24.0")).toBe("zod@^3.24.0")
+    expect(formatShellPeerSpec("evlog", "^2.40.0 || ^3.0.0-beta.0 || ^3.0.0")).toBe(
+      "'evlog@^2.40.0 || ^3.0.0-beta.0 || ^3.0.0'",
+    )
+    expect(formatShellPeerSpec("@trpc/server", ">=11.0.0 <12.0.0")).toBe(
+      "'@trpc/server@>=11.0.0 <12.0.0'",
+    )
+  })
+
+  test("doctor quotes multi-token peer dependency ranges in its bun add fix hint", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-doctor-peer-quote-"))
+    try {
+      await writeConfig(
+        {
+          schema: 1,
+          registryUrl: "https://hyperjs.ai",
+          alias: "@hyper",
+          baseDir: "src/hyper",
+        },
+        dir,
+      )
+      await writeFile(join(dir, "package.json"), JSON.stringify({ name: "demo", dependencies: {} }))
+      await writeLock(
+        {
+          schema: 1,
+          registryUrl: "https://hyperjs.ai",
+          components: {
+            evlog: {
+              version: "1.0.1",
+              installedAt: new Date().toISOString(),
+              alias: "@hyper",
+              files: [],
+            },
+          },
+        },
+        dir,
+      )
+
+      const logged: string[] = []
+      const origLog = console.log
+      console.log = (...a: unknown[]) => logged.push(a.map(String).join(" "))
+      try {
+        await withCwd(dir, () =>
+          runDoctor({ command: "doctor", positional: [], flags: { json: true, offline: true } }),
+        )
+      } finally {
+        console.log = origLog
+      }
+      const report = JSON.parse(logged.join("\n")) as {
+        checks: { id: string; status: string; fix?: string }[]
+      }
+      const peerCheck = report.checks.find((c) => c.id === "peer-deps")
+      expect(peerCheck?.status).toBe("fail")
+      expect(peerCheck?.fix).toContain("'evlog@^2.40.0 || ^3.0.0-beta.0 || ^3.0.0'")
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 
   test("sanitizeTerminal strips OSC, DCS, C1, and C0 escape payloads including in diff hunks", () => {
