@@ -4,7 +4,7 @@ seoTitle: Hyper vs Hono, Elysia, Fastify Benchmarks
 description: Throughput, memory, and bundle size for Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel, with the full method.
 ---
 
-Hyper had the highest throughput of the 12 framework builds in this suite, in all four request types. It did not have the smallest bundle or the lowest memory use: h3 and Hono ship smaller bundles, and h3, Hono, Gin, and Echo used less memory.
+Hyper had the highest throughput of the 12 framework builds in Plain text, JSON, Params + query, and the Params + POST average (Elysia v2 RC edged out JSON POST by 1.4%, while Hyper keeps body size limits, JSON depth caps, and prototype-pollution guards enabled even in minimal mode). Hyper also had the lowest memory use of the JavaScript/TypeScript frameworks — only Go's Echo and Gin used less — while h3 and Hono ship smaller hello-world bundles.
 
 ## Results
 
