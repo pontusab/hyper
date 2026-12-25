@@ -200,35 +200,25 @@ export function Sponsors() {
         {BACKER_SPONSORS.length > 0 ? (
           <div>
             <TierDivider label="Backers" />
-            <div
-              className={`grid ${gridColsFor(BACKER_SPONSORS.length, 3)} gap-px border border-white/6 bg-white/6`}
-            >
+            <div className="flex flex-wrap justify-center gap-2">
               {BACKER_SPONSORS.map((sponsor) => (
                 <a
                   key={sponsor.login}
                   href={sponsor.url}
                   target="_blank"
                   rel="noreferrer"
-                  className="group flex items-center gap-3.5 bg-black px-5 py-4 text-left transition-colors hover:bg-surface focus-visible:bg-surface focus-visible:outline-none"
+                  title={`${sponsor.name} (@${sponsor.login})`}
+                  className="group focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-fg"
                 >
                   <img
                     src={sponsor.avatarUrl}
                     alt={sponsor.name}
-                    width={36}
-                    height={36}
+                    width={32}
+                    height={32}
                     loading="lazy"
                     decoding="async"
-                    className="size-9 shrink-0 border border-white/10 object-cover grayscale-[25%] transition duration-200 group-hover:grayscale-0"
+                    className="size-8 border border-white/10 object-cover grayscale-[25%] transition duration-200 group-hover:grayscale-0 group-focus-visible:grayscale-0"
                   />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium text-zinc-100">
-                      {sponsor.name}
-                    </span>
-                    <span className="block truncate font-mono text-xs text-zinc-500">
-                      @{sponsor.login}
-                    </span>
-                  </span>
-                  <ArrowUpRight className="link-arrow size-3.5 shrink-0 text-zinc-600 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-visible:opacity-100" />
                 </a>
               ))}
             </div>
