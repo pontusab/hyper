@@ -1,12 +1,12 @@
 ---
 title: Introduction
 seoTitle: Introduction to the Hyper API Framework
-description: TypeScript API framework built on Bun's native HTTP router, Standard Schema validation, and source-owned components.
+description: A Bun-native TypeScript framework. Add only the components you need, customize the source, and compile your API to a native binary.
 ---
 
-Hyper is an open-source TypeScript framework for building APIs on [Bun](https://bun.sh). You define a route once, and Hyper generates a typed client, an OpenAPI spec, and MCP tools for AI agents from that definition.
+Hyper is an open-source TypeScript framework for building APIs on [Bun](https://bun.sh). Use `hyper add` to copy the components you need into `src/hyper/` as TypeScript files you can read, edit, and commit.
 
-Hyper compiles route tables directly onto `Bun.serve({ routes })` and pairs them with Standard Schema validation, secure-by-default headers, and a source-owned component registry.
+Hyper compiles routes directly to Bun's native HTTP router. From the same route definitions, you can generate typed clients and OpenAPI specs, and expose selected routes as MCP tools for AI agents.
 
 <AgentOnly>
 <AgentToolSetup />

@@ -53,15 +53,19 @@ export function Hero() {
         </div>
 
         <h1 className="mt-32 max-w-3xl text-balance font-display text-[clamp(1.5rem,5.2vw,3.5rem)] leading-[1.06] font-medium tracking-[-0.045em] text-white sm:mt-48">
-          The fastest way to build APIs for humans and agents.
+          Build high-performance APIs with code you own.
         </h1>
 
         <p className="mt-5 max-w-xl text-balance text-sm leading-relaxed text-zinc-400 sm:text-base">
-          A Bun-native TypeScript framework with source code you own. Define routes once. Generate
-          typed clients, OpenAPI specs, and MCP tools.
+          A Bun-native TypeScript framework. Add only the components you need, customize the source,
+          and compile your API to a native binary.
         </p>
 
-        <CreateCommand location="hero" className="mt-8 max-w-sm sm:text-sm" />
+        <CreateCommand
+          command="bun create hyper"
+          location="hero"
+          className="mt-8 max-w-sm sm:text-sm"
+        />
 
         <div className="mt-3 grid w-full max-w-sm grid-cols-2 gap-2.5">
           <MetallicButton

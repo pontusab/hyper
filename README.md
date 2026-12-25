@@ -1,13 +1,15 @@
 <p align="center">
   <a href="https://hyperjs.ai">
-    <img src="./.github/hero.png" alt="Hyper — High-performance TypeScript API framework for Bun" width="100%" />
+    <img src="./.github/hero.png" alt="Hyper — Build high-performance APIs with code you own." width="100%" />
   </a>
 </p>
 
 <h1 align="center">Hyper</h1>
 
 <p align="center">
-  <strong>High-performance TypeScript API framework built for <a href="https://bun.sh">Bun</a>.</strong>
+  <strong>Build high-performance APIs with code you own.</strong><br />
+  A <a href="https://bun.sh">Bun</a>-native TypeScript framework.<br />
+  Add only the components you need, customize the source, and compile your API to a native binary.
 </p>
 
 <p align="center">

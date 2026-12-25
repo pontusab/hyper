@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import { benchmarkMarkdown } from "./benchmark-table"
 import { DOCS_NAV, type DocNavItem, FLAT_DOCS, normalizeSlug } from "./docs"
-import { DESCRIPTION, SITE_URL } from "./site"
+import { DESCRIPTION, HOME_HEADLINE, SITE_URL } from "./site"
 
 const DOCS_DIR = join(process.cwd(), "content", "docs")
 
@@ -125,7 +125,7 @@ export async function buildLlmsTxt(): Promise<string> {
   const lines: string[] = [
     "# Hyper",
     "",
-    `> The fastest way to build APIs for humans and agents. ${DESCRIPTION}`,
+    `> ${HOME_HEADLINE}. ${DESCRIPTION}`,
     "",
     "Hyper is an open-source (MIT) API framework that runs on Bun. Routes compile onto `Bun.serve({ routes })` with Standard Schema validation and secure-by-default headers. Components are copied into your repository as TypeScript source.",
     "",

@@ -5,9 +5,10 @@ export const SITE_NAME = "Hyper"
 export const REPO_URL = "https://github.com/pontusab/hyper"
 
 /** Same copy as the hero headline and description in `components/hero.tsx`. */
-export const HOME_TITLE = "Hyper — The fastest way to build APIs for humans and agents"
+export const HOME_HEADLINE = "Build high-performance APIs with code you own"
+export const HOME_TITLE = `${SITE_NAME} — ${HOME_HEADLINE}`
 export const DESCRIPTION =
-  "A Bun-native TypeScript framework with source code you own. Define routes once. Generate typed clients, OpenAPI specs, and MCP tools."
+  "A Bun-native TypeScript framework. Add only the components you need, customize the source, and compile your API to a native binary."
 
 export const OG_IMAGE = {
   url: "/opengraph-image.png",
