@@ -17,6 +17,7 @@
  *   - Hono         (Bun 1.5 AOT via `bun compile --production --trim`)
  *   - h3           (Bun 1.5 AOT via `bun compile --production --trim`, `h3@beta`)
  *   - Hamur        (Bun, `hamur build` production server)
+ *   - Hamur        (Bun 1.5 AOT via `hamur build`, `bun-compile` preset)
  *   - Gin          (Go, release binary, GOMAXPROCS=1 per worker)
  *   - Echo         (Go, release binary, GOMAXPROCS=1 per worker)
  *   - Fastify      (Node.js)
@@ -761,7 +762,7 @@ console.log("READY:" + server.port)
     throw new Error(`bun compile h3 failed:\n${await new Response(h3Compile.stderr).text()}`)
   }
 
-  // 3c. Hamur (Bun — default `hamur build` output)
+  // 3c. Hamur (Bun — default `hamur build` output — and the same app as Bun 1.5 AOT)
   const hamurDir = join(DEPS_DIR, "hamur")
   await mkdir(join(hamurDir, "app/server"), { recursive: true })
   await writeFile(
@@ -816,17 +817,23 @@ export const hello = defineHandler({ route: "/", method: "GET", raw: true, handl
 `,
   )
   const hamurServer = join(hamurDir, "app/.output/server/index.mjs")
+  const hamurBin = join(hamurDir, "app/.output-aot/app")
   const hamurHello = join(hamurDir, "hello/.output/server/index.mjs")
-  console.log("Building Hamur with `hamur build`...")
-  for (const root of ["app", "hello"]) {
-    const hamurBuild = Bun.spawn(["bun", "run", "hamur", "build", root], {
+  const hamurAotFlags = [
+    "--preset=bun-compile",
+    "--set=build.bytecode=aot",
+    "--set=outputDir=.output-aot",
+  ]
+  console.log("Building Hamur with `hamur build` (default and `bun-compile` AOT)...")
+  for (const args of [["app"], ["app", ...hamurAotFlags], ["hello"]]) {
+    const hamurBuild = Bun.spawn(["bun", "run", "hamur", "build", ...args], {
       cwd: hamurDir,
       stdout: "pipe",
       stderr: "pipe",
     })
     if ((await hamurBuild.exited) !== 0) {
       throw new Error(
-        `hamur build ${root} failed:\n${await new Response(hamurBuild.stderr).text()}`,
+        `hamur build ${args.join(" ")} failed:\n${await new Response(hamurBuild.stderr).text()}`,
       )
     }
   }
@@ -1059,6 +1066,15 @@ export const start = () => NestFactory.create(M, { logger: false })
       name: "Hamur",
       runtime: "Bun",
       cmd: ["bun", hamurServer],
+      env: { HOST: "127.0.0.1" },
+      readyMode: "http",
+      bundleKb: hamurBundleKb,
+    },
+    {
+      id: "hamur-aot",
+      name: "Hamur",
+      runtime: "Bun AOT",
+      cmd: [hamurBin],
       env: { HOST: "127.0.0.1" },
       readyMode: "http",
       bundleKb: hamurBundleKb,
