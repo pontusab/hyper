@@ -4,13 +4,13 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks"
-import type { HyperPlugin } from "../runtime/plugins.ts"
+import type { EnvBootResult, HyperPlugin } from "../runtime/plugins.ts"
 import { HyperError } from "../security/error.ts"
 import {
   type StandardSchemaV1,
-  type StandardSchemaV1SuccessResult,
+  type StandardSchemaV1Result,
+  isThenable,
   issuePath,
-  validateStandard,
 } from "./standard.ts"
 
 export interface EnvConfig {
@@ -65,20 +65,20 @@ export function withEnv<T>(env: Record<string, unknown>, fn: () => T): T {
  * ```
  */
 export function defineEnv(config: EnvConfigLike): HyperPlugin {
+  const wrap = (env: Record<string, unknown>): EnvBootResult => {
+    if (config.secrets?.length) markSecrets(env, config.secrets)
+    return { env, wrapScope: <T>(fn: () => T): T => withEnv(env, fn) }
+  }
   return {
     name: ENV_PLUGIN_NAME,
     scope: "root",
     envConfig: config,
-    async loadEnv() {
-      const env = await parseEnv(
+    loadEnv() {
+      const res = parseEnvSyncOrAsync(
         config.schema ? [config.schema as StandardSchemaV1] : [],
         config.source,
       )
-      if (config.secrets?.length) markSecrets(env, config.secrets)
-      return {
-        env,
-        wrapScope: <T>(fn: () => T): T => withEnv(env, fn),
-      }
+      return isThenable<Record<string, unknown>>(res) ? res.then(wrap) : wrap(res)
     },
   }
 }
@@ -96,32 +96,55 @@ function redactValue(message: string, value: string | undefined): string {
   return value.length >= 4 ? out.replaceAll(value, "[redacted]") : out
 }
 
+function parseEnvSyncOrAsync(
+  layers: readonly StandardSchemaV1[],
+  source: Record<string, string | undefined> = process.env,
+): Record<string, unknown> | Promise<Record<string, unknown>> {
+  if (layers.length === 0) return { ...source }
+  const out: Record<string, unknown> = {}
+  const issues: EnvIssue[] = []
+
+  const record = (layer: number, result: StandardSchemaV1Result<unknown>): void => {
+    if (result.issues?.length) {
+      for (const issue of result.issues) {
+        const path = issuePath(issue)
+        issues.push({
+          layer,
+          path: path.join(".") || "(root)",
+          message: redactValue(String(issue.message), source[path[0] ?? ""]),
+        })
+      }
+      return
+    }
+    if ("value" in result && result.value && typeof result.value === "object") {
+      Object.assign(out, result.value)
+    }
+  }
+
+  const step = (start: number): Record<string, unknown> | Promise<Record<string, unknown>> => {
+    for (let i = start; i < layers.length; i++) {
+      const res = layers[i]!["~standard"].validate(source)
+      if (isThenable<StandardSchemaV1Result<unknown>>(res)) {
+        return Promise.resolve(res).then((resolved) => {
+          record(i, resolved)
+          return step(i + 1)
+        })
+      }
+      record(i, res)
+    }
+    if (issues.length > 0) throw new EnvParseError(issues)
+    return out
+  }
+
+  return step(0)
+}
+
 /** Parse layered env schemas against `source` once at boot; throws `EnvParseError` on failure. */
 export async function parseEnv(
   layers: readonly StandardSchemaV1[],
   source: Record<string, string | undefined> = process.env,
 ): Promise<Record<string, unknown>> {
-  if (layers.length === 0) return { ...source }
-  const out: Record<string, unknown> = {}
-  const allIssues: EnvIssue[] = []
-  for (let i = 0; i < layers.length; i++) {
-    const result = await validateStandard(layers[i]!, source)
-    if (result.issues?.length) {
-      for (const issue of result.issues) {
-        const path = issuePath(issue)
-        allIssues.push({
-          layer: i,
-          path: path.join(".") || "(root)",
-          message: redactValue(String(issue.message), source[path[0] ?? ""]),
-        })
-      }
-    } else {
-      const parsed = (result as StandardSchemaV1SuccessResult<unknown>).value
-      if (parsed && typeof parsed === "object") Object.assign(out, parsed)
-    }
-  }
-  if (allIssues.length > 0) throw new EnvParseError(allIssues)
-  return out
+  return parseEnvSyncOrAsync(layers, source)
 }
 
 export class EnvParseError extends Error {

@@ -46,7 +46,7 @@ export {
   tagMiddleware,
 } from "./runtime/middleware.ts"
 export type { HyperPlugin } from "./runtime/plugins.ts"
-export type { ListenOptions } from "./runtime/server.ts"
+export type { ListenOptions, StartupMode } from "./runtime/server.ts"
 
 // Routing
 export {

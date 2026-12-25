@@ -28,7 +28,7 @@ export interface HyperPlugin {
   /** Env config metadata retained by `defineEnv()` so `testApp()` can override env sources. */
   readonly envConfig?: EnvConfigLike
   /** Optional boot-time env loader (used by `defineEnv()`). */
-  readonly loadEnv?: () => Promise<EnvBootResult>
+  readonly loadEnv?: () => EnvBootResult | Promise<EnvBootResult>
   /** Optional per-request context derivation run before `request.before`. */
   readonly derive?: PluginDeriveFn
   /** Build-time route transform run once before `Bun.serve` handler compilation. */
@@ -187,50 +187,103 @@ export async function runDisposers(
   }
 }
 
-export async function bootPlugins(
+/** Sync-first plugin boot; returns a `Promise` only when a hook is asynchronous. */
+export function bootPlugins(
   plugins: readonly HyperPlugin[],
   instance: HyperApp,
-): Promise<BootedState> {
+): BootedState | Promise<BootedState> {
   let env: Record<string, unknown> = EMPTY_OBJ
   let wrapScope: (<T>(fn: () => T) => T) | undefined
   const staticCtx: Record<string, unknown> = {}
-  const contextDisposers: Array<() => PromiseLike<void> | void> = []
+  const disposers: Array<() => PromiseLike<void> | void> = []
+  let built = 0
 
-  for (const p of plugins) {
-    if (!p.loadEnv) continue
-    const loaded = await p.loadEnv()
+  const applyEnv = (loaded: EnvBootResult): void => {
     env = env === EMPTY_OBJ ? { ...loaded.env } : { ...env, ...loaded.env }
     if (loaded.wrapScope) wrapScope = loaded.wrapScope
   }
 
-  let built = 0
-  try {
-    for (let i = 0; i < plugins.length; i++) {
-      const p = plugins[i]!
-      if (p.context) {
-        const added = await p.context(env)
-        if (added && typeof added === "object") {
-          Object.assign(staticCtx, added)
-          collectContextDisposers(added, contextDisposers)
-        }
-      }
-      if (p.build) await p.build(instance)
-      built = i + 1
+  const applyCtx = (added: object): void => {
+    if (added && typeof added === "object") {
+      Object.assign(staticCtx, added)
+      collectContextDisposers(added, disposers)
     }
-  } catch (e) {
-    await disposePlugins(plugins, built)
-    await runDisposers(contextDisposers)
-    throw e
   }
 
-  return {
-    env,
-    staticCtx: toAppContext(staticCtx),
-    ...(wrapScope !== undefined && { wrapScope }),
-    ...(contextDisposers.length > 0 && {
-      disposeContext: () => runDisposers(contextDisposers),
-    }),
+  const rollback = (err: unknown): Promise<never> | never => {
+    if (built === 0 && disposers.length === 0) throw err
+    return disposePlugins(plugins, built)
+      .then(() => runDisposers(disposers))
+      .then(() => {
+        throw err
+      })
   }
+
+  const runPlugins = (start: number): BootedState | Promise<BootedState> => {
+    try {
+      for (let i = start; i < plugins.length; i++) {
+        const p = plugins[i]!
+        if (p.context) {
+          const added = p.context(env)
+          if (isThenable<object>(added)) {
+            return Promise.resolve(added).then(
+              async (val) => {
+                try {
+                  applyCtx(val)
+                  if (p.build) await p.build(instance)
+                  built = i + 1
+                } catch (e) {
+                  return rollback(e)
+                }
+                return runPlugins(i + 1)
+              },
+              (e) => rollback(e),
+            )
+          }
+          applyCtx(added)
+        }
+        if (p.build) {
+          const b = p.build(instance)
+          if (isThenable<void>(b)) {
+            return Promise.resolve(b).then(
+              () => {
+                built = i + 1
+                return runPlugins(i + 1)
+              },
+              (e) => rollback(e),
+            )
+          }
+        }
+        built = i + 1
+      }
+    } catch (e) {
+      return rollback(e)
+    }
+    return {
+      env,
+      staticCtx: toAppContext(staticCtx),
+      ...(wrapScope !== undefined && { wrapScope }),
+      ...(disposers.length > 0 && { disposeContext: () => runDisposers(disposers) }),
+    }
+  }
+
+  const runEnv = (start: number): BootedState | Promise<BootedState> => {
+    for (let i = start; i < plugins.length; i++) {
+      const p = plugins[i]!
+      if (!p.loadEnv) continue
+      const loaded = p.loadEnv()
+      if (isThenable<EnvBootResult>(loaded)) {
+        return Promise.resolve(loaded).then((val) => {
+          applyEnv(val)
+          return runEnv(i + 1)
+        })
+      }
+      applyEnv(loaded)
+    }
+    return runPlugins(0)
+  }
+
+  return runEnv(0)
 }
 
 /** Run `onResponse` hooks; hook errors are logged so the response is still delivered. */

@@ -86,19 +86,23 @@ describe("@hyper/effect — type safety", () => {
     // @ts-expect-error MissingService is unsatisfied in RMissing
     const _cannotBuild = () => incomplete.build()
     // @ts-expect-error MissingService is unsatisfied in RMissing
+    const _cannotReady = () => incomplete.ready()
+    // @ts-expect-error MissingService is unsatisfied in RMissing
     const _cannotListen = () => incomplete.listen(0)
     // @ts-expect-error MissingService is unsatisfied in RMissing
     const _cannotServe = () => serveEffect(incomplete)
     // @ts-expect-error MissingService is unsatisfied in RMissing
     const _cannotFetch = () => incomplete.fetch(new Request("http://local/bad"))
     void _cannotBuild
+    void _cannotReady
     void _cannotListen
     void _cannotServe
     void _cannotFetch
 
-    // Satisfying MissingService via .provide() at the bottom unlocks .build()!
+    // Satisfying MissingService via .provide() at the bottom unlocks .build() and .ready()!
     const satisfied = incomplete.provideService(MissingService, { x: true })
     expectTypeOf(satisfied.build().fetch).toBeFunction()
+    expectTypeOf(satisfied.ready).toBeFunction()
   })
 
   test("effectProvide + modular sub-app bottom-up inference + auto-typed catchTags", () => {

@@ -298,6 +298,24 @@ export function handleErrorSync(
   )
 }
 
+/** Client-safe `503 Service Unavailable` response while startup/boot is pending or retrying. */
+export function bootUnavailableResponse(
+  https: boolean,
+  rt: RuntimeConfig,
+  req: Request | undefined,
+  retryUntilMs: number,
+): Response {
+  const res = handleErrorSync(
+    new HyperError({ status: 503, code: "service_unavailable", message: "Service unavailable." }),
+    https,
+    rt,
+    true,
+    req,
+  )
+  res.headers.set("retry-after", String(Math.max(1, Math.ceil((retryUntilMs - Date.now()) / 1000))))
+  return res
+}
+
 export function rejectOverrideIfNeeded(
   req: Request,
   rawUrl: string,

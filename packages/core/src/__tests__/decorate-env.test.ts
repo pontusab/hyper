@@ -48,7 +48,7 @@ describe("decorate + env", () => {
     expect(await res.json()).toEqual({ NODE_ENV: "test" })
   })
 
-  test("env parse error is logged, and the client gets a generic 500", async () => {
+  test("env parse error is logged, and the client gets a generic 503 with Retry-After", async () => {
     const logged = spyOn(console, "error").mockImplementation(() => {})
     const schema = envSchema()
     const a = app({
@@ -56,7 +56,8 @@ describe("decorate + env", () => {
       plugins: [defineEnv({ schema, source: {} })],
     })
     const res = await a.fetch(new Request("http://localhost/"))
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
+    expect(res.headers.get("retry-after")).toBe("1")
     expect(await res.text()).not.toContain("NODE_ENV")
     expect(String(logged.mock.calls[0]?.[1])).toContain("Environment did not match")
     logged.mockRestore()
@@ -109,7 +110,9 @@ describe("decorate + env", () => {
     const a = app({ routes: [route.get("/").handle(() => "ok")], plugins: [p1, p2] })
     const logged = spyOn(console, "error").mockImplementation(() => {})
     try {
-      expect((await a.fetch(new Request("http://localhost/"))).status).toBe(500)
+      const first = await a.fetch(new Request("http://localhost/"))
+      expect(first.status).toBe(503)
+      expect(first.headers.get("retry-after")).toBe("1")
       expect(disposed).toBe(1)
       expect((await a.fetch(new Request("http://localhost/"))).status).toBe(200)
     } finally {

@@ -19,7 +19,13 @@ import { app } from "../runtime/app.ts"
 import { hasBody } from "../runtime/dispatch.ts"
 import { type Middleware, applyMiddleware } from "../runtime/middleware.ts"
 import type { HyperPlugin } from "../runtime/plugins.ts"
-import { type ListenOptions, startServer, stopServer } from "../runtime/server.ts"
+import {
+  type ListenOptions,
+  type ServerDefaults,
+  type StartupMode,
+  launchServer,
+  stopServer,
+} from "../runtime/server.ts"
 import { mountSubApp } from "../runtime/sub-app.ts"
 import { decorate, derive } from "../schema/context.ts"
 import { ENV_PLUGIN_NAME, type EnvConfigLike, defineEnv } from "../schema/env.ts"
@@ -78,9 +84,11 @@ export interface HyperOptions {
   readonly formatError?: ErrorFormatter
   /** Server-level WebSocket resource limits when `.ws()` routes are registered. */
   readonly websocket?: WsServerOptions
+  /** Startup failure policy for `.listen()`: `"strict"` (default) or `"retry"`. */
+  readonly startup?: StartupMode
 }
 
-export type { ListenOptions }
+export type { ListenOptions, StartupMode }
 
 export type InferSchema<S, Fallback> = S extends StandardSchemaV1<unknown, infer O> ? O : Fallback
 
@@ -154,6 +162,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
   #securityOverrides: Partial<SecurityDefaults>
   #built: HyperApp | undefined
   #server: Server<unknown> | undefined
+  #listenGen = 0
 
   constructor(opts: HyperOptions = {}) {
     this.#options = opts
@@ -493,6 +502,11 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
     return this.#built
   }
 
+  /** Boot env and plugins eagerly; rejects with the original error on failure. */
+  ready(): Promise<void> {
+    return this.build().ready()
+  }
+
   // Kept off the prototype so Bun's default-export server auto-serves `export default new Hyper()...`
   // instead of mistaking the instance for an already-running `Bun.Server`.
   declare stop?: (drain?: boolean) => Promise<void>
@@ -504,35 +518,24 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
     }
     const opts: ListenOptions =
       typeof portOrOpts === "number" ? { port: portOrOpts } : (portOrOpts ?? {})
-    this.#server = startServer(
-      this,
+    const gen = ++this.#listenGen
+    launchServer({
+      owner: this,
       built,
-      {
-        name: this.name,
-        version: VERSION,
-        ...(this.#options.port !== undefined && { port: this.#options.port }),
-        ...(this.#options.hostname !== undefined && { hostname: this.#options.hostname }),
-        ...(this.#options.idleTimeout !== undefined && { idleTimeout: this.#options.idleTimeout }),
-        ...(this.#options.development !== undefined && { development: this.#options.development }),
-        ...(this.#options.http2 !== undefined && { http2: this.#options.http2 }),
-        ...(this.#options.http3 !== undefined && { http3: this.#options.http3 }),
-        ...(this.#options.tls !== undefined && { tls: this.#options.tls }),
-        ...(this.#options.reusePort !== undefined && { reusePort: this.#options.reusePort }),
-        ...(this.#options.maxRequestBodySize !== undefined && {
-          maxRequestBodySize: this.#options.maxRequestBodySize,
-        }),
-        ...(this.#options.websocket !== undefined && { websocket: this.#options.websocket }),
-        ...(this.#securityOverrides.bodyLimitBytes !== undefined && {
-          bodyLimitBytes: this.#securityOverrides.bodyLimitBytes,
-        }),
-      },
+      defaults: this.#serverDefaults(),
       opts,
-    )
+      startup: opts.startup ?? this.#options.startup ?? "strict",
+      isActive: () => this.#listenGen === gen,
+      onServer: (server) => {
+        this.#server = server
+      },
+    })
     this.stop = (drain = true) => this.close(drain)
     return this as this & { stop(drain?: boolean): Promise<void> }
   }
 
   async close(drain = true, drainLimitMs?: number): Promise<void> {
+    this.#listenGen++
     const s = this.#server
     delete this.stop
     this.#server = undefined
@@ -544,7 +547,30 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
     return this.close()
   }
 
+  #serverDefaults(): ServerDefaults {
+    return {
+      name: this.name,
+      version: VERSION,
+      ...(this.#options.port !== undefined && { port: this.#options.port }),
+      ...(this.#options.hostname !== undefined && { hostname: this.#options.hostname }),
+      ...(this.#options.idleTimeout !== undefined && { idleTimeout: this.#options.idleTimeout }),
+      ...(this.#options.development !== undefined && { development: this.#options.development }),
+      ...(this.#options.http2 !== undefined && { http2: this.#options.http2 }),
+      ...(this.#options.http3 !== undefined && { http3: this.#options.http3 }),
+      ...(this.#options.tls !== undefined && { tls: this.#options.tls }),
+      ...(this.#options.reusePort !== undefined && { reusePort: this.#options.reusePort }),
+      ...(this.#options.maxRequestBodySize !== undefined && {
+        maxRequestBodySize: this.#options.maxRequestBodySize,
+      }),
+      ...(this.#options.websocket !== undefined && { websocket: this.#options.websocket }),
+      ...(this.#securityOverrides.bodyLimitBytes !== undefined && {
+        bodyLimitBytes: this.#securityOverrides.bodyLimitBytes,
+      }),
+    }
+  }
+
   #invalidate(): void {
+    this.#listenGen++
     this.#built = undefined
   }
 

@@ -41,11 +41,12 @@ describe("env errors", () => {
     expect(JSON.stringify(error)).not.toContain("hunter2")
   })
 
-  test("the HTTP 500 body does not contain the value", async () => {
+  test("the HTTP 503 body does not contain the value", async () => {
     const schema = failing({ message: `Received "${url}"`, path: [{ key: "DATABASE_URL" }] })
     const app = new Hyper().env({ schema, source: { DATABASE_URL: url } }).get("/", "ok")
     const res = await app.fetch(new Request("http://x/"))
-    expect(res.status).toBe(500)
+    expect(res.status).toBe(503)
+    expect(res.headers.get("retry-after")).toBe("1")
     expect(await res.text()).not.toContain("hunter2")
   })
 

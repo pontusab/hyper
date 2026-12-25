@@ -58,11 +58,17 @@ function compileMinimalHandler(
   }
 }
 
+type BootForRequestFn = (
+  req: Request,
+  https: boolean,
+  onReady: (booted: BootedState) => Response | Promise<Response>,
+) => Response | Promise<Response>
+
 export function buildBunRoutes(
   preparedRoutes: readonly PreparedRoute[],
   rt: RuntimeConfig,
   getBooted: () => BootedState | null,
-  ensureBootedAsync: () => Promise<BootedState>,
+  bootForRequest: BootForRequestFn,
   dispatch: DispatchFn,
 ): BunRoutes {
   const map: BunRoutes = {}
@@ -136,15 +142,12 @@ export function buildBunRoutes(
       }
       const booted = getBooted()
       return booted === null
-        ? ensureBootedAsync().then(
-            (b) => dispatch(cr, params, req, https, b),
-            (e) => handleErrorSync(e, https, rt, false, req),
-          )
+        ? bootForRequest(req, https, (b) => dispatch(cr, params, req, https, b))
         : dispatch(cr, params, req, https, booted)
     }
   }
 
-  const nativeStatic = !rt.hooks.hasLifecycle && rt.hooks.onResponse.length === 0
+  const nativeStatic = warm !== null && !rt.hooks.hasLifecycle && rt.hooks.onResponse.length === 0
   const shadowed = shadowedPaths([...groups.keys()])
 
   for (const [path, list] of groups) {

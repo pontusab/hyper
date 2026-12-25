@@ -29,9 +29,8 @@ export function decorate<Env = unknown, Added extends object = object>(
   return {
     name: "@hyper/core:decorate",
     scope: "scoped",
-    async context(env) {
-      const added = await factory(env as Env)
-      return added && typeof added === "object" ? added : {}
+    context(env) {
+      return factory(env as Env)
     },
   }
 }

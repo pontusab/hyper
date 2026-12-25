@@ -85,7 +85,7 @@ Docker gives containers 10 seconds before `SIGKILL` (Kubernetes gives 30 seconds
 ```ts title="src/server.ts"
 import app from "./app"
 
-await app.listen({
+app.listen({
   port: Number(process.env.PORT ?? 3000),
   hostname: "0.0.0.0",
   drainTimeoutMs: 25_000,

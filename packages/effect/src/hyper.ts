@@ -708,6 +708,11 @@ export class EffectHyper<
     )
   }
 
+  /** Boot env and plugins eagerly. Requires all yielded Effect services to be satisfied (`RMissing = never`). */
+  ready(this: EffectHyper<Ctx, RProvided, never, E>): Promise<void> {
+    return this.#inner.ready()
+  }
+
   declare stop?: (drain?: boolean) => Promise<void>
 
   /** Start the Bun HTTP server. Requires all yielded Effect services to be satisfied (`RMissing = never`). */

@@ -208,6 +208,8 @@ export interface HyperApp {
   readonly routeList: readonly Route[]
   /** Original config used by `sub-app` mounting, `testApp()`, and server adapters. */
   readonly config: AppConfig
+  /** Boot env and plugins eagerly; rejects with the original error on failure. */
+  readonly ready: () => Promise<void>
   /** Release static context resources and invoke plugin `dispose()` hooks in reverse order. */
   readonly dispose: () => Promise<void>
   readonly [Symbol.asyncDispose]: () => Promise<void>

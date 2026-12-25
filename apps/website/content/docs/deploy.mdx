@@ -65,7 +65,39 @@ Docker kills a container after 10 seconds and Kubernetes after 30. For longer re
 
 ## When startup fails
 
-If a `.decorate()` factory or a plugin fails, for example because the database isn't up yet, the request gets a `500` and the next one tries again. Whatever had been opened is disposed first.
+`.listen()` boots `defineEnv()`, `.decorate()`, and plugin `build()` hooks **before opening the port** (`startup: "strict"`, the default). If an environment variable is invalid or a plugin fails to start, the port never opens and the process fails immediately instead of passing TCP health checks while failing every request.
+
+To start listening immediately while waiting on a dependency that may still be coming up (such as a database in `docker compose`), opt into `startup: "retry"`:
+
+```ts title="src/app.ts"
+import { Hyper, defineEnv, ok } from "@hyper/core"
+import * as v from "valibot"
+
+const envSchema = v.object({ STRIPE_KEY: v.pipe(v.string(), v.minLength(20)) })
+
+export default new Hyper({ startup: "retry" })
+  .use(defineEnv({ schema: envSchema }))
+  .get("/health", () => ok({ up: true }))
+```
+
+| Mode                   | Behavior                                                                                                                                                                                                                  | Best for                                                                          |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `"strict"` _(default)_ | Boots env and plugins **before** opening the port; throws synchronously (or logs and exits with code `1` for async plugins) on failure.                                                                                   | Production deployments, missing or invalid environment variables, CI/CD rollouts. |
+| `"retry"`              | Opens the port immediately, retries startup in the background (1s–30s exponential backoff), and answers `503 Service Unavailable` with `Retry-After` until ready. Whatever had been opened is disposed before each retry. | Dependencies like a database that may still be starting up.                       |
+
+For apps served directly with Bun's `export default` (without calling `.listen()`), call `await app.ready()` before exporting to reject with the original error before Bun binds the port:
+
+```ts title="src/server.ts"
+import { Hyper, defineEnv, ok } from "@hyper/core"
+import * as v from "valibot"
+
+const envSchema = v.object({ STRIPE_KEY: v.pipe(v.string(), v.minLength(20)) })
+
+const app = new Hyper().use(defineEnv({ schema: envSchema })).get("/health", () => ok({ up: true }))
+
+await app.ready()
+export default app
+```
 
 ## Minimal Dockerfile
 

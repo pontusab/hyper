@@ -5,6 +5,7 @@
 
 import { trackServer } from "../http/client-ip.ts"
 import { extractPathname, isHttpsUrl } from "../http/url.ts"
+import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY, type SecurityDefaults } from "../security/defaults.ts"
 import type {
   AppConfig,
@@ -19,6 +20,7 @@ import { RequestContext, hasContextOverrides } from "./context.ts"
 import {
   type PreparedRoute,
   type RuntimeConfig,
+  bootUnavailableResponse,
   createRuntimeConfig,
   dispatchFullAsync,
   finalize,
@@ -39,6 +41,21 @@ import {
   noopAsync,
 } from "./plugins.ts"
 import { EMPTY_PARAMS, Router, lastRouterMissSawOtherMethod } from "./router.ts"
+
+export type RetryStatus = "idle" | "attempting" | number
+
+export interface StartupController {
+  readonly isReady: () => boolean
+  readonly boot: () => BootedState | Promise<BootedState>
+  readonly setRetry: (status: RetryStatus) => void
+  readonly onDispose: (cleanup: () => void) => void
+}
+
+let startupControllers: WeakMap<HyperApp, StartupController> | null = null
+
+export function getStartupController(target: HyperApp): StartupController | undefined {
+  return startupControllers?.get(target)
+}
 
 /**
  * Build an immutable `HyperApp` from routes, groups, routers, and plugins.
@@ -95,17 +112,64 @@ export function app(config: AppConfig = {}): HyperApp {
 
   let bootedPromise: Promise<BootedState> | null = null
   let bootedCache: BootedState | null = needsBoot ? null : WARM_EMPTY_BOOT
+  let retryStatus: RetryStatus = "idle"
+  let onDisposeHook: (() => void) | undefined
+  let lastLogged: unknown
 
-  const ensureBooted = (): Promise<BootedState> =>
-    bootedCache !== null
-      ? Promise.resolve(bootedCache)
-      : (bootedPromise ??= bootPlugins(plugins, instance).then(
-          (s) => ((bootedCache = s), s),
-          (e) => {
-            bootedPromise = null
-            throw e
-          },
-        ))
+  const commitBoot = (state: BootedState): BootedState => {
+    bootedCache = state
+    retryStatus = "idle"
+    bootedPromise = null
+    return state
+  }
+
+  const startBoot = (): BootedState | Promise<BootedState> => {
+    if (bootedCache !== null) return bootedCache
+    if (bootedPromise !== null) return bootedPromise
+    const res = bootPlugins(plugins, instance)
+    if (isThenable<BootedState>(res)) {
+      return (bootedPromise = res.then(commitBoot, (err) => {
+        bootedPromise = null
+        throw err
+      }))
+    }
+    return commitBoot(res)
+  }
+
+  const ready = (): Promise<void> => {
+    try {
+      const res = startBoot()
+      return isThenable<BootedState>(res) ? res.then(noopAsync) : Promise.resolve()
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  const unavailable = (req: Request, https: boolean): Response =>
+    bootUnavailableResponse(https, rt, req, typeof retryStatus === "number" ? retryStatus : 0)
+
+  const bootForRequest = (
+    req: Request,
+    https: boolean,
+    onReady: (booted: BootedState) => Response | Promise<Response>,
+  ): Response | Promise<Response> => {
+    if (bootedPromise === null && typeof retryStatus === "number" && retryStatus > Date.now()) {
+      return unavailable(req, https)
+    }
+    const onFail = (err: unknown): Response => {
+      if (retryStatus === "idle" && err !== lastLogged) {
+        lastLogged = err
+        console.error("hyper: startup failed", err)
+      }
+      return unavailable(req, https)
+    }
+    try {
+      const res = startBoot()
+      return isThenable<BootedState>(res) ? res.then(onReady, onFail) : onReady(res)
+    } catch (err) {
+      return onFail(err)
+    }
+  }
 
   const hasFastDispatch = !hooks.hasLifecycle && hooks.derive.length === 0
   const hasPreRoute = hooks.preRoute.length > 0
@@ -203,10 +267,7 @@ export function app(config: AppConfig = {}): HyperApp {
     const rawUrl = req.url
     const https = isHttpsUrl(rawUrl)
     return bootedCache === null
-      ? ensureBooted().then(
-          (b) => routeRequest(req, rawUrl, https, b),
-          (e) => handleErrorSync(e, https, rt, false, req),
-        )
+      ? bootForRequest(req, https, (b) => routeRequest(req, rawUrl, https, b))
       : routeRequest(req, rawUrl, https, bootedCache)
   }
 
@@ -215,18 +276,23 @@ export function app(config: AppConfig = {}): HyperApp {
       ? (req: Request, server?: unknown) => applyOnResponse(hooks, req, handleFetch(req, server))
       : handleFetch
 
-  const routes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, ensureBooted, dispatch)
+  const routes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
 
   let disposed = false
-  const dispose = hasDispose
-    ? async (): Promise<void> => {
-        if (disposed) return
-        disposed = true
-        const booted = (await bootedPromise?.catch(() => null)) ?? bootedCache
-        await disposePlugins(plugins)
-        await booted?.disposeContext?.()
-      }
-    : noopAsync
+  const dispose =
+    hasDispose || needsBoot
+      ? async (): Promise<void> => {
+          if (disposed) return
+          disposed = true
+          onDisposeHook?.()
+          retryStatus = "idle"
+          const booted = (await bootedPromise?.catch(() => null)) ?? bootedCache
+          if (booted !== null) {
+            await disposePlugins(plugins)
+            await booted.disposeContext?.()
+          }
+        }
+      : noopAsync
 
   const instance: HyperApp = {
     fetch,
@@ -234,8 +300,21 @@ export function app(config: AppConfig = {}): HyperApp {
     ...(websocket !== undefined && { websocket }),
     routeList: Object.freeze(allRoutes),
     config,
+    ready,
     dispose,
     [Symbol.asyncDispose]: dispose,
+  }
+  if (needsBoot) {
+    ;(startupControllers ??= new WeakMap()).set(instance, {
+      isReady: () => bootedCache !== null,
+      boot: startBoot,
+      setRetry: (status) => {
+        retryStatus = status
+      },
+      onDispose: (cleanup) => {
+        onDisposeHook = cleanup
+      },
+    })
   }
   return instance
 }

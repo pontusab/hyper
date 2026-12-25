@@ -6,8 +6,17 @@
 import type { Server, TLSOptions } from "bun"
 import { largestBodyLimit } from "../adapters/bun.ts"
 import { type WsServerOptions, createBunWebSocketHandler } from "../http/ws.ts"
+import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY } from "../security/defaults.ts"
 import type { HyperApp } from "../types.ts"
+import { type StartupController, getStartupController } from "./app.ts"
+
+/**
+ * How `.listen()` handles env/plugin startup failures:
+ * - `"strict"` (default): boot env and plugins before opening the port; throw (sync) or log and exit with code 1 (async) on failure.
+ * - `"retry"`: open the port immediately, boot in the background with 1s–30s backoff, and answer `503` + `Retry-After` until ready.
+ */
+export type StartupMode = "strict" | "retry"
 
 export interface ListenOptions {
   readonly port?: number
@@ -34,6 +43,8 @@ export interface ListenOptions {
   readonly drain?: boolean
   /** Maximum ms to wait for in-flight requests during signal shutdown. Default: `9_000`. */
   readonly drainTimeoutMs?: number
+  /** Startup failure policy (overrides `new Hyper({ startup })`). Default: `"strict"`. */
+  readonly startup?: StartupMode
 }
 
 export interface ServerDefaults {
@@ -156,4 +167,86 @@ export async function stopServer(
   } else {
     await stopped
   }
+}
+
+const RETRY_MIN_MS = 1_000
+const RETRY_MAX_MS = 30_000
+
+export interface LaunchServerArgs {
+  readonly owner: DrainableServer
+  readonly built: HyperApp
+  readonly defaults: ServerDefaults
+  readonly opts: ListenOptions
+  readonly startup: StartupMode
+  readonly isActive: () => boolean
+  readonly onServer: (server: Server<unknown>) => void
+}
+
+/**
+ * Start `Bun.serve` according to `startup`:
+ * - `"strict"`: boot env/plugins before binding the port (sync throws directly; async exits `1` on failure).
+ * - `"retry"`: bind the port immediately and retry plugin boot in the background with 1s–30s backoff.
+ */
+export function launchServer(args: LaunchServerArgs): void {
+  const { owner, built, defaults, opts, startup, isActive, onServer } = args
+  const controller = getStartupController(built)
+
+  if (startup === "strict" && controller !== undefined && !controller.isReady()) {
+    const bootResult = controller.boot()
+    if (isThenable(bootResult)) {
+      bootResult.then(
+        () => {
+          if (isActive()) onServer(startServer(owner, built, defaults, opts))
+        },
+        async (err) => {
+          if (!isActive()) return
+          console.error("hyper: startup failed", err)
+          await built.dispose().catch(() => {})
+          process.exit(1)
+        },
+      )
+      return
+    }
+  }
+
+  onServer(startServer(owner, built, defaults, opts))
+  if (startup === "retry" && controller !== undefined) {
+    startStartupRetry(built, controller)
+  }
+}
+
+function startStartupRetry(built: HyperApp, controller: StartupController): void {
+  if (controller.isReady()) return
+  let delayMs = RETRY_MIN_MS
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let stopped = false
+  let failed = false
+
+  controller.onDispose(() => {
+    stopped = true
+    clearTimeout(timer)
+    timer = undefined
+  })
+
+  const attempt = (): void => {
+    if (stopped || controller.isReady()) return
+    timer = undefined
+    controller.setRetry("attempting")
+    built.ready().then(
+      () => {
+        if (!stopped && failed) console.log("hyper: startup recovered")
+      },
+      (err) => {
+        if (stopped) return
+        failed = true
+        const waitMs = delayMs
+        delayMs = Math.min(delayMs * 2, RETRY_MAX_MS)
+        controller.setRetry(Date.now() + waitMs)
+        console.error(`hyper: startup failed, retrying in ${Math.ceil(waitMs / 1000)}s`, err)
+        timer = setTimeout(attempt, waitMs)
+      },
+    )
+  }
+
+  attempt()
 }

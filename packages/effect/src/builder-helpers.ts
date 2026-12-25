@@ -50,6 +50,7 @@ export function wrapBuiltAppForIsolation<R>(
     routes: built.routes,
     ...(built.websocket !== undefined && { websocket: built.websocket }),
     routeList: built.routeList,
+    ready: built.ready,
     dispose: built.dispose,
     [Symbol.asyncDispose]: built[Symbol.asyncDispose],
     get config() {

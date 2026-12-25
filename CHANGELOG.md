@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/core` & `@hyper/effect`:** added `app.ready()` (rejects with the original boot error for `export default` and tests) and `startup: "strict" | "retry"` on `new Hyper()` / `.listen()` — `"strict"` (default) boots `defineEnv()`, `.decorate()`, and plugin `build()` hooks before opening the port (synchronously for sync schemas/plugins, failing fast without opening the port on error); `"retry"` opens the port immediately, retries in the background with 1s–30s exponential backoff, and answers `503 Service Unavailable` with `Retry-After` (including on static routes under `.listen()`) until ready ([#56](https://github.com/pontusab/hyper/issues/56)).
 - **`@hyper/core`:** added typed per-route `.derive()` on `RouteBuilder` (runs in `.use()` registration order, tagged with `@hyper/core:derive`, merges onto per-request `ctx`) and exposed `responseHeaders: Headers` on `HandlerCtx`.
 - **`@hyper/core`:** added composable, tree-shakeable `validateResponses({ mode?: "throw" | "log" })` plugin (`0 B` when unused) that validates and sanitizes handler outputs against `.responses()` Standard Schemas, stripping undeclared fields and failing closed with a generic `500` without logging raw payloads.
 
