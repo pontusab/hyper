@@ -24,13 +24,21 @@ export const DEFAULT_REDACT: readonly string[] = [
   "apiKey",
   "access_token",
   "refresh_token",
+  "id_token",
+  "client_secret",
+  "private_key",
   "ssn",
 ] as const
+
+/** Compare names without case, underscores, or hyphens so one entry covers every spelling. */
+function normalizeRedactName(name: string): string {
+  return name.toLowerCase().replace(/[_-]/g, "")
+}
 
 export function compileRedactSet(paths: readonly string[]): ReadonlySet<string> {
   const set = new Set<string>()
   for (let i = 0; i < paths.length; i++) {
-    set.add(paths[i]!.toLowerCase())
+    set.add(normalizeRedactName(paths[i]!))
   }
   return set
 }
@@ -96,7 +104,7 @@ function walkPlainObject(
   for (const k in src) {
     if (!Object.hasOwn(src, k)) continue
     const path = hasPrefix ? `${prefix}.${k}` : k
-    if (set.has(k.toLowerCase()) || (hasPrefix && set.has(path.toLowerCase()))) {
+    if (set.has(normalizeRedactName(k)) || (hasPrefix && set.has(normalizeRedactName(path)))) {
       setSafeProp(out, k, MASK)
     } else {
       setSafeProp(out, k, walk(src[k], set, path, parents, depth + 1))
@@ -127,7 +135,7 @@ function walkObject(
     for (const [mk, mv] of v) {
       const k = String(mk)
       const path = hasPrefix ? `${prefix}.${k}` : k
-      if (set.has(k.toLowerCase()) || (hasPrefix && set.has(path.toLowerCase()))) {
+      if (set.has(normalizeRedactName(k)) || (hasPrefix && set.has(normalizeRedactName(path)))) {
         setSafeProp(out, k, MASK)
       } else {
         setSafeProp(out, k, walk(mv, set, path, parents, depth + 1))
