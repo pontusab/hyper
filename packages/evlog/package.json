@@ -1,6 +1,6 @@
 {
   "name": "@hyper/evlog",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Native evlog wide-event observability for Hyper — typed ctx.log, useLogger(), structured errors, audit trails, streaming deferral, and drains.",
   "hyper": {

@@ -7,7 +7,7 @@
  * to stay fast and memory-bounded.
  */
 
-import type { Styler } from "./ansi.ts"
+import { type Styler, sanitizeTerminal } from "./ansi.ts"
 
 export interface DiffOp {
   readonly kind: "equal" | "remove" | "add"
@@ -207,9 +207,10 @@ export function formatDiffHunks(diff: DiffResult, s: Styler, maxLines = 60): rea
         continue
       }
       printed++
-      if (op.kind === "remove") out.push(s.red(`- ${op.line}`))
-      else if (op.kind === "add") out.push(s.green(`+ ${op.line}`))
-      else out.push(s.dim(`  ${op.line}`))
+      const safeLine = sanitizeTerminal(op.line)
+      if (op.kind === "remove") out.push(s.red(`- ${safeLine}`))
+      else if (op.kind === "add") out.push(s.green(`+ ${safeLine}`))
+      else out.push(s.dim(`  ${safeLine}`))
     }
   }
   if (omitted > 0) {

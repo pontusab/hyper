@@ -347,7 +347,10 @@ export function compileMcpOAuth(config: McpOAuthConfig): CompiledMcpOAuth {
   }
 
   const requireToolScopes: CompiledMcpOAuth["requireToolScopes"] = (toolName, grantedScopes) => {
-    const required = config.toolScopes?.[toolName]
+    const required =
+      config.toolScopes && Object.hasOwn(config.toolScopes, toolName)
+        ? config.toolScopes[toolName]
+        : undefined
     if (!required || required.length === 0) return null
     if (required.some((s) => !grantedScopes.has(s))) {
       const union = [...new Set([...requiredBaseScopes, ...required])]

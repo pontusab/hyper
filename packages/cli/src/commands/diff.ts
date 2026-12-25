@@ -17,7 +17,14 @@ import {
   resolveTarget,
   rewriteFile,
 } from "../registry/index.ts"
-import { computeDiff, createUI, formatDiffHunks, resolveMode, suggest } from "../ui/index.ts"
+import {
+  computeDiff,
+  createUI,
+  formatDiffHunks,
+  resolveMode,
+  sanitizeTerminal,
+  suggest,
+} from "../ui/index.ts"
 
 interface FileDiffEntry {
   readonly component: string
@@ -98,7 +105,7 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
           deletions: 0,
         })
         if (!isJson(args.flags)) {
-          console.log(`${s.red("missing")}  ${relPath}`)
+          console.log(`${s.red("missing")}  ${sanitizeTerminal(relPath)}`)
         }
         continue
       }
@@ -113,7 +120,7 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
       if (local === expected) {
         entries.push({ component: name, path: relPath, status: "ok", additions: 0, deletions: 0 })
         if (!isJson(args.flags) && !mode.quiet) {
-          console.log(`${s.green("ok")}       ${s.dim(relPath)}`)
+          console.log(`${s.green("ok")}       ${s.dim(sanitizeTerminal(relPath))}`)
         }
         continue
       }
@@ -130,7 +137,7 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
 
       if (!isJson(args.flags)) {
         const stats = `${s.green(`+${diff.additions}`)} ${s.red(`-${diff.deletions}`)}`
-        console.log(`${s.yellow("drift")}    ${s.bold(relPath)}  ${stats}`)
+        console.log(`${s.yellow("drift")}    ${s.bold(sanitizeTerminal(relPath))}  ${stats}`)
         if (!statOnly) {
           for (const line of formatDiffHunks(diff, s, full ? 10_000 : 40)) {
             console.log(`   ${line}`)

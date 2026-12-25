@@ -61,6 +61,33 @@ export interface RegistryClientOptions {
 const DEFAULT_URL = "https://hyperjs.ai"
 const COMPONENT_NAME_RE = /^[a-z0-9][a-z0-9-]*$/
 const COMPONENT_VERSION_RE = /^[0-9A-Za-z._+-]+$/
+const MAX_REGISTRY_RESPONSE_BYTES = 10 * 1024 * 1024
+const FETCH_TIMEOUT_MS = 15_000
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"])
+
+function validateRegistryUrl(rawUrl: string): string {
+  let parsed: URL
+  try {
+    parsed = new URL(rawUrl)
+  } catch {
+    throw new RegistryError(`invalid registry URL: ${JSON.stringify(rawUrl)}`)
+  }
+  if (parsed.username !== "" || parsed.password !== "") {
+    throw new RegistryError("registry URL must not contain embedded credentials")
+  }
+  if (parsed.search !== "" || parsed.hash !== "") {
+    throw new RegistryError("registry URL must not contain a query string or fragment")
+  }
+  if (parsed.protocol !== "https:") {
+    const isLoopbackHttp = parsed.protocol === "http:" && LOOPBACK_HOSTS.has(parsed.hostname)
+    if (!isLoopbackHttp) {
+      throw new RegistryError(
+        `registry URL must use https:// (got ${JSON.stringify(parsed.protocol)} for ${JSON.stringify(parsed.hostname)})`,
+      )
+    }
+  }
+  return parsed.toString().replace(/\/+$/, "")
+}
 
 function validateComponentSpec(name: string, version?: string): void {
   if (!COMPONENT_NAME_RE.test(name)) {
@@ -74,6 +101,46 @@ function validateComponentSpec(name: string, version?: string): void {
   }
 }
 
+function assertValidRemoteComponent(
+  remote: unknown,
+  expectedName: string,
+  expectedVersion?: string,
+): RegistryComponent {
+  if (typeof remote !== "object" || remote === null) {
+    throw new RegistryError(`invalid registry payload for component "${expectedName}"`)
+  }
+  const c = remote as Partial<RegistryComponent>
+  if (typeof c.name !== "string" || !COMPONENT_NAME_RE.test(c.name) || c.name !== expectedName) {
+    throw new RegistryError(
+      `registry component name mismatch: requested "${expectedName}", received ${JSON.stringify(c.name)}`,
+    )
+  }
+  if (typeof c.version !== "string" || !COMPONENT_VERSION_RE.test(c.version)) {
+    throw new RegistryError(`invalid version in registry payload for "${expectedName}"`)
+  }
+  if (expectedVersion !== undefined && c.version !== expectedVersion) {
+    throw new RegistryError(
+      `registry component version mismatch for "${expectedName}": requested "${expectedVersion}", received "${c.version}"`,
+    )
+  }
+  if (!Array.isArray(c.files) || !Array.isArray(c.registryDeps)) {
+    throw new RegistryError(`malformed registry manifest for "${expectedName}"`)
+  }
+  return c as RegistryComponent
+}
+
+async function readBoundedJson<T>(res: Response): Promise<T> {
+  const cl = res.headers.get("content-length")
+  if (cl !== null && /^\d+$/.test(cl.trim()) && Number(cl.trim()) > MAX_REGISTRY_RESPONSE_BYTES) {
+    throw new RegistryError("registry response exceeds maximum allowed size")
+  }
+  const buf = new Uint8Array(await res.arrayBuffer())
+  if (buf.byteLength > MAX_REGISTRY_RESPONSE_BYTES) {
+    throw new RegistryError("registry response exceeds maximum allowed size")
+  }
+  return JSON.parse(new TextDecoder().decode(buf)) as T
+}
+
 export class RegistryError extends Error {
   override readonly name = "RegistryError"
   constructor(
@@ -85,7 +152,7 @@ export class RegistryError extends Error {
 }
 
 export function createRegistryClient(opts: RegistryClientOptions = {}): RegistryClient {
-  const url = (opts.url ?? DEFAULT_URL).replace(/\/+$/, "")
+  const url = validateRegistryUrl(opts.url ?? DEFAULT_URL)
   const offline = opts.offline === true
   const noFallback = opts.noFallback === true
   const fetchFn = opts.fetch ?? globalThis.fetch
@@ -95,10 +162,13 @@ export function createRegistryClient(opts: RegistryClientOptions = {}): Registry
     try {
       const res = await fetchFn(`${url}${path}`, {
         headers: { accept: "application/json" },
+        redirect: "error",
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       })
       if (!res.ok) return null
-      return (await res.json()) as T
-    } catch {
+      return await readBoundedJson<T>(res)
+    } catch (err) {
+      if (err instanceof RegistryError) throw err
       return null
     }
   }
@@ -116,10 +186,11 @@ export function createRegistryClient(opts: RegistryClientOptions = {}): Registry
     async getComponent(name, version) {
       validateComponentSpec(name, version)
       const slug = version ? `${name}@${version}` : name
-      const remote = await tryFetch<RegistryComponent>(`/r/${slug}.json`)
-      if (remote) return remote
+      const remote = await tryFetch<unknown>(`/r/${slug}.json`)
+      if (remote !== null) return assertValidRemoteComponent(remote, name, version)
       const snap = await loadSnapshot()
-      const cached = snap?.components[name]
+      const cached =
+        snap && Object.hasOwn(snap.components, name) ? snap.components[name] : undefined
       if (!cached) throw new RegistryError(`component not found: ${name}`)
       if (version && cached.version !== version) {
         throw new RegistryError(

@@ -833,4 +833,39 @@ describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => 
     // Explicit wrong audience is still rejected even when allowMissingAudience is true.
     expect((await post(optInSrv, "wrong-aud")).status).toBe(401)
   })
+
+  test("requireToolScopes guards config.toolScopes with Object.hasOwn against prototype keys", async () => {
+    const a = new Hyper().get("/ping", () => ({ ok: true })).build()
+    const srv = mcpServer(a, {
+      oauth: {
+        resource: "https://api.example.com/mcp",
+        authorizationServers: ["https://auth.example.com"],
+        toolScopes: { ping: ["read"] },
+        verifyToken: () => ({
+          subject: "u1",
+          audience: "https://api.example.com/mcp",
+          scopes: ["read"],
+        }),
+      },
+    })
+    const res = await srv.handle(
+      new Request("https://api.example.com/mcp", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: "Bearer valid",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name: "hasOwnProperty", arguments: {} },
+        }),
+      }),
+    )
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { error?: { code: number } }
+    // Clean -32601 unknown tool instead of -32603 unhandled TypeError.
+    expect(body.error?.code).toBe(-32601)
+  })
 })

@@ -134,7 +134,8 @@ export function parseCron(expression: string): CronSchedule {
     }
   }
 
-  const expanded = PRESETS[trimmed.toLowerCase()] ?? trimmed
+  const lower = trimmed.toLowerCase()
+  const expanded = Object.hasOwn(PRESETS, lower) ? PRESETS[lower]! : trimmed
   const {
     hasSeconds,
     secMask,

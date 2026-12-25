@@ -246,13 +246,17 @@ function toHyperErrorFromInit(init: {
   return new HyperError(payload)
 }
 
-function resultToResponse(
+export type EffectCauseOutcome =
+  | { readonly kind: "response"; readonly response: Response }
+  | { readonly kind: "error"; readonly error: HyperError }
+
+function resultToOutcome(
   result: EffectErrorResult,
   fallbackTag?: string,
   err?: unknown,
-): Response {
-  if (result instanceof Response) return result
-  if (result instanceof HyperError) return errorResponse(result)
+): EffectCauseOutcome {
+  if (result instanceof Response) return { kind: "response", response: result }
+  if (result instanceof HyperError) return { kind: "error", error: result }
   if (typeof result === "number") {
     const own = (err as { message?: unknown } | null | undefined)?.message
     // A server error's message can hold internals such as SQL. Use a mapper to expose one.
@@ -261,15 +265,16 @@ function resultToResponse(
         ? own
         : (fallbackTag ?? "Request failed.")
     const code = fallbackTag ? toSnakeCase(fallbackTag) : undefined
-    return errorResponse(
-      new HyperError({
+    return {
+      kind: "error",
+      error: new HyperError({
         status: result,
         message,
         ...(code !== undefined && { code }),
       }),
-    )
+    }
   }
-  return errorResponse(toHyperErrorFromInit(result))
+  return { kind: "error", error: toHyperErrorFromInit(result) }
 }
 
 function isHttpErrorLike(u: unknown): u is { toHyperError(): HyperError } {
@@ -288,6 +293,144 @@ function getTag(u: unknown): string | undefined {
 }
 
 /**
+ * Project an Effect failure `Cause` into a `HyperError` (so `@hyper/core` drops
+ * staged response side effects and runs `request.onError` / `formatError`) or an
+ * explicit raw `Response` when the failure or mapper returned one directly.
+ */
+export function causeToOutcome(
+  cause: Cause.Cause<unknown>,
+  ctx: InternalHandlerCtx,
+  options: ErrorMappingOptions = {},
+): EffectCauseOutcome {
+  const errOpt = Cause.findErrorOption(cause)
+  if (Option.isSome(errOpt)) {
+    const err = errOpt.value
+    if (err instanceof Response) return { kind: "response", response: err }
+    if (err instanceof HyperError) return { kind: "error", error: err }
+
+    const tag = getTag(err)
+    if (tag !== undefined && options.errors !== undefined) {
+      const mapper = options.errors[tag]
+      if (mapper !== undefined) {
+        if (typeof mapper === "number") {
+          return resultToOutcome(mapper, tag, err)
+        }
+        const mapped = mapper(err, ctx)
+        if (mapped !== undefined) {
+          return resultToOutcome(mapped, tag, err)
+        }
+      }
+    }
+
+    if (isHttpErrorLike(err)) {
+      return { kind: "error", error: err.toHyperError() }
+    }
+
+    if (options.onError !== undefined) {
+      const mapped = options.onError(err, ctx)
+      if (mapped !== undefined) {
+        return resultToOutcome(mapped, tag, err)
+      }
+    }
+
+    if (Schema.isSchemaError(err)) {
+      return {
+        kind: "error",
+        error: new HyperError({
+          status: 400,
+          code: "validation_failed",
+          message: err.message || "Schema validation failed.",
+          why: "Input or domain data did not match the declared Effect Schema.",
+          fix: "Check the request payload and correct any invalid fields.",
+        }),
+      }
+    }
+
+    if (Cause.isNoSuchElementError(err)) {
+      return {
+        kind: "error",
+        error: new HyperError({
+          status: 404,
+          code: "not_found",
+          message: err.message || "Resource not found.",
+          why: "The requested value was absent (NoSuchElementError).",
+        }),
+      }
+    }
+
+    if (Cause.isTimeoutError(err)) {
+      logUnhandled(err)
+      return {
+        kind: "error",
+        error: new HyperError({
+          status: 504,
+          code: "request_timeout",
+          message: "Operation timed out.",
+          why: "An Effect timeout expired before the operation completed.",
+          cause: err,
+        }),
+      }
+    }
+
+    if (Cause.isIllegalArgumentError(err)) {
+      return {
+        kind: "error",
+        error: new HyperError({
+          status: 400,
+          code: "illegal_argument",
+          message: err.message || "Illegal argument.",
+          why: "One or more arguments were invalid.",
+        }),
+      }
+    }
+
+    logUnhandled(err)
+    return { kind: "error", error: asHyperError(err) }
+  }
+
+  if (Cause.hasInterruptsOnly(cause)) {
+    return {
+      kind: "error",
+      error: new HyperError({
+        status: 499,
+        code: "request_interrupted",
+        message: "Request was interrupted.",
+        why: "The Effect fiber handling this request was interrupted (for example, client disconnect or timeout).",
+      }),
+    }
+  }
+
+  const defectRes = Cause.findDefect(cause)
+  if (Result.isSuccess(defectRes)) {
+    const defect = defectRes.success
+    if (options.onDefect !== undefined) {
+      const mapped = options.onDefect(defect, ctx)
+      if (mapped !== undefined) {
+        return resultToOutcome(mapped, undefined, defect)
+      }
+    }
+    if (defect instanceof HyperError) {
+      return { kind: "error", error: defect }
+    }
+    logUnhandled(defect)
+    return {
+      kind: "error",
+      error: new HyperError({
+        status: 500,
+        code: "internal_error",
+        message: "Internal Server Error",
+        why: "An unexpected defect occurred while executing the Effect handler.",
+        fix: "Check server logs for the defect trace.",
+        cause: defect,
+      }),
+    }
+  }
+
+  logUnhandled(Cause.pretty(cause))
+  return { kind: "error", error: asHyperError(undefined) }
+}
+
+/**
  * Project an Effect failure `Cause` into a Hyper HTTP `Response`.
  *
  * Precedence for typed failures (`Fail`):
@@ -302,126 +445,8 @@ export function causeToResponse(
   ctx: InternalHandlerCtx,
   options: ErrorMappingOptions = {},
 ): Response {
-  const errOpt = Cause.findErrorOption(cause)
-  if (Option.isSome(errOpt)) {
-    const err = errOpt.value
-    if (err instanceof Response) return err
-    if (err instanceof HyperError) return errorResponse(err)
-
-    const tag = getTag(err)
-    if (tag !== undefined && options.errors !== undefined) {
-      const mapper = options.errors[tag]
-      if (mapper !== undefined) {
-        if (typeof mapper === "number") {
-          return resultToResponse(mapper, tag, err)
-        }
-        const mapped = mapper(err, ctx)
-        if (mapped !== undefined) {
-          return resultToResponse(mapped, tag, err)
-        }
-      }
-    }
-
-    if (isHttpErrorLike(err)) {
-      return errorResponse(err.toHyperError())
-    }
-
-    if (options.onError !== undefined) {
-      const mapped = options.onError(err, ctx)
-      if (mapped !== undefined) {
-        return resultToResponse(mapped, tag, err)
-      }
-    }
-
-    if (Schema.isSchemaError(err)) {
-      return errorResponse(
-        new HyperError({
-          status: 400,
-          code: "validation_failed",
-          message: err.message || "Schema validation failed.",
-          why: "Input or domain data did not match the declared Effect Schema.",
-          fix: "Check the request payload and correct any invalid fields.",
-        }),
-      )
-    }
-
-    if (Cause.isNoSuchElementError(err)) {
-      return errorResponse(
-        new HyperError({
-          status: 404,
-          code: "not_found",
-          message: err.message || "Resource not found.",
-          why: "The requested value was absent (NoSuchElementError).",
-        }),
-      )
-    }
-
-    if (Cause.isTimeoutError(err)) {
-      logUnhandled(err)
-      return errorResponse(
-        new HyperError({
-          status: 504,
-          code: "request_timeout",
-          message: "Operation timed out.",
-          why: "An Effect timeout expired before the operation completed.",
-          cause: err,
-        }),
-      )
-    }
-
-    if (Cause.isIllegalArgumentError(err)) {
-      return errorResponse(
-        new HyperError({
-          status: 400,
-          code: "illegal_argument",
-          message: err.message || "Illegal argument.",
-          why: "One or more arguments were invalid.",
-        }),
-      )
-    }
-
-    logUnhandled(err)
-    return errorResponse(asHyperError(err))
-  }
-
-  if (Cause.hasInterruptsOnly(cause)) {
-    return errorResponse(
-      new HyperError({
-        status: 499,
-        code: "request_interrupted",
-        message: "Request was interrupted.",
-        why: "The Effect fiber handling this request was interrupted (for example, client disconnect or timeout).",
-      }),
-    )
-  }
-
-  const defectRes = Cause.findDefect(cause)
-  if (Result.isSuccess(defectRes)) {
-    const defect = defectRes.success
-    if (options.onDefect !== undefined) {
-      const mapped = options.onDefect(defect, ctx)
-      if (mapped !== undefined) {
-        return resultToResponse(mapped, undefined, defect)
-      }
-    }
-    if (defect instanceof HyperError) {
-      return errorResponse(defect)
-    }
-    logUnhandled(defect)
-    return errorResponse(
-      new HyperError({
-        status: 500,
-        code: "internal_error",
-        message: "Internal Server Error",
-        why: "An unexpected defect occurred while executing the Effect handler.",
-        fix: "Check server logs for the defect trace.",
-        cause: defect,
-      }),
-    )
-  }
-
-  logUnhandled(Cause.pretty(cause))
-  return errorResponse(asHyperError(undefined))
+  const outcome = causeToOutcome(cause, ctx, options)
+  return outcome.kind === "response" ? outcome.response : errorResponse(outcome.error)
 }
 
 /** Core never sees these as thrown errors, and the client only gets a generic 500. */

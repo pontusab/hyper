@@ -26,6 +26,7 @@ const SPAN_KEY = Symbol.for("OpenTelemetry Context Key SPAN")
 const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})(-.*)?$/
 
 let spans: WeakMap<Request, SpanWithContext> | null = null
+let enabled: WeakSet<Request> | null = null
 let disabled: WeakSet<Request> | null = null
 
 export function rememberSpan(req: Request, span: SpanWithContext): void {
@@ -33,9 +34,16 @@ export function rememberSpan(req: Request, span: SpanWithContext): void {
   spans.set(req, span)
 }
 
+export function enablePropagation(req: Request): void {
+  if (enabled === null) enabled = new WeakSet()
+  enabled.add(req)
+  disabled?.delete(req)
+}
+
 export function disablePropagation(req: Request): void {
   if (disabled === null) disabled = new WeakSet()
   disabled.add(req)
+  enabled?.delete(req)
 }
 
 /** Reads `traceparent`. Returns null when it's missing or malformed, as the spec asks. */
@@ -59,17 +67,32 @@ export function remoteContext(req: Request): OtelContext | undefined {
   )
 }
 
+export interface TraceHeadersOptions {
+  /**
+   * Forward inbound `traceparent` / `tracestate` headers when no active tracer span exists
+   * and `otel({ acceptTraceparent: true })` did not run. Default: `false`.
+   */
+  readonly trustIncoming?: boolean
+}
+
 /**
  * Headers that let a service you call join this trace:
  *
  *   fetch(url, { headers: traceHeaders(c) })
  *
- * Empty when there is no trace. Send them only to services you trust with your trace IDs.
+ * Empty when there is no trace. When no tracer span is active, inbound `traceparent` /
+ * `tracestate` headers are only forwarded if `otel({ acceptTraceparent: true })` ran on
+ * the request or `{ trustIncoming: true }` is explicitly passed. Send them only to
+ * services you trust with your trace IDs.
  */
-export function traceHeaders(c: { readonly req: Request }): Record<string, string> {
+export function traceHeaders(
+  c: { readonly req: Request },
+  opts: TraceHeadersOptions = {},
+): Record<string, string> {
   const own = spans?.get(c.req)?.spanContext?.()
-  const span =
-    own ?? (disabled?.has(c.req) ? null : parseTraceparent(c.req.headers.get("traceparent")))
+  const trustInbound =
+    !disabled?.has(c.req) && (enabled?.has(c.req) === true || opts.trustIncoming === true)
+  const span = own ?? (trustInbound ? parseTraceparent(c.req.headers.get("traceparent")) : null)
   if (span === null) return {}
   const flags = (span.traceFlags & 0xff).toString(16).padStart(2, "0")
   const state = own

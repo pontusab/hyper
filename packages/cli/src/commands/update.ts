@@ -13,7 +13,7 @@
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
 import { applyComponents, compareVersions, createRegistryClient } from "../registry/index.ts"
-import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
+import { createUI, isCancel, resolveMode, sanitizeTerminal, suggest } from "../ui/index.ts"
 
 export async function runUpdate(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
@@ -171,7 +171,7 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   }
 
   if (!dryRun) await writeLock(outcome.lock)
-  if (!isJson(args.flags)) for (const w of outcome.warnings) ui.warn(w)
+  if (!isJson(args.flags)) for (const w of outcome.warnings) ui.warn(sanitizeTerminal(w))
 
   if (isJson(args.flags)) {
     console.log(
@@ -191,7 +191,9 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
 
   const s = ui.out
   for (const c of candidates) {
-    console.log(`  ${s.cyan(c.name)}  ${s.dim(c.from)} ${s.gray(s.sym.arrow)} ${s.green(c.to)}`)
+    console.log(
+      `  ${s.cyan(sanitizeTerminal(c.name))}  ${s.dim(sanitizeTerminal(c.from))} ${s.gray(s.sym.arrow)} ${s.green(sanitizeTerminal(c.to))}`,
+    )
   }
   const tag = dryRun ? s.yellow("(dry-run) ") : ""
   console.log(

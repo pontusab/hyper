@@ -2,7 +2,7 @@
 
 import type { HandlerReturn, InternalHandlerCtx } from "@hyper/core"
 import { Cause, Context, Effect, Exit, Layer, ManagedRuntime } from "effect"
-import { type ErrorMappingOptions, causeToResponse } from "./errors.ts"
+import { type ErrorMappingOptions, causeToOutcome } from "./errors.ts"
 import { HyperContext, HyperHandlerContext, HyperRequest } from "./services.ts"
 
 /** Active Effect runtime + execution options bound to `ictx` across plain Hyper middleware chains. */
@@ -237,6 +237,22 @@ function enrichRequestContext<R>(
   return Context.addUnsafe(c2, keys[2], ictx) as unknown as Context.Context<R>
 }
 
+function clearSideEffects(ictx: InternalHandlerCtx): void {
+  const maybe = ictx as { clearResponseSideEffects?: () => void }
+  maybe.clearResponseSideEffects?.()
+}
+
+function settleCauseSync(
+  cause: Cause.Cause<unknown>,
+  ictx: InternalHandlerCtx,
+  options: RunEffectOptions,
+): Response {
+  const outcome = causeToOutcome(cause, ictx, options)
+  if (outcome.kind === "error") throw outcome.error
+  clearSideEffects(ictx)
+  return outcome.response
+}
+
 /** Run an Effect with an already-materialized `Context<R>`, staying synchronous when possible. */
 export function runEffectWithContext<R>(
   eff: Effect.Effect<HandlerReturn, unknown, unknown>,
@@ -246,7 +262,7 @@ export function runEffectWithContext<R>(
 ): HandlerReturn | Promise<HandlerReturn> {
   const signal = options.interruptOnAbort !== false ? ictx.req.signal : undefined
   if (signal?.aborted) {
-    return causeToResponse(Cause.interrupt(), ictx, options)
+    return settleCauseSync(Cause.interrupt(), ictx, options)
   }
 
   const runCtx =
@@ -286,10 +302,10 @@ export function runEffectWithContext<R>(
   if (syncExit !== undefined) {
     return Exit.isSuccess(syncExit)
       ? syncExit.value
-      : causeToResponse(syncExit.cause, ictx, options)
+      : settleCauseSync(syncExit.cause, ictx, options)
   }
 
-  return new Promise<HandlerReturn>((resolve) => {
+  return new Promise<HandlerReturn>((resolve, reject) => {
     let onAbort: (() => void) | undefined
 
     if (signal !== undefined) {
@@ -307,7 +323,17 @@ export function runEffectWithContext<R>(
       if (signal !== undefined && onAbort !== undefined) {
         signal.removeEventListener("abort", onAbort)
       }
-      resolve(Exit.isSuccess(exit) ? exit.value : causeToResponse(exit.cause, ictx, options))
+      if (Exit.isSuccess(exit)) {
+        resolve(exit.value)
+        return
+      }
+      const outcome = causeToOutcome(exit.cause, ictx, options)
+      if (outcome.kind === "error") {
+        reject(outcome.error)
+        return
+      }
+      clearSideEffects(ictx)
+      resolve(outcome.response)
     })
   })
 }
@@ -320,7 +346,7 @@ export function runEffectFast<R>(
   options: RunEffectOptions,
 ): HandlerReturn | Promise<HandlerReturn> {
   if (options.interruptOnAbort !== false && ictx.req.signal?.aborted) {
-    return causeToResponse(Cause.interrupt(), ictx, options)
+    return settleCauseSync(Cause.interrupt(), ictx, options)
   }
   const cached = holder.getCachedContext()
   if (cached !== undefined) {
@@ -339,7 +365,7 @@ export function runEffectWithMergedHolder<R>(
   options: RunEffectOptions,
 ): HandlerReturn | Promise<HandlerReturn> {
   if (options.interruptOnAbort !== false && ictx.req.signal?.aborted) {
-    return causeToResponse(Cause.interrupt(), ictx, options)
+    return settleCauseSync(Cause.interrupt(), ictx, options)
   }
   if (parentCtx !== undefined) {
     const ownCached = ownHolder.getCachedContext()

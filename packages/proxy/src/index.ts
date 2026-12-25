@@ -296,6 +296,14 @@ function prefixProxy(config: ProxyPluginConfig): HyperPlugin {
       preRoute({ req }) {
         const pathname = requestPathname(req)
         if (prefix === "/" || pathname === prefix || pathname.startsWith(prefixWithSlash)) {
+          // Block percent-encoded path traversal (`..%2f`, `%5c`, etc.) on prefix-scoped
+          // proxies even when `target` has no base path and `stripPrefix` is false.
+          if (prefix !== "/" && !stripPrefix && ENCODED_TRAVERSAL.test(pathname)) {
+            return new Response('{"error":"bad_gateway","code":"origin_mismatch"}', {
+              status: 502,
+              headers: { "content-type": "application/json" },
+            })
+          }
           return forward(req)
         }
         return undefined

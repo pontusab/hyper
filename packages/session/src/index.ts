@@ -113,8 +113,13 @@ export function validateSessionSecret(
   secret: string,
   opts: { readonly allowShort?: boolean } = {},
 ): void {
+  const bytes = typeof secret === "string" ? new TextEncoder().encode(secret).byteLength : 0
+  if (bytes === 0) {
+    throw new Error(
+      `@hyper/session: secret is missing or empty; minimum is ${MIN_SESSION_SECRET_BYTES} bytes. Why: an empty HMAC secret allows anyone to forge session cookies and CSRF tokens. Fix: generate a 32+ byte secret (e.g., \`openssl rand -base64 48\`).`,
+    )
+  }
   if (opts.allowShort) return
-  const bytes = new TextEncoder().encode(secret).byteLength
   if (bytes < MIN_SESSION_SECRET_BYTES) {
     throw new Error(
       `@hyper/session: secret is ${bytes} bytes; minimum is ${MIN_SESSION_SECRET_BYTES}. Why: short HMAC secrets let an attacker forge session ids with modest compute. Fix: generate a 32+ byte secret (e.g., \`openssl rand -base64 48\`) or pass \`allowShortSecret: true\` to opt out.`,

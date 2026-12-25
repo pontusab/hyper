@@ -8,6 +8,7 @@ export {
   formatNumber,
   padEndAnsi,
   padStartAnsi,
+  sanitizeTerminal,
   shortHint,
   stripAnsi,
   terminalWidth,

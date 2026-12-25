@@ -492,5 +492,36 @@ describe("@hyper/dev-mcp", () => {
     const errBody = (await errRes.json()) as { error: { code: number; message: string } }
     expect(errBody.error.code).toBe(-32603)
     expect(errBody.error.message).toBe("internal error")
+
+    // Mixed intra-segment and relative-path internal routes must also be blocked by invoke_route.
+    const mixedInternal = route
+      .get("/internal/export-:id.csv")
+      .meta({ internal: true })
+      .handle(() => ({ secret: true }))
+    const relInternal = route
+      .get("internal/secret")
+      .meta({ internal: true })
+      .handle(() => ({ secret: true }))
+    const guardedApp = app({
+      routes: [hi, mixedInternal, relInternal],
+      plugins: [devMcp({ enabled: true })],
+    })
+    for (const target of ["/internal/export-42.csv", "/internal/secret"]) {
+      const r = await fetchLocal(
+        new Request("http://localhost/.hyper/mcp", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 2,
+            method: "tools/call",
+            params: { name: "invoke_route", arguments: { method: "GET", path: target } },
+          }),
+        }),
+        guardedApp,
+      )
+      const body = (await r.json()) as { error?: { message: string } }
+      expect(body.error?.message).toContain("internal route")
+    }
   })
 })

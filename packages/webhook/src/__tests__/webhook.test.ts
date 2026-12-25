@@ -216,4 +216,18 @@ describe("@hyper/webhook hardening", () => {
       .handle(() => ({ ok: true }))
     expect(r.middlewareTags).toContain("@hyper/webhook")
   })
+
+  test("does not bypass signature verification when another path segment contains invalid %XX encoding", async () => {
+    let reached = false
+    const app = new Hyper()
+      .use(webhook({ path: (p) => p.startsWith("/webhooks/stripe/"), secret }))
+      .post("/webhooks/:provider/:tenantId", ({ params }) => {
+        reached = true
+        return ok({ params })
+      })
+
+    const res = await app.fetch(post("/webhooks/%73tripe/%FF", '{"event":"fake"}'))
+    expect(res.status).toBe(401)
+    expect(reached).toBe(false)
+  })
 })

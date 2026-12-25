@@ -315,7 +315,7 @@ describe("@hyper/oauth", () => {
       }
     }
 
-    // Wrong state
+    // Wrong state must NOT clear the active transaction cookie (prevents cross-site login-flow abort)
     const t1 = await startLogin()
     const badState = await app.fetch(
       new Request("http://localhost:3000/auth/acme/callback?code=valid_code&state=wrong", {
@@ -323,15 +323,16 @@ describe("@hyper/oauth", () => {
       }),
     )
     expect(badState.status).toBe(400)
-    expect(cookiePair(badState, "hyper.oauth")).toContain("Max-Age=0")
+    expect(cookiePair(badState, "hyper.oauth")).toBeUndefined()
 
-    // Tampered transaction cookie
+    // Tampered transaction cookie (invalid signature) IS cleared
     const badCookie = await app.fetch(
       new Request(`http://localhost:3000/auth/acme/callback?code=valid_code&state=${t1.state}`, {
         headers: { cookie: `${t1.txCookie}tampered` },
       }),
     )
     expect(badCookie.status).toBe(400)
+    expect(cookiePair(badCookie, "hyper.oauth")).toContain("Max-Age=0")
 
     // RFC 9207 issuer mismatch
     const badIss = await app.fetch(

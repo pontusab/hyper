@@ -10,7 +10,14 @@ import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { readConfig, readLock } from "../config/index.ts"
 import { createRegistryClient } from "../registry/index.ts"
 import { formatPerfImpact } from "../registry/perf.ts"
-import { CATEGORY_ORDER, categoryOf, createUI, resolveMode, shortHint } from "../ui/index.ts"
+import {
+  CATEGORY_ORDER,
+  categoryOf,
+  createUI,
+  resolveMode,
+  sanitizeTerminal,
+  shortHint,
+} from "../ui/index.ts"
 
 export async function runList(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
@@ -81,7 +88,7 @@ export async function runList(args: ParsedArgs): Promise<number> {
   }
 
   if (mode.quiet) {
-    for (const c of filtered) console.log(c.name)
+    for (const c of filtered) console.log(sanitizeTerminal(c.name))
     return 0
   }
 
@@ -91,13 +98,16 @@ export async function runList(args: ParsedArgs): Promise<number> {
   )
 
   if (q || onlyInstalled || catFilter) {
-    const rows = filtered.map((c) => [
-      installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
-      c.title ?? "",
-      s.dim(formatPerfImpact(c.perf)),
-      s.dim(categoryOf(c.name)),
-      s.dim(shortHint(c.description)),
-    ])
+    const rows = filtered.map((c) => {
+      const safeName = sanitizeTerminal(c.name)
+      return [
+        installedSet.has(c.name) ? `${s.cyan(safeName)} ${s.green(s.sym.ok)}` : s.cyan(safeName),
+        sanitizeTerminal(c.title ?? ""),
+        s.dim(formatPerfImpact(c.perf)),
+        s.dim(categoryOf(c.name)),
+        s.dim(shortHint(sanitizeTerminal(c.description))),
+      ]
+    })
     ui.table(["name", "title", "impact", "category", "about"], rows)
   } else {
     const byCat = new Map<string, typeof filtered>()
@@ -111,12 +121,15 @@ export async function runList(args: ParsedArgs): Promise<number> {
       const items = byCat.get(cat)
       if (!items || items.length === 0) continue
       console.log(s.bold(cat))
-      const rows = items.map((c) => [
-        installedSet.has(c.name) ? `${s.cyan(c.name)} ${s.green(s.sym.ok)}` : s.cyan(c.name),
-        c.title ?? "",
-        s.dim(formatPerfImpact(c.perf)),
-        s.dim(shortHint(c.description)),
-      ])
+      const rows = items.map((c) => {
+        const safeName = sanitizeTerminal(c.name)
+        return [
+          installedSet.has(c.name) ? `${s.cyan(safeName)} ${s.green(s.sym.ok)}` : s.cyan(safeName),
+          sanitizeTerminal(c.title ?? ""),
+          s.dim(formatPerfImpact(c.perf)),
+          s.dim(shortHint(sanitizeTerminal(c.description))),
+        ]
+      })
       ui.table(["name", "title", "impact", "about"], rows, { indent: "  " })
       console.log()
     }

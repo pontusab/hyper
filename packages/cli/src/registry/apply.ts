@@ -14,11 +14,11 @@
  */
 
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
-import { dirname, resolve } from "node:path"
+import { dirname } from "node:path"
 import type { HyperConfig, HyperLock, LockedComponent } from "../config/types.ts"
-import type { RegistryClient } from "./client.ts"
+import { type RegistryClient, RegistryError } from "./client.ts"
 import { mergeEnvFile } from "./env-writer.ts"
-import { resolveTarget, rewriteFile } from "./rewrite.ts"
+import { resolveSafeProjectPath, resolveTarget, rewriteFile } from "./rewrite.ts"
 import type { RegistryComponent, RegistryFile } from "./types.ts"
 
 export interface ApplyOptions {
@@ -150,17 +150,23 @@ export async function applyComponents(
   // `cors` next to an old `core` could break the app.
   const pending: { abs: string; contents: string }[] = []
 
-  const componentsByName: Record<string, LockedComponent> = { ...opts.lock.components }
+  const componentsByName: Record<string, LockedComponent> = Object.assign(
+    Object.create(null),
+    opts.lock.components,
+  )
+
+  const getLocked = (name: string): LockedComponent | undefined =>
+    Object.hasOwn(opts.lock.components, name) ? opts.lock.components[name] : undefined
 
   // The offline copy bundled with the CLI can be older than what's installed.
   const isOlder = (c: RegistryComponent): boolean => {
-    const installed = opts.lock.components[c.name]
+    const installed = getLocked(c.name)
     return installed !== undefined && compareVersions(c.version, installed.version) < 0
   }
 
   for (const c of components) {
     if (isOlder(c)) {
-      const { version } = opts.lock.components[c.name]!
+      const { version } = getLocked(c.name)!
       warnings.push(
         `${c.name}: kept ${version}, because the registry offers the older ${c.version}. Remove it first to go back.`,
       )
@@ -172,10 +178,22 @@ export async function applyComponents(
     const lockedFiles: { path: string; sha256: string }[] = []
 
     for (const f of c.files) {
+      if (
+        typeof f.sha256 !== "string" ||
+        !/^[a-f0-9]{64}$/.test(f.sha256) ||
+        (await sha256(f.contents)) !== f.sha256
+      ) {
+        throw new RegistryError(`Integrity check failed for ${c.name}:${f.path} (sha256 mismatch).`)
+      }
       const resolved = resolveTarget(f, c.name, opts.config.baseDir)
       const relPath = resolved.relPath
       if (resolved.warning) warnings.push(`${c.name}: ${resolved.warning}`)
-      const abs = resolve(opts.cwd, relPath)
+      const abs = await resolveSafeProjectPath(opts.cwd, relPath)
+      if (abs === null) {
+        throw new Error(
+          `Refusing to write "${relPath}" for "${c.name}": path escapes project root or traverses a symlink.`,
+        )
+      }
 
       const rewritten = resolved.rewriteImports
         ? rewriteFile(f.contents, {
@@ -196,9 +214,7 @@ export async function applyComponents(
           continue
         }
         // The file exists and differs.
-        const lockedHash = opts.lock.components[c.name]?.files.find(
-          (lf) => lf.path === relPath,
-        )?.sha256
+        const lockedHash = getLocked(c.name)?.files.find((lf) => lf.path === relPath)?.sha256
         const isUpdate = lockedHash === existingHash
         // Overwrite unmodified locked files; treat user edits as conflicts unless --force.
         if (!isUpdate && !opts.force) {
@@ -280,7 +296,12 @@ async function applyEnvVars(
   dryRun: boolean,
 ): Promise<{ added: readonly string[]; preserved: readonly string[] }> {
   if (Object.keys(vars).length === 0) return { added: [], preserved: [] }
-  const abs = resolve(cwd, relPath)
+  const abs = await resolveSafeProjectPath(cwd, relPath)
+  if (abs === null) {
+    throw new Error(
+      `Refusing to write "${relPath}": path escapes project root or traverses a symlink.`,
+    )
+  }
   const existing = (await readIfExists(abs)) ?? ""
   const merge = mergeEnvFile(existing, vars)
   if (!dryRun && merge.added.length > 0) {
@@ -298,7 +319,12 @@ export async function readLocalFile(
   manifestFile: RegistryFile,
 ): Promise<string | null> {
   const relPath = resolveTarget(manifestFile, componentName, config.baseDir).relPath
-  const abs = resolve(cwd, relPath)
+  const abs = await resolveSafeProjectPath(cwd, relPath)
+  if (abs === null) {
+    throw new Error(
+      `Refusing to read "${relPath}" for "${componentName}": path escapes project root or traverses a symlink.`,
+    )
+  }
   if (!(await pathExists(abs))) return null
   return await readFile(abs, "utf8")
 }

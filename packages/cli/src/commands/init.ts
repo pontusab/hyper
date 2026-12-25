@@ -22,6 +22,7 @@ import { defaultConfig, patchTsConfig, readLock, writeConfig, writeLock } from "
 import { applyComponents, createRegistryClient, rewriteFile } from "../registry/index.ts"
 import { TEMPLATES } from "../templates.ts"
 import { INIT_ADDON_PICKS, createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
+import { isValidPeerDep } from "./add.ts"
 import { readCliVersion } from "./version.ts"
 
 function sanitizePkgName(raw: string): string {
@@ -367,7 +368,14 @@ async function mergePackageJsonDeps(
     return
   }
   const pkg = JSON.parse(raw) as { dependencies?: Record<string, string> }
-  pkg.dependencies = { ...peerDeps, ...(pkg.dependencies ?? {}) }
+  const merged: Record<string, string> = Object.create(null)
+  for (const [k, v] of Object.entries(peerDeps)) {
+    if (isValidPeerDep(k, v)) merged[k] = v
+  }
+  for (const [k, v] of Object.entries(pkg.dependencies ?? {})) {
+    if (k !== "__proto__" && k !== "constructor" && k !== "prototype") merged[k] = v
+  }
+  pkg.dependencies = { ...merged }
   await writeFile(path, `${JSON.stringify(pkg, null, 2)}\n`)
 }
 

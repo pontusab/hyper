@@ -276,4 +276,9 @@ describe("@hyper/session lifecycle", () => {
     expect(body.hasSecretProp).toBe(false)
     expect(body.json).not.toContain(SECRET)
   })
+
+  test("rejects empty secret even when allowShortSecret: true is set", () => {
+    expect(() => session({ secret: "", allowShortSecret: true })).toThrow(/missing or empty/i)
+    expect(() => session({ secret: "short-dev-key", allowShortSecret: true })).not.toThrow()
+  })
 })

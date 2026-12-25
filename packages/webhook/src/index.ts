@@ -319,13 +319,23 @@ function compilePathMatcher(
   return (p) => set.has(trim(decodePath(p)))
 }
 
-/** The router decodes params, so `/webhooks/%73tripe` reaches `/webhooks/:name` as "stripe". */
+/**
+ * Decode each `/`-delimited segment independently to match `@hyper/core`'s `Router.decodeSeg()`,
+ * so a malformed `%XX` byte in one segment cannot prevent decoding of another segment.
+ */
 function decodePath(pathname: string): string {
-  try {
-    return decodeURIComponent(pathname)
-  } catch {
-    return pathname
-  }
+  if (pathname.indexOf("%") === -1) return pathname
+  return pathname
+    .split("/")
+    .map((seg) => {
+      if (seg.indexOf("%") === -1) return seg
+      try {
+        return decodeURIComponent(seg)
+      } catch {
+        return seg
+      }
+    })
+    .join("/")
 }
 
 /**

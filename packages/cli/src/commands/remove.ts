@@ -7,10 +7,10 @@
  */
 
 import { readFile, readdir, rm } from "node:fs/promises"
-import { dirname, resolve, sep } from "node:path"
+import { dirname, sep } from "node:path"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { createRegistryClient, resolveProjectPath, sha256 } from "../registry/index.ts"
+import { createRegistryClient, resolveSafeProjectPath, sha256 } from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 
 export async function runRemove(args: ParsedArgs): Promise<number> {
@@ -116,7 +116,7 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
   for (const name of targets) {
     const entry = lock.components[name]!
     for (const f of entry.files) {
-      const abs = resolveProjectPath(cwd, f.path)
+      const abs = await resolveSafeProjectPath(cwd, f.path)
       if (abs === null) {
         unsafePaths.push({ path: f.path, component: name })
         continue
@@ -174,12 +174,12 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
       await rm(file.abs, { force: true })
       dirsToPrune.add(dirname(file.abs))
     }
-    // Clean up empty directories strictly under baseDir.
-    const baseAbs = resolve(cwd, config.baseDir)
-    const basePrefix = baseAbs.endsWith(sep) ? baseAbs : baseAbs + sep
+    // Clean up empty directories strictly under a symlink-safe baseDir inside cwd.
+    const baseAbs = await resolveSafeProjectPath(cwd, config.baseDir)
+    const basePrefix = baseAbs === null ? null : baseAbs.endsWith(sep) ? baseAbs : baseAbs + sep
     for (const dir of [...dirsToPrune].sort((a, b) => b.length - a.length)) {
       let cur = dir
-      while (cur.startsWith(basePrefix)) {
+      while (basePrefix !== null && cur.startsWith(basePrefix)) {
         const entries = await readdir(cur).catch(() => null)
         if (!entries || entries.length > 0) break
         await rm(cur, { recursive: true, force: true })

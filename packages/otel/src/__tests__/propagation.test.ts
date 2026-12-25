@@ -36,8 +36,23 @@ function setup(acceptTraceparent?: boolean) {
 }
 
 describe("trace propagation with the OpenTelemetry SDK", () => {
-  test("continues the caller's trace and passes this span on", async () => {
+  test("ignores untrusted inbound traceparent by default (safe for public APIs)", async () => {
     const { send, spans } = setup()
+    const out = await send(sampled)
+    const span = spans()[0]!
+    expect(span.parentSpanContext).toBeUndefined()
+    expect(span.spanContext().traceId).not.toBe(TRACE)
+    expect(out.traceparent).toContain(span.spanContext().traceId)
+    expect(out.tracestate).toBeUndefined()
+
+    // Untrusted caller sending -00 cannot suppress sampling under the default config.
+    const outUnsampled = await send({ traceparent: `00-${TRACE}-${PARENT}-00` })
+    expect(spans()).toHaveLength(2)
+    expect(outUnsampled.traceparent).toEndWith("-01")
+  })
+
+  test("continues the caller's trace when acceptTraceparent: true is explicitly opted in", async () => {
+    const { send, spans } = setup(true)
     const out = await send(sampled)
     const span = spans()[0]!
     expect(span.spanContext().traceId).toBe(TRACE)
@@ -48,8 +63,8 @@ describe("trace propagation with the OpenTelemetry SDK", () => {
     expect(out.tracestate).toBe("vendor=abc,other=1")
   })
 
-  test("respects the caller's decision not to sample", async () => {
-    const { send, spans } = setup()
+  test("respects the caller's decision not to sample when acceptTraceparent: true", async () => {
+    const { send, spans } = setup(true)
     const out = await send({ traceparent: `00-${TRACE}-${PARENT}-00` })
     expect(spans()).toHaveLength(0)
     expect(out.traceparent).toEndWith("-00")
@@ -58,7 +73,8 @@ describe("trace propagation with the OpenTelemetry SDK", () => {
   test("starts a new trace without a valid header, or when turned off", async () => {
     for (const [accept, headers] of [
       [undefined, {}],
-      [undefined, { traceparent: "junk" }],
+      [true, {}],
+      [true, { traceparent: "junk" }],
       [false, sampled],
     ] as const) {
       const { send, spans } = setup(accept)
@@ -79,20 +95,21 @@ describe("trace propagation with the OpenTelemetry SDK", () => {
 })
 
 describe("traceHeaders without a tracer", () => {
-  test("passes the incoming trace through, or nothing", () => {
+  test("refuses untrusted inbound traceparent by default, and forwards only when explicitly opted in", () => {
     const req = (headers: Record<string, string>) => new Request("http://local/", { headers })
-    expect(traceHeaders({ req: req(sampled) })).toEqual(sampled)
-    expect(traceHeaders({ req: req({}) })).toEqual({})
+    expect(traceHeaders({ req: req(sampled) })).toEqual({})
+    expect(traceHeaders({ req: req(sampled) }, { trustIncoming: true })).toEqual(sampled)
+    expect(traceHeaders({ req: req({}) }, { trustIncoming: true })).toEqual({})
   })
 
-  test("sanitizes tracestate fallback and honors acceptTraceparent: false without a tracer", async () => {
+  test("sanitizes tracestate fallback and honors acceptTraceparent without a tracer", async () => {
     const req = new Request("http://local/", {
       headers: {
         traceparent: sampled.traceparent,
         tracestate: "bad-entry, vendor=abc , empty=",
       },
     })
-    expect(traceHeaders({ req })).toEqual({
+    expect(traceHeaders({ req }, { trustIncoming: true })).toEqual({
       traceparent: sampled.traceparent,
       tracestate: "vendor=abc",
     })
@@ -103,13 +120,19 @@ describe("traceHeaders without a tracer", () => {
         tracestate: `k=${"a".repeat(600)}`,
       },
     })
-    expect(traceHeaders({ req: oversized })).toEqual({ traceparent: sampled.traceparent })
+    expect(traceHeaders({ req: oversized }, { trustIncoming: true })).toEqual({
+      traceparent: sampled.traceparent,
+    })
 
-    const app = new Hyper()
-      .use(otel({ acceptTraceparent: false }))
+    const defaultApp = new Hyper().use(otel()).get("/", (c) => ok(traceHeaders(c)))
+    const defaultRes = await defaultApp.fetch(new Request("http://local/", { headers: sampled }))
+    expect(await defaultRes.json()).toEqual({})
+
+    const optInApp = new Hyper()
+      .use(otel({ acceptTraceparent: true }))
       .get("/", (c) => ok(traceHeaders(c)))
-    const res = await app.fetch(new Request("http://local/", { headers: sampled }))
-    expect(await res.json()).toEqual({})
+    const optInRes = await optInApp.fetch(new Request("http://local/", { headers: sampled }))
+    expect(await optInRes.json()).toEqual(sampled)
 
     expect(middlewareTag(otel())).toBe("@hyper/otel")
   })

@@ -9,7 +9,7 @@
  *   --json   Machine-readable JSON output
  */
 
-import { readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
+import { lstat, readFile, readdir, rm, stat, writeFile } from "node:fs/promises"
 import { extname, join, relative, resolve } from "node:path"
 import { brotliCompressSync, gzipSync, constants as zlib, zstdCompressSync } from "node:zlib"
 import { type ParsedArgs, isJson } from "../args.ts"
@@ -56,13 +56,26 @@ export async function compressDir(dir: string): Promise<CompressResult> {
     const source = await stat(path)
     if (source.size < MIN_BYTES) {
       // The file may have been bigger when it was last compressed.
-      for (const [ext] of ENCODERS) await rm(path + ext, { force: true })
+      for (const [ext] of ENCODERS) {
+        const sidecar = await lstat(path + ext).catch(() => null)
+        if (sidecar?.isSymbolicLink()) {
+          throw new Error(
+            `Refusing to modify symlinked compressed asset: ${relative(dir, path + ext)}`,
+          )
+        }
+        await rm(path + ext, { force: true })
+      }
       continue
     }
     let body: Buffer | null = null
     let smallest = source.size
     for (const [ext, encode] of ENCODERS) {
-      const existing = await stat(path + ext).catch(() => null)
+      const existing = await lstat(path + ext).catch(() => null)
+      if (existing?.isSymbolicLink()) {
+        throw new Error(
+          `Refusing to write through symlinked compressed asset: ${relative(dir, path + ext)}`,
+        )
+      }
       if (existing?.isFile() && existing.mtimeMs >= source.mtimeMs) {
         smallest = Math.min(smallest, existing.size)
         upToDate++

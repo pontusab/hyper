@@ -21,6 +21,7 @@
  * Both are pure functions — no I/O.
  */
 
+import { lstat, realpath } from "node:fs/promises"
 import { isAbsolute, posix, resolve, sep } from "node:path"
 import type { RegistryFile } from "./types.ts"
 
@@ -120,6 +121,25 @@ export interface ResolvedTarget {
  * Throws when the result is outside the project: registries can be third-party, and
  * their manifests decide these paths.
  */
+/** Project control files that a third-party registry component must never create or overwrite. */
+const DENIED_ROOT_FILES = new Set([
+  "bunfig.toml",
+  ".bunfig.toml",
+  ".npmrc",
+  "package.json",
+  "hyper.config.json",
+  "hyper.lock.json",
+])
+
+function isDeniedControlPath(relPath: string): boolean {
+  const lower = relPath.toLowerCase()
+  if (lower === ".git" || lower.startsWith(".git/")) return true
+  if (DENIED_ROOT_FILES.has(lower)) return true
+  const base = posix.basename(lower)
+  if (base === ".env" || base.startsWith(".env.")) return true
+  return false
+}
+
 export function resolveTarget(
   file: RegistryFile,
   componentName: string,
@@ -129,6 +149,15 @@ export function resolveTarget(
     throw new Error(
       `Registry component "${componentName}" tried to write an invalid path containing a null byte.`,
     )
+  }
+  const trimmedTarget = file.target?.trim()
+  if (trimmedTarget?.startsWith("@base/")) {
+    const suffix = toPosix(trimmedTarget.slice("@base/".length))
+    if (suffix.split("/").includes("..") || posix.isAbsolute(suffix)) {
+      throw new Error(
+        `Registry component "${componentName}" tried to write outside the project or baseDir: ${trimmedTarget}`,
+      )
+    }
   }
   const resolved = resolveUnchecked(file, componentName, baseDir)
   if (resolved.relPath.includes("\0")) {
@@ -148,6 +177,11 @@ export function resolveTarget(
   ) {
     throw new Error(
       `Registry component "${componentName}" tried to write outside the project: ${resolved.relPath}`,
+    )
+  }
+  if (isDeniedControlPath(path)) {
+    throw new Error(
+      `Registry component "${componentName}" tried to write a protected project control file: ${path}`,
     )
   }
   return { ...resolved, relPath: path }
@@ -178,6 +212,40 @@ export function resolveProjectPath(cwd: string, relPath: string): string | null 
   const abs = resolve(root, normalized)
   if (!abs.startsWith(prefix)) return null
   return abs
+}
+
+/**
+ * Symlink-safe variant of `resolveProjectPath()`: resolves `cwd` via `realpath()`
+ * and walks every existing path segment with `lstat()`, failing closed (`null`) if
+ * any existing directory or target file is a symlink or escapes the project root.
+ */
+export async function resolveSafeProjectPath(cwd: string, relPath: string): Promise<string | null> {
+  const lexical = resolveProjectPath(cwd, relPath)
+  if (lexical === null) return null
+
+  const root = resolve(cwd)
+  const realRoot = await realpath(root).catch(() => root)
+  const prefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep
+  const normalized = posix.normalize(toPosix(relPath)).replace(/\/+$/, "")
+  const segments = normalized.split("/")
+
+  let cur = realRoot
+  for (let i = 0; i < segments.length; i++) {
+    cur = resolve(cur, segments[i]!)
+    if (!cur.startsWith(prefix)) return null
+    try {
+      const st = await lstat(cur)
+      if (st.isSymbolicLink()) return null
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
+        // Remaining segments do not exist yet; finish resolving lexically inside realRoot.
+        const finalAbs = resolve(realRoot, normalized)
+        return finalAbs.startsWith(prefix) ? finalAbs : null
+      }
+      return null
+    }
+  }
+  return cur.startsWith(prefix) ? cur : null
 }
 
 function resolveUnchecked(

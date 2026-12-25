@@ -12,13 +12,14 @@ import {
   type OtelContext,
   type SpanContextLike,
   disablePropagation,
+  enablePropagation,
   rememberSpan,
   remoteContext,
 } from "./propagation.ts"
 import { SloRecorder } from "./slo.ts"
 
 export { traceHeaders } from "./propagation.ts"
-export type { OtelContext, SpanContextLike } from "./propagation.ts"
+export type { OtelContext, SpanContextLike, TraceHeadersOptions } from "./propagation.ts"
 export { SloRecorder } from "./slo.ts"
 export type { SloTarget } from "./slo.ts"
 
@@ -26,9 +27,10 @@ export interface OtelConfig {
   readonly tracer?: TracerLike
   readonly recorder?: SloRecorder
   /**
-   * Continue the caller's trace when the request has a `traceparent` header. Set `false`
-   * for public APIs, where any client could pick the trace ID and force sampling.
-   * Default: true.
+   * Continue the caller's trace when the request has a `traceparent` header.
+   * Default: `false` (safe for public APIs, where untrusted clients could pick
+   * trace IDs, suppress tracing with `-00`, or force 100% sampling with `-01`).
+   * Set `true` only behind a trusted internal gateway or service mesh.
    */
   readonly acceptTraceparent?: boolean
 }
@@ -55,10 +57,11 @@ interface TracerLike {
 export function otel(config: OtelConfig = {}): Middleware {
   const recorder = config.recorder ?? new SloRecorder()
   const tracer = config.tracer
-  const acceptTraceparent = config.acceptTraceparent ?? true
+  const acceptTraceparent = config.acceptTraceparent ?? false
 
   const mw: Middleware = ({ req, path, next }) => {
-    if (!acceptTraceparent) disablePropagation(req)
+    if (acceptTraceparent) enablePropagation(req)
+    else disablePropagation(req)
     const span =
       tracer !== undefined
         ? tracer.startSpan(

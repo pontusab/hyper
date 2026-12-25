@@ -93,19 +93,34 @@ function resolveTargetPathname(rawPath: string, params?: Record<string, string>)
   }
 }
 
+function segmentMatchesPattern(patternSeg: string, targetSeg: string): boolean {
+  if (patternSeg === targetSeg) return true
+  if (patternSeg.startsWith(":")) return targetSeg.length > 0
+  if (!patternSeg.includes(":")) return false
+  // Match mixed intra-segment patterns (e.g. `export-:id.csv`) like `@hyper/core`'s Router.
+  let source = "^"
+  let hasParam = false
+  for (const m of patternSeg.matchAll(/:([A-Za-z_]\w*)|[^:]+/g)) {
+    if (m[1] !== undefined) {
+      hasParam = true
+      source += "([^/]+)"
+    } else {
+      source += m[0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+    }
+  }
+  return hasParam && new RegExp(`${source}$`).test(targetSeg)
+}
+
 function routePatternMatches(pattern: string, pathname: string): boolean {
-  if (pattern === pathname) return true
-  const pSegs = pattern.replace(/\/+$/, "").split("/")
+  const normPattern = pattern.startsWith("/") ? pattern : `/${pattern}`
+  if (normPattern === pathname) return true
+  const pSegs = normPattern.replace(/\/+$/, "").split("/")
   const tSegs = pathname.replace(/\/+$/, "").split("/")
   for (let i = 0; i < pSegs.length; i++) {
     const p = pSegs[i]!
     if (p === "*" || p.startsWith("*")) return true
     if (i >= tSegs.length) return false
-    if (p.startsWith(":")) {
-      if (tSegs[i]!.length === 0) return false
-      continue
-    }
-    if (p !== tSegs[i]) return false
+    if (!segmentMatchesPattern(p, tSegs[i]!)) return false
   }
   return pSegs.length === tSegs.length
 }

@@ -252,4 +252,28 @@ describe("proxy({ prefix })", () => {
     expect(res.headers.get("server")).toBeNull()
     expect(res.headers.get("x-ok")).toBe("1")
   })
+
+  test("blocks encoded path traversal on prefix-scoped proxy even when target has no base path and stripPrefix is false", async () => {
+    let hitUpstream = false
+    const app = new Hyper().use(
+      proxy({
+        prefix: "/api/public",
+        target: "https://internal.service",
+        fetcher: async () => {
+          hitUpstream = true
+          return new Response("secret")
+        },
+      }),
+    )
+
+    for (const bad of [
+      "http://public.test/api/public/..%2f..%2fadmin",
+      "http://public.test/api/public/..%5c..%5cadmin",
+      "http://public.test/api/public/%2e%2e%2fadmin",
+    ]) {
+      const res = await app.fetch(new Request(bad))
+      expect(res.status, bad).toBe(502)
+    }
+    expect(hitUpstream).toBe(false)
+  })
 })

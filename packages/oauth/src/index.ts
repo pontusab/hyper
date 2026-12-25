@@ -375,7 +375,7 @@ async function handleCallback<U extends object>(
   }
 
   const tx = verifyTransaction(rawTx, rt.secretBuf)
-  if (!tx || tx.provider !== provider.id) {
+  if (!tx) {
     return failCallback(
       rt,
       400,
@@ -383,14 +383,23 @@ async function handleCallback<U extends object>(
       "Invalid or expired OAuth transaction.",
     )
   }
+  if (tx.provider !== provider.id) {
+    return failCallback(
+      rt,
+      400,
+      "oauth_invalid_transaction",
+      "Invalid or expired OAuth transaction.",
+      { clearCookie: false },
+    )
+  }
 
   // Verify `state` before acting on `?error=` or clearing the transaction cookie so an
-  // attacker cannot abort an in-flight login via forged `?error=` redirects.
+  // attacker cannot abort an in-flight login via forged callback redirects.
   const state = url.searchParams.get("state")
   const providerError = url.searchParams.get("error")
   if (!state || !timingSafeEqualStr(state, tx.state)) {
     return failCallback(rt, 400, "oauth_state_mismatch", "Invalid OAuth state parameter.", {
-      clearCookie: !providerError,
+      clearCookie: false,
     })
   }
 

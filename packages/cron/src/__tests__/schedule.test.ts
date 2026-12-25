@@ -222,4 +222,10 @@ describe("jobs", () => {
     expect(concurrentCount).toBe(2)
     expect(capped.stats().runs).toBe(2)
   })
+
+  test("parseCron rejects Object.prototype property names cleanly without TypeError", () => {
+    for (const key of ["constructor", "__proto__", "toString", "valueOf"]) {
+      expect(() => parseCron(key)).toThrow(/expected 5 or 6/i)
+    }
+  })
 })

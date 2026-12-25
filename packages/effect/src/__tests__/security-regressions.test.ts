@@ -712,4 +712,55 @@ describe("@hyper/effect — security & correctness regressions", () => {
 
     expect(() => toStandardSchema({} as never)).toThrow(TypeError)
   })
+
+  test("Effect failures drop staged cookies() / responseHeaders and run plugin request.onError + formatError", async () => {
+    const onErrorCalls: unknown[] = []
+    let formatErrorCalled = false
+
+    const api = hyperEffect({
+      formatError: (err) => {
+        formatErrorCalled = true
+        return Response.json({ custom: err.code }, { status: err.status })
+      },
+    })
+      .plugin({
+        name: "error-observer",
+        request: {
+          onError({ error }) {
+            onErrorCalls.push(error)
+          },
+        },
+      })
+      .get("/fail-with-cookie", ({ cookies, responseHeaders }) =>
+        Effect.gen(function* () {
+          cookies().set("leaked_sid", "secret", { httpOnly: true })
+          responseHeaders.set("x-leaked", "yes")
+          return yield* new HttpError({
+            status: 403,
+            code: "forbidden",
+            message: "Access denied.",
+          })
+        }),
+      )
+      .get("/fail-raw-response", ({ cookies, responseHeaders }) =>
+        Effect.gen(function* () {
+          cookies().set("leaked_raw", "secret", { httpOnly: true })
+          responseHeaders.set("x-leaked-raw", "yes")
+          return yield* Effect.fail(new Response("denied", { status: 403 }))
+        }),
+      )
+
+    const res = await api.fetch(new Request("http://local/fail-with-cookie"))
+    expect(res.status).toBe(403)
+    expect(await res.json()).toEqual({ custom: "forbidden" })
+    expect(res.headers.getSetCookie()).toEqual([])
+    expect(res.headers.get("x-leaked")).toBeNull()
+    expect(formatErrorCalled).toBe(true)
+    expect(onErrorCalls).toHaveLength(1)
+
+    const rawRes = await api.fetch(new Request("http://local/fail-raw-response"))
+    expect(rawRes.status).toBe(403)
+    expect(rawRes.headers.getSetCookie()).toEqual([])
+    expect(rawRes.headers.get("x-leaked-raw")).toBeNull()
+  })
 })

@@ -173,4 +173,49 @@ describe("@hyper/cache never shares private responses", () => {
     expect(calls()).toBe(2)
     expect(middlewareTag(cache({ maxAge: 60 }))).toBe("@hyper/cache")
   })
+
+  test("does not cache responses when handler sets cookies() or Cache-Control: private/no-store via responseHeaders", async () => {
+    let cookieCalls = 0
+    let privateCalls = 0
+    let publicCalls = 0
+    const app = new Hyper()
+      .get("/with-cookie", { use: [cache({ maxAge: 60 })] }, ({ cookies }) => {
+        cookieCalls += 1
+        cookies().set("sid", `session-${cookieCalls}`, { httpOnly: true })
+        return { n: cookieCalls }
+      })
+      .get("/with-private", { use: [cache({ maxAge: 60 })] }, ({ responseHeaders }) => {
+        privateCalls += 1
+        responseHeaders.set("cache-control", "private, no-store")
+        return { n: privateCalls }
+      })
+      .get("/with-custom-header", { use: [cache({ maxAge: 60 })] }, ({ responseHeaders }) => {
+        publicCalls += 1
+        responseHeaders.set("x-custom", "v1")
+        return { n: publicCalls }
+      })
+
+    const c1 = await app.fetch(new Request("http://local/with-cookie"))
+    const c2 = await app.fetch(new Request("http://local/with-cookie"))
+    expect(await c1.json()).toEqual({ n: 1 })
+    expect(await c2.json()).toEqual({ n: 2 })
+    expect(c1.headers.getSetCookie()).toHaveLength(1)
+    expect(c2.headers.getSetCookie()).toHaveLength(1)
+    expect(cookieCalls).toBe(2)
+
+    const p1 = await app.fetch(new Request("http://local/with-private"))
+    const p2 = await app.fetch(new Request("http://local/with-private"))
+    expect(await p1.json()).toEqual({ n: 1 })
+    expect(await p2.json()).toEqual({ n: 2 })
+    expect(privateCalls).toBe(2)
+
+    // Shareable custom responseHeaders are still cached and returned on cache hits without duplication.
+    const h1 = await app.fetch(new Request("http://local/with-custom-header"))
+    const h2 = await app.fetch(new Request("http://local/with-custom-header"))
+    expect(await h1.json()).toEqual({ n: 1 })
+    expect(await h2.json()).toEqual({ n: 1 })
+    expect(h1.headers.get("x-custom")).toBe("v1")
+    expect(h2.headers.get("x-custom")).toBe("v1")
+    expect(publicCalls).toBe(1)
+  })
 })

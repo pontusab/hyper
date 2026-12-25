@@ -142,6 +142,12 @@ interface RequestState {
  * Prefer `hyper().use(evlog(config))` when using the `Hyper` chain API so
  * `ctx.log` is automatically typed on every route handler.
  */
+const EVLOG_BUILD_STATE = Symbol("hyper.evlog.buildState")
+
+interface EvlogBuildState {
+  middlewareOptions: BaseEvlogOptions | null
+}
+
 export function evlogPlugin(options: EvlogHyperOptions = {}): HyperPlugin {
   const includeRoutePattern = options.includeRoutePattern ?? true
   const bridgeEvlogErrors = options.bridgeEvlogErrors ?? true
@@ -150,21 +156,28 @@ export function evlogPlugin(options: EvlogHyperOptions = {}): HyperPlugin {
   const setRequestIdHeader = options.setRequestIdHeader ?? false
   const flushTimeoutMs = options.flushTimeoutMs ?? 5_000
 
-  let middlewareOptions: BaseEvlogOptions | null = null
+  const fallbackState: EvlogBuildState = { middlewareOptions: null }
+  const pendingStates: EvlogBuildState[] = []
 
   const ctxState = new WeakMap<object, RequestState>()
   const handledReqs = new WeakSet<Request>()
   const reqIds = new WeakMap<Request, string>()
 
-  const getMiddlewareOptions = (): BaseEvlogOptions =>
-    (middlewareOptions ??= buildEffectiveMiddlewareOptions(options, []))
+  const getMiddlewareOptions = (ctx: AppContext | undefined): BaseEvlogOptions => {
+    const state =
+      ctx !== undefined
+        ? ((ctx as Record<PropertyKey, unknown>)[EVLOG_BUILD_STATE] as EvlogBuildState | undefined)
+        : undefined
+    const target = state ?? fallbackState
+    return (target.middlewareOptions ??= buildEffectiveMiddlewareOptions(options, []))
+  }
 
   const startForRequest = (
     req: Request,
     ctx: AppContext | undefined,
     route: Route | undefined,
   ): RequestState => {
-    const handle = getIntegration().start({ req, ctx, honorRequestId }, getMiddlewareOptions())
+    const handle = getIntegration().start({ req, ctx, honorRequestId }, getMiddlewareOptions(ctx))
     const requestId = handle.middlewareOptions.requestId ?? generateRequestId()
 
     if (ctx !== undefined) {
@@ -198,9 +211,16 @@ export function evlogPlugin(options: EvlogHyperOptions = {}): HyperPlugin {
     name: "@hyper/evlog",
     reportsErrors: true,
 
+    context() {
+      const state: EvlogBuildState = { middlewareOptions: null }
+      pendingStates.push(state)
+      return { [EVLOG_BUILD_STATE]: state }
+    },
+
     build(app) {
+      const state = pendingStates.shift() ?? fallbackState
       const secrets = app.config.plugins?.flatMap((p) => p.envConfig?.secrets ?? []) ?? []
-      middlewareOptions = buildEffectiveMiddlewareOptions(options, secrets)
+      state.middlewareOptions = buildEffectiveMiddlewareOptions(options, secrets)
     },
 
     transformRoute(route) {

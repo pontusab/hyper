@@ -33,7 +33,7 @@ export default new Hyper()
 
 ## Traces across services
 
-A request with a `traceparent` header continues the caller's trace. To pass the trace on, add `traceHeaders(c)` to your own calls:
+By default `otel()` starts a new trace on every request (`acceptTraceparent: false`), so untrusted public callers cannot spoof trace IDs, suppress tracing with `-00`, or force 100% sampling with `-01`. To pass your active span on to internal services you call, add `traceHeaders(c)`:
 
 ```ts
 app.get("/orders", async (c) => {
@@ -42,13 +42,13 @@ app.get("/orders", async (c) => {
 })
 ```
 
-On a public API anyone can send `traceparent`. Set `acceptTraceparent: false` to always start a new trace.
+Behind a trusted internal gateway or service mesh that sanitizes incoming `traceparent` headers, opt in with `otel({ acceptTraceparent: true })` to continue the caller's trace (or pass `traceHeaders(c, { trustIncoming: true })` when forwarding without a tracer).
 
 ## Exports
 
 | Export                                             | Purpose                                                            |
 | -------------------------------------------------- | ------------------------------------------------------------------ |
 | `otel({ tracer?, recorder?, acceptTraceparent? })` | Sync-fast-path middleware recording duration and emitting spans.   |
-| `traceHeaders(c)`                                  | `traceparent` and `tracestate` headers for outgoing requests.      |
+| `traceHeaders(c, { trustIncoming? })`              | `traceparent` and `tracestate` headers for outgoing requests.      |
 | `SloRecorder`                                      | Lightweight per-route latency histogram and SLO threshold tracker. |
 | `SloTarget`                                        | Type definition for per-route p95/p99 latency targets.             |

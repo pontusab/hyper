@@ -30,7 +30,7 @@ import { resolveEntry } from "../entry.ts"
 import {
   compareVersions,
   createRegistryClient,
-  resolveProjectPath,
+  resolveSafeProjectPath,
   sha256,
 } from "../registry/index.ts"
 import { createUI, resolveMode } from "../ui/index.ts"
@@ -198,7 +198,7 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
     for (const name of installedNames) {
       const comp = lock.components[name]!
       for (const f of comp.files) {
-        const abs = resolveProjectPath(cwd, f.path)
+        const abs = await resolveSafeProjectPath(cwd, f.path)
         if (abs === null) {
           unsafeFiles++
           continue

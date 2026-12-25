@@ -118,11 +118,14 @@ export function qstash<T = unknown>(config: QStashConfig<T>): Hyper {
     )
   }
 
+  const hasExplicitKeys = config.receiver === undefined
   const receiver =
     config.receiver ??
     new Receiver({
       currentSigningKey,
-      ...(nextSigningKey !== undefined && { nextSigningKey }),
+      // `@upstash/qstash` ignores `currentSigningKey` and falls back to ambient env vars
+      // unless both signing keys are passed. Reuse `currentSigningKey` when `nextSigningKey` is omitted.
+      nextSigningKey: nextSigningKey ?? currentSigningKey,
       devMode,
     })
 
@@ -144,7 +147,11 @@ export function qstash<T = unknown>(config: QStashConfig<T>): Hyper {
       const reqUrl = new URL(req.url)
       const expectedUrl = `${parsedOrigin.origin}${reqUrl.pathname}${reqUrl.search}`
 
-      const upstashRegion = req.headers.get("upstash-region") ?? undefined
+      // Only forward untrusted `Upstash-Region` when the caller supplied a custom receiver;
+      // explicit signing keys must never switch to ambient region env keys.
+      const upstashRegion = hasExplicitKeys
+        ? undefined
+        : (req.headers.get("upstash-region") ?? undefined)
 
       try {
         const valid = await receiver.verify({
@@ -238,6 +245,7 @@ export interface UpstashRedisLike {
   set(key: string, value: unknown, opts?: { px?: number; nx?: true }): Promise<unknown>
   del(...keys: string[]): Promise<number>
   pexpire(key: string, milliseconds: number): Promise<number>
+  eval?<T = unknown>(script: string, keys: string[], args: unknown[]): Promise<T>
 }
 
 export interface UpstashStoreOptions {
@@ -315,13 +323,33 @@ export interface UpstashCachedResponse {
   readonly fingerprint?: string
 }
 
+const UNLOCK_LUA = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('DEL', KEYS[1]) end
+return 0`
+
+const RENEW_LUA = `if redis.call('GET', KEYS[1]) == ARGV[1] then return redis.call('PEXPIRE', KEYS[1], ARGV[2]) end
+return 0`
+
 /** Distributed idempotency store matching `@hyper/idempotency`'s `IdempotencyStore`. */
 export interface UpstashIdempotencyStore {
   get(key: string): Promise<UpstashCachedResponse | undefined>
   set(key: string, value: UpstashCachedResponse, ttlMs: number): Promise<void>
-  lock(key: string, ttlMs: number): Promise<boolean>
-  unlock(key: string): Promise<void>
-  renew(key: string, ttlMs: number): Promise<void>
+  lock(key: string, ttlMs: number, owner?: string): Promise<boolean>
+  unlock(key: string, owner?: string): Promise<void>
+  renew(key: string, ttlMs: number, owner?: string): Promise<void>
+}
+
+function shiftToken(map: Map<string, string[]>, key: string): string | undefined {
+  const list = map.get(key)
+  if (list === undefined) return undefined
+  const token = list.shift()
+  if (list.length === 0) map.delete(key)
+  return token
+}
+
+function peekToken(map: Map<string, string[]>, key: string): string | undefined {
+  const list = map.get(key)
+  if (list === undefined || list.length === 0) return undefined
+  return list[list.length - 1]
 }
 
 /** Use an `@upstash/redis` client as a distributed `store` for `@hyper/idempotency`. */
@@ -332,6 +360,8 @@ export function upstashIdempotencyStore(
   const prefix = opts.prefix ?? "hyper:idem:"
   const dataKey = (key: string) => `${prefix}res:${key}`
   const lockKey = (key: string) => `${prefix}lock:${key}`
+  // Track lock tokens for callers that omit an explicit `owner` token.
+  const held = new Map<string, string[]>()
 
   return {
     async get(key: string): Promise<UpstashCachedResponse | undefined> {
@@ -342,18 +372,44 @@ export function upstashIdempotencyStore(
     async set(key: string, value: UpstashCachedResponse, ttlMs: number): Promise<void> {
       await redis.set(dataKey(key), JSON.stringify(value), { px: Math.max(1, Math.ceil(ttlMs)) })
     },
-    async lock(key: string, ttlMs: number): Promise<boolean> {
-      const res = await redis.set(lockKey(key), "1", {
+    async lock(key: string, ttlMs: number, owner?: string): Promise<boolean> {
+      const token = owner ?? crypto.randomUUID()
+      const res = await redis.set(lockKey(key), token, {
         nx: true,
         px: Math.max(1, Math.ceil(ttlMs)),
       })
-      return res === "OK"
+      if (res !== "OK") return false
+      if (owner === undefined) {
+        const list = held.get(key)
+        if (list !== undefined) list.push(token)
+        else held.set(key, [token])
+      }
+      return true
     },
-    async unlock(key: string): Promise<void> {
-      await redis.del(lockKey(key))
+    async unlock(key: string, owner?: string): Promise<void> {
+      const token = owner ?? shiftToken(held, key)
+      if (token === undefined) return
+      const lKey = lockKey(key)
+      if (typeof redis.eval === "function") {
+        await redis.eval(UNLOCK_LUA, [lKey], [token])
+        return
+      }
+      if ((await redis.get<unknown>(lKey)) === token) {
+        await redis.del(lKey)
+      }
     },
-    async renew(key: string, ttlMs: number): Promise<void> {
-      await redis.pexpire(lockKey(key), Math.max(1, Math.ceil(ttlMs)))
+    async renew(key: string, ttlMs: number, owner?: string): Promise<void> {
+      const token = owner ?? peekToken(held, key)
+      if (token === undefined) return
+      const lKey = lockKey(key)
+      const px = Math.max(1, Math.ceil(ttlMs))
+      if (typeof redis.eval === "function") {
+        await redis.eval(RENEW_LUA, [lKey], [token, px])
+        return
+      }
+      if ((await redis.get<unknown>(lKey)) === token) {
+        await redis.pexpire(lKey, px)
+      }
     },
   }
 }

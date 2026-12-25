@@ -6,7 +6,7 @@
 import {
   type Styler,
   padEndAnsi,
-  stripAnsi,
+  sanitizeTerminal,
   terminalWidth,
   truncateAnsi,
   truncatePlain,
@@ -226,7 +226,7 @@ export function createOutputUI(mode: CliMode, out: Styler, err: Styler): OutputU
       frame++
       const budget = lineBudget(process.stderr)
       const prefix = `${glyph}  `
-      const text = truncatePlain(stripAnsi(msg), Math.max(1, budget - visibleWidth(prefix)))
+      const text = truncatePlain(sanitizeTerminal(msg), Math.max(1, budget - visibleWidth(prefix)))
       process.stderr.write(`\r\x1b[2K${prefix}${text}`)
     }
 

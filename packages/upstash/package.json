@@ -1,6 +1,6 @@
 {
   "name": "@hyper/upstash",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Upstash QStash signed job endpoints and Redis stores for rate limiting, caching, and idempotency.",
   "hyper": {

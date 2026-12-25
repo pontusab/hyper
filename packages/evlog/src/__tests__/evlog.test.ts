@@ -1353,4 +1353,54 @@ describe("@hyper/evlog pressure & security audit tests", () => {
     expect(bEvents[0]!.SECOND_SECRET).toBe("[REDACTED]")
     expect(bEvents[0]!.visible).toBe("ok")
   })
+
+  test("isolates env.secrets redaction per app build when an evlogPlugin instance is shared across apps", async () => {
+    const events: WideEvent[] = []
+    const shared = evlogPlugin({
+      drain: (ctx) => {
+        events.push(ctx.event)
+      },
+      silent: true,
+    })
+
+    const appWithSecrets = app({
+      routes: [
+        {
+          method: "GET",
+          path: "/secret",
+          meta: {},
+          kind: "fn",
+          handler: () => {
+            useLogger().set({ CUSTOM_WIDGET_VAL: "top-secret-123" })
+            return { ok: true }
+          },
+        },
+      ],
+      plugins: [{ name: "env", envConfig: { secrets: ["CUSTOM_WIDGET_VAL"] } }, shared],
+    })
+
+    // Building a second app sharing the same plugin without secrets must not clobber appWithSecrets.
+    const appWithoutSecrets = app({
+      routes: [
+        {
+          method: "GET",
+          path: "/public",
+          meta: {},
+          kind: "fn",
+          handler: () => {
+            useLogger().set({ CUSTOM_WIDGET_VAL: "not-redacted-here" })
+            return { ok: true }
+          },
+        },
+      ],
+      plugins: [shared],
+    })
+
+    await appWithSecrets.fetch(new Request("http://localhost/secret"))
+    await appWithoutSecrets.fetch(new Request("http://localhost/public"))
+
+    expect(events).toHaveLength(2)
+    expect(events[0]!.CUSTOM_WIDGET_VAL).toBe("[REDACTED]")
+    expect(events[1]!.CUSTOM_WIDGET_VAL).toBe("not-redacted-here")
+  })
 })

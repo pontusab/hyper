@@ -387,4 +387,69 @@ describe("@hyper/upstash store adapters", () => {
     expect(await r2.json()).toEqual({ order: 1 })
     expect(runs).toBe(1)
   })
+
+  test("qstash() honors explicit currentSigningKey when nextSigningKey is omitted even if ambient QSTASH_* env vars are set", async () => {
+    const origin = "https://api.example.com"
+    const explicitKey = "sig_explicit_key_1234567890abcdef"
+    const prevCur = process.env.QSTASH_CURRENT_SIGNING_KEY
+    const prevNext = process.env.QSTASH_NEXT_SIGNING_KEY
+    process.env.QSTASH_CURRENT_SIGNING_KEY = "sig_ambient_attacker_key_1234567890"
+    process.env.QSTASH_NEXT_SIGNING_KEY = "sig_ambient_next_key_12345678901234"
+    try {
+      const app = new Hyper().use(
+        qstash({
+          path: "/jobs/explicit",
+          origin,
+          currentSigningKey: explicitKey,
+          handle: () => ({ ok: true }),
+        }),
+      )
+      const body = '{"x":1}'
+      const validSig = signQStash(explicitKey, `${origin}/jobs/explicit`, body)
+      const ambientSig = signQStash(
+        "sig_ambient_attacker_key_1234567890",
+        `${origin}/jobs/explicit`,
+        body,
+      )
+
+      const okRes = await app.fetch(
+        new Request("http://localhost/jobs/explicit", {
+          method: "POST",
+          headers: { "upstash-signature": validSig },
+          body,
+        }),
+      )
+      expect(okRes.status).toBe(200)
+
+      const forgedRes = await app.fetch(
+        new Request("http://localhost/jobs/explicit", {
+          method: "POST",
+          headers: { "upstash-signature": ambientSig },
+          body,
+        }),
+      )
+      expect(forgedRes.status).toBe(401)
+    } finally {
+      if (prevCur === undefined) delete process.env.QSTASH_CURRENT_SIGNING_KEY
+      else process.env.QSTASH_CURRENT_SIGNING_KEY = prevCur
+      if (prevNext === undefined) delete process.env.QSTASH_NEXT_SIGNING_KEY
+      else process.env.QSTASH_NEXT_SIGNING_KEY = prevNext
+    }
+  })
+
+  test("upstashIdempotencyStore enforces lock owner tokens on unlock() and renew()", async () => {
+    const redis = fakeRedis()
+    const store = upstashIdempotencyStore(redis)
+
+    expect(await store.lock("k1", 5_000, "owner-1")).toBe(true)
+    expect(await store.lock("k1", 5_000, "owner-2")).toBe(false)
+
+    // Wrong owner cannot unlock or steal the active lock.
+    await store.unlock("k1", "owner-2")
+    expect(await store.lock("k1", 5_000, "owner-3")).toBe(false)
+
+    // Correct owner releases the lock.
+    await store.unlock("k1", "owner-1")
+    expect(await store.lock("k1", 5_000, "owner-2")).toBe(true)
+  })
 })

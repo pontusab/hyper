@@ -97,7 +97,15 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
   })
 
   const bodyLimit = security.bodyLimitBytes ?? 1_048_576
-  if (bodyLimit < 8_192) {
+  if (!(Number.isFinite(bodyLimit) && bodyLimit > 0)) {
+    out.push({
+      id: "sec-body-limit",
+      level: "fail",
+      message: `bodyLimitBytes is ${bodyLimit}`,
+      why: "A non-finite or non-positive body limit disables request size protection and allows memory exhaustion DoS.",
+      fix: "Set `security.bodyLimitBytes` to a finite positive number (default 1_048_576).",
+    })
+  } else if (bodyLimit < 8_192) {
     out.push({
       id: "sec-body-limit",
       level: "warn",
@@ -250,6 +258,35 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
       why: "Per-route timeouts longer than the global budget risk starving workers.",
       fix: "Lower the per-route timeout or raise the global budget.",
     })
+  }
+
+  const badRouteBodyLimits = app.routeList.filter(
+    (r: Route) =>
+      typeof r.meta.bodyLimitBytes === "number" &&
+      !(Number.isFinite(r.meta.bodyLimitBytes) && r.meta.bodyLimitBytes > 0),
+  )
+  if (badRouteBodyLimits.length > 0) {
+    out.push({
+      id: "sec-route-body-limit",
+      level: "fail",
+      message: `${badRouteBodyLimits.length} route(s) have an invalid per-route bodyLimitBytes (non-finite or <= 0)`,
+      why: "Disabling per-route body size limits exposes those endpoints to large-body memory exhaustion.",
+      fix: "Set per-route `bodyLimitBytes` to a finite positive number.",
+    })
+  } else {
+    const hugeRouteBodyLimits = app.routeList.filter(
+      (r: Route) =>
+        typeof r.meta.bodyLimitBytes === "number" && r.meta.bodyLimitBytes > 50 * 1_048_576,
+    )
+    if (hugeRouteBodyLimits.length > 0) {
+      out.push({
+        id: "sec-route-body-limit",
+        level: "warn",
+        message: `${hugeRouteBodyLimits.length} route(s) have per-route bodyLimitBytes > 50MB`,
+        why: "Large per-route body caps invite memory DoS unless streamed.",
+        fix: "Keep per-route `bodyLimitBytes` ≤ 50MB or stream uploads.",
+      })
+    }
   }
 
   return out

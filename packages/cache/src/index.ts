@@ -155,8 +155,8 @@ export function cache(config: CacheConfig): Middleware {
         : `${scope}, max-age=${maxAgeSec}`
       : null
 
-  const lead = (key: string, next: Next): Promise<Fetched> => {
-    const fetched = refresh(next, store, key, staleLimitMs, maxEntryBytes)
+  const lead = (key: string, input: unknown, next: Next): Promise<Fetched> => {
+    const fetched = refresh(input, next, store, key, staleLimitMs, maxEntryBytes)
     const shared = fetched.then(
       (r) => r.entry,
       () => undefined,
@@ -180,6 +180,7 @@ export function cache(config: CacheConfig): Middleware {
     existing: CacheEntry | undefined,
     key: string,
     ifNoneMatch: string | null,
+    input: unknown,
     next: Next,
   ): Promise<Response> => {
     const waiting = inFlight.get(key)
@@ -188,7 +189,7 @@ export function cache(config: CacheConfig): Middleware {
       if (age <= maxAgeMs) return serve(existing, "fresh", age, ifNoneMatch)
       if (age <= staleLimitMs) {
         // A failed refresh keeps the stale entry until it expires.
-        if (waiting === undefined) lead(key, next).catch(() => {})
+        if (waiting === undefined) lead(key, input, next).catch(() => {})
         return serve(existing, "stale", age, ifNoneMatch)
       }
     }
@@ -198,11 +199,11 @@ export function cache(config: CacheConfig): Middleware {
       const out = await next()
       return out instanceof Response ? out : coerce(out)
     }
-    const fetched = await lead(key, next)
+    const fetched = await lead(key, input, next)
     return fetched.entry ? serve(fetched.entry, "miss", 0, ifNoneMatch) : fetched.response
   }
 
-  const mw: Middleware = ({ req, ctx, next }) => {
+  const mw: Middleware = ({ req, ctx, input, next }) => {
     if (!methods.has(req.method) || req.headers.has("range")) return next()
     const extra = keyOf({ req, ctx })
     if (extra === null) return next()
@@ -210,9 +211,9 @@ export function cache(config: CacheConfig): Middleware {
     const ifNoneMatch = req.headers.get("if-none-match")
     const existing = store.get(key)
     if (isThenable<CacheEntry | undefined>(existing)) {
-      return existing.then((e) => handleWithEntry(e, key, ifNoneMatch, next))
+      return existing.then((e) => handleWithEntry(e, key, ifNoneMatch, input, next))
     }
-    return handleWithEntry(existing, key, ifNoneMatch, next)
+    return handleWithEntry(existing, key, ifNoneMatch, input, next)
   }
 
   return tagMiddleware(mw, "@hyper/cache")
@@ -270,7 +271,13 @@ async function readBoundedBytes(
   return out
 }
 
+interface SideEffectContextLike {
+  readonly hasResponseSideEffects?: boolean
+  applyResponseSideEffects?(res: Response): Response
+}
+
 async function refresh(
+  input: unknown,
   next: Next,
   store: CacheStore,
   key: string,
@@ -278,7 +285,16 @@ async function refresh(
   maxEntryBytes: number,
 ): Promise<Fetched> {
   const out = await next()
-  const res = out instanceof Response ? out : coerce(out)
+  let res = out instanceof Response ? out : coerce(out)
+  // Flush handler `cookies()` and `responseHeaders` before checking `isShareable`,
+  // so `Set-Cookie`, `Cache-Control: private|no-store`, and `Vary` are never cached.
+  const sideEffects = input as SideEffectContextLike | null | undefined
+  if (
+    sideEffects?.hasResponseSideEffects === true &&
+    typeof sideEffects.applyResponseSideEffects === "function"
+  ) {
+    res = sideEffects.applyResponseSideEffects(res)
+  }
   if (!isShareable(res)) return { response: res }
   const body = await readBoundedBytes(res, maxEntryBytes)
   if (body === null) return { response: res }

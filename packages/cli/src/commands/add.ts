@@ -34,6 +34,7 @@ import {
   formatDiffHunks,
   isCancel,
   resolveMode,
+  sanitizeTerminal,
   shortHint,
   suggest,
 } from "../ui/index.ts"
@@ -317,40 +318,48 @@ async function infoComponent(
     console.log(
       `${s.bold(s.cyan(c.name))}${s.dim(`@${c.version}`)}  ${s.dim(`[${categoryOf(c.name)}]`)}`,
     )
-    console.log(c.title ? `${c.title}: ${c.description}` : c.description)
+    console.log(
+      c.title
+        ? `${sanitizeTerminal(c.title)}: ${sanitizeTerminal(c.description)}`
+        : sanitizeTerminal(c.description),
+    )
     if (c.perf) {
       console.log(`\n${s.dim("perf:")}           ${formatPerfLine(c.perf)}`)
     }
     if (c.registryDeps.length > 0) {
-      console.log(`${c.perf ? "" : "\n"}${s.dim("needs:")}          ${c.registryDeps.join(", ")}`)
+      console.log(
+        `${c.perf ? "" : "\n"}${s.dim("needs:")}          ${c.registryDeps.map((d) => sanitizeTerminal(d)).join(", ")}`,
+      )
     }
     if (Object.keys(c.peerDeps).length > 0) {
       console.log(
         `${s.dim("peers:")}          ${Object.entries(c.peerDeps)
-          .map(([k, v]) => `${k}@${v}`)
+          .map(([k, v]) => `${sanitizeTerminal(k)}@${sanitizeTerminal(v)}`)
           .join(", ")}`,
       )
     }
     if (Object.keys(c.optionalPeerDeps).length > 0) {
       console.log(
         `${s.dim("optional peers:")} ${Object.entries(c.optionalPeerDeps)
-          .map(([k, v]) => `${k}@${v}`)
+          .map(([k, v]) => `${sanitizeTerminal(k)}@${sanitizeTerminal(v)}`)
           .join(", ")}`,
       )
     }
     if (c.envVars && Object.keys(c.envVars).length > 0) {
       console.log(`\n${s.dim("env vars (written to .env.local on install):")}`)
-      for (const [k, v] of Object.entries(c.envVars)) console.log(`  ${s.cyan(k)}=${s.dim(v)}`)
+      for (const [k, v] of Object.entries(c.envVars)) {
+        console.log(`  ${s.cyan(sanitizeTerminal(k))}=${s.dim(sanitizeTerminal(v))}`)
+      }
     }
     console.log(`\n${s.dim(`files (${c.files.length}):`)}`)
-    for (const f of c.files) console.log(`  ${s.dim(s.sym.dot)} ${f.path}`)
+    for (const f of c.files) console.log(`  ${s.dim(s.sym.dot)} ${sanitizeTerminal(f.path)}`)
     if (c.docs) {
       console.log(`\n${s.bold("Setup notes")}\n`)
-      console.log(c.docs)
+      console.log(sanitizeTerminal(c.docs, { multiline: true }))
     }
     if (c.readme) {
       console.log(`\n${s.gray(s.sym.hline.repeat(60))}\n`)
-      console.log(c.readme)
+      console.log(sanitizeTerminal(c.readme, { multiline: true }))
     }
   }
   return 0
@@ -395,9 +404,11 @@ async function viewComponents(
   }
   const s = ui.out
   for (const item of out) {
-    console.log(`${s.bold(s.cyan(item.path))}  ${s.dim(`(${item.component})`)}`)
+    console.log(
+      `${s.bold(s.cyan(sanitizeTerminal(item.path)))}  ${s.dim(`(${sanitizeTerminal(item.component)})`)}`,
+    )
     console.log(s.gray(s.sym.hline.repeat(60)))
-    console.log(item.contents)
+    console.log(sanitizeTerminal(item.contents, { multiline: true }))
   }
   return 0
 }
@@ -483,15 +494,17 @@ function printOutcome(
     }
   }
 
-  const peers = Object.entries(outcome.peerDeps)
-  const optionalPeers = Object.entries(outcome.optionalPeerDeps)
+  const peers = Object.entries(outcome.peerDeps).filter(([k, v]) => isValidPeerDep(k, v))
+  const optionalPeers = Object.entries(outcome.optionalPeerDeps).filter(([k, v]) =>
+    isValidPeerDep(k, v),
+  )
   if (peers.length > 0 && (dryRun || !ui.mode.interactive)) {
-    const cmd = `bun add ${peers.map(([k, v]) => `${k}@${v}`).join(" ")}`
+    const cmd = `bun add ${peers.map(([k, v]) => formatShellPeerSpec(k, v)).join(" ")}`
     console.log(`\n  ${s.dim("run:")}  ${s.cmd(cmd)}`)
   }
   if (optionalPeers.length > 0) {
     console.log(
-      `  ${s.dim("optional peers:")} ${optionalPeers.map(([k]) => k).join(", ")}  ${s.dim("(install only if you use them)")}`,
+      `  ${s.dim("optional peers:")} ${optionalPeers.map(([k]) => sanitizeTerminal(k)).join(", ")}  ${s.dim("(install only if you use them)")}`,
     )
   }
 
@@ -499,7 +512,7 @@ function printOutcome(
     console.log(
       `\n  ${s.dim("env:")}  ${outcome.envVars.added.length} key(s) added to ${s.cyan(outcome.envVars.path)}`,
     )
-    for (const k of outcome.envVars.added) console.log(`    ${s.green("+")} ${k}`)
+    for (const k of outcome.envVars.added) console.log(`    ${s.green("+")} ${sanitizeTerminal(k)}`)
   }
   if (outcome.envVars.preserved.length > 0) {
     console.log(
@@ -509,23 +522,53 @@ function printOutcome(
 
   if (outcome.warnings.length > 0) {
     console.log()
-    for (const w of outcome.warnings) ui.warn(w)
+    for (const w of outcome.warnings) ui.warn(sanitizeTerminal(w))
   }
 }
 
 const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
+const SEMVER_ATOM_RE =
+  /^(?:\*|[v=<>~^]{0,2}[0-9xX*]+(?:\.[0-9xX*]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/
+const DIST_TAG_RE = /^[a-z][a-z0-9._-]{0,63}$/
 
-/** Validate an npm package name and version spec before passing to `bun add`. */
-export function isValidPeerDep(name: string, version: string): boolean {
-  if (name.length === 0 || name.length > 214) return false
-  if (name.startsWith("-") || /\s/.test(name) || name.includes("..")) return false
-  if (!NPM_PACKAGE_NAME_RE.test(name)) return false
-  if (version.length === 0 || version.startsWith("-") || /[\s\r\n\0]/.test(version)) return false
+function isValidVersionRange(version: string): boolean {
+  const trimmed = version.trim()
+  if (trimmed.length === 0 || trimmed.length > 128) return false
+  if (
+    trimmed.startsWith("-") ||
+    /[\r\n\0:/@\\'"`;$&(){}[\]<>?*]/.test(trimmed.replace(/[*<>]/g, ""))
+  ) {
+    return false
+  }
+  if (DIST_TAG_RE.test(trimmed)) return true
+  const branches = trimmed.split("||")
+  if (branches.length > 8) return false
+  for (const branch of branches) {
+    const tokens = branch.trim().split(/\s+/).filter(Boolean)
+    if (tokens.length === 0 || tokens.length > 4) return false
+    for (const token of tokens) {
+      if (!SEMVER_ATOM_RE.test(token)) return false
+    }
+  }
   return true
 }
 
+function formatShellPeerSpec(name: string, version: string): string {
+  const spec = `${name}@${version}`
+  return /[\s|<>]/.test(spec) ? `'${spec}'` : spec
+}
+
+/** Validate an npm package name and semver range/dist-tag before passing to `bun add` or `package.json`. */
+export function isValidPeerDep(name: string, version: string): boolean {
+  if (name.length === 0 || name.length > 214) return false
+  if (name === "__proto__" || name === "constructor" || name === "prototype") return false
+  if (name.startsWith("-") || /\s/.test(name) || name.includes("..")) return false
+  if (!NPM_PACKAGE_NAME_RE.test(name)) return false
+  return isValidVersionRange(version)
+}
+
 async function runBunAdd(cwd: string, specs: readonly string[]): Promise<boolean> {
-  if (specs.length === 0 || specs.some((s) => s.startsWith("-") || /[\s\r\n\0]/.test(s))) {
+  if (specs.length === 0 || specs.some((s) => s.startsWith("-") || /[\r\n\0]/.test(s))) {
     return false
   }
   return await new Promise<boolean>((res) => {

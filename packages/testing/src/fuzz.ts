@@ -86,7 +86,7 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   },
   {
     name: "path traversal in path segment",
-    build: (m, _p) => fakeRequest(m, "/../../../etc/passwd"),
+    build: (m, p) => fakeRequest(m, `${p.replace(/\/+$/, "")}/..%2f..%2fetc/passwd`),
     expectStatus: (s) => s >= 400 && s < 500,
   },
   {

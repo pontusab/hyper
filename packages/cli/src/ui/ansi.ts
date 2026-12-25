@@ -6,11 +6,35 @@
  */
 
 const ESC = String.fromCharCode(27)
-const ANSI_RE = new RegExp(`${ESC}\\[[0-9;?]*[ -/]*[@-~]`, "g")
 const ANSI_AT = new RegExp(`^${ESC}\\[[0-9;?]*[ -/]*[@-~]`)
+// Matches 7-bit/8-bit CSI, OSC (BEL or ST terminated), DCS/APC/PM/SOS, 2-char ESC sequences, and C1 controls.
+const TERMINAL_ESCAPE_RE = new RegExp(
+  `${ESC}\\][\\s\\S]*?(?:\\x07|${ESC}\\\\)|${ESC}[PX^_][\\s\\S]*?${ESC}\\\\|(?:${ESC}\\[|\\x9b)[0-9;?]*[ -/]*[@-~]|${ESC}[@-Z\\\\-_]|[\\x80-\\x9f]`,
+  "g",
+)
 
 export function stripAnsi(s: string): string {
-  return s.replace(ANSI_RE, "")
+  return s.replace(TERMINAL_ESCAPE_RE, "")
+}
+
+/**
+ * Strip terminal escape sequences (CSI, OSC, DCS/APC/PM/SOS, C1) and unsafe C0 control bytes
+ * from untrusted text (such as third-party registry metadata or diff lines) before rendering.
+ */
+export function sanitizeTerminal(s: string, opts: { readonly multiline?: boolean } = {}): string {
+  const withoutEscapes = s.replace(TERMINAL_ESCAPE_RE, "")
+  let out = ""
+  const allowMulti = opts.multiline === true
+  for (let i = 0; i < withoutEscapes.length; i++) {
+    const code = withoutEscapes.charCodeAt(i)
+    if (code === 127) continue
+    if (code < 32) {
+      if (allowMulti && (code === 9 || code === 10)) out += withoutEscapes[i]
+      continue
+    }
+    out += withoutEscapes[i]
+  }
+  return out
 }
 
 export function visibleWidth(s: string): number {

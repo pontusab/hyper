@@ -135,9 +135,18 @@ export class RequestContext implements InternalHandlerCtx {
     return e !== null && (e.responseHeaders !== null || e.cookies !== null)
   }
 
+  /** Discard any staged `responseHeaders` and `cookies()` mutations (e.g., on error paths). */
+  clearResponseSideEffects(): void {
+    const e = this.#extra
+    if (e === null) return
+    e.responseHeaders = null
+    e.cookies = null
+  }
+
   /**
    * Flush mutated `responseHeaders` and `cookies()` onto `res`, stripping `server`,
    * preserving multi-value `Set-Cookie`, and cloning immutable responses when needed.
+   * Clears the staged side effects once applied so subsequent flushes do not duplicate them.
    */
   applyResponseSideEffects(res: Response): Response {
     const e = this.#extra
@@ -145,6 +154,8 @@ export class RequestContext implements InternalHandlerCtx {
     const extra = e.responseHeaders
     const cookies = e.cookies?.toSetCookieHeaders()
     if (extra === null && (!cookies || cookies.length === 0)) return res
+    e.responseHeaders = null
+    e.cookies = null
 
     const write = (target: Headers): void => {
       if (extra !== null) copyHeadersSafe(extra, target)

@@ -150,9 +150,21 @@ describe("@hyper/testing — snapshots + fuzz", () => {
     expect(snap.client).toBeDefined()
   })
 
-  test("fuzzRoute: framework never 500s against the attack corpus", async () => {
+  test("fuzzRoute: framework never 500s against the attack corpus and preserves encoded path traversal", async () => {
     const report = await fuzzRoute(makeApp(), "POST /todos")
     expect(report.ok).toBe(true)
+
+    const seenPaths: string[] = []
+    const probe = app({
+      routes: [
+        route.get("/files/*").handle(({ req }) => {
+          seenPaths.push(new URL(req.url).pathname)
+          return new Response("not found", { status: 404 })
+        }),
+      ],
+    })
+    await fuzzRoute(probe, "GET /files")
+    expect(seenPaths.some((p) => p.includes("..%2f"))).toBe(true)
   })
 })
 

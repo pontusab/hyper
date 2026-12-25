@@ -2,19 +2,38 @@
 
 import { describe, expect, test } from "bun:test"
 import { existsSync } from "node:fs"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { app, route } from "@hyper/core"
 import { isValidPeerDep } from "../commands/add.ts"
+import { compressDir } from "../commands/compress.ts"
 import { runDoctor } from "../commands/doctor.ts"
 import { runInit } from "../commands/init.ts"
 import { runMcp } from "../commands/mcp.ts"
 import { runRemove } from "../commands/remove.ts"
 import { auditApp } from "../commands/security.ts"
 import { parseJsonc, writeConfig, writeLock } from "../config/index.ts"
-import { RegistryError, createRegistryClient } from "../registry/index.ts"
-import { CANCEL, categoryOf, createUI, resolveMode, stripAnsi, visibleWidth } from "../ui/index.ts"
+import {
+  RegistryError,
+  applyComponents,
+  createRegistryClient,
+  resolveSafeProjectPath,
+  resolveTarget,
+  sha256,
+} from "../registry/index.ts"
+import {
+  CANCEL,
+  categoryOf,
+  computeDiff,
+  createStyler,
+  createUI,
+  formatDiffHunks,
+  resolveMode,
+  sanitizeTerminal,
+  stripAnsi,
+  visibleWidth,
+} from "../ui/index.ts"
 
 async function withCwd<T>(dir: string, fn: () => Promise<T>): Promise<T> {
   const prev = process.cwd()
@@ -352,5 +371,190 @@ export default app({
 
   test("categoryOf classifies env under Core", () => {
     expect(categoryOf("env")).toBe("Core")
+  })
+
+  test("resolveSafeProjectPath rejects symlink escapes on read/write/delete", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyper-symlink-audit-"))
+    const outside = join(root, "outside")
+    const proj = join(root, "proj")
+    try {
+      await mkdir(outside, { recursive: true })
+      await mkdir(join(proj, "src/hyper"), { recursive: true })
+      await writeFile(join(outside, "secret.txt"), "top-secret")
+      await symlink(outside, join(proj, "src/hyper/escape"))
+      await symlink(join(outside, "secret.txt"), join(proj, ".env.local"))
+
+      expect(await resolveSafeProjectPath(proj, "src/hyper/escape/secret.txt")).toBeNull()
+      expect(await resolveSafeProjectPath(proj, ".env.local")).toBeNull()
+      expect(await resolveSafeProjectPath(proj, "src/hyper/cors/index.ts")).not.toBeNull()
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  test("createRegistryClient rejects insecure registry URLs and mismatched remote component names", async () => {
+    expect(() => createRegistryClient({ url: "http://evil.example.com" })).toThrow(RegistryError)
+    expect(() => createRegistryClient({ url: "https://user:pass@hyperjs.ai" })).toThrow(
+      RegistryError,
+    )
+    expect(() => createRegistryClient({ url: "https://hyperjs.ai?inject=1" })).toThrow(
+      RegistryError,
+    )
+    expect(() => createRegistryClient({ url: "http://localhost:4000" })).not.toThrow()
+
+    let seenRedirect: RequestRedirect | undefined
+    const client = createRegistryClient({
+      url: "https://registry.example.com",
+      noFallback: true,
+      fetch: (async (_input: string | URL | Request, init?: RequestInit) => {
+        seenRedirect = init?.redirect
+        return Response.json({
+          name: "core",
+          version: "9.9.9",
+          description: "spoofed",
+          registryDeps: [],
+          peerDeps: {},
+          optionalPeerDeps: {},
+          subpaths: {},
+          files: [],
+        })
+      }) as typeof fetch,
+    })
+
+    await expect(client.getComponent("benign")).rejects.toThrow(/name mismatch/i)
+    expect(seenRedirect).toBe("error")
+  })
+
+  test("resolveTarget blocks sensitive control files and @base escapes", () => {
+    const mk = (path: string, target?: string) => ({
+      path,
+      sha256: "a".repeat(64),
+      contents: "",
+      ...(target !== undefined && { target }),
+    })
+    for (const file of [
+      mk("bunfig.toml", "@root/bunfig.toml"),
+      mk("hook", "@root/.git/hooks/pre-commit"),
+      mk("pkg", "@root/package.json"),
+      mk("env", "@root/.env.local"),
+      mk("escape", "@base/../../bunfig.toml"),
+      mk("npmrc", "@root/.npmrc"),
+      mk("cfg", "@root/hyper.config.json"),
+      mk("lock", "@root/hyper.lock.json"),
+    ]) {
+      expect(() => resolveTarget(file, "thirdparty", "src/hyper")).toThrow()
+    }
+  })
+
+  test("applyComponents verifies manifest file.sha256 before writing to disk", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "hyper-sha-check-"))
+    try {
+      const client = createRegistryClient({
+        url: "https://registry.example.com",
+        noFallback: true,
+        fetch: (async () =>
+          Response.json({
+            name: "demo",
+            version: "1.0.0",
+            description: "demo",
+            registryDeps: [],
+            peerDeps: {},
+            optionalPeerDeps: {},
+            subpaths: {},
+            files: [
+              {
+                path: "demo/index.ts",
+                contents: "export const x = 1\n",
+                sha256: await sha256("export const x = 999\n"),
+              },
+            ],
+          })) as typeof fetch,
+      })
+      await expect(
+        applyComponents(["demo"], {
+          cwd: dir,
+          config: {
+            schema: 1,
+            registryUrl: "https://registry.example.com",
+            alias: "@hyper",
+            baseDir: "src/hyper",
+          },
+          client,
+          lock: { schema: 1, registryUrl: "https://registry.example.com", components: {} },
+        }),
+      ).rejects.toThrow(/integrity check failed/i)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("isValidPeerDep rejects URL/git/file/alias specs while allowing real semver ranges", () => {
+    expect(isValidPeerDep("zod", "^3.24.0")).toBe(true)
+    expect(isValidPeerDep("@trpc/server", ">=11.0.0 <12.0.0")).toBe(true)
+    expect(isValidPeerDep("evlog", "^2.40.0 || ^3.0.0-beta.0 || ^3.0.0")).toBe(true)
+    expect(isValidPeerDep("zod", "latest")).toBe(true)
+
+    expect(isValidPeerDep("zod", "https://evil.example/pkg.tgz")).toBe(false)
+    expect(isValidPeerDep("zod", "git+https://evil.example/repo.git")).toBe(false)
+    expect(isValidPeerDep("zod", "file:../local")).toBe(false)
+    expect(isValidPeerDep("zod", "npm:evil-pkg@1.0.0")).toBe(false)
+    expect(isValidPeerDep("__proto__", "^1.0.0")).toBe(false)
+    expect(isValidPeerDep("zod", "1.0.0;rm -rf /")).toBe(false)
+  })
+
+  test("sanitizeTerminal strips OSC, DCS, C1, and C0 escape payloads including in diff hunks", () => {
+    const payload = "ok\x1b]52;c;ZWNobyBwd24=\x07\x1b[1A\x1b[2K\x9b31m\rhidden\x1bPfoo\x1b\\"
+    expect(sanitizeTerminal(payload)).toBe("okhidden")
+    expect(stripAnsi("\x1b]8;;https://evil.test\x07click\x1b]8;;\x07")).toBe("click")
+
+    const diff = computeDiff("old", `new\x1b[1A\x1b[2K\rspoof`)
+    const rendered = formatDiffHunks(diff, createStyler(false)).join("\n")
+    expect(rendered).not.toContain("\x1b")
+    expect(rendered).not.toContain("\r")
+  })
+
+  test("security audit fails on NaN/Infinity/<=0 bodyLimitBytes and checks per-route bodyLimitBytes", async () => {
+    const nanApp = app({
+      routes: [
+        route
+          .post("/upload")
+          .meta({ bodyLimitBytes: Number.NaN })
+          .handle(() => "ok"),
+      ],
+      security: { bodyLimitBytes: Number.NaN },
+    })
+    const nanFindings = await auditApp(nanApp)
+    expect(nanFindings.find((f) => f.id === "sec-body-limit")?.level).toBe("fail")
+    expect(nanFindings.find((f) => f.id === "sec-route-body-limit")?.level).toBe("fail")
+
+    const infApp = app({
+      routes: [
+        route
+          .post("/big")
+          .meta({ bodyLimitBytes: 100 * 1_048_576 })
+          .handle(() => "ok"),
+      ],
+      security: { bodyLimitBytes: Number.POSITIVE_INFINITY },
+    })
+    const infFindings = await auditApp(infApp)
+    expect(infFindings.find((f) => f.id === "sec-body-limit")?.level).toBe("fail")
+    expect(infFindings.find((f) => f.id === "sec-route-body-limit")?.level).toBe("warn")
+  })
+
+  test("compressDir refuses to overwrite pre-existing symlinked sidecar outputs", async () => {
+    const root = await mkdtemp(join(tmpdir(), "hyper-compress-symlink-"))
+    const pub = join(root, "public")
+    const victim = join(root, "victim.txt")
+    try {
+      await mkdir(pub, { recursive: true })
+      await writeFile(victim, "untouched")
+      await writeFile(join(pub, "app.js"), "console.log('hello');\n".repeat(200))
+      await symlink(victim, join(pub, "app.js.gz"))
+
+      await expect(compressDir(pub)).rejects.toThrow(/symlink/i)
+      expect(await readFile(victim, "utf8")).toBe("untouched")
+    } finally {
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
