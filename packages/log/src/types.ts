@@ -46,7 +46,7 @@ export interface LogConfig {
   drains?: readonly LogDrain[]
   /** Minimum level emitted. */
   level?: LogLevel
-  /** Paths (dot-path) that are masked in serialized output. */
+  /** Extra paths (dot-paths) masked in addition to the built-in defaults. */
   redact?: readonly string[]
   /** Sampling: 0..1. Events below the cutoff drop unless `keep()` hits. */
   sampleRate?: number

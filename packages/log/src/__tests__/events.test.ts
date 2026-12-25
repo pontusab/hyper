@@ -153,6 +153,40 @@ describe("redact()", () => {
     expect(input.a[0]!.Password).toBe("x")
   })
 
+  test("matches underscore, hyphen and camelCase spellings of redacted names", () => {
+    const out = redact({
+      accessToken: "a1",
+      "access-token": "a2",
+      refreshToken: "a3",
+      idToken: "a4",
+      clientSecret: "a5",
+      privateKey: "a6",
+      xApiKey: "a7",
+      user: { accessToken: "a8", client_secret: "a9", safe: "ok" },
+    })
+    expect(out).toEqual({
+      accessToken: "[REDACTED]",
+      "access-token": "[REDACTED]",
+      refreshToken: "[REDACTED]",
+      idToken: "[REDACTED]",
+      clientSecret: "[REDACTED]",
+      privateKey: "[REDACTED]",
+      xApiKey: "[REDACTED]",
+      user: { accessToken: "[REDACTED]", client_secret: "[REDACTED]", safe: "ok" },
+    })
+  })
+
+  test("matches custom paths regardless of underscore and hyphen spelling", () => {
+    expect(
+      redact({ user: { emailAddress: "e", "api-key": "k" } }, [
+        "user.email_address",
+        "user.api_key",
+      ]),
+    ).toEqual({
+      user: { emailAddress: "[REDACTED]", "api-key": "[REDACTED]" },
+    })
+  })
+
   test("the same object twice isn't a cycle", () => {
     const shared = { a: 1 }
     expect(redact({ x: shared, y: shared })).toEqual({ x: { a: 1 }, y: { a: 1 } })

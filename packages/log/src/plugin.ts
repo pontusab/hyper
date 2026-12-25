@@ -49,7 +49,8 @@ export function log(config: HyperLogPluginConfig = {}): HyperPlugin {
   const drains = config.drains ?? [stdoutDrain()]
   const minLevel = config.level ?? "info"
   const clock = config.clock ?? Date.now
-  const baseRedact = config.redact ?? DEFAULT_REDACT
+  const baseRedact =
+    config.redact === undefined ? DEFAULT_REDACT : [...DEFAULT_REDACT, ...config.redact]
   const baseRedactSet =
     config.redact === undefined ? getDefaultRedactSet() : compileRedactSet(baseRedact)
   const sampleRate = config.sampleRate ?? 1

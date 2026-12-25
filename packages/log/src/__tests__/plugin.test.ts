@@ -207,6 +207,28 @@ describe("@hyper/log plugin", () => {
     ])
   })
 
+  test("adds custom redact names to the defaults instead of replacing them", async () => {
+    const drain = memoryDrain()
+    const r = route.get("/billing").handle(({ ctx }) => {
+      const l = (ctx as unknown as { log?: { set: (f: object) => void } }).log
+      l?.set({
+        password: "hunter2",
+        iban: "SE123",
+        accessToken: "a1",
+        user: { clientSecret: "s1" },
+      })
+      return ok({ ok: true })
+    })
+    const a = app({ routes: [r], plugins: [log({ drains: [drain], redact: ["iban"] })] })
+    await a.fetch(new Request("http://localhost/billing"))
+    expect(drain.events[0]).toMatchObject({
+      password: "[REDACTED]",
+      iban: "[REDACTED]",
+      accessToken: "[REDACTED]",
+      user: { clientSecret: "[REDACTED]" },
+    })
+  })
+
   test("collects envConfig.secrets across all plugins and isolates per-build redact state", async () => {
     const drain = memoryDrain()
     const sharedPlugin = log({ drains: [drain] })
