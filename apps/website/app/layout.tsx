@@ -1,6 +1,7 @@
 import { Analytics } from "@vercel/analytics/next"
 import type { Metadata } from "next"
 import { Geist, Inter, JetBrains_Mono } from "next/font/google"
+import { BrandAssetsMenu } from "@/components/brand-assets"
 import { HighlightFont } from "@/components/highlight-font"
 import { GetStartedBanner } from "@/components/get-started-banner"
 import { DESCRIPTION, HOME_TITLE, SITE_NAME, SITE_URL } from "@/lib/site"
@@ -69,6 +70,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       </head>
       <body className="min-h-screen bg-black text-white antialiased">
         {children}
+        <BrandAssetsMenu />
         <GetStartedBanner />
         <HighlightFont />
         <Analytics />

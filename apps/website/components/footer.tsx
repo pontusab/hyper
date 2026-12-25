@@ -1,5 +1,6 @@
 import { ArrowUpRight } from "lucide-react"
 import Link from "next/link"
+import { BrandAssetsButton } from "./brand-assets"
 import { CreateCommand } from "./create-command"
 import { ThemeToggle } from "./theme-toggle"
 
@@ -65,6 +66,7 @@ export function Footer() {
                   )}
                 </Link>
               ))}
+              {title === "Community" && <BrandAssetsButton />}
             </div>
           ))}
         </nav>

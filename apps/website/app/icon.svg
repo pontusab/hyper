@@ -1,4 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
-  <rect width="32" height="32" rx="7" fill="#060709"/>
-  <path fill="#fff" d="M8 6h6l-1.4 7h8L22 6h6l-4 20h-6l1.4-7h-8L10 26H4z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <title>Hyper</title>
+  <defs>
+    <linearGradient id="hyper-blue" gradientUnits="userSpaceOnUse" x1="21" y1="10" x2="37" y2="90">
+      <stop stop-color="#67fff9"/>
+      <stop offset=".42" stop-color="#00baff"/>
+      <stop offset="1" stop-color="#404bff"/>
+    </linearGradient>
+  </defs>
+  <path id="hyper-bolt" fill="url(#hyper-blue)" d="M0 90 16 26Q20 10 36 10H47L40 38H54L30 75Q20.27 90 0 90Z"/>
+  <use href="#hyper-bolt" transform="rotate(180 50 50)"/>
 </svg>

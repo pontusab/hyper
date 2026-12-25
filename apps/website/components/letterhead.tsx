@@ -1,4 +1,5 @@
 import Link from "next/link"
+import { HyperLogo } from "./brand-assets"
 
 function GitHubIcon() {
   return (
@@ -32,12 +33,7 @@ export function Letterhead({ bordered = false }: { readonly bordered?: boolean }
         />
       )}
       <div className="flex h-16 w-full items-center justify-between px-6 sm:px-8">
-        <Link
-          href="/"
-          className="font-mono text-sm font-semibold tracking-[0.22em] text-white transition-opacity hover:opacity-75"
-        >
-          HYPER
-        </Link>
+        <HyperLogo />
 
         <nav className="flex items-center gap-4 text-zinc-400">
           <Link href="/docs" className="py-2 text-sm transition-colors hover:text-white">

@@ -3,6 +3,7 @@ import { SPONSOR_WORDMARKS } from "@/lib/sponsor-wordmarks"
 import {
   BACKER_SPONSORS,
   GOLD_SPONSORS,
+  ONE_TIME_SPONSORS,
   PLATINUM_SPONSORS,
   SILVER_SPONSORS,
   SPONSOR_URL,
@@ -30,7 +31,7 @@ function SponsorLogoTile({
   readonly scale?: number
 }) {
   const wordmark = SPONSOR_WORDMARKS[sponsor.slug]
-  const isSilver = sponsor.tier === "silver"
+  const compact = sponsor.tier === "silver" || sponsor.tier === "one-time"
   const padding =
     sponsor.tier === "platinum"
       ? "min-h-40 gap-3.5 py-12 px-10"
@@ -70,20 +71,18 @@ function SponsorLogoTile({
           alt={sponsor.name}
           loading="lazy"
           decoding="async"
-          className={`${isSilver ? "max-h-5" : "max-h-8"} w-auto object-contain opacity-85 transition-opacity duration-200 group-hover:opacity-100`}
+          className={`${compact ? "max-h-5" : "max-h-8"} w-auto object-contain opacity-85 transition-opacity duration-200 group-hover:opacity-100`}
         />
       ) : (
         <span
-          className={`font-display font-medium tracking-[-0.025em] ${isSilver ? "text-base" : "text-xl"}`}
+          className={`font-display font-medium tracking-[-0.025em] ${compact ? "text-base" : "text-xl"}`}
         >
           {sponsor.name}
         </span>
       )}
 
-      {sponsor.tagline ? (
-        <span
-          className={`${isSilver ? "max-w-[22ch] text-[11.5px]" : "max-w-md text-xs"} leading-relaxed text-zinc-500 transition-colors duration-200 group-hover:text-zinc-400`}
-        >
+      {!compact && sponsor.tagline ? (
+        <span className="max-w-md text-xs leading-relaxed text-zinc-500 transition-colors duration-200 group-hover:text-zinc-400">
           {sponsor.tagline}
         </span>
       ) : null}
@@ -180,6 +179,19 @@ export function Sponsors() {
               ))}
               {Array.from({ length: silverOpenSlots }, (_, idx) => (
                 <SponsorOpenSlot key={`silver-slot-${idx}`} tier="silver" hideOnMobile={idx > 0} />
+              ))}
+            </div>
+          </div>
+        ) : null}
+
+        {ONE_TIME_SPONSORS.length > 0 ? (
+          <div>
+            <TierDivider label="One-time sponsors" />
+            <div
+              className={`grid ${gridColsFor(ONE_TIME_SPONSORS.length, 3)} gap-px border border-white/6 bg-white/6`}
+            >
+              {ONE_TIME_SPONSORS.map((sponsor) => (
+                <SponsorLogoTile key={sponsor.slug} sponsor={sponsor} scale={0.82} />
               ))}
             </div>
           </div>
