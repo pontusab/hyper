@@ -131,13 +131,36 @@ const DENIED_ROOT_FILES = new Set([
   "hyper.lock.json",
 ])
 
-function isDeniedControlPath(relPath: string): boolean {
+export function isDeniedControlPath(relPath: string): boolean {
   const lower = relPath.toLowerCase()
   if (lower === ".git" || lower.startsWith(".git/")) return true
   if (DENIED_ROOT_FILES.has(lower)) return true
   const base = posix.basename(lower)
   if (base === ".env" || base.startsWith(".env.")) return true
   return false
+}
+
+/**
+ * Normalize a project-relative path to POSIX form, returning `null` if it is
+ * empty, absolute, contains null bytes or `..` segments, or carries a drive prefix.
+ */
+export function normalizeProjectRelPath(relPath: string): string | null {
+  if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) return null
+  const posixRel = toPosix(relPath)
+  if (posixRel.split("/").includes("..")) return null
+  const rawNormalized = posix.normalize(posixRel)
+  const normalized = rawNormalized.replace(/\/+$/, "")
+  if (
+    normalized === "" ||
+    normalized === "." ||
+    normalized === ".." ||
+    normalized.startsWith("../") ||
+    posix.isAbsolute(rawNormalized) ||
+    /^[a-z]:/i.test(normalized)
+  ) {
+    return null
+  }
+  return normalized
 }
 
 export function resolveTarget(
@@ -192,21 +215,8 @@ export function resolveTarget(
  * absolute paths, drive prefixes, null bytes, and empty/root paths.
  */
 export function resolveProjectPath(cwd: string, relPath: string): string | null {
-  if (!relPath || relPath.includes("\0") || isAbsolute(relPath)) return null
-  const posixRel = toPosix(relPath)
-  if (posixRel.split("/").includes("..")) return null
-  const rawNormalized = posix.normalize(posixRel)
-  const normalized = rawNormalized.replace(/\/+$/, "")
-  if (
-    normalized === "" ||
-    normalized === "." ||
-    normalized === ".." ||
-    normalized.startsWith("../") ||
-    posix.isAbsolute(rawNormalized) ||
-    /^[a-z]:/i.test(normalized)
-  ) {
-    return null
-  }
+  const normalized = normalizeProjectRelPath(relPath)
+  if (normalized === null) return null
   const root = resolve(cwd)
   const prefix = root.endsWith(sep) ? root : root + sep
   const abs = resolve(root, normalized)
@@ -220,13 +230,12 @@ export function resolveProjectPath(cwd: string, relPath: string): string | null 
  * any existing directory or target file is a symlink or escapes the project root.
  */
 export async function resolveSafeProjectPath(cwd: string, relPath: string): Promise<string | null> {
-  const lexical = resolveProjectPath(cwd, relPath)
-  if (lexical === null) return null
+  const normalized = normalizeProjectRelPath(relPath)
+  if (normalized === null) return null
 
   const root = resolve(cwd)
   const realRoot = await realpath(root).catch(() => root)
   const prefix = realRoot.endsWith(sep) ? realRoot : realRoot + sep
-  const normalized = posix.normalize(toPosix(relPath)).replace(/\/+$/, "")
   const segments = normalized.split("/")
 
   let cur = realRoot

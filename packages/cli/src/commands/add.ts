@@ -13,16 +13,21 @@
  *   hyper add cors --install       # auto-install required peer deps via `bun add`
  */
 
+import { lstat, readFile } from "node:fs/promises"
 import { spawn } from "node:child_process"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
 import {
   applyComponents,
+  collectOwnedPaths,
   createRegistryClient,
+  normalizeProjectRelPath,
   readLocalFile,
   resolveDeps,
+  resolveSafeProjectPath,
   resolveTarget,
   rewriteFile,
+  sha256,
 } from "../registry/index.ts"
 import { formatPerfLine } from "../registry/perf.ts"
 import {
@@ -167,8 +172,12 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
       detail: `${outcome.conflicts.length} file(s) were edited locally since installation.`,
     })
     for (const c of outcome.conflicts) {
+      const detail =
+        c.reason === "obsolete-modified"
+          ? `(${c.component} — edited, removed in new version)`
+          : `(${c.component})`
       console.error(
-        `  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`,
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${sanitizeTerminal(c.path)}  ${ui.err.dim(detail)}`,
       )
     }
     const first = outcome.conflicts[0]?.component ?? requested[0] ?? "<component>"
@@ -178,7 +187,15 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
     return 1
   }
 
-  if (!dryRun && outcome.written.length > 0) {
+  const lockChanged =
+    outcome.written.length > 0 ||
+    outcome.removed.length > 0 ||
+    outcome.components.some((c) => {
+      const prev = lock.components[c.name]
+      const next = outcome.lock.components[c.name]
+      return prev?.version !== next?.version || prev?.files.length !== next?.files.length
+    })
+  if (!dryRun && lockChanged) {
     await writeLock(outcome.lock)
   }
 
@@ -193,6 +210,7 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
             ...(c.title !== undefined && { title: c.title }),
           })),
           written: outcome.written,
+          removed: outcome.removed,
           unchanged: outcome.unchanged,
           peerDeps: outcome.peerDeps,
           optionalPeerDeps: outcome.optionalPeerDeps,
@@ -431,6 +449,15 @@ async function previewDiff(
     return 1
   }
   const subpaths = new Map(components.map((c) => [c.name, c.subpaths]))
+  const lock = await readLock()
+  const cwd = process.cwd()
+  const batchNames = new Set(components.map((c) => c.name))
+  const plannedOwned = collectOwnedPaths(lock.components, batchNames)
+  for (const c of components) {
+    for (const f of c.files) {
+      plannedOwned.add(resolveTarget(f, c.name, config.baseDir).relPath)
+    }
+  }
   const s = ui.out
 
   for (const c of components) {
@@ -444,21 +471,36 @@ async function previewDiff(
             subpathsByComponent: subpaths,
           })
         : f.contents
-      const local = await readLocalFile(process.cwd(), config, c.name, f)
+      const local = await readLocalFile(cwd, config, c.name, f)
       if (local === null) {
-        console.log(`${s.green("+ new")}      ${resolved.relPath}`)
+        console.log(`${s.green("+ new")}      ${sanitizeTerminal(resolved.relPath)}`)
         continue
       }
       if (local === expected) {
-        console.log(`${s.dim("· same")}     ${s.dim(resolved.relPath)}`)
+        console.log(`${s.dim("· same")}     ${s.dim(sanitizeTerminal(resolved.relPath))}`)
         continue
       }
       const d = computeDiff(local, expected)
       console.log(
-        `${s.yellow("~ change")}   ${resolved.relPath}  ${s.green(`+${d.additions}`)} ${s.red(`-${d.deletions}`)}`,
+        `${s.yellow("~ change")}   ${sanitizeTerminal(resolved.relPath)}  ${s.green(`+${d.additions}`)} ${s.red(`-${d.deletions}`)}`,
       )
       for (const line of formatDiffHunks(d, s, boolFlag(args.flags, "full") ? 10_000 : 40)) {
         console.log(`  ${line}`)
+      }
+    }
+    if (Object.hasOwn(lock.components, c.name)) {
+      for (const lf of lock.components[c.name]!.files) {
+        const oldRel = normalizeProjectRelPath(lf.path)
+        if (oldRel === null || plannedOwned.has(oldRel)) continue
+        const abs = await resolveSafeProjectPath(cwd, oldRel)
+        if (abs === null) continue
+        const st = await lstat(abs).catch(() => null)
+        if (!st || st.isSymbolicLink() || !st.isFile()) continue
+        const contents = await readFile(abs, "utf8")
+        const modified = (await sha256(contents)) !== lf.sha256
+        console.log(
+          `${s.red("- remove")}   ${sanitizeTerminal(oldRel)}${modified ? `  ${s.yellow("(edited locally)")}` : ""}`,
+        )
       }
     }
   }
@@ -476,25 +518,38 @@ function printOutcome(
   const componentNames = outcome.components.map((c) => c.name).join(", ")
   const newCount = outcome.written.filter((w) => w.reason === "new").length
   const updatedCount = outcome.written.filter((w) => w.reason === "updated").length
+  const removedCount = outcome.removed.length
   const upToDateCount = outcome.unchanged.length
 
   if (ui.mode.quiet) {
-    console.log(`${dryRun ? "dry-run " : ""}${componentNames} (+${newCount} ~${updatedCount})`)
+    const removedPart = removedCount > 0 ? ` -${removedCount}` : ""
+    console.log(
+      `${dryRun ? "dry-run " : ""}${componentNames} (+${newCount} ~${updatedCount}${removedPart})`,
+    )
     return
   }
 
   console.log(`${tag}${s.green(s.sym.ok)} Added ${s.cyan(componentNames)}`)
   if (dryRun) {
+    const removedSummary = removedCount > 0 ? `, ${s.red(`${removedCount} removed`)}` : ""
     console.log(
-      `  ${s.green(`${newCount} new`)}, ${s.yellow(`${updatedCount} updated`)}, ${s.dim(`${upToDateCount} up-to-date`)}  ${s.dim(`(alias: ${alias})`)}`,
+      `  ${s.green(`${newCount} new`)}, ${s.yellow(`${updatedCount} updated`)}${removedSummary}, ${s.dim(`${upToDateCount} up-to-date`)}  ${s.dim(`(alias: ${alias})`)}`,
     )
-    for (const w of outcome.written.slice(0, 30)) {
-      const glyph = w.reason === "new" ? s.green("+") : s.yellow("~")
-      console.log(`  ${glyph} ${w.path}`)
+    const previewItems = [
+      ...outcome.written.map((w) => ({
+        glyph: w.reason === "new" ? s.green("+") : s.yellow("~"),
+        path: w.path,
+      })),
+      ...outcome.removed.map((r) => ({ glyph: s.red("-"), path: r.path })),
+    ]
+    for (const item of previewItems.slice(0, 30)) {
+      console.log(`  ${item.glyph} ${sanitizeTerminal(item.path)}`)
     }
-    if (outcome.written.length > 30) {
-      console.log(`  ${s.dim(`… (${outcome.written.length - 30} more)`)}`)
+    if (previewItems.length > 30) {
+      console.log(`  ${s.dim(`… (${previewItems.length - 30} more)`)}`)
     }
+  } else if (removedCount > 0) {
+    console.log(`  ${s.dim(`removed ${removedCount} obsolete file(s)`)}`)
   }
 
   const peers = Object.entries(outcome.peerDeps).filter(([k, v]) => isValidPeerDep(k, v))

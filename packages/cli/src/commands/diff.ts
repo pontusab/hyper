@@ -7,15 +7,21 @@
  *   ok        local matches registry (after applying the user's alias)
  *   drift     local differs from registry — prints LCS unified hunks
  *   missing   file isn't installed locally
+ *   obsolete  locked file on disk is no longer shipped by the registry
  */
 
+import { lstat, readFile } from "node:fs/promises"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock } from "../config/index.ts"
 import {
+  collectOwnedPaths,
   createRegistryClient,
+  normalizeProjectRelPath,
   readLocalFile,
+  resolveSafeProjectPath,
   resolveTarget,
   rewriteFile,
+  sha256,
 } from "../registry/index.ts"
 import {
   computeDiff,
@@ -29,15 +35,17 @@ import {
 interface FileDiffEntry {
   readonly component: string
   readonly path: string
-  readonly status: "ok" | "drift" | "missing"
+  readonly status: "ok" | "drift" | "missing" | "obsolete"
   readonly additions: number
   readonly deletions: number
+  readonly modified?: boolean
 }
 
 export async function runDiff(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
   const ui = createUI(mode)
   const config = await readConfig()
+  const lock = await readLock()
   const client = createRegistryClient({
     url: config.registryUrl,
     offline: boolFlag(args.flags, "offline"),
@@ -45,7 +53,6 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
 
   let names = [...args.positional]
   if (names.length === 0) {
-    const lock = await readLock()
     names = Object.keys(lock.components).sort()
     if (names.length === 0) {
       if (isJson(args.flags)) {
@@ -62,6 +69,7 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
   const statOnly = boolFlag(args.flags, "stat")
   const full = boolFlag(args.flags, "full")
   const s = ui.out
+  const cwd = process.cwd()
 
   let drift = 0
   const entries: FileDiffEntry[] = []
@@ -90,11 +98,13 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
     const subpathsByComponent = new Map<string, Readonly<Record<string, string>>>([
       [component.name, component.subpaths],
     ])
+    const latestPaths = new Set<string>()
 
     for (const f of component.files) {
       const resolved = resolveTarget(f, component.name, config.baseDir)
       const relPath = resolved.relPath
-      const local = await readLocalFile(process.cwd(), config, component.name, f)
+      latestPaths.add(relPath)
+      const local = await readLocalFile(cwd, config, component.name, f)
       if (local === null) {
         drift += 1
         entries.push({
@@ -145,14 +155,49 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
         }
       }
     }
+
+    // Surface locked files that the latest registry version no longer includes.
+    if (Object.hasOwn(lock.components, name)) {
+      const locked = lock.components[name]!
+      const otherOwned = collectOwnedPaths(lock.components, new Set([name]))
+      for (const lf of locked.files) {
+        const oldRel = normalizeProjectRelPath(lf.path)
+        if (oldRel === null || latestPaths.has(oldRel) || otherOwned.has(oldRel)) continue
+        const abs = await resolveSafeProjectPath(cwd, oldRel)
+        if (abs === null) continue
+        const st = await lstat(abs).catch(() => null)
+        if (!st || st.isSymbolicLink() || !st.isFile()) continue
+        const contents = await readFile(abs, "utf8")
+        const modified = (await sha256(contents)) !== lf.sha256
+        const deletions = contents === "" ? 0 : contents.split("\n").length
+        drift += 1
+        entries.push({
+          component: name,
+          path: oldRel,
+          status: "obsolete",
+          additions: 0,
+          deletions,
+          modified,
+        })
+        if (!isJson(args.flags)) {
+          const note = modified
+            ? s.yellow("(removed in registry, edited locally)")
+            : s.dim("(removed in registry)")
+          console.log(`${s.red("obsolete")} ${s.bold(sanitizeTerminal(oldRel))}  ${note}`)
+        }
+      }
+    }
   }
 
   if (isJson(args.flags)) {
     console.log(JSON.stringify({ files: entries, driftCount: drift }, null, 2))
   } else if (!mode.quiet && entries.length > 1) {
     const okCount = entries.filter((e) => e.status === "ok").length
+    const obsoleteCount = entries.filter((e) => e.status === "obsolete").length
+    const driftLabel =
+      obsoleteCount > 0 ? `${drift} drifted/missing/obsolete` : `${drift} drifted/missing`
     console.log(
-      `\n${s.dim("summary:")} ${s.green(`${okCount} clean`)}, ${drift > 0 ? s.yellow(`${drift} drifted/missing`) : s.dim("0 drifted")}`,
+      `\n${s.dim("summary:")} ${s.green(`${okCount} clean`)}, ${drift > 0 ? s.yellow(driftLabel) : s.dim("0 drifted")}`,
     )
   }
 

@@ -34,16 +34,19 @@ In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a 
 
 ## Registry commands
 
-| Command                    | Description                                                |
-| -------------------------- | ---------------------------------------------------------- |
-| `hyper add <component...>` | Copy source-owned components into `src/hyper/`.            |
-| `hyper list`               | List registry components.                                  |
-| `hyper search <query>`     | Search registry components by name or tag.                 |
-| `hyper diff <component>`   | Show local edits against the upstream registry version.    |
-| `hyper update <component>` | Update a local component while preserving diff visibility. |
-| `hyper remove <component>` | Delete a component.                                        |
+| Command                    | Description                                                               |
+| -------------------------- | ------------------------------------------------------------------------- |
+| `hyper add <component...>` | Copy source-owned components into `src/hyper/`.                           |
+| `hyper list`               | List registry components.                                                 |
+| `hyper search <query>`     | Search registry components by name or tag.                                |
+| `hyper diff <component>`   | Show local edits, missing files, and obsolete files against the registry. |
+| `hyper update <component>` | Update a local component, removing unmodified files no longer shipped.    |
+| `hyper remove <component>` | Delete a component and prune empty component directories.                 |
+| `hyper doctor`             | Check toolchain, config, drift, and untracked files in component dirs.    |
 
-`hyper add`, `hyper update`, and `hyper remove` do nothing when a file you changed would be lost. They list those files; pass `--force` to go ahead.
+`hyper add`, `hyper update`, and `hyper remove` reconcile files against `hyper.lock.json` before touching disk. Unmodified files that a newer component version no longer ships are removed automatically (and empty subdirectories under `baseDir` are pruned). If any file you edited locally would be overwritten or removed, the command stops without modifying files or `hyper.lock.json`, lists the conflicting paths, and tells you how to inspect them with `hyper diff` or proceed with `--force`. `--dry-run` (including `--dry-run --json`) runs the same preflight and previews planned writes, removals, and conflicts.
+
+If an earlier upgrade left untracked files inside `src/hyper/<component>/` that are no longer listed in `hyper.lock.json`, `hyper doctor` surfaces them as a non-fatal warning so you can review and delete them safely.
 
 If the registry can't be reached, the CLI uses the copy it came with. It never replaces a component with an older version. To go back, remove it first.
 

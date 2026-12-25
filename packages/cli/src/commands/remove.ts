@@ -6,12 +6,16 @@
  * depends on, or whose files were edited (unless `--force` is passed).
  */
 
-import { readFile, readdir, rm } from "node:fs/promises"
-import { dirname, sep } from "node:path"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { createRegistryClient, resolveSafeProjectPath, sha256 } from "../registry/index.ts"
-import { createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
+import {
+  type RemovalCandidate,
+  collectOwnedPaths,
+  createRegistryClient,
+  executeFileRemovals,
+  planFileRemovals,
+} from "../registry/index.ts"
+import { createUI, isCancel, resolveMode, sanitizeTerminal, suggest } from "../ui/index.ts"
 
 export async function runRemove(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
@@ -110,48 +114,46 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
   }
 
   const cwd = process.cwd()
-  const filesToRemove: { readonly rel: string; readonly abs: string }[] = []
-  const unsafePaths: { readonly path: string; readonly component: string }[] = []
-  const edited: { path: string; component: string }[] = []
+  const remainingOwned = collectOwnedPaths(lock.components, targetSet)
+  const candidates: RemovalCandidate[] = []
   for (const name of targets) {
     const entry = lock.components[name]!
     for (const f of entry.files) {
-      const abs = await resolveSafeProjectPath(cwd, f.path)
-      if (abs === null) {
-        unsafePaths.push({ path: f.path, component: name })
-        continue
-      }
-      filesToRemove.push({ rel: f.path, abs })
-      const contents = await readFile(abs, "utf8").catch(() => null)
-      if (contents !== null && (await sha256(contents)) !== f.sha256) {
-        edited.push({ path: f.path, component: name })
-      }
+      candidates.push({ component: name, path: f.path, sha256: f.sha256 })
     }
   }
 
-  if (unsafePaths.length > 0) {
+  const plan = await planFileRemovals(candidates, {
+    cwd,
+    ownedPaths: remainingOwned,
+    force,
+  })
+
+  if (plan.unsafePaths.length > 0) {
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ error: "unsafe-lockfile-paths", paths: unsafePaths }, null, 2))
+      console.log(
+        JSON.stringify({ error: "unsafe-lockfile-paths", paths: plan.unsafePaths }, null, 2),
+      )
     } else {
-      ui.error("Refusing to remove paths outside the project root", {
-        detail: unsafePaths.map((p) => `${p.path} (${p.component})`).join(", "),
+      ui.error("Refusing to remove protected or unsafe paths outside the project root", {
+        detail: plan.unsafePaths.map((p) => `${p.path} (${p.component})`).join(", "),
         hint: "Inspect hyper.lock.json for tampered or corrupted file paths.",
       })
     }
     return 1
   }
 
-  if (edited.length > 0 && !force) {
+  if (plan.conflicts.length > 0) {
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ error: "conflicts", conflicts: edited }, null, 2))
+      console.log(JSON.stringify({ error: "conflicts", conflicts: plan.conflicts }, null, 2))
       return 1
     }
     ui.error("Remove blocked by local modifications", {
       hint: `Inspect with ${ui.err.cmd("hyper diff")} or delete them anyway with ${ui.err.cmd("hyper remove --force")}.`,
     })
-    for (const f of edited) {
+    for (const f of plan.conflicts) {
       console.error(
-        `  ${ui.err.yellow(ui.err.sym.warn)} ${f.path}  ${ui.err.dim(`(${f.component})`)}`,
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${sanitizeTerminal(f.path)}  ${ui.err.dim(`(${f.component})`)}`,
       )
     }
     return 1
@@ -159,7 +161,7 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
 
   if (mode.interactive && !dryRun && !mode.consent) {
     const ok = await ui.confirm({
-      message: `Remove ${targets.join(", ")} (${filesToRemove.length} file(s))?`,
+      message: `Remove ${targets.join(", ")} (${plan.removals.length} file(s))?`,
       initialValue: false,
     })
     if (isCancel(ok) || !ok) {
@@ -168,31 +170,14 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
     }
   }
 
-  const dirsToPrune = new Set<string>()
   if (!dryRun) {
-    for (const file of filesToRemove) {
-      await rm(file.abs, { force: true })
-      dirsToPrune.add(dirname(file.abs))
-    }
-    // Clean up empty directories strictly under a symlink-safe baseDir inside cwd.
-    const baseAbs = await resolveSafeProjectPath(cwd, config.baseDir)
-    const basePrefix = baseAbs === null ? null : baseAbs.endsWith(sep) ? baseAbs : baseAbs + sep
-    for (const dir of [...dirsToPrune].sort((a, b) => b.length - a.length)) {
-      let cur = dir
-      while (basePrefix !== null && cur.startsWith(basePrefix)) {
-        const entries = await readdir(cur).catch(() => null)
-        if (!entries || entries.length > 0) break
-        await rm(cur, { recursive: true, force: true })
-        cur = dirname(cur)
-      }
-    }
-
+    await executeFileRemovals(plan.removals, { cwd, baseDir: config.baseDir })
     const remaining = { ...lock.components }
     for (const name of targets) delete remaining[name]
     await writeLock({ ...lock, components: remaining }, cwd)
   }
 
-  const removedRelPaths = filesToRemove.map((f) => f.rel)
+  const removedRelPaths = plan.removals.map((f) => f.path)
   if (isJson(args.flags)) {
     console.log(JSON.stringify({ removed: targets, files: removedRelPaths, dryRun }, null, 2))
     return 0
@@ -202,7 +187,7 @@ export async function runRemove(args: ParsedArgs): Promise<number> {
   const tag = dryRun ? s.yellow("(dry-run) ") : ""
   console.log(`${tag}${s.green(s.sym.ok)} ${s.bold("removed:")} ${s.cyan(targets.join(", "))}`)
   for (const rel of removedRelPaths.slice(0, 25)) {
-    console.log(`  ${s.red("-")} ${rel}`)
+    console.log(`  ${s.red("-")} ${sanitizeTerminal(rel)}`)
   }
   if (removedRelPaths.length > 25) {
     console.log(`  ${s.dim(`… (${removedRelPaths.length - 25} more)`)}`)

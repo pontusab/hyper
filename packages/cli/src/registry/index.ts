@@ -1,10 +1,28 @@
 /** Public surface for the registry client + applier. */
 
 export { applyComponents, compareVersions, readLocalFile, resolveDeps, sha256 } from "./apply.ts"
-export type { ApplyOptions, ApplyOutcome } from "./apply.ts"
+export type { ApplyConflict, ApplyOptions, ApplyOutcome } from "./apply.ts"
 export { createRegistryClient, RegistryError } from "./client.ts"
 export type { RegistryClient, RegistryClientOptions } from "./client.ts"
 export {
+  collectOwnedPaths,
+  executeFileRemovals,
+  findUntrackedComponentFiles,
+  planFileRemovals,
+  pruneEmptyDirs,
+  unlinkPlannedRemovals,
+} from "./ownership.ts"
+export type {
+  PlannedRemoval,
+  RemovalCandidate,
+  RemovalConflict,
+  RemovalPlan,
+  UnsafeManagedPath,
+  UntrackedComponentFiles,
+} from "./ownership.ts"
+export {
+  isDeniedControlPath,
+  normalizeProjectRelPath,
   resolveProjectPath,
   resolveSafeProjectPath,
   resolveTarget,

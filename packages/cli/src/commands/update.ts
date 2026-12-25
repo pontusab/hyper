@@ -5,14 +5,19 @@
  * Flags:
  *   --check     Check for available updates without writing (exits 1 if updates exist)
  *   --dry-run   Preview updates without writing
- *   --force     Overwrite locally edited files
+ *   --force     Overwrite or remove locally edited files
  *   --yes, -y   Apply updates without confirmation prompt
  *   --json      Machine-readable JSON output
  */
 
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
-import { applyComponents, compareVersions, createRegistryClient } from "../registry/index.ts"
+import {
+  type ApplyOutcome,
+  applyComponents,
+  compareVersions,
+  createRegistryClient,
+} from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, sanitizeTerminal, suggest } from "../ui/index.ts"
 
 export async function runUpdate(args: ParsedArgs): Promise<number> {
@@ -120,11 +125,6 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
     return 1
   }
 
-  if (isJson(args.flags) && dryRun) {
-    console.log(JSON.stringify({ candidates, dryRun: true }, null, 2))
-    return 0
-  }
-
   if (mode.interactive && !dryRun && !mode.consent) {
     ui.table(
       ["component", "current", "latest"],
@@ -142,29 +142,54 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
     }
   }
 
-  const outcome = await applyComponents(
-    candidates.map((c) => c.name),
-    {
-      cwd: process.cwd(),
-      config,
-      client,
-      lock,
-      force,
-      dryRun,
-    },
-  )
+  let outcome: ApplyOutcome
+  try {
+    outcome = await applyComponents(
+      candidates.map((c) => c.name),
+      {
+        cwd: process.cwd(),
+        config,
+        client,
+        lock,
+        force,
+        dryRun,
+      },
+    )
+  } catch (err) {
+    const msg = (err as Error).message
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: msg }))
+    } else {
+      ui.error(msg)
+    }
+    return 1
+  }
 
   if (outcome.conflicts.length > 0) {
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ error: "conflicts", conflicts: outcome.conflicts }, null, 2))
+      console.log(
+        JSON.stringify(
+          {
+            error: "conflicts",
+            conflicts: outcome.conflicts,
+            ...(dryRun && { dryRun: true }),
+          },
+          null,
+          2,
+        ),
+      )
       return 1
     }
     ui.error("Update blocked by local modifications", {
       hint: `Inspect with ${ui.err.cmd("hyper diff")} or overwrite with ${ui.err.cmd("hyper update --force")}.`,
     })
     for (const c of outcome.conflicts) {
+      const detail =
+        c.reason === "obsolete-modified"
+          ? `(${c.component} — edited, removed in new version)`
+          : `(${c.component})`
       console.error(
-        `  ${ui.err.yellow(ui.err.sym.warn)} ${c.path}  ${ui.err.dim(`(${c.component})`)}`,
+        `  ${ui.err.yellow(ui.err.sym.warn)} ${sanitizeTerminal(c.path)}  ${ui.err.dim(detail)}`,
       )
     }
     return 1
@@ -179,6 +204,7 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
         {
           updated: candidates,
           written: outcome.written,
+          removed: outcome.removed,
           ...(older.length > 0 && { older }),
           dryRun,
         },
@@ -195,9 +221,27 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       `  ${s.cyan(sanitizeTerminal(c.name))}  ${s.dim(sanitizeTerminal(c.from))} ${s.gray(s.sym.arrow)} ${s.green(sanitizeTerminal(c.to))}`,
     )
   }
+  if (dryRun) {
+    const previewItems = [
+      ...outcome.written.map((w) => ({
+        glyph: w.reason === "new" ? s.green("+") : s.yellow("~"),
+        path: w.path,
+      })),
+      ...outcome.removed.map((r) => ({ glyph: s.red("-"), path: r.path })),
+    ]
+    for (const item of previewItems.slice(0, 30)) {
+      console.log(`  ${item.glyph} ${sanitizeTerminal(item.path)}`)
+    }
+    if (previewItems.length > 30) {
+      console.log(`  ${s.dim(`… (${previewItems.length - 30} more)`)}`)
+    }
+  }
   const tag = dryRun ? s.yellow("(dry-run) ") : ""
+  const verb = dryRun ? "would be " : ""
+  const removedSuffix =
+    outcome.removed.length > 0 ? `, ${outcome.removed.length} obsolete file(s) ${verb}removed` : ""
   console.log(
-    `\n${tag}${s.green(s.sym.ok)} ${candidates.length} component(s) updated, ${outcome.written.length} file(s) ${dryRun ? "would be " : ""}written.`,
+    `\n${tag}${s.green(s.sym.ok)} ${candidates.length} component(s) updated, ${outcome.written.length} file(s) ${verb}written${removedSuffix}.`,
   )
   return 0
 }

@@ -30,10 +30,11 @@ import { resolveEntry } from "../entry.ts"
 import {
   compareVersions,
   createRegistryClient,
+  findUntrackedComponentFiles,
   resolveSafeProjectPath,
   sha256,
 } from "../registry/index.ts"
-import { createUI, resolveMode } from "../ui/index.ts"
+import { createUI, resolveMode, sanitizeTerminal } from "../ui/index.ts"
 import { formatShellPeerSpec, isValidPeerDep } from "./add.ts"
 
 type Status = "pass" | "warn" | "fail" | "fixed"
@@ -238,6 +239,19 @@ export async function runDoctor(args: ParsedArgs): Promise<number> {
         id: "components",
         status: "pass",
         message: `${installedNames.length} component(s) installed and clean (${installedNames.join(", ")})`,
+      })
+    }
+
+    const untracked = await findUntrackedComponentFiles(cwd, config.baseDir, lock)
+    if (untracked.length > 0) {
+      const files = untracked.flatMap((u) => u.files).map((p) => sanitizeTerminal(p))
+      const preview =
+        files.slice(0, 3).join(", ") + (files.length > 3 ? `, and ${files.length - 3} more` : "")
+      checks.push({
+        id: "untracked-files",
+        status: "warn",
+        message: `${files.length} untracked file(s) inside installed component directories (${preview})`,
+        fix: "Review and remove files not listed in hyper.lock.json if left over from an earlier upgrade",
       })
     }
 

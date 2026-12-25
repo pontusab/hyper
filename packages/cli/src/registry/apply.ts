@@ -6,19 +6,32 @@
  *
  *   - recursive `registryDeps` resolution (depth-first, deduplicated)
  *   - import rewriting per the user's alias
- *   - sha256-based drift detection: refuse to overwrite locally-modified
+ *   - sha256-based drift detection: refuse to overwrite or delete locally-modified
  *     files unless `--force` is set
- *   - atomic-ish lockfile updates: in-memory mutation of the lock object,
- *     a single write at the end
+ *   - obsolete-file reconciliation across the entire lockfile (shared-ownership safe)
+ *   - atomic-ish all-or-nothing preflight: zero writes, deletes, env edits, or lock
+ *     changes when any conflict or unsafe path is detected
  *   - peer-dependency reporting (returned to the caller)
  */
 
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
+import { lstat, mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { dirname } from "node:path"
 import type { HyperConfig, HyperLock, LockedComponent } from "../config/types.ts"
 import { type RegistryClient, RegistryError } from "./client.ts"
 import { mergeEnvFile } from "./env-writer.ts"
-import { resolveSafeProjectPath, resolveTarget, rewriteFile } from "./rewrite.ts"
+import {
+  type RemovalCandidate,
+  collectOwnedPaths,
+  planFileRemovals,
+  pruneEmptyDirs,
+  unlinkPlannedRemovals,
+} from "./ownership.ts"
+import {
+  normalizeProjectRelPath,
+  resolveSafeProjectPath,
+  resolveTarget,
+  rewriteFile,
+} from "./rewrite.ts"
 import type { RegistryComponent, RegistryFile } from "./types.ts"
 
 export interface ApplyOptions {
@@ -32,16 +45,24 @@ export interface ApplyOptions {
   readonly version?: string
 }
 
+export interface ApplyConflict {
+  readonly path: string
+  readonly component: string
+  readonly reason: "modified" | "obsolete-modified"
+}
+
 export interface ApplyOutcome {
   /** Files written or that would have been written (dry run). */
   readonly written: readonly { path: string; component: string; reason: "new" | "updated" }[]
+  /** Obsolete files removed or that would have been removed (dry run). */
+  readonly removed: readonly { path: string; component: string }[]
   /** Files unchanged (already match the registry). */
   readonly unchanged: readonly { path: string; component: string }[]
   /** Files that conflict (local-modified, no --force). */
-  readonly conflicts: readonly { path: string; component: string }[]
+  readonly conflicts: readonly ApplyConflict[]
   /** Components touched, in install order (deps first). */
   readonly components: readonly RegistryComponent[]
-  /** Updated lock — caller persists with `writeLock`. */
+  /** Updated lock — caller persists with `writeLock`. Original lock when conflicts exist. */
   readonly lock: HyperLock
   /** Peer deps surfaced after install. */
   readonly peerDeps: Readonly<Record<string, string>>
@@ -111,6 +132,11 @@ async function readIfExists(path: string): Promise<string | null> {
   }
 }
 
+async function isSameInode(a: string, b: string): Promise<boolean> {
+  const [sa, sb] = await Promise.all([lstat(a).catch(() => null), lstat(b).catch(() => null)])
+  return sa !== null && sb !== null && sa.dev === sb.dev && sa.ino === sb.ino
+}
+
 export async function sha256(s: string): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(s))
   return Array.from(new Uint8Array(buf))
@@ -142,13 +168,18 @@ export async function applyComponents(
 
   const written: { path: string; component: string; reason: "new" | "updated" }[] = []
   const unchanged: { path: string; component: string }[] = []
-  const conflicts: { path: string; component: string }[] = []
+  const conflicts: ApplyConflict[] = []
   const peerDeps: Record<string, string> = {}
   const optionalPeerDeps: Record<string, string> = {}
   const warnings: string[] = []
   // Written at the end, and only without conflicts: components are tested as a set, so a new
   // `cors` next to an old `core` could break the app.
   const pending: { abs: string; contents: string }[] = []
+  const pendingByPath = new Map<string, { abs: string; contents: string }>()
+  const plannedFilesByPath = new Map<
+    string,
+    { readonly abs: string; readonly component: string; readonly contents: string }
+  >()
 
   const componentsByName: Record<string, LockedComponent> = Object.assign(
     Object.create(null),
@@ -164,6 +195,58 @@ export async function applyComponents(
     return installed !== undefined && compareVersions(c.version, installed.version) < 0
   }
 
+  const activeBatchNames = new Set(components.filter((c) => !isOlder(c)).map((c) => c.name))
+
+  // Index locked hashes across the active batch so files handed off from component A to B
+  // in the same upgrade reconcile cleanly without false conflicts.
+  const batchLockedHashes = new Map<string, Set<string>>()
+  const batchLockedHashesLower = new Map<
+    string,
+    { readonly relPath: string; readonly sha256: string }[]
+  >()
+  for (const name of activeBatchNames) {
+    const prev = getLocked(name)
+    if (!prev) continue
+    for (const lf of prev.files) {
+      const norm = normalizeProjectRelPath(lf.path)
+      if (norm === null) continue
+      let hashes = batchLockedHashes.get(norm)
+      if (!hashes) {
+        hashes = new Set()
+        batchLockedHashes.set(norm, hashes)
+      }
+      hashes.add(lf.sha256)
+      const lower = norm.toLowerCase()
+      let lowerList = batchLockedHashesLower.get(lower)
+      if (!lowerList) {
+        lowerList = []
+        batchLockedHashesLower.set(lower, lowerList)
+      }
+      lowerList.push({ relPath: norm, sha256: lf.sha256 })
+    }
+  }
+
+  const matchesBatchLockHash = async (
+    relPath: string,
+    abs: string,
+    existingHash: string,
+  ): Promise<boolean> => {
+    if (batchLockedHashes.get(relPath)?.has(existingHash)) return true
+    // On case-insensitive filesystems (e.g. macOS APFS), a case-only rename (`Foo.ts` -> `foo.ts`)
+    // reads the old inode at the new path. Verify inode equality before matching its old hash.
+    const sameCaseCandidates = batchLockedHashesLower.get(relPath.toLowerCase())
+    if (!sameCaseCandidates) return false
+    for (const cand of sameCaseCandidates) {
+      if (cand.relPath === relPath || cand.sha256 !== existingHash) continue
+      const candAbs = await resolveSafeProjectPath(opts.cwd, cand.relPath)
+      if (candAbs !== null && (await isSameInode(abs, candAbs))) return true
+    }
+    return false
+  }
+
+  const plannedOwnedPaths = collectOwnedPaths(opts.lock.components, activeBatchNames)
+  const obsoleteCandidates: RemovalCandidate[] = []
+
   for (const c of components) {
     if (isOlder(c)) {
       const { version } = getLocked(c.name)!
@@ -176,6 +259,7 @@ export async function applyComponents(
     Object.assign(optionalPeerDeps, c.optionalPeerDeps)
 
     const lockedFiles: { path: string; sha256: string }[] = []
+    const plannedForComponent = new Set<string>()
 
     for (const f of c.files) {
       if (
@@ -195,6 +279,9 @@ export async function applyComponents(
         )
       }
 
+      plannedForComponent.add(relPath)
+      plannedOwnedPaths.add(relPath)
+
       const rewritten = resolved.rewriteImports
         ? rewriteFile(f.contents, {
             alias: opts.config.alias,
@@ -204,6 +291,7 @@ export async function applyComponents(
           })
         : f.contents
       const newHash = await sha256(rewritten)
+      plannedFilesByPath.set(relPath, { abs, component: c.name, contents: rewritten })
 
       const existing = await readIfExists(abs)
       if (existing !== null) {
@@ -214,26 +302,44 @@ export async function applyComponents(
           continue
         }
         // The file exists and differs.
-        const lockedHash = getLocked(c.name)?.files.find((lf) => lf.path === relPath)?.sha256
-        const isUpdate = lockedHash === existingHash
+        const isUpdate = await matchesBatchLockHash(relPath, abs, existingHash)
         // Overwrite unmodified locked files; treat user edits as conflicts unless --force.
         if (!isUpdate && !opts.force) {
-          conflicts.push({ path: relPath, component: c.name })
+          conflicts.push({ path: relPath, component: c.name, reason: "modified" })
           continue
         }
-        pending.push({ abs, contents: rewritten })
+        const op = { abs, contents: rewritten }
+        pending.push(op)
+        pendingByPath.set(relPath, op)
         written.push({ path: relPath, component: c.name, reason: "updated" })
         lockedFiles.push({ path: relPath, sha256: newHash })
         continue
       }
 
       // Net-new file.
-      pending.push({ abs, contents: rewritten })
+      const op = { abs, contents: rewritten }
+      pending.push(op)
+      pendingByPath.set(relPath, op)
       written.push({ path: relPath, component: c.name, reason: "new" })
       lockedFiles.push({ path: relPath, sha256: newHash })
     }
 
-    // Only update the lock entry if no conflicts blocked installs for this component.
+    // Collect previously locked files that this component no longer ships.
+    const prevLocked = getLocked(c.name)
+    if (prevLocked) {
+      for (const oldFile of prevLocked.files) {
+        const normOld = normalizeProjectRelPath(oldFile.path)
+        if (normOld === null || !plannedForComponent.has(normOld)) {
+          obsoleteCandidates.push({
+            component: c.name,
+            path: oldFile.path,
+            sha256: oldFile.sha256,
+          })
+        }
+      }
+    }
+
+    // Only update the lock entry if no write conflicts blocked installs for this component.
     const componentConflicts = conflicts.filter((x) => x.component === c.name)
     if (componentConflicts.length === 0) {
       const entry: LockedComponent = {
@@ -246,18 +352,73 @@ export async function applyComponents(
     }
   }
 
+  // Reconcile obsolete files against the complete final ownership set before touching disk.
+  const removalPlan = await planFileRemovals(obsoleteCandidates, {
+    cwd: opts.cwd,
+    ownedPaths: plannedOwnedPaths,
+    force: opts.force,
+  })
+
+  if (removalPlan.unsafePaths.length > 0) {
+    const first = removalPlan.unsafePaths[0]!
+    throw new Error(
+      `Refusing to remove "${first.path}" for "${first.component}": path is protected, escapes project root, or traverses a symlink.`,
+    )
+  }
+
+  for (const c of removalPlan.conflicts) {
+    conflicts.push({ path: c.path, component: c.component, reason: "obsolete-modified" })
+  }
+
+  // On case-insensitive filesystems, if an obsolete path shares an inode with a newly owned
+  // case-renamed file that had identical contents (marked unchanged), ensure the new path is
+  // written back after the old path is unlinked.
+  if (removalPlan.removals.length > 0 && conflicts.length === 0) {
+    const plannedByLower = new Map<string, string>()
+    for (const relPath of plannedFilesByPath.keys()) {
+      plannedByLower.set(relPath.toLowerCase(), relPath)
+    }
+    for (const rem of removalPlan.removals) {
+      const matchRel = plannedByLower.get(rem.path.toLowerCase())
+      if (!matchRel || matchRel === rem.path || pendingByPath.has(matchRel)) continue
+      const target = plannedFilesByPath.get(matchRel)
+      if (!target) continue
+      if (await isSameInode(rem.abs, target.abs)) {
+        const op = { abs: target.abs, contents: target.contents }
+        pending.push(op)
+        pendingByPath.set(matchRel, op)
+        const idx = unchanged.findIndex(
+          (u) => u.path === matchRel && u.component === target.component,
+        )
+        if (idx !== -1) unchanged.splice(idx, 1)
+        written.push({ path: matchRel, component: target.component, reason: "updated" })
+      }
+    }
+  }
+
+  const removed = removalPlan.removals.map(({ path, component }) => ({ path, component }))
+
   if (!opts.dryRun && conflicts.length === 0) {
+    // Unlink obsolete files first (safe for case-only renames), write new/updated files next,
+    // and prune newly empty directories strictly under `baseDir` last.
+    const dirsToPrune = await unlinkPlannedRemovals(removalPlan.removals)
     for (const { abs, contents } of pending) {
       await mkdir(dirname(abs), { recursive: true })
       await writeFile(abs, contents)
     }
+    if (dirsToPrune.size > 0) {
+      await pruneEmptyDirs(dirsToPrune, opts.cwd, opts.config.baseDir)
+    }
   }
 
-  const lock: HyperLock = {
-    schema: 1,
-    registryUrl: opts.config.registryUrl,
-    components: componentsByName,
-  }
+  const lock: HyperLock =
+    conflicts.length > 0
+      ? opts.lock
+      : {
+          schema: 1,
+          registryUrl: opts.config.registryUrl,
+          components: componentsByName,
+        }
 
   // Skip conflicted components so partial installs never write secrets; first declaration wins.
   const conflictedNames = new Set(conflicts.map((x) => x.component))
@@ -278,6 +439,7 @@ export async function applyComponents(
 
   return {
     written,
+    removed,
     unchanged,
     conflicts,
     components,
