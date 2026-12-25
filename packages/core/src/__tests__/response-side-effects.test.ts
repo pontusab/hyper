@@ -618,4 +618,51 @@ describe("audit regressions: sub-app isolation, route.derive context, static hea
       invoke(api, { method: "GET", path: "/p/:toString", params: {} }),
     ).rejects.toMatchObject({ code: "missing_path_param" })
   })
+
+  test("direct-header fast path preserves multi-value cookies, strips server, and honors custom content-type", async () => {
+    const api = app({
+      routes: [
+        route.get("/text").handle(({ responseHeaders, cookies }) => {
+          responseHeaders.set("x-powered-by", "custom")
+          responseHeaders.set("server", "should-be-stripped")
+          responseHeaders.set("content-type", "text/csv; charset=utf-8")
+          cookies().set("a", "1")
+          cookies().set("b", "2")
+          return "a,b\n1,2"
+        }),
+        route.get("/json").handle(({ responseHeaders, cookies }) => {
+          responseHeaders.set("x-custom", "yes")
+          responseHeaders.set("server", "should-be-stripped")
+          responseHeaders.set("content-type", "application/vnd.api+json")
+          responseHeaders.set("x-content-type-options", "custom")
+          cookies().set("s1", "v1")
+          cookies().set("s2", "v2")
+          return { ok: true }
+        }),
+      ],
+    })
+
+    const rText = await api.fetch(new Request("http://local/text"))
+    expect(rText.status).toBe(200)
+    expect(await rText.text()).toBe("a,b\n1,2")
+    expect(rText.headers.get("x-powered-by")).toBe("custom")
+    expect(rText.headers.get("server")).toBeNull()
+    expect(rText.headers.get("content-type")).toBe("text/csv; charset=utf-8")
+    expect(rText.headers.get("x-content-type-options")).toBe("nosniff")
+    const textCookies = rText.headers.getSetCookie()
+    expect(textCookies.some((c) => c.startsWith("a=1"))).toBe(true)
+    expect(textCookies.some((c) => c.startsWith("b=2"))).toBe(true)
+
+    const rJson = await api.fetch(new Request("http://local/json"))
+    expect(rJson.status).toBe(200)
+    expect(await rJson.json()).toEqual({ ok: true })
+    expect(rJson.headers.get("x-custom")).toBe("yes")
+    expect(rJson.headers.get("server")).toBeNull()
+    expect(rJson.headers.get("content-type")).toBe("application/vnd.api+json")
+    expect(rJson.headers.get("x-content-type-options")).toBe("custom")
+    expect(rJson.headers.get("x-frame-options")).toBe("DENY")
+    const jsonCookies = rJson.headers.getSetCookie()
+    expect(jsonCookies.some((c) => c.startsWith("s1=v1"))).toBe(true)
+    expect(jsonCookies.some((c) => c.startsWith("s2=v2"))).toBe(true)
+  })
 })

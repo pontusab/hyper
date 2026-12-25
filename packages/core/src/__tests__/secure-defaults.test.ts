@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { app, createError, route } from "../index.ts"
+import { PrototypePollutionError, assertSafeJson } from "../security/defaults.ts"
 
 describe("secure-defaults :: method-override guard", () => {
   const a = app({ routes: [route.get("/x").handle(() => ({ ok: true }))] })
@@ -101,5 +102,23 @@ describe("secure-defaults :: per-route + global request timeout", () => {
     })
     const res = await a.fetch(new Request("http://local/boom"))
     expect(res.status).toBe(418)
+  })
+})
+
+describe("secure-defaults :: assertSafeJson single-pass validation", () => {
+  test("rejects payloads deeper than maxDepth and forbidden prototype keys at any depth", () => {
+    expect(() => assertSafeJson({ a: { b: { c: 1 } } }, 3, true)).not.toThrow()
+    expect(() => assertSafeJson({ a: { b: { c: { d: 1 } } } }, 3, true)).toThrow(/maximum depth/)
+    expect(() =>
+      assertSafeJson(JSON.parse('{"nested":{"__proto__":{"polluted":true}}}'), 5, true),
+    ).toThrow(PrototypePollutionError)
+    expect(() => assertSafeJson({ nested: [{ constructor: {} }] }, 5, true)).toThrow(
+      PrototypePollutionError,
+    )
+    expect(() => assertSafeJson({ nested: { __proto__: {} } }, 5, false)).not.toThrow()
+    expect(() => assertSafeJson({ a: { b: { c: 1 } } }, 2, false)).toThrow(/maximum depth/)
+    expect(() => assertSafeJson(JSON.parse('{"a":{"b":{"__proto__":1}}}'), 0, true)).toThrow(
+      PrototypePollutionError,
+    )
   })
 })

@@ -39,7 +39,7 @@ export function prebakedJsonHeaders(): Headers {
   return (jsonHeaders ??= prebakedTyped("application/json; charset=utf-8"))
 }
 
-function prebakedTextHeaders(): Headers {
+export function prebakedTextHeaders(): Headers {
   return (textHeaders ??= prebakedTyped("text/plain; charset=utf-8"))
 }
 
@@ -321,9 +321,11 @@ export function copyHeadersSafe(from: Headers, to: Headers): void {
   from.forEach((v, k) => {
     if (k !== "server" && k !== "set-cookie") to.set(k, v)
   })
-  const sc = from.getSetCookie?.()
-  if (sc !== undefined) {
-    for (let i = 0; i < sc.length; i++) to.append("set-cookie", sc[i]!)
+  if (from.has("set-cookie")) {
+    const sc = from.getSetCookie?.()
+    if (sc !== undefined) {
+      for (let i = 0; i < sc.length; i++) to.append("set-cookie", sc[i]!)
+    }
   }
 }
 

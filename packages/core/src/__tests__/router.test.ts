@@ -7,7 +7,7 @@
  */
 
 import { describe, expect, test } from "bun:test"
-import { Router } from "../runtime/router.ts"
+import { Router, shadowedPaths } from "../runtime/router.ts"
 import type { Route } from "../types.ts"
 
 function fakeRoute(method: "GET" | "POST", path: string, id: string): Route {
@@ -146,5 +146,16 @@ describe("router: intra-segment params", () => {
     const r = new Router()
     r.add(fakeRoute("GET", "/r/:slug.json", "m"))
     expect(r.find("HEAD", "/r/cors.json")?.route.id).toBe("m")
+  })
+
+  test("shadowedPaths handles single-use iterators such as Map.prototype.keys()", () => {
+    const groups = new Map<string, number>([
+      ["/r/:slug.json", 1],
+      ["/r/:name", 2],
+      ["/static", 3],
+    ])
+    const shadowed = shadowedPaths(groups.keys())
+    expect(shadowed.has("/r/:name")).toBe(true)
+    expect(shadowed.has("/static")).toBe(false)
   })
 })

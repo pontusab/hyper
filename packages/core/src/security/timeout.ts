@@ -57,39 +57,79 @@ export function timeoutError(ms: number): HyperError {
   })
 }
 
-export function withTimeout<T>(promise: PromiseLike<T>, ms: number): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    if (ms < 1000) {
-      const t = setTimeout(() => reject(timeoutError(ms)), ms)
-      unref(t)
-      Promise.resolve(promise).then(
-        (v) => (clearTimeout(t), resolve(v)),
-        (e) => (clearTimeout(t), reject(e)),
-      )
-      return
-    }
-    const entry: TimeoutEntry = {
-      deadline: Date.now() + ms,
-      ms,
-      expire: reject,
-      prev: null,
-      next: head,
-      done: false,
-    }
-    if (head) head.prev = entry
-    head = entry
-    startWheel()
-    const finish = (cb: () => void): void => {
-      if (entry.done) return
-      entry.done = true
-      unlink(entry)
-      cb()
+function settleEntry(entry: TimeoutEntry): boolean {
+  if (entry.done) return false
+  entry.done = true
+  unlink(entry)
+  return true
+}
+
+function runWithDeadline<T>(
+  promise: PromiseLike<T>,
+  ms: number,
+  onValue: (value: T) => void,
+  onError: (err: unknown) => void,
+): void {
+  if (ms < 1000) {
+    let done = false
+    const t = setTimeout(() => {
+      if (done) return
+      done = true
+      onError(timeoutError(ms))
+    }, ms)
+    unref(t)
+    const finish = (): boolean => {
+      if (done) return false
+      done = true
+      clearTimeout(t)
+      return true
     }
     Promise.resolve(promise).then(
-      (v) => finish(() => resolve(v)),
-      (e) => finish(() => reject(e)),
+      (v) => {
+        if (finish()) onValue(v)
+      },
+      (e) => {
+        if (finish()) onError(e)
+      },
     )
-  })
+    return
+  }
+  const entry: TimeoutEntry = {
+    deadline: Date.now() + ms,
+    ms,
+    expire: onError,
+    prev: null,
+    next: head,
+    done: false,
+  }
+  if (head) head.prev = entry
+  head = entry
+  if (wheel === null) startWheel()
+  Promise.resolve(promise).then(
+    (v) => {
+      if (settleEntry(entry)) onValue(v)
+    },
+    (e) => {
+      if (settleEntry(entry)) onError(e)
+    },
+  )
+}
+
+export function withTimeout<T>(promise: PromiseLike<T>, ms: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => runWithDeadline(promise, ms, resolve, reject))
+}
+
+function invokeErr<R>(
+  err: unknown,
+  onErr: (err: unknown) => R | PromiseLike<R>,
+  resolve: (value: R | PromiseLike<R>) => void,
+  reject: (reason?: unknown) => void,
+): void {
+  try {
+    resolve(onErr(err))
+  } catch (e) {
+    reject(e)
+  }
 }
 
 /** Settle a thenable with `onOk`/`onErr` and an optional deadline (`ms <= 0` disables it). */
@@ -99,11 +139,27 @@ export function settle<T, R>(
   onOk: (value: T) => R | PromiseLike<R>,
   onErr: (err: unknown) => R | PromiseLike<R>,
 ): Promise<R> {
-  return (ms > 0 ? withTimeout(promise, ms) : Promise.resolve(promise)).then((value) => {
-    try {
-      return onOk(value)
-    } catch (e) {
-      return onErr(e)
-    }
-  }, onErr)
+  if (ms <= 0) {
+    return Promise.resolve(promise).then((value) => {
+      try {
+        return onOk(value)
+      } catch (e) {
+        return onErr(e)
+      }
+    }, onErr)
+  }
+  return new Promise<R>((resolve, reject) =>
+    runWithDeadline(
+      promise,
+      ms,
+      (value) => {
+        try {
+          resolve(onOk(value))
+        } catch (e) {
+          invokeErr(e, onErr, resolve, reject)
+        }
+      },
+      (err) => invokeErr(err, onErr, resolve, reject),
+    ),
+  )
 }

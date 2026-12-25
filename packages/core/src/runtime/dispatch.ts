@@ -12,6 +12,8 @@ import {
   initText200,
   isPlainJsonObject,
   jsonInitForStatus,
+  prebakedJsonHeaders,
+  prebakedTextHeaders,
 } from "../http/response.ts"
 import { parseQueryFromRawUrl, urlHasQueryKey } from "../http/url.ts"
 import {
@@ -23,7 +25,7 @@ import {
 } from "../schema/standard.ts"
 import {
   type SecurityDefaults,
-  applyDefaultHeaders,
+  applyDefaultHeadersDirect,
   findMethodOverrideHeader,
 } from "../security/defaults.ts"
 import { HyperError, asHyperError } from "../security/error.ts"
@@ -63,7 +65,7 @@ export function createRuntimeConfig(
     hstsEnv: s.hstsEnv,
     rejectProtoKeys: s.rejectProtoKeys,
     maxJsonDepth: s.maxJsonDepth,
-    checkUrl: s.rejectMethodOverride || s.hstsEnv !== false,
+    checkUrl: s.rejectMethodOverride || (s.headers && s.hstsEnv !== false),
     hooks,
     formatError,
   }
@@ -110,6 +112,17 @@ export function prepareRoute(route: Route, security: SecurityDefaults): Prepared
   }
 }
 
+function finalizeOutput(
+  v: HandlerReturn,
+  https: boolean,
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  ictx: RequestContext | undefined,
+): Response {
+  const res = finalize(coerce(v, rt.useHeaders), https, rt, cr.headers, cr.hasMiddleware)
+  return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
+}
+
 /** Finalize sync or async handler output on the zero-overhead fast path. */
 export function finishOutput(
   out: HandlerReturn | Promise<HandlerReturn>,
@@ -120,22 +133,34 @@ export function finishOutput(
   ictx?: RequestContext,
 ): Response | Promise<Response> {
   const useHeaders = rt.useHeaders
-  const hasSideEffects = ictx !== undefined && ictx.hasResponseSideEffects
-  if (!https && cr.headers === null && !cr.hasMiddleware && !hasSideEffects) {
+  if (!https && cr.headers === null && !cr.hasMiddleware) {
+    const hasSideEffects = ictx !== undefined && ictx.hasResponseSideEffects
     if (typeof out === "string") {
+      if (hasSideEffects) {
+        const headers = ictx.takeHeadersForResponse(
+          useHeaders ? prebakedTextHeaders() : undefined,
+          "text/plain; charset=utf-8",
+        )
+        if (headers !== null) return new Response(out, { headers })
+      }
       return useHeaders ? new Response(out, initText200()) : new Response(out)
     }
     if (out !== null && typeof out === "object" && isPlainJsonObject(out)) {
+      if (hasSideEffects) {
+        const headers = ictx.takeHeadersForResponse(useHeaders ? prebakedJsonHeaders() : undefined)
+        if (headers !== null) return Response.json(out, { headers })
+      }
       return useHeaders ? Response.json(out, initJson200()) : Response.json(out)
     }
   }
-  const finish = (v: HandlerReturn): Response => {
-    const res = finalize(coerce(v, useHeaders), https, rt, cr.headers, cr.hasMiddleware)
-    return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
-  }
   return isThenable<HandlerReturn>(out)
-    ? settle(out, cr.timeoutMs, finish, (e) => handleErrorSync(e, https, rt, false, req))
-    : finish(out)
+    ? settle(
+        out,
+        cr.timeoutMs,
+        (v) => finalizeOutput(v, https, rt, cr, ictx),
+        (e) => handleErrorSync(e, https, rt, false, req),
+      )
+    : finalizeOutput(out, https, rt, cr, ictx)
 }
 
 function applyCtxOverride(rec: Record<string, unknown>, req: Request): AppContext {
@@ -228,19 +253,16 @@ export function finalize(
   if (!mayMutate && overrides === null && !https && consumePrebakedFlag(res)) return res
   const emitHsts =
     https && rt.hstsEnv !== false && (process.env.NODE_ENV ?? "development") === rt.hstsEnv
+  const resHeaders = res.headers
   if (
     overrides === null &&
     !emitHsts &&
-    !res.headers.has("server") &&
-    res.headers.has("x-content-type-options")
+    !resHeaders.has("server") &&
+    resHeaders.has("x-content-type-options")
   ) {
     return res
   }
-  return applyDefaultHeaders(res, {
-    https,
-    emitHsts,
-    ...(overrides !== null && { overrides }),
-  })
+  return applyDefaultHeadersDirect(res, https, emitHsts, overrides ?? undefined)
 }
 
 const BUN_BODY_LIMIT = "Request body exceeded maxRequestBodySize"
@@ -322,9 +344,10 @@ export function rejectOverrideIfNeeded(
   qIdx: number,
   https: boolean,
   rt: RuntimeConfig,
+  headers: Headers = req.headers,
 ): Response | null {
   const which =
-    findMethodOverrideHeader(req.headers) ??
+    findMethodOverrideHeader(headers) ??
     (qIdx >= 0 && urlHasQueryKey(rawUrl, qIdx, "_method") ? "_method" : null)
   if (which === null) return null
   return finalize(

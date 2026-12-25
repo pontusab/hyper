@@ -47,6 +47,24 @@ export async function withRequestContextOverride<T>(
   }
 }
 
+function writeResponseSideEffects(
+  target: Headers,
+  extra: Headers | null,
+  cookies: readonly string[] | undefined,
+): void {
+  if (extra !== null) copyHeadersSafe(extra, target)
+  if (cookies) {
+    for (let i = 0; i < cookies.length; i++) target.append("set-cookie", cookies[i]!)
+  }
+}
+
+function takeCookies(e: LazyRequestExtras): string[] | undefined {
+  if (e.cookies === null) return undefined
+  const list = e.cookies.toSetCookieHeaders()
+  e.cookies = null
+  return list.length > 0 ? list : undefined
+}
+
 export class RequestContext implements InternalHandlerCtx {
   readonly req: Request
   params: Record<string, string>
@@ -54,7 +72,9 @@ export class RequestContext implements InternalHandlerCtx {
   readonly #staticCtx: AppContext
   #ctx: AppContext | null
   #query: unknown = QUERY_UNSET
-  #extra: LazyRequestExtras | null = null
+  // Stores `Headers` directly when only `responseHeaders` is touched (avoiding
+  // `LazyRequestExtras` allocation while keeping `RequestContext` within 7 fields).
+  #extra: Headers | LazyRequestExtras | null = null
 
   constructor(
     req: Request,
@@ -71,13 +91,17 @@ export class RequestContext implements InternalHandlerCtx {
   }
 
   #ensureExtra(): LazyRequestExtras {
-    return (this.#extra ??= {
+    const e = this.#extra
+    if (e !== null && !(e instanceof Headers)) return e
+    const box: LazyRequestExtras = {
       url: null,
       headers: undefined,
       hasHeaders: false,
-      responseHeaders: null,
+      responseHeaders: e,
       cookies: null,
-    })
+    }
+    this.#extra = box
+    return box
   }
 
   setParsedQuery(value: unknown): void {
@@ -118,7 +142,13 @@ export class RequestContext implements InternalHandlerCtx {
   }
 
   get responseHeaders(): Headers {
-    const e = this.#ensureExtra()
+    const e = this.#extra
+    if (e === null) {
+      const h = new Headers()
+      this.#extra = h
+      return h
+    }
+    if (e instanceof Headers) return e
     return (e.responseHeaders ??= new Headers())
   }
 
@@ -132,15 +162,47 @@ export class RequestContext implements InternalHandlerCtx {
   /** Fast check avoiding response header flushing when neither `responseHeaders` nor `cookies()` was touched. */
   get hasResponseSideEffects(): boolean {
     const e = this.#extra
-    return e !== null && (e.responseHeaders !== null || e.cookies !== null)
+    if (e === null) return false
+    return e instanceof Headers || e.responseHeaders !== null || e.cookies !== null
   }
 
   /** Discard any staged `responseHeaders` and `cookies()` mutations (e.g., on error paths). */
   clearResponseSideEffects(): void {
     const e = this.#extra
     if (e === null) return
+    if (e instanceof Headers) {
+      this.#extra = null
+      return
+    }
     e.responseHeaders = null
     e.cookies = null
+  }
+
+  /**
+   * Consume staged `responseHeaders` and `cookies()` into a single `Headers` instance
+   * ready to pass directly into `new Response(body, { headers })`.
+   * When `base` is provided, clones it in native C++ and layers user headers on top.
+   */
+  takeHeadersForResponse(base?: Headers, defaultContentType?: string): Headers | null {
+    const e = this.#extra
+    if (e === null) return null
+    const extra = e instanceof Headers ? ((this.#extra = null), e) : e.responseHeaders
+    const cookies = e instanceof Headers ? undefined : takeCookies(e)
+    if (extra === null && cookies === undefined) return null
+    if (!(e instanceof Headers)) e.responseHeaders = null
+
+    if (base !== undefined) {
+      const headers = new Headers(base)
+      writeResponseSideEffects(headers, extra, cookies)
+      return headers
+    }
+    const headers = extra ?? new Headers()
+    headers.delete("server")
+    if (defaultContentType !== undefined && !headers.has("content-type")) {
+      headers.set("content-type", defaultContentType)
+    }
+    if (cookies !== undefined) writeResponseSideEffects(headers, null, cookies)
+    return headers
   }
 
   /**
@@ -151,22 +213,17 @@ export class RequestContext implements InternalHandlerCtx {
   applyResponseSideEffects(res: Response): Response {
     const e = this.#extra
     if (e === null) return res
-    const extra = e.responseHeaders
-    const cookies = e.cookies?.toSetCookieHeaders()
-    if (extra === null && (!cookies || cookies.length === 0)) return res
-    e.responseHeaders = null
-    e.cookies = null
+    const extra = e instanceof Headers ? ((this.#extra = null), e) : e.responseHeaders
+    const cookies = e instanceof Headers ? undefined : takeCookies(e)
+    if (extra === null && cookies === undefined) return res
+    if (!(e instanceof Headers)) e.responseHeaders = null
 
-    const write = (target: Headers): void => {
-      if (extra !== null) copyHeadersSafe(extra, target)
-      if (cookies) for (let i = 0; i < cookies.length; i++) target.append("set-cookie", cookies[i]!)
-    }
     try {
-      write(res.headers)
+      writeResponseSideEffects(res.headers, extra, cookies)
       return res
     } catch {
       const headers = new Headers(res.headers)
-      write(headers)
+      writeResponseSideEffects(headers, extra, cookies)
       return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
     }
   }

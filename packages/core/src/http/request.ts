@@ -24,9 +24,9 @@ import {
   DEFAULT_BODY_LIMIT_BYTES,
   DEFAULT_MAX_JSON_DEPTH,
   PrototypePollutionError,
-  assertJsonDepth,
   assertJsonDepthText,
   assertNoProtoKeys,
+  assertSafeJson,
   isForbiddenJsonKey,
 } from "../security/defaults.ts"
 import { HyperError } from "../security/error.ts"
@@ -150,7 +150,7 @@ export async function parseJsonBody(req: Request, opts: ReadBodyOptions = {}): P
 
 /** True for `application/json` and structured suffixes like `application/vnd.api+json`. */
 export function isJsonType(contentType: string): boolean {
-  if (contentType === "application/json") return true
+  if (contentType === "application/json" || contentType.startsWith("application/json;")) return true
   const semi = contentType.indexOf(";")
   const type = (semi < 0 ? contentType : contentType.slice(0, semi)).trim().toLowerCase()
   return type === "application/json" || type.endsWith("+json")
@@ -257,14 +257,19 @@ function limitRawRequest(req: Request, maxBytes: number): Request {
 }
 
 function parseStrictContentLength(raw: string): number {
-  const s = raw.trim()
-  if (s.length === 0) return -1
-  for (let i = 0; i < s.length; i++) {
-    const c = s.charCodeAt(i)
-    if (c < 48 || c > 57) return -1
+  let start = 0
+  let end = raw.length
+  while (start < end && raw.charCodeAt(start) <= 32) start++
+  while (end > start && raw.charCodeAt(end - 1) <= 32) end--
+  if (start === end) return -1
+  let n = 0
+  for (let i = start; i < end; i++) {
+    const d = raw.charCodeAt(i) - 48
+    if (d < 0 || d > 9) return -1
+    n = n * 10 + d
+    if (!Number.isSafeInteger(n)) return -1
   }
-  const n = Number(s)
-  return Number.isSafeInteger(n) ? n : -1
+  return n
 }
 
 function handleParsedJsonPost(
@@ -280,9 +285,10 @@ function handleParsedJsonPost(
 ): Response | Promise<Response> {
   try {
     if (rt.maxJsonDepth > 0 && bodyBytes > rt.maxJsonDepth * 2) {
-      assertJsonDepth(parsed, rt.maxJsonDepth)
+      assertSafeJson(parsed, rt.maxJsonDepth, rt.rejectProtoKeys)
+    } else if (rt.rejectProtoKeys) {
+      assertNoProtoKeys(parsed)
     }
-    if (rt.rejectProtoKeys) assertNoProtoKeys(parsed)
     const fn = cr.handler
     if (bodyStandard !== null) {
       const r = bodyStandard.validate(parsed)
@@ -382,17 +388,17 @@ function compileJsonPost(
 
   return (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
+    const h = req.headers
     let https = false
     if (rt.checkUrl) {
       const rawUrl = req.url
       https = rt.hstsEnv !== false && isHttpsUrl(rawUrl)
       if (rt.rejectMethodOverride) {
-        const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt)
+        const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt, h)
         if (rej !== null) return rej
       }
     }
     const params = isParam ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-    const h = req.headers
     const ct = h.get("content-type")
     const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
     if (clHeader === null) return dispatchWithScope(cr, params, req, https, warmBooted)

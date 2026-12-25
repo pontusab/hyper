@@ -205,13 +205,16 @@ const shapeOf = (path: string): readonly SegmentShape[] =>
  * Returns Bun-native `:param` paths that a higher-precedence non-native pattern
  * (mixed-segment or wildcard) can match, so `buildBunRoutes` keeps them on `fetch()`.
  */
-export function shadowedPaths(paths: readonly string[]): ReadonlySet<string> {
+export function shadowedPaths(paths: Iterable<string>): ReadonlySet<string> {
   const ours: Array<readonly SegmentShape[]> = []
-  for (const p of paths) if (!isBunNativePath(p)) ours.push(shapeOf(p))
-  if (ours.length === 0) return EMPTY_SET
+  const paramPaths: string[] = []
+  for (const p of paths) {
+    if (!isBunNativePath(p)) ours.push(shapeOf(p))
+    else if (hasPathParams(p)) paramPaths.push(p)
+  }
+  if (ours.length === 0 || paramPaths.length === 0) return EMPTY_SET
   const native = new Map<string, readonly SegmentShape[]>()
-  for (const p of paths) if (hasPathParams(p) && isBunNativePath(p)) native.set(p, shapeOf(p))
-  if (native.size === 0) return EMPTY_SET
+  for (const p of paramPaths) native.set(p, shapeOf(p))
   const shadowed = new Set<string>()
   for (let i = 0; i < ours.length; i++) {
     for (const [path, shape] of native) {

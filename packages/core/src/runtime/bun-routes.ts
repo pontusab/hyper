@@ -148,7 +148,7 @@ export function buildBunRoutes(
   }
 
   const nativeStatic = warm !== null && !rt.hooks.hasLifecycle && rt.hooks.onResponse.length === 0
-  const shadowed = shadowedPaths([...groups.keys()])
+  const shadowed = shadowedPaths(groups.keys())
 
   for (const [path, list] of groups) {
     if (!isBunNativePath(path) || shadowed.has(path)) continue

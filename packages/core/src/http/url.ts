@@ -42,14 +42,11 @@ export function parseQueryFromRawUrl(
   let keyStart = qStart + 1
   let eqPos = -1
   let i = keyStart
-  const flush = (): void => {
-    if (eqPos >= 0) addQueryValue(out, rawUrl.slice(keyStart, eqPos), rawUrl.slice(eqPos + 1, i))
-    else if (i > keyStart) addQueryValue(out, rawUrl.slice(keyStart, i), "")
-  }
   for (; i < len; i++) {
     const c = rawUrl.charCodeAt(i)
     if (c === 38) {
-      flush()
+      if (eqPos >= 0) addQueryValue(out, rawUrl.slice(keyStart, eqPos), rawUrl.slice(eqPos + 1, i))
+      else if (i > keyStart) addQueryValue(out, rawUrl.slice(keyStart, i), "")
       keyStart = i + 1
       eqPos = -1
     } else if (c === 61 && eqPos < 0) {
@@ -65,7 +62,8 @@ export function parseQueryFromRawUrl(
       break
     }
   }
-  flush()
+  if (eqPos >= 0) addQueryValue(out, rawUrl.slice(keyStart, eqPos), rawUrl.slice(eqPos + 1, i))
+  else if (i > keyStart) addQueryValue(out, rawUrl.slice(keyStart, i), "")
   return out
 }
 

@@ -590,7 +590,9 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
           headers: { "content-type": "text/plain; charset=utf-8" },
         }),
       )
-      this.#routes.push(applyMiddleware(r, this.#middleware.slice(), fullPath))
+      this.#routes.push(
+        this.#middleware.length > 0 ? applyMiddleware(r, this.#middleware.slice(), fullPath) : r,
+      )
       return this
     }
 
@@ -615,7 +617,12 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
     }
 
     // Instance middleware wraps route middleware so app-wide guards run before route-level middleware.
-    this.#routes.push(applyMiddleware(builder.handle(handler), this.#middleware.slice(), fullPath))
+    const builtRoute = builder.handle(handler)
+    this.#routes.push(
+      this.#middleware.length > 0
+        ? applyMiddleware(builtRoute, this.#middleware.slice(), fullPath)
+        : builtRoute,
+    )
     return this
   }
 

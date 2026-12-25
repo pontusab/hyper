@@ -90,14 +90,18 @@ export function findMethodOverrideHeader(headers: Headers): string | null {
   return null
 }
 
-function writeDefaultHeaders(
+const DEFAULT_HEADER_ENTRIES: readonly (readonly [string, string])[] =
+  /* @__PURE__ */ Object.entries(DEFAULT_RESPONSE_HEADERS)
+
+export function writeDefaultHeaders(
   headers: Headers,
   https: boolean,
   emitHsts: boolean | undefined,
   overrides: Readonly<Record<string, string>> | undefined,
 ): void {
-  for (const k in DEFAULT_RESPONSE_HEADERS) {
-    if (!headers.has(k)) headers.set(k, DEFAULT_RESPONSE_HEADERS[k]!)
+  for (let i = 0; i < DEFAULT_HEADER_ENTRIES.length; i++) {
+    const pair = DEFAULT_HEADER_ENTRIES[i]!
+    if (!headers.has(pair[0])) headers.set(pair[0], pair[1])
   }
   if (https && emitHsts !== false && !headers.has("strict-transport-security")) {
     headers.set("strict-transport-security", "max-age=15552000; includeSubDomains")
@@ -108,6 +112,23 @@ function writeDefaultHeaders(
       const v = overrides[k]
       if (v !== undefined) headers.set(k.toLowerCase(), v)
     }
+  }
+}
+
+export function applyDefaultHeadersDirect(
+  res: Response,
+  https: boolean,
+  emitHsts: boolean | undefined,
+  overrides: Readonly<Record<string, string>> | undefined,
+): Response {
+  const resHeaders = res.headers
+  try {
+    writeDefaultHeaders(resHeaders, https, emitHsts, overrides)
+    return res
+  } catch {
+    const headers = new Headers(resHeaders)
+    writeDefaultHeaders(headers, https, emitHsts, overrides)
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
   }
 }
 
@@ -123,15 +144,7 @@ export function applyDefaultHeaders(
     readonly emitHsts?: boolean
   },
 ): Response {
-  const { https, emitHsts, overrides } = opts
-  try {
-    writeDefaultHeaders(res.headers, https, emitHsts, overrides)
-    return res
-  } catch {
-    const headers = new Headers(res.headers)
-    writeDefaultHeaders(headers, https, emitHsts, overrides)
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
-  }
+  return applyDefaultHeadersDirect(res, opts.https, opts.emitHsts, opts.overrides)
 }
 
 /** Length-guarded check for forbidden prototype-chain keys. */
@@ -235,6 +248,51 @@ export function assertJsonDepthText(text: string, maxDepth: number): void {
 export function assertJsonDepth(value: unknown, maxDepth: number): void {
   if (maxDepth <= 0 || value === null || typeof value !== "object") return
   if (exceedsDepth(value, maxDepth)) throw jsonTooDeepError(maxDepth)
+}
+
+type JsonSafetyResult = "ok" | "too_deep" | "proto_key"
+
+/** Single-pass depth + prototype-key validation for parsed JSON payloads. */
+export function assertSafeJson(value: unknown, maxDepth: number, rejectProtoKeys: boolean): void {
+  if (value === null || typeof value !== "object") return
+  if (maxDepth <= 0) {
+    if (rejectProtoKeys) assertNoProtoKeys(value)
+    return
+  }
+  if (!rejectProtoKeys) {
+    if (exceedsDepth(value, maxDepth)) throw jsonTooDeepError(maxDepth)
+    return
+  }
+  const res = scanSafeJson(value, maxDepth)
+  if (res === "too_deep") throw jsonTooDeepError(maxDepth)
+  if (res === "proto_key") scanProtoKeys(value, [])
+}
+
+function scanSafeJson(value: unknown, remaining: number): JsonSafetyResult {
+  if (value === null || typeof value !== "object") return "ok"
+  if (remaining <= 0) return "too_deep"
+  const next = remaining - 1
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i]
+      if (item !== null && typeof item === "object") {
+        const r = scanSafeJson(item, next)
+        if (r !== "ok") return r
+      }
+    }
+    return "ok"
+  }
+  const obj = value as Record<string, unknown>
+  for (const key in obj) {
+    if (!Object.hasOwn(obj, key)) continue
+    if (isForbiddenJsonKey(key)) return "proto_key"
+    const child = obj[key]
+    if (child !== null && typeof child === "object") {
+      const r = scanSafeJson(child, next)
+      if (r !== "ok") return r
+    }
+  }
+  return "ok"
 }
 
 function exceedsDepth(value: unknown, remaining: number): boolean {
