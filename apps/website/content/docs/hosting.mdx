@@ -19,6 +19,10 @@ Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.
 
 \*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
 
+## Other runtimes
+
+Hyper is focused exclusively on Bun right now and does not ship runtime adapters for Cloudflare Workers, Node.js, or Deno. Once the Bun-native core and component contracts settle, we plan to introduce a single standard runtime adapter interface so other hosts can plug in cleanly without runtime-specific branches in core or packages.
+
 ## Production checklist (every host)
 
 Regardless of where you deploy, verify four things before shipping:

@@ -49,9 +49,9 @@ export default new Hyper()
 
 ## Common questions
 
-### Does Hyper run on Node.js?
+### Does Hyper run on Node.js, Deno, or Cloudflare Workers?
 
-No. Hyper uses Bun APIs such as `Bun.serve({ routes })` directly, so it needs Bun 1.5 or later. See [Comparison](/docs/comparison) for frameworks that run on Node.js.
+Not right now. Hyper is intentionally focused on Bun so it can lean directly on `Bun.serve({ routes })`, `bun:sqlite`, `Bun.redis`, and AOT builds without cross-runtime shims. A standard runtime adapter interface is planned once the Bun-native core settles. Until then, see [Comparison](/docs/comparison) if you need multi-runtime support today.
 
 ### Is Hyper an npm package?
 

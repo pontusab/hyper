@@ -24,6 +24,7 @@
   <a href="https://hyperjs.ai/docs/packages">Packages</a> ·
   <a href="./apps/examples">Examples</a> ·
   <a href="./CHANGELOG.md">Changelog</a> ·
+  <a href="./CONTRIBUTING.md">Contributing</a> ·
   <a href="./SECURITY.md">Security</a> ·
   <a href="https://github.com/sponsors/pontusab">Sponsor</a>
 </p>
@@ -127,6 +128,12 @@ Hyper is MIT-licensed and made possible by the people and companies supporting i
     </picture>
   </a>
 </p>
+
+## Contributing
+
+Hyper is **focused exclusively on Bun** right now — we are not accepting PRs for other runtimes or host-specific adapters (Cloudflare Workers, Node.js, Deno, etc.) while the Bun-native core is settling. Once core APIs and component contracts stabilize, we plan to support a standard runtime adapter interface.
+
+See [`CONTRIBUTING.md`](./CONTRIBUTING.md) before opening a pull request.
 
 ## Security
 
