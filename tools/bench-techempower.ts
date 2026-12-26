@@ -16,6 +16,8 @@
  *   - Elysia       (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@latest`)
  *   - Hono         (Bun 1.5 AOT via `bun compile --production --trim`)
  *   - h3           (Bun 1.5 AOT via `bun compile --production --trim`, `h3@beta`)
+ *   - Hamur        (Bun, `hamur build` production server)
+ *   - Hamur        (Bun 1.5 AOT via `hamur build`, `bun-compile` preset)
  *   - Gin          (Go, release binary, GOMAXPROCS=1 per worker)
  *   - Echo         (Go, release binary, GOMAXPROCS=1 per worker)
  *   - Fastify      (Node.js)
@@ -367,6 +369,30 @@ async function ensureDeps(): Promise<void> {
     })
     if ((await proc.exited) !== 0) {
       throw new Error(`bun install elysia@rc failed:\n${await new Response(proc.stderr).text()}`)
+    }
+  }
+
+  // Install Hamur in its own isolated dir: `hamur build` builds app directories, not entry files.
+  const hamurDir = join(DEPS_DIR, "hamur")
+  if (!(await exists(join(hamurDir, "node_modules/hamur/package.json")))) {
+    console.log("Installing Hamur into isolated temp dir...")
+    await mkdir(hamurDir, { recursive: true })
+    await writeFile(
+      join(hamurDir, "package.json"),
+      JSON.stringify({
+        name: "hyper-tfb-hamur",
+        private: true,
+        type: "module",
+        dependencies: { hamur: "latest", "@hamur/adapter-html": "latest" },
+      }),
+    )
+    const proc = Bun.spawn(["bun", "install", "--no-progress"], {
+      cwd: hamurDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await proc.exited) !== 0) {
+      throw new Error(`bun install hamur failed:\n${await new Response(proc.stderr).text()}`)
     }
   }
 }
@@ -736,6 +762,82 @@ console.log("READY:" + server.port)
     throw new Error(`bun compile h3 failed:\n${await new Response(h3Compile.stderr).text()}`)
   }
 
+  // 3c. Hamur (Bun — default `hamur build` output — and the same app as Bun 1.5 AOT)
+  const hamurDir = join(DEPS_DIR, "hamur")
+  await mkdir(join(hamurDir, "app/server"), { recursive: true })
+  await writeFile(
+    join(hamurDir, "app/hamur.config.ts"),
+    `import { defineConfig } from "hamur"\nexport default defineConfig(() => ({ framework: "html" }))\n`,
+  )
+  await writeFile(
+    join(hamurDir, "app/server/index.ts"),
+    `export { plaintext, json, getUser, createUser } from "./handlers.ts"\n`,
+  )
+  await writeFile(
+    join(hamurDir, "app/server/handlers.ts"),
+    `
+import { defineHandler, setHeader } from "hamur/server"
+export const plaintext = defineHandler({
+  route: "/plaintext",
+  method: "GET",
+  raw: true,
+  handler(_, { event }) {
+    setHeader(event, "content-type", "text/plain; charset=utf-8")
+    return "Hello, World!"
+  },
+})
+export const json = defineHandler({
+  route: "/json",
+  method: "GET",
+  handler: () => ({ message: "Hello, World!" }),
+})
+export const getUser = defineHandler({
+  route: "/users/:id",
+  method: "GET",
+  handler: ({ id, name }: { id: string; name?: string }) => ({ id, name }),
+})
+export const createUser = defineHandler({
+  route: "/users",
+  method: "POST",
+  handler: ({ name, role }: { name?: string; role?: string }) => ({ ok: true, name, role }),
+})
+`,
+  )
+  await mkdir(join(hamurDir, "hello/server"), { recursive: true })
+  await writeFile(
+    join(hamurDir, "hello/hamur.config.ts"),
+    `import { defineConfig } from "hamur"\nexport default defineConfig(() => ({ framework: "html" }))\n`,
+  )
+  await writeFile(join(hamurDir, "hello/server/index.ts"), `export { hello } from "./hello.ts"\n`)
+  await writeFile(
+    join(hamurDir, "hello/server/hello.ts"),
+    `
+import { defineHandler } from "hamur/server"
+export const hello = defineHandler({ route: "/", method: "GET", raw: true, handler: () => "Hello, World!" })
+`,
+  )
+  const hamurServer = join(hamurDir, "app/.output/server/index.mjs")
+  const hamurBin = join(hamurDir, "app/.output-aot/app")
+  const hamurHello = join(hamurDir, "hello/.output/server/index.mjs")
+  const hamurAotFlags = [
+    "--preset=bun-compile",
+    "--set=build.bytecode=aot",
+    "--set=outputDir=.output-aot",
+  ]
+  console.log("Building Hamur with `hamur build` (default and `bun-compile` AOT)...")
+  for (const args of [["app"], ["app", ...hamurAotFlags], ["hello"]]) {
+    const hamurBuild = Bun.spawn(["bun", "run", "hamur", "build", ...args], {
+      cwd: hamurDir,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await hamurBuild.exited) !== 0) {
+      throw new Error(
+        `hamur build ${args.join(" ")} failed:\n${await new Response(hamurBuild.stderr).text()}`,
+      )
+    }
+  }
+
   // 4. Fastify (Node.js)
   const fastifyFile = join(APPS_DIR, "fastify.mjs")
   await writeFile(
@@ -900,6 +1002,7 @@ export const start = () => NestFactory.create(M, { logger: false })
     elysiaBundleKb,
     honoBundleKb,
     h3BundleKb,
+    hamurBundleKb,
     fastifyBundleKb,
     koaBundleKb,
     expressBundleKb,
@@ -911,6 +1014,7 @@ export const start = () => NestFactory.create(M, { logger: false })
     measureBundleKb("elysia", elysiaHello, "bun"),
     measureBundleKb("hono", honoHello, "bun"),
     measureBundleKb("h3", h3Hello, "bun"),
+    measureBundleKb("hamur", hamurHello, "bun"),
     measureBundleKb("fastify", fastifyHello, "node"),
     measureBundleKb("koa", koaHello, "node"),
     measureBundleKb("express", expressHello, "node"),
@@ -957,6 +1061,24 @@ export const start = () => NestFactory.create(M, { logger: false })
     },
     { id: "hono", name: "Hono", runtime: "Bun AOT", cmd: [honoBin], bundleKb: honoBundleKb },
     { id: "h3", name: "h3", runtime: "Bun AOT", cmd: [h3Bin], bundleKb: h3BundleKb },
+    {
+      id: "hamur",
+      name: "Hamur",
+      runtime: "Bun",
+      cmd: ["bun", hamurServer],
+      env: { HOST: "127.0.0.1" },
+      readyMode: "http",
+      bundleKb: hamurBundleKb,
+    },
+    {
+      id: "hamur-aot",
+      name: "Hamur",
+      runtime: "Bun AOT",
+      cmd: [hamurBin],
+      env: { HOST: "127.0.0.1" },
+      readyMode: "http",
+      bundleKb: hamurBundleKb,
+    },
     {
       id: "fastify",
       name: "Fastify",
