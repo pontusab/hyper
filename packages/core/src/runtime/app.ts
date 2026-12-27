@@ -9,7 +9,6 @@ import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY, type SecurityDefaults } from "../security/defaults.ts"
 import type {
   AppConfig,
-  AppContext,
   HttpMethod,
   HyperApp,
   PlainRouterConfig,
