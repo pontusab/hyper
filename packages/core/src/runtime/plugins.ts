@@ -69,7 +69,7 @@ export interface HyperPlugin {
 
 type ReqHooks = NonNullable<HyperPlugin["request"]>
 
-export class CompiledHooks {
+export interface CompiledHooks {
   readonly derive: readonly PluginDeriveFn[]
   readonly preRoute: readonly NonNullable<ReqHooks["preRoute"]>[]
   readonly before: readonly NonNullable<ReqHooks["before"]>[]
@@ -79,26 +79,28 @@ export class CompiledHooks {
   readonly onResponse: readonly NonNullable<ReqHooks["onResponse"]>[]
   readonly hasLifecycle: boolean
   readonly reportsErrors: boolean
+}
 
-  constructor(
-    derive: readonly PluginDeriveFn[],
-    preRoute: readonly NonNullable<ReqHooks["preRoute"]>[],
-    before: readonly NonNullable<ReqHooks["before"]>[],
-    after: readonly NonNullable<ReqHooks["after"]>[],
-    onNotFound: readonly NonNullable<ReqHooks["onNotFound"]>[],
-    onError: readonly NonNullable<ReqHooks["onError"]>[],
-    onResponse: readonly NonNullable<ReqHooks["onResponse"]>[],
-    reportsErrors: boolean,
-  ) {
-    this.derive = derive
-    this.preRoute = preRoute
-    this.before = before
-    this.after = after
-    this.onNotFound = onNotFound
-    this.onError = onError
-    this.onResponse = onResponse
-    this.hasLifecycle = before.length + after.length + onError.length > 0
-    this.reportsErrors = reportsErrors
+function makeCompiledHooks(
+  derive: readonly PluginDeriveFn[],
+  preRoute: readonly NonNullable<ReqHooks["preRoute"]>[],
+  before: readonly NonNullable<ReqHooks["before"]>[],
+  after: readonly NonNullable<ReqHooks["after"]>[],
+  onNotFound: readonly NonNullable<ReqHooks["onNotFound"]>[],
+  onError: readonly NonNullable<ReqHooks["onError"]>[],
+  onResponse: readonly NonNullable<ReqHooks["onResponse"]>[],
+  reportsErrors: boolean,
+): CompiledHooks {
+  return {
+    derive,
+    preRoute,
+    before,
+    after,
+    onNotFound,
+    onError,
+    onResponse,
+    hasLifecycle: before.length + after.length + onError.length > 0,
+    reportsErrors,
   }
 }
 
@@ -112,10 +114,11 @@ export interface BootedState {
 
 const EMPTY_ARR: readonly never[] = /* @__PURE__ */ Object.freeze([])
 const EMPTY_OBJ: Record<string, unknown> = /* @__PURE__ */ Object.freeze({})
+export const EMPTY_APP_CTX: AppContext = /* @__PURE__ */ toAppContext(EMPTY_OBJ)
 
 export async function noopAsync(): Promise<void> {}
 
-export const EMPTY_HOOKS: CompiledHooks = /* @__PURE__ */ new CompiledHooks(
+export const EMPTY_HOOKS: CompiledHooks = /* @__PURE__ */ makeCompiledHooks(
   EMPTY_ARR,
   EMPTY_ARR,
   EMPTY_ARR,
@@ -128,7 +131,7 @@ export const EMPTY_HOOKS: CompiledHooks = /* @__PURE__ */ new CompiledHooks(
 
 export const WARM_EMPTY_BOOT: BootedState = {
   env: EMPTY_OBJ,
-  staticCtx: toAppContext(EMPTY_OBJ),
+  staticCtx: EMPTY_APP_CTX,
   hasStaticCtx: false,
 }
 
@@ -154,7 +157,7 @@ export function compileHooks(plugins: readonly HyperPlugin[]): CompiledHooks {
     if (r.onError) onError.push(r.onError)
     if (r.onResponse) onResponse.push(r.onResponse)
   }
-  return new CompiledHooks(
+  return makeCompiledHooks(
     derive,
     preRoute,
     before,
@@ -231,6 +234,17 @@ export function bootPlugins(
     }
   }
 
+  const buildResult = (): BootedState => {
+    const hasStaticCtx = Reflect.ownKeys(staticCtx).length > 0
+    return {
+      env,
+      staticCtx: hasStaticCtx ? toAppContext(staticCtx) : EMPTY_APP_CTX,
+      hasStaticCtx,
+      ...(wrapScope !== undefined && { wrapScope }),
+      ...(disposers.length > 0 && { disposeContext: () => runDisposers(disposers) }),
+    }
+  }
+
   const rollback = (err: unknown): Promise<never> | never => {
     if (built === 0 && disposers.length === 0) throw err
     return disposePlugins(plugins, built)
@@ -247,32 +261,26 @@ export function bootPlugins(
         if (p.context) {
           const added = p.context(env)
           if (isThenable<object>(added)) {
-            return Promise.resolve(added).then(
-              async (val) => {
-                try {
-                  applyCtx(val)
-                  if (p.build) await p.build(instance)
-                  built = i + 1
-                } catch (e) {
-                  return rollback(e)
-                }
-                return runPlugins(i + 1)
-              },
-              (e) => rollback(e),
-            )
+            return (async () => {
+              try {
+                applyCtx(await added)
+                if (p.build) await p.build(instance)
+                built = i + 1
+                return await runPlugins(i + 1)
+              } catch (e) {
+                return rollback(e)
+              }
+            })()
           }
           applyCtx(added)
         }
         if (p.build) {
           const b = p.build(instance)
           if (isThenable<void>(b)) {
-            return Promise.resolve(b).then(
-              () => {
-                built = i + 1
-                return runPlugins(i + 1)
-              },
-              (e) => rollback(e),
-            )
+            return Promise.resolve(b).then(() => {
+              built = i + 1
+              return runPlugins(i + 1)
+            }, rollback)
           }
         }
         built = i + 1
@@ -280,32 +288,63 @@ export function bootPlugins(
     } catch (e) {
       return rollback(e)
     }
-    return {
-      env,
-      staticCtx: toAppContext(staticCtx),
-      hasStaticCtx: Reflect.ownKeys(staticCtx).length > 0,
-      ...(wrapScope !== undefined && { wrapScope }),
-      ...(disposers.length > 0 && { disposeContext: () => runDisposers(disposers) }),
-    }
+    return buildResult()
   }
 
-  const runEnv = (start: number): BootedState | Promise<BootedState> => {
-    for (let i = start; i < plugins.length; i++) {
-      const p = plugins[i]!
-      if (!p.loadEnv) continue
-      const loaded = p.loadEnv()
-      if (isThenable<EnvBootResult>(loaded)) {
-        return Promise.resolve(loaded).then((val) => {
-          applyEnv(val)
-          return runEnv(i + 1)
-        })
+  for (let i = 0; i < plugins.length; i++) {
+    const p = plugins[i]!
+    if (!p.loadEnv) continue
+    const loaded = p.loadEnv()
+    if (isThenable<EnvBootResult>(loaded)) {
+      return (async () => {
+        applyEnv(await loaded)
+        for (let j = i + 1; j < plugins.length; j++) {
+          if (plugins[j]!.loadEnv) applyEnv(await plugins[j]!.loadEnv!())
+        }
+        return runPlugins(0)
+      })()
+    }
+    applyEnv(loaded)
+  }
+  return runPlugins(0)
+}
+
+/**
+ * Sync-first sequential hook runner: allocates zero Promises on sync hooks,
+ * switching to async only on the first thenable. When `swallowLabel` is set,
+ * sync throws and rejections are logged instead of aborting subsequent hooks.
+ */
+export function runHookChain<A>(
+  hooks: readonly ((arg: A) => void | Promise<void>)[],
+  arg: A,
+  swallowLabel?: string,
+): void | Promise<void> {
+  for (let i = 0; i < hooks.length; i++) {
+    try {
+      const r = hooks[i]!(arg)
+      if (isThenable<void>(r)) {
+        return (async () => {
+          try {
+            await r
+          } catch (e) {
+            if (swallowLabel === undefined) throw e
+            console.error(swallowLabel, e)
+          }
+          for (let j = i + 1; j < hooks.length; j++) {
+            try {
+              await hooks[j]!(arg)
+            } catch (e) {
+              if (swallowLabel === undefined) throw e
+              console.error(swallowLabel, e)
+            }
+          }
+        })()
       }
-      applyEnv(loaded)
+    } catch (e) {
+      if (swallowLabel === undefined) throw e
+      console.error(swallowLabel, e)
     }
-    return runPlugins(0)
   }
-
-  return runEnv(0)
 }
 
 /** Run `onResponse` hooks; hook errors are logged so the response is still delivered. */
@@ -315,19 +354,6 @@ export function applyOnResponse(
   out: Response | Promise<Response>,
 ): Response | Promise<Response> {
   if (isThenable<Response>(out)) return out.then((res) => applyOnResponse(hooks, req, res))
-  const fail = (e: unknown): void => console.error("hyper: onResponse hook failed", e)
-  let pending: Promise<void> | null = null
-  for (const hook of hooks.onResponse) {
-    const run = (): void | Promise<void> => hook({ req, res: out })
-    try {
-      if (pending !== null) pending = pending.then(run).catch(fail)
-      else {
-        const r = run()
-        if (isThenable<void>(r)) pending = Promise.resolve(r).catch(fail)
-      }
-    } catch (e) {
-      fail(e)
-    }
-  }
-  return pending === null ? out : pending.then(() => out)
+  const p = runHookChain(hooks.onResponse, { req, res: out }, "hyper: onResponse hook failed")
+  return p ? p.then(() => out) : out
 }

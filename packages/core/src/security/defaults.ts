@@ -91,10 +91,14 @@ export const DEFAULT_SECURITY: SecurityDefaults = {
  * ```
  */
 export const STRICT_SECURITY: SecurityDefaults = {
-  ...DEFAULT_SECURITY,
   headers: true,
+  bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
+  rejectProtoKeys: true,
+  maxJsonDepth: DEFAULT_MAX_JSON_DEPTH,
+  serverHeader: false,
   rejectMethodOverride: true,
   requestTimeoutMs: 30_000,
+  hstsEnv: "production",
 } satisfies SecurityDefaults
 
 /**
@@ -116,6 +120,28 @@ const DEFAULT_HEADER_ENTRIES: readonly (readonly [string, string])[] =
 /** Default Strict-Transport-Security value emitted over HTTPS in production. */
 export const HSTS_HEADER_VALUE = "max-age=15552000; includeSubDomains"
 
+/** Mutate `res.headers` in place when mutable, cloning only on immutable `Response` instances. */
+export function withMutableHeaders(res: Response, write: (headers: Headers) => void): Response {
+  try {
+    write(res.headers)
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    write(headers)
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
+}
+
+function writeHeaderOverrides(headers: Headers, overrides: Readonly<Record<string, string>>): void {
+  for (const k in overrides) {
+    if (!Object.hasOwn(overrides, k)) continue
+    const key = k.toLowerCase()
+    if (key === "server") continue
+    const v = overrides[k]
+    if (v !== undefined) headers.set(key, v)
+  }
+}
+
 export function writeDefaultHeaders(
   headers: Headers,
   https: boolean,
@@ -130,15 +156,7 @@ export function writeDefaultHeaders(
     headers.set("strict-transport-security", HSTS_HEADER_VALUE)
   }
   headers.delete("server")
-  if (overrides) {
-    for (const k in overrides) {
-      if (!Object.hasOwn(overrides, k)) continue
-      const lower = k.toLowerCase()
-      if (lower === "server") continue
-      const v = overrides[k]
-      if (v !== undefined) headers.set(lower, v)
-    }
-  }
+  if (overrides) writeHeaderOverrides(headers, overrides)
 }
 
 export function applyDefaultHeadersDirect(
@@ -147,15 +165,7 @@ export function applyDefaultHeadersDirect(
   emitHsts: boolean | undefined,
   overrides: Readonly<Record<string, string>> | undefined,
 ): Response {
-  const resHeaders = res.headers
-  try {
-    writeDefaultHeaders(resHeaders, https, emitHsts, overrides)
-    return res
-  } catch {
-    const headers = new Headers(resHeaders)
-    writeDefaultHeaders(headers, https, emitHsts, overrides)
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
-  }
+  return withMutableHeaders(res, (h) => writeDefaultHeaders(h, https, emitHsts, overrides))
 }
 
 /**
@@ -164,14 +174,7 @@ export function applyDefaultHeadersDirect(
  */
 export function stripServerHeader(res: Response): Response {
   if (!res.headers.has("server")) return res
-  try {
-    res.headers.delete("server")
-    return res
-  } catch {
-    const headers = new Headers(res.headers)
-    headers.delete("server")
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
-  }
+  return withMutableHeaders(res, (h) => h.delete("server"))
 }
 
 /**
@@ -182,24 +185,10 @@ export function applyHeaderOverrides(
   res: Response,
   overrides: Readonly<Record<string, string>>,
 ): Response {
-  const write = (headers: Headers): void => {
-    headers.delete("server")
-    for (const k in overrides) {
-      if (!Object.hasOwn(overrides, k)) continue
-      const key = k.toLowerCase()
-      if (key === "server") continue
-      const v = overrides[k]
-      if (v !== undefined) headers.set(key, v)
-    }
-  }
-  try {
-    write(res.headers)
-    return res
-  } catch {
-    const headers = new Headers(res.headers)
-    write(headers)
-    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
-  }
+  return withMutableHeaders(res, (h) => {
+    h.delete("server")
+    writeHeaderOverrides(h, overrides)
+  })
 }
 
 /**
@@ -230,43 +219,54 @@ export function isForbiddenJsonKey(key: string): boolean {
  * Allocates no path array on valid inputs; re-walks with path tracking only on violation.
  */
 export function assertNoProtoKeys(value: unknown, path?: string[]): void {
-  if (scanProtoKeys(value, path ?? null)) scanProtoKeys(value, [])
+  if (path !== undefined) {
+    throwProtoKey(value, path)
+    return
+  }
+  if (hasProtoKey(value)) throwProtoKey(value, [])
 }
 
-function scanProtoKeys(value: unknown, path: string[] | null): boolean {
+function hasProtoKey(value: unknown): boolean {
   if (value === null || typeof value !== "object") return false
   if (Array.isArray(value)) {
     for (let i = 0; i < value.length; i++) {
       const item = value[i]
-      if (item === null || typeof item !== "object") continue
-      if (path !== null) {
-        path.push(String(i))
-        scanProtoKeys(item, path)
-        path.pop()
-      } else if (scanProtoKeys(item, null)) {
-        return true
-      }
+      if (item !== null && typeof item === "object" && hasProtoKey(item)) return true
     }
     return false
   }
   const obj = value as Record<string, unknown>
   for (const key in obj) {
     if (!Object.hasOwn(obj, key)) continue
-    if (isForbiddenJsonKey(key)) {
-      if (path !== null) throw new PrototypePollutionError(key, path.slice())
-      return true
-    }
+    if (isForbiddenJsonKey(key)) return true
     const child = obj[key]
-    if (child === null || typeof child !== "object") continue
-    if (path !== null) {
-      path.push(key)
-      scanProtoKeys(child, path)
-      path.pop()
-    } else if (scanProtoKeys(child, null)) {
-      return true
-    }
+    if (child !== null && typeof child === "object" && hasProtoKey(child)) return true
   }
   return false
+}
+
+function throwProtoKey(value: unknown, path: string[]): void {
+  if (value === null || typeof value !== "object") return
+  if (Array.isArray(value)) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i]
+      if (item === null || typeof item !== "object") continue
+      path.push(String(i))
+      throwProtoKey(item, path)
+      path.pop()
+    }
+    return
+  }
+  const obj = value as Record<string, unknown>
+  for (const key in obj) {
+    if (!Object.hasOwn(obj, key)) continue
+    if (isForbiddenJsonKey(key)) throw new PrototypePollutionError(key, path.slice())
+    const child = obj[key]
+    if (child === null || typeof child !== "object") continue
+    path.push(key)
+    throwProtoKey(child, path)
+    path.pop()
+  }
 }
 
 export class PrototypePollutionError extends Error {
@@ -335,7 +335,7 @@ export function assertSafeJson(value: unknown, maxDepth: number, rejectProtoKeys
   }
   const res = scanSafeJson(value, maxDepth)
   if (res === "too_deep") throw jsonTooDeepError(maxDepth)
-  if (res === "proto_key") scanProtoKeys(value, [])
+  if (res === "proto_key") throwProtoKey(value, [])
 }
 
 function scanSafeJson(value: unknown, remaining: number): JsonSafetyResult {
@@ -378,6 +378,7 @@ function exceedsDepth(value: unknown, remaining: number): boolean {
   }
   const obj = value as Record<string, unknown>
   for (const key in obj) {
+    if (!Object.hasOwn(obj, key)) continue
     const child = obj[key]
     if (child !== null && typeof child === "object" && exceedsDepth(child, next)) return true
   }

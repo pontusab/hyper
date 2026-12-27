@@ -34,11 +34,11 @@ export function parseQueryFromRawUrl(
   rawUrl: string,
   knownQStart?: number,
 ): Record<string, string | string[]> {
-  const out: Record<string, string | string[]> = {}
   const qStart = knownQStart ?? rawUrl.indexOf("?")
   const len = rawUrl.length
-  if (qStart < 0 || qStart + 1 >= len) return out
+  if (qStart < 0 || qStart + 1 >= len) return {}
 
+  const out: Record<string, string | string[]> = {}
   let keyStart = qStart + 1
   let eqPos = -1
   let i = keyStart
@@ -54,9 +54,9 @@ export function parseQueryFromRawUrl(
     } else if (c === 37 || c === 43) {
       const hash = rawUrl.indexOf("#", qStart)
       const decoded: Record<string, string | string[]> = {}
-      new URLSearchParams(rawUrl.slice(qStart + 1, hash < 0 ? len : hash)).forEach((v, k) =>
-        addQueryValue(decoded, k, v),
-      )
+      for (const [k, v] of new URLSearchParams(rawUrl.slice(qStart + 1, hash < 0 ? len : hash))) {
+        addQueryValue(decoded, k, v)
+      }
       return decoded
     } else if (c === 35) {
       break

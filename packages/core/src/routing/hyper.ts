@@ -161,6 +161,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
   readonly #middleware: Middleware[] = []
   #securityOverrides: Partial<SecurityDefaults>
   #built: HyperApp | undefined
+  #builtFetch: ((req: Request, server?: unknown) => Response | Promise<Response>) | undefined
   #server: Server<unknown> | undefined
   #listenGen = 0
 
@@ -198,7 +199,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
   readonly fetch: (req: Request, server?: unknown) => Response | Promise<Response> = (
     req,
     server,
-  ) => this.build().fetch(req, server)
+  ) => (this.#builtFetch ?? this.build().fetch)(req, server)
 
   get port(): number {
     return this.#options.port ?? Number(process.env.PORT ?? 3000)
@@ -499,6 +500,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
       security: this.#securityOverrides,
     }
     this.#built = app(config)
+    this.#builtFetch = this.#built.fetch
     return this.#built
   }
 
@@ -572,6 +574,7 @@ export class Hyper<Ctx extends AppContext = AppContext> implements HyperBuilderL
   #invalidate(): void {
     this.#listenGen++
     this.#built = undefined
+    this.#builtFetch = undefined
   }
 
   #addRoute(

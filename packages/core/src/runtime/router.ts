@@ -139,22 +139,20 @@ export class Router<T extends RouteLike = Route> {
   }
 
   /**
-   * Look up static routes for `pathname`. Returns `undefined` when no static
-   * route is registered for `pathname`, or the matched route / `null` (405).
+   * Look up static routes for `pathname` in a single Map lookup.
+   * Returns `undefined` when no static route matched (check `hasStatic` on cold 404/405 misses).
    */
-  matchStatic(method: string, pathname: string): T | null | undefined {
-    if (method === "GET") {
-      const hit = this.#staticGet.get(pathname)
-      if (hit !== undefined) return hit
-      return this.#statics.has(pathname) ? null : undefined
-    }
-    if (method === "POST") {
-      const hit = this.#staticPost.get(pathname)
-      if (hit !== undefined) return hit
-      return this.#statics.has(pathname) ? null : undefined
-    }
+  matchStatic(method: string, pathname: string): T | undefined {
+    if (this.#statics.size === 0) return undefined
+    if (method === "GET") return this.#staticGet.get(pathname)
+    if (method === "POST") return this.#staticPost.get(pathname)
     const slots = this.#statics.get(pathname)
-    return slots === undefined ? undefined : slotFor(slots, method)
+    return slots === undefined ? undefined : (slotFor(slots, method) ?? undefined)
+  }
+
+  /** True when at least one static route exists for `pathname` under another HTTP method. */
+  hasStatic(pathname: string): boolean {
+    return this.#statics.has(pathname)
   }
 
   findDynamic(method: HttpMethod, pathname: string): MatchResult<T> | null {
@@ -163,22 +161,13 @@ export class Router<T extends RouteLike = Route> {
   }
 
   allow(pathname: string): string | null {
-    if (!this.#hasDynamic) {
-      const slots = this.#statics.get(pathname)
-      if (slots === undefined) return null
-      const methods: string[] = []
-      for (let i = 0; i < METHODS.length; i++) {
-        const m = METHODS[i]!
-        if (slotFor(slots, m) !== null) methods.push(m)
-      }
-      if (methods.length === 0) return null
-      if (slots.OPTIONS === undefined) methods.push("OPTIONS")
-      return methods.join(", ")
-    }
-    if (!this.#statics.has(pathname) && walk(this.#root, pathname, ANY) === null) {
+    const slots = this.#statics.get(pathname)
+    if (slots === undefined && (!this.#hasDynamic || walk(this.#root, pathname, ANY) === null)) {
       return null
     }
-    const methods = METHODS.filter((m) => this.find(m, pathname) !== null)
+    const methods = METHODS.filter((m) =>
+      this.#hasDynamic ? this.find(m, pathname) !== null : slotFor(slots ?? null, m) !== null,
+    )
     if (methods.length === 0) return null
     if (!methods.includes("OPTIONS")) methods.push("OPTIONS")
     return methods.join(", ")
@@ -186,19 +175,8 @@ export class Router<T extends RouteLike = Route> {
 
   find(method: HttpMethod, pathname: string): MatchResult<T> | null {
     const hit = this.matchStatic(method, pathname)
-    if (hit !== undefined && hit !== null) return { route: hit, params: EMPTY_PARAMS }
+    if (hit !== undefined) return { route: hit, params: EMPTY_PARAMS }
     return this.#hasDynamic ? walk(this.#root, pathname, method) : null
-  }
-
-  *all(): IterableIterator<T> {
-    function* visit(n: TrieNode<T>): IterableIterator<T> {
-      if (n.slots) for (const r of Object.values(n.slots)) if (r !== undefined) yield r
-      if (n.statics) for (const c of n.statics.values()) yield* visit(c)
-      if (n.param) yield* visit(n.param.node)
-      if (n.mixed) for (const m of n.mixed) yield* visit(m.node)
-      if (n.wild) yield* visit(n.wild)
-    }
-    yield* visit(this.#root)
   }
 }
 
@@ -282,37 +260,19 @@ function walk<T extends RouteLike>(
   method: string,
 ): MatchResult<T> | null {
   const len = pathname.length
-  let i = pathname.charCodeAt(0) === 47 ? 1 : 0
-  let node = root
-  let params: Record<string, string> | null = null
-
-  if (i < len) {
-    // Flat iterative fast path for unambiguous static/:param chains (0 closures, 0 arrays).
-    while (i <= len) {
-      const j = nextSlash(pathname, i, len)
-      const seg = pathname.slice(i, j)
-      const stat = node.statics?.get(seg)
-      const param = seg !== "" ? node.param : null
-      if (node.mixed !== null || node.wild !== null || (stat !== undefined && param !== null)) {
-        const route = walkBacktrack(node, pathname, len, i, method, (params ??= {}))
-        return route === null ? null : { route, params }
-      }
-      if (stat !== undefined) {
-        node = stat
-      } else if (param !== null) {
-        ;(params ??= {})[param.name] = decodeSeg(seg)
-        node = param.node
-      } else {
-        return null
-      }
-      i = j + 1
-    }
+  const start = pathname.charCodeAt(0) === 47 ? 1 : 0
+  if (start >= len) {
+    if (root.slots === null) return null
+    lastWalkSawAnySlot = true
+    const hit = slotFor(root.slots, method)
+    return hit === null ? null : { route: hit, params: EMPTY_PARAMS }
   }
-
-  if (node.slots === null) return null
-  lastWalkSawAnySlot = true
-  const hit = slotFor(node.slots, method)
-  return hit === null ? null : { route: hit, params: params ?? EMPTY_PARAMS }
+  const params: Record<string, string> = {}
+  let hasParams = false
+  const hit = walkNode(root, pathname, len, start, method, params, () => {
+    hasParams = true
+  })
+  return hit === null ? null : { route: hit, params: hasParams ? params : EMPTY_PARAMS }
 }
 
 function restoreParam(params: Record<string, string>, name: string, prev: string | undefined) {
@@ -320,13 +280,14 @@ function restoreParam(params: Record<string, string>, name: string, prev: string
   else params[name] = prev
 }
 
-function walkBacktrack<T extends RouteLike>(
+function walkNode<T extends RouteLike>(
   node: TrieNode<T>,
   pathname: string,
   len: number,
   i: number,
   method: string,
   params: Record<string, string>,
+  markParam: () => void,
 ): T | null {
   if (i > len) {
     if (node.slots === null) return null
@@ -339,7 +300,7 @@ function walkBacktrack<T extends RouteLike>(
 
   const stat = node.statics?.get(seg)
   if (stat !== undefined) {
-    const r = walkBacktrack(stat, pathname, len, next, method, params)
+    const r = walkNode(stat, pathname, len, next, method, params, markParam)
     if (r !== null) return r
   }
   if (node.mixed !== null) {
@@ -352,8 +313,11 @@ function walkBacktrack<T extends RouteLike>(
         saved.push([name, Object.hasOwn(params, name) ? params[name] : undefined])
         params[name] = m[k + 1] === undefined ? "" : decodeSeg(m[k + 1]!)
       }
-      const r = walkBacktrack(mp.node, pathname, len, next, method, params)
-      if (r !== null) return r
+      const r = walkNode(mp.node, pathname, len, next, method, params, markParam)
+      if (r !== null) {
+        markParam()
+        return r
+      }
       for (const [name, prev] of saved) restoreParam(params, name, prev)
     }
   }
@@ -361,8 +325,11 @@ function walkBacktrack<T extends RouteLike>(
     const { name, node: child } = node.param
     const prev = Object.hasOwn(params, name) ? params[name] : undefined
     params[name] = decodeSeg(seg)
-    const r = walkBacktrack(child, pathname, len, next, method, params)
-    if (r !== null) return r
+    const r = walkNode(child, pathname, len, next, method, params, markParam)
+    if (r !== null) {
+      markParam()
+      return r
+    }
     restoreParam(params, name, prev)
   }
   if (node.wild !== null && i < len && node.wild.slots !== null) {
@@ -370,6 +337,7 @@ function walkBacktrack<T extends RouteLike>(
     const r = slotFor(node.wild.slots, method)
     if (r !== null) {
       params["*"] = decodeSeg(pathname.slice(i))
+      markParam()
       return r
     }
   }

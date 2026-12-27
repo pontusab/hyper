@@ -49,17 +49,18 @@ export interface ReadBodyOptions {
   readonly socketFramed?: boolean
 }
 
-/** Read a request body as raw bytes, enforcing `maxBytes` across streamed chunks. */
-export async function readBytesBody(
+async function readBytesCapped(
   req: Request,
-  opts: ReadBodyOptions = {},
+  max: number,
+  checkHeader: boolean,
 ): Promise<Uint8Array<ArrayBuffer>> {
-  const max = opts.maxBytes ?? DEFAULT_BODY_LIMIT_BYTES
   if (!req.body) return new Uint8Array(0)
-  const cl = req.headers.get("content-length")
-  if (cl !== null) {
-    const declared = parseStrictContentLength(cl)
-    if (declared > max) throw payloadTooLarge(declared, max)
+  if (checkHeader) {
+    const cl = req.headers.get("content-length")
+    if (cl !== null) {
+      const declared = parseStrictContentLength(cl)
+      if (declared > max) throw payloadTooLarge(declared, max)
+    }
   }
 
   let first: Uint8Array | null = null
@@ -93,6 +94,14 @@ export async function readBytesBody(
     offset += chunks[i]!.byteLength
   }
   return out
+}
+
+/** Read a request body as raw bytes, enforcing `maxBytes` across streamed chunks. */
+export async function readBytesBody(
+  req: Request,
+  opts: ReadBodyOptions = {},
+): Promise<Uint8Array<ArrayBuffer>> {
+  return readBytesCapped(req, opts.maxBytes ?? DEFAULT_BODY_LIMIT_BYTES, true)
 }
 
 /** Read a request body as UTF-8 text, enforcing `maxBytes`. */
@@ -367,16 +376,19 @@ function fastJsonPost(
 ): Response | Promise<Response> | null {
   const h = req.headers
   const ct = h.get("content-type")
-  const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
-  if (clHeader === null) return null
-  const cl = parseStrictContentLength(clHeader)
-  if (cl <= 0) return null
+  if (ct !== null && !isJsonType(ct)) return null
   const limit = cr.bodyLimitBytes
-  if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt, false, req)
+  const clHeader = h.get("content-length")
+  let cl = -1
+  if (clHeader !== null) {
+    cl = parseStrictContentLength(clHeader)
+    if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt, false, req)
+  }
   const bodyStandard = cr.bodyStandard
   const timeoutMs = cr.timeoutMs
 
   if (socketFramed) {
+    if (ct === null || cl <= 0) return null
     const onParsed = (parsed: unknown): Response | Promise<Response> =>
       handleParsedJsonPost(parsed, cl, cr, params, req, https, rt, staticCtx, bodyStandard)
     const onErr = (err: unknown): Response =>
@@ -387,8 +399,8 @@ function fastJsonPost(
       : p
   }
 
-  // Unframed `app.fetch()` can carry a spoofed `Content-Length` on a `ReadableStream`;
-  // stream through `readBytesBody` so RAM usage is always capped at `limit`.
+  // Unframed `app.fetch()` may omit `Content-Length` or carry a spoofed one on a `ReadableStream`;
+  // stream through `readBytesCapped` so RAM usage is always capped at `limit`.
   const onBytes = (bytes: Uint8Array<ArrayBuffer>): Response | Promise<Response> => {
     const text = bytes.byteLength === 0 ? "" : decodeUtf8(bytes)
     if (text === "") {
@@ -412,7 +424,7 @@ function fastJsonPost(
   }
   const onErr = (err: unknown): Response =>
     handleErrorSync(mapJsonReadError(err), https, rt, false, req)
-  const p = readBytesBody(req, { maxBytes: limit }).then(onBytes, onErr)
+  const p = readBytesCapped(req, limit, false).then(onBytes, onErr)
   return timeoutMs > 0
     ? settle(p, timeoutMs, identityResponse, (e) => handleErrorSync(e, https, rt, false, req))
     : p
@@ -529,31 +541,12 @@ function compileJsonPost(
 
   if (warmBooted !== null && !rt.checkUrl && timeoutMs === 0) {
     const staticCtx = warmBooted.staticCtx
-    if (!isParam) {
-      return (req: Request, server?: unknown): Response | Promise<Response> => {
-        if (server !== currentIpServer && server !== undefined) trackServer(server)
-        const h = req.headers
-        const ct = h.get("content-type")
-        const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
-        if (clHeader === null)
-          return dispatchWithScope(cr, EMPTY_PARAMS, req, false, warmBooted, true)
-        const cl = parseStrictContentLength(clHeader)
-        if (cl <= 0) return dispatchWithScope(cr, EMPTY_PARAMS, req, false, warmBooted, true)
-        if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), false, rt, false, req)
-        return req
-          .json()
-          .then(
-            (parsed: unknown) => runParsed(parsed, cl, EMPTY_PARAMS, req, false, staticCtx),
-            badHttp,
-          )
-      }
-    }
     return (req: Request, server?: unknown): Response | Promise<Response> => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)
       const h = req.headers
       const ct = h.get("content-type")
       const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
-      const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
+      const params = isParam ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
       if (clHeader === null) return dispatchWithScope(cr, params, req, false, warmBooted, true)
       const cl = parseStrictContentLength(clHeader)
       if (cl <= 0) return dispatchWithScope(cr, params, req, false, warmBooted, true)
@@ -564,6 +557,7 @@ function compileJsonPost(
     }
   }
 
+  let cachedBooted = warmBooted
   return (req: Request, server?: unknown): Response | Promise<Response> => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
     const h = req.headers
@@ -577,9 +571,13 @@ function compileJsonPost(
       }
     }
     const params = isParam ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-    const booted = warmBooted ?? getBooted()
+    let booted = cachedBooted
     if (booted === null) {
-      return bootForRequest(req, https, (b) => dispatchWithScope(cr, params, req, https, b, true))
+      booted = getBooted()
+      if (booted === null) {
+        return bootForRequest(req, https, (b) => dispatchWithScope(cr, params, req, https, b, true))
+      }
+      if (booted.wrapScope === undefined) cachedBooted = booted
     }
     if (booted.wrapScope !== undefined) {
       return dispatchWithScope(cr, params, req, https, booted, true)
@@ -686,7 +684,7 @@ function lifecycleJsonPost(
   }
   const onReadErr = (err: unknown): Response | Promise<Response> => onError(mapJsonReadError(err))
   const p = req.json().then(onParsed, onReadErr)
-  return cr.timeoutMs > 0 ? settle(p, cr.timeoutMs, (res: Response) => res, onError) : p
+  return cr.timeoutMs > 0 ? settle(p, cr.timeoutMs, identityResponse, onError) : p
 }
 
 /** Body-parsing capability attached by body-bearing verbs so GET-only apps tree-shake `request.ts`. */

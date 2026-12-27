@@ -3,12 +3,13 @@
  * with both `fetch()` and native `Bun.serve({ routes })` compilation.
  */
 
-import { trackServer } from "../http/client-ip.ts"
+import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { extractPathname, isHttpsUrl } from "../http/url.ts"
 import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY, type SecurityDefaults } from "../security/defaults.ts"
 import type {
   AppConfig,
+  BunRoutes,
   HttpMethod,
   HyperApp,
   PlainRouterConfig,
@@ -91,7 +92,11 @@ export function app(config: AppConfig = {}): HyperApp {
   }
 
   let wsRuntime: WebSocketRuntime | undefined
+  const seenRoutes = new Set<string>()
   const preparedRoutes = allRoutes.map((r) => {
+    const key = `${r.method} ${r.path}`
+    if (seenRoutes.has(key)) throw new Error(`Duplicate route: ${key}`)
+    seenRoutes.add(key)
     wsRuntime ??= r.capabilities?.ws
     return prepareRoute(r, security)
   })
@@ -228,33 +233,6 @@ export function app(config: AppConfig = {}): HyperApp {
       ? booted.wrapScope(() => dispatchCore(cr, params, req, https, booted, socketFramed))
       : dispatchCore(cr, params, req, https, booted, socketFramed)
 
-  const matchAndDispatch = (
-    req: Request,
-    rawUrl: string,
-    qIdx: number,
-    https: boolean,
-    booted: BootedState,
-    socketFramed: boolean,
-  ): Response | Promise<Response> => {
-    const pathname = extractPathname(rawUrl, qIdx)
-    const method = req.method
-    const router = getRouter()
-    const staticHit = router.matchStatic(method, pathname)
-    if (staticHit !== undefined && staticHit !== null) {
-      return dispatch(staticHit, EMPTY_PARAMS, req, https, booted, socketFramed)
-    }
-    const match = router.findDynamic(method as HttpMethod, pathname)
-    if (match !== null) {
-      return dispatch(match.route, match.params, req, https, booted, socketFramed)
-    }
-    const allow =
-      staticHit === null || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
-    if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
-    return runShortCircuit(hooks.onNotFound, req, https, rt, () =>
-      noRouteResponse(method, pathname, allow, https, rt, req),
-    )
-  }
-
   const routeRequest = (
     req: Request,
     rawUrl: string,
@@ -267,18 +245,40 @@ export function app(config: AppConfig = {}): HyperApp {
       const rej = rejectOverrideIfNeeded(req, rawUrl, qIdx, https, rt)
       if (rej !== null) return rej
     }
-    if (!hasPreRoute) return matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed)
-    return runShortCircuit(hooks.preRoute, req, https, rt, () =>
-      matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed),
-    )
+    const matchAndDispatch = (): Response | Promise<Response> => {
+      const pathname = extractPathname(rawUrl, qIdx)
+      const method = req.method
+      const router = getRouter()
+      const staticHit = router.matchStatic(method, pathname)
+      if (staticHit !== undefined) {
+        return dispatch(staticHit, EMPTY_PARAMS, req, https, booted, socketFramed)
+      }
+      const match = router.findDynamic(method as HttpMethod, pathname)
+      if (match !== null)
+        return dispatch(match.route, match.params, req, https, booted, socketFramed)
+      const allow =
+        router.hasStatic(pathname) || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
+      if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
+      return runShortCircuit(hooks.onNotFound, req, https, rt, () =>
+        noRouteResponse(method, pathname, allow, https, rt, req),
+      )
+    }
+    return hasPreRoute
+      ? runShortCircuit(hooks.preRoute, req, https, rt, matchAndDispatch)
+      : matchAndDispatch()
   }
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {
     let socketFramed = false
-    if (server !== undefined) {
-      trackServer(server)
-      wsRuntime?.bindServer(req, server)
-      socketFramed = typeof (server as { readonly requestIP?: unknown }).requestIP === "function"
+    if (server !== undefined && server !== null) {
+      if (server === currentIpServer) {
+        wsRuntime?.bindServer(req, server)
+        socketFramed = true
+      } else {
+        trackServer(server)
+        wsRuntime?.bindServer(req, server)
+        socketFramed = typeof (server as { readonly requestIP?: unknown }).requestIP === "function"
+      }
     }
     const rawUrl = req.url
     const https = rt.emitHsts && isHttpsUrl(rawUrl)
@@ -292,7 +292,16 @@ export function app(config: AppConfig = {}): HyperApp {
       ? (req: Request, server?: unknown) => applyOnResponse(hooks, req, handleFetch(req, server))
       : handleFetch
 
-  const routes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
+  let cachedRoutesBooted = false
+  let cachedRoutes: BunRoutes | null = null
+  const getRoutes = (): BunRoutes => {
+    const isBooted = bootedCache !== null
+    if (cachedRoutes === null || (isBooted && !cachedRoutesBooted)) {
+      cachedRoutesBooted = isBooted
+      cachedRoutes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
+    }
+    return cachedRoutes
+  }
 
   let disposed = false
   const dispose =
@@ -312,7 +321,9 @@ export function app(config: AppConfig = {}): HyperApp {
 
   const instance: HyperApp = {
     fetch,
-    routes,
+    get routes(): BunRoutes {
+      return getRoutes()
+    },
     ...(websocket !== undefined && { websocket }),
     routeList: Object.freeze(allRoutes),
     config,

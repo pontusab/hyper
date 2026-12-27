@@ -8,6 +8,7 @@ import {
   type Middleware,
   compileRouteChain,
   explicitMiddlewareTag,
+  registerRouteDerive,
   tagMiddleware,
 } from "../runtime/middleware.ts"
 import { type StandardSchemaV1, isThenable } from "../schema/standard.ts"
@@ -149,17 +150,18 @@ export class RouteBuilder<
   deprecated(
     opts: boolean | { readonly reason?: string; readonly sunset?: Date | string } = true,
   ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+    const sunset =
+      typeof opts === "object" && opts.sunset !== undefined
+        ? opts.sunset instanceof Date
+          ? opts.sunset.toUTCString()
+          : opts.sunset
+        : undefined
     const value: RouteMeta["deprecated"] =
       typeof opts === "boolean"
         ? opts
-        : {
-            ...(opts.reason !== undefined && { reason: opts.reason }),
-            ...(opts.sunset !== undefined && {
-              sunset: opts.sunset instanceof Date ? opts.sunset.toUTCString() : opts.sunset,
-            }),
-          }
+        : { ...(opts.reason !== undefined && { reason: opts.reason }), ...(sunset && { sunset }) }
     const headers: Record<string, string> = { ...this.#state.meta.headers }
-    if (typeof value === "object" && value.sunset) headers.Sunset = value.sunset
+    if (sunset) headers.Sunset = sunset
     else if (value) headers.Deprecation = "true"
     return this.#meta({ deprecated: value, headers })
   }
@@ -235,18 +237,7 @@ export class RouteBuilder<
         input instanceof RequestContext
           ? input
           : new RequestContext(req, params, ctx, undefined, ctx)
-      const added = fn(
-        hctx as unknown as {
-          readonly req: Request
-          readonly url: URL
-          readonly ctx: Ctx
-          readonly params: Params
-          readonly query: Query
-          readonly headers: HeadersT
-          readonly cookies: () => CookieMap
-          readonly responseHeaders: Headers
-        },
-      )
+      const added = (fn as unknown as (arg: RequestContext) => A | Promise<A>)(hctx)
       if (isThenable<A>(added)) {
         return Promise.resolve(added).then((val) => {
           if (val && typeof val === "object") Object.assign(ctx, val)
@@ -256,6 +247,10 @@ export class RouteBuilder<
       if (added && typeof added === "object") Object.assign(ctx, added)
       return next()
     }
+    registerRouteDerive(
+      mw,
+      fn as unknown as (ictx: import("../types.ts").InternalHandlerCtx) => unknown,
+    )
     return this.#clone<Params, Query, Body, HeadersT, Ctx & Readonly<A>>({
       middleware: [...this.#state.middleware, tagMiddleware(mw, "@hyper/core:derive")],
     })

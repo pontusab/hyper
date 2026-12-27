@@ -4,7 +4,6 @@
  */
 
 import {
-  INIT_404_MINIMAL,
   coerce,
   errorResponse,
   initSecureJson200,
@@ -33,6 +32,7 @@ import {
   applyHeaderOverrides,
   findMethodOverrideHeader,
   stripServerHeader,
+  withMutableHeaders,
 } from "../security/defaults.ts"
 import { HyperError, asHyperError } from "../security/error.ts"
 import type { ErrorFormatter } from "../security/problem.ts"
@@ -47,9 +47,9 @@ import {
   toAppContext,
 } from "../types.ts"
 import { RequestContext, getRequestContextOverride, hasContextOverrides } from "./context.ts"
-import type { BootedState, CompiledHooks } from "./plugins.ts"
+import { type BootedState, type CompiledHooks, runHookChain } from "./plugins.ts"
 
-export class RuntimeConfig {
+export interface RuntimeConfig {
   readonly useHeaders: boolean
   readonly rejectMethodOverride: boolean
   /** Resolved once per app revision: `headers` on, HSTS env matched, and not opted out. */
@@ -59,25 +59,6 @@ export class RuntimeConfig {
   readonly checkUrl: boolean
   readonly hooks: CompiledHooks
   readonly formatError: ErrorFormatter | undefined
-
-  constructor(
-    useHeaders: boolean,
-    rejectMethodOverride: boolean,
-    emitHsts: boolean,
-    rejectProtoKeys: boolean,
-    maxJsonDepth: number,
-    hooks: CompiledHooks,
-    formatError: ErrorFormatter | undefined,
-  ) {
-    this.useHeaders = useHeaders
-    this.rejectMethodOverride = rejectMethodOverride
-    this.emitHsts = emitHsts
-    this.rejectProtoKeys = rejectProtoKeys
-    this.maxJsonDepth = maxJsonDepth
-    this.checkUrl = rejectMethodOverride || emitHsts
-    this.hooks = hooks
-    this.formatError = formatError
-  }
 }
 
 export function createRuntimeConfig(
@@ -87,21 +68,22 @@ export function createRuntimeConfig(
   nodeEnv: string | undefined = process.env.NODE_ENV,
 ): RuntimeConfig {
   const emitHsts = s.headers && s.hstsEnv !== false && (nodeEnv ?? "development") === s.hstsEnv
-  return new RuntimeConfig(
-    s.headers,
-    s.rejectMethodOverride,
+  return {
+    useHeaders: s.headers,
+    rejectMethodOverride: s.rejectMethodOverride,
     emitHsts,
-    s.rejectProtoKeys,
-    s.maxJsonDepth,
+    rejectProtoKeys: s.rejectProtoKeys,
+    maxJsonDepth: s.maxJsonDepth,
+    checkUrl: s.rejectMethodOverride || emitHsts,
     hooks,
     formatError,
-  )
+  }
 }
 
 export const hasBody = (method: string): boolean =>
   method !== "GET" && method !== "HEAD" && method !== "OPTIONS"
 
-export class PreparedRoute {
+export interface PreparedRoute {
   readonly route: Route
   readonly method: HttpMethod
   readonly path: string
@@ -114,27 +96,6 @@ export class PreparedRoute {
   readonly headers: Record<string, string> | null
   readonly queryStandard: StandardSchemaV1Props<unknown, unknown> | null
   readonly bodyStandard: StandardSchemaV1Props<unknown, unknown> | null
-
-  constructor(
-    route: Route,
-    body: BodyRuntime | null,
-    rawBody: boolean,
-    timeoutMs: number,
-    bodyLimitBytes: number,
-  ) {
-    this.route = route
-    this.method = route.method
-    this.path = route.path
-    this.handler = route.handler
-    this.body = body
-    this.hasInput = !!(route.params || route.query || route.body || route.headers || body)
-    this.timeoutMs = timeoutMs
-    this.bodyLimitBytes = bodyLimitBytes
-    this.rawBody = rawBody
-    this.headers = route.meta.headers ?? null
-    this.queryStandard = route.query ? route.query["~standard"] : null
-    this.bodyStandard = route.body ? route.body["~standard"] : null
-  }
 }
 
 export function prepareRoute(route: Route, security: SecurityDefaults): PreparedRoute {
@@ -145,13 +106,21 @@ export function prepareRoute(route: Route, security: SecurityDefaults): Prepared
       `hyper: ${route.method} ${route.path} has both \`rawBody\` and a body schema; remove one.`,
     )
   }
-  return new PreparedRoute(
+  return {
     route,
+    method: route.method,
+    path: route.path,
+    handler: route.handler,
     body,
+    hasInput: !!(route.params || route.query || route.body || route.headers || body),
+    timeoutMs:
+      typeof route.meta.timeoutMs === "number" ? route.meta.timeoutMs : security.requestTimeoutMs,
+    bodyLimitBytes: route.meta.bodyLimitBytes ?? security.bodyLimitBytes,
     rawBody,
-    typeof route.meta.timeoutMs === "number" ? route.meta.timeoutMs : security.requestTimeoutMs,
-    route.meta.bodyLimitBytes ?? security.bodyLimitBytes,
-  )
+    headers: route.meta.headers ?? null,
+    queryStandard: route.query ? route.query["~standard"] : null,
+    bodyStandard: route.body ? route.body["~standard"] : null,
+  }
 }
 
 function tryFastOutput(
@@ -160,6 +129,7 @@ function tryFastOutput(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   ictx: RequestContext | undefined,
+  socketFramed = false,
 ): Response | null {
   if (cr.headers !== null) return null
   const emitHsts = https && rt.emitHsts
@@ -167,10 +137,14 @@ function tryFastOutput(
   if (typeof v === "string") {
     if (hasSideEffects) {
       const base = rt.useHeaders ? prebakedSecureTextHeaders(emitHsts) : prebakedTextHeaders()
-      const headers = ictx.takeHeadersForResponse(base, "text/plain; charset=utf-8")
+      const headers = ictx.takeHeadersForResponse(base)
       if (headers !== null) return new Response(v, { headers })
     }
-    return new Response(v, rt.useHeaders ? initSecureText200(emitHsts) : initText200())
+    return rt.useHeaders
+      ? new Response(v, initSecureText200(emitHsts))
+      : socketFramed
+        ? new Response(v)
+        : new Response(v, initText200())
   }
   if (v !== null && typeof v === "object" && isPlainJsonValue(v)) {
     if (hasSideEffects) {
@@ -189,8 +163,9 @@ function finalizeOutput(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   ictx: RequestContext | undefined,
+  socketFramed = false,
 ): Response {
-  const fast = tryFastOutput(v, https, rt, cr, ictx)
+  const fast = tryFastOutput(v, https, rt, cr, ictx, socketFramed)
   if (fast !== null) return fast
   const res = finalize(coerce(v), https, rt, cr.headers)
   return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
@@ -206,6 +181,10 @@ export function finishOutput(
   ictx?: RequestContext,
   applyTimeout = true,
 ): Response | Promise<Response> {
+  if (out instanceof Response) {
+    const res = finalize(out, https, rt, cr.headers)
+    return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
+  }
   if (!isThenable<HandlerReturn>(out)) return finalizeOutput(out, https, rt, cr, ictx)
   return settle(
     out,
@@ -229,31 +208,7 @@ function readHeadersMap(req: Request): Record<string, string> {
   return h
 }
 
-async function runOnErrorAsync(
-  rt: RuntimeConfig,
-  cr: PreparedRoute,
-  req: Request,
-  https: boolean,
-  ctx: AppContext,
-  err: unknown,
-  startIdx: number,
-  pending: PromiseLike<void>,
-): Promise<Response> {
-  const { hooks } = rt
-  try {
-    await pending
-  } catch (e) {
-    console.error("hyper: onError hook failed", e)
-  }
-  for (let i = startIdx; i < hooks.onError.length; i++) {
-    try {
-      await hooks.onError[i]!({ req, ctx, error: err, route: cr.route })
-    } catch (e) {
-      console.error("hyper: onError hook failed", e)
-    }
-  }
-  return handleErrorSync(err, https, rt, hooks.reportsErrors, req)
-}
+const INPUT_UNSET: unknown = {}
 
 function failLifecycle(
   rt: RuntimeConfig,
@@ -267,17 +222,14 @@ function failLifecycle(
   const { hooks } = rt
   if (hooks.onError.length === 0) return handleErrorSync(err, https, rt, false, req)
   const resolved = ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
-  for (let i = 0; i < hooks.onError.length; i++) {
-    try {
-      const r = hooks.onError[i]!({ req, ctx: resolved, error: err, route: cr.route })
-      if (isThenable<void>(r)) {
-        return runOnErrorAsync(rt, cr, req, https, resolved, err, i + 1, r)
-      }
-    } catch (e) {
-      console.error("hyper: onError hook failed", e)
-    }
-  }
-  return handleErrorSync(err, https, rt, hooks.reportsErrors, req)
+  const p = runHookChain(
+    hooks.onError,
+    { req, ctx: resolved, error: err, route: cr.route },
+    "hyper: onError hook failed",
+  )
+  return p
+    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req))
+    : handleErrorSync(err, https, rt, hooks.reportsErrors, req)
 }
 
 function finishLifecycleOut(
@@ -293,58 +245,15 @@ function finishLifecycleOut(
 ): Response | Promise<Response> {
   try {
     const after = rt.hooks.after
-    const bare = after.length === 0 && cr.headers === null && !ictx.hasResponseSideEffects
-    let res: Response
-    if (!ictx.hasResponseSideEffects) {
-      if (typeof out === "string") {
-        if (bare) {
-          return rt.useHeaders
-            ? new Response(out, initSecureText200(https && rt.emitHsts))
-            : socketFramed
-              ? new Response(out)
-              : new Response(out, initText200())
-        }
-        res = new Response(out, initText200())
-      } else if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-        if (bare) {
-          return rt.useHeaders
-            ? Response.json(out, initSecureJson200(https && rt.emitHsts))
-            : Response.json(out)
-        }
-        res = Response.json(out)
-      } else {
-        res = coerce(out)
-      }
-    } else if (after.length === 0 && cr.headers === null) {
-      const emitHsts = https && rt.emitHsts
-      if (typeof out === "string") {
-        const base = rt.useHeaders ? prebakedSecureTextHeaders(emitHsts) : prebakedTextHeaders()
-        const headers = ictx.takeHeadersForResponse(base, "text/plain; charset=utf-8")
-        if (headers !== null) return new Response(out, { headers })
-      } else if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-        const base = rt.useHeaders ? prebakedSecureJsonHeaders(emitHsts) : prebakedJsonHeaders()
-        const headers = ictx.takeHeadersForResponse(base)
-        if (headers !== null) return Response.json(out, { headers })
-      }
-      res = ictx.applyResponseSideEffects(coerce(out))
-    } else {
-      res = ictx.applyResponseSideEffects(coerce(out))
-    }
-    for (let i = 0; i < after.length; i++) {
-      const r = after[i]!({ req, ctx, res, route: cr.route })
-      if (isThenable<void>(r)) {
-        return (async () => {
-          try {
-            await r
-            for (let j = i + 1; j < after.length; j++) {
-              await after[j]!({ req, ctx, res, route: cr.route })
-            }
-            return finalize(res, https, rt, cr.headers)
-          } catch (e) {
-            return failLifecycle(rt, cr, req, https, booted, ctx, e)
-          }
-        })()
-      }
+    if (after.length === 0) return finalizeOutput(out, https, rt, cr, ictx, socketFramed)
+    let res = coerce(out)
+    if (ictx.hasResponseSideEffects) res = ictx.applyResponseSideEffects(res)
+    const p = runHookChain(after, { req, ctx, res, route: cr.route })
+    if (p) {
+      return p.then(
+        () => finalize(res, https, rt, cr.headers),
+        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+      )
     }
     return finalize(res, https, rt, cr.headers)
   } catch (e) {
@@ -363,105 +272,232 @@ function settleHandlerInLifecycle(
   out: HandlerReturn | Promise<HandlerReturn>,
   socketFramed: boolean,
 ): Response | Promise<Response> {
-  if (!isThenable<HandlerReturn>(out)) {
-    const finished = finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, socketFramed)
-    if (cr.timeoutMs > 0 && isThenable<Response>(finished)) {
-      return withTimeout(finished, cr.timeoutMs).catch((e) =>
-        failLifecycle(rt, cr, req, https, booted, ctx, e),
+  const result = isThenable<HandlerReturn>(out)
+    ? Promise.resolve(out).then(
+        (v) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, v, socketFramed),
+        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
       )
-    }
-    return finished
+    : finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, socketFramed)
+  if (cr.timeoutMs > 0 && isThenable<Response>(result)) {
+    return withTimeout(result, cr.timeoutMs).catch((e) =>
+      failLifecycle(rt, cr, req, https, booted, ctx, e),
+    )
   }
-  const combined = Promise.resolve(out).then(
-    (v) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, v, socketFramed),
-    (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
-  )
-  return cr.timeoutMs > 0
-    ? withTimeout(combined, cr.timeoutMs).catch((e) =>
-        failLifecycle(rt, cr, req, https, booted, ctx, e),
-      )
-    : combined
+  return result
 }
 
-/** Async continuation for lifecycle routes when derive, before, schemas, body, or handler suspend. */
-export async function dispatchLifecycleAsync(
+function buildInputContext(
+  cr: PreparedRoute,
+  req: Request,
+  resolvedParams: Record<string, string>,
+  ctx: AppContext,
+  booted: BootedState,
+  resolvedBody: unknown,
+  resolvedQuery: unknown,
+  resolvedHeaders: unknown,
+): RequestContext {
+  // Defer `limitReq()` until all schemas succeed so an async handoff never double-locks `req.body`.
+  const effReq = cr.rawBody && cr.body !== null ? cr.body.limitReq(req, cr.bodyLimitBytes) : req
+  const ictx = new RequestContext(
+    effReq,
+    resolvedParams,
+    ctx,
+    resolvedBody,
+    ctx !== booted.staticCtx ? ctx : undefined,
+  )
+  if (cr.route.query) ictx.setParsedQuery(resolvedQuery)
+  if (cr.route.headers) ictx.setParsedHeaders(resolvedHeaders)
+  return ictx
+}
+
+async function runInputsAsync(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   params: Record<string, string>,
   req: Request,
   https: boolean,
   booted: BootedState,
+  ctx: AppContext,
   socketFramed: boolean,
-  rec: Record<string, unknown>,
-  ctx: AppContext | undefined,
-  deriveStart: number,
-  pendingDerive: PromiseLike<object> | undefined,
-  beforeStart: number,
-  pendingBefore: PromiseLike<void> | undefined,
-  inputStage: 0 | 1 | 2 | 3 = 0,
-  parsedParams?: unknown,
-  parsedQuery?: unknown,
-  parsedHeaders?: unknown,
+  preParams: unknown = INPUT_UNSET,
+  preQuery: unknown = INPUT_UNSET,
+  preHeaders: unknown = INPUT_UNSET,
 ): Promise<Response> {
+  const runBody = async (): Promise<Response> => {
+    const r = cr.route
+    const resolvedParams = (
+      preParams !== INPUT_UNSET
+        ? await preParams
+        : r.params
+          ? await parseStandardSync(r.params, params)
+          : params
+    ) as Record<string, string>
+    const resolvedQuery =
+      preQuery !== INPUT_UNSET
+        ? await preQuery
+        : r.query
+          ? await parseQuerySync(r.query["~standard"], parseQueryFromRawUrl(req.url))
+          : undefined
+    let resolvedBody: unknown
+    if (!cr.rawBody && cr.body !== null) {
+      const raw = await cr.body.parseBody(req, {
+        maxBytes: cr.bodyLimitBytes,
+        rejectProtoKeys: rt.rejectProtoKeys,
+        maxJsonDepth: rt.maxJsonDepth,
+        socketFramed,
+      })
+      resolvedBody = r.body ? await parseStandardSync(r.body, raw) : raw
+    }
+    const resolvedHeaders =
+      preHeaders !== INPUT_UNSET
+        ? await preHeaders
+        : r.headers
+          ? await parseStandardSync(r.headers, readHeadersMap(req))
+          : undefined
+    const ictx = buildInputContext(
+      cr,
+      req,
+      resolvedParams,
+      ctx,
+      booted,
+      resolvedBody,
+      resolvedQuery,
+      resolvedHeaders,
+    )
+    return finishLifecycleOut(
+      rt,
+      cr,
+      req,
+      https,
+      booted,
+      ctx,
+      ictx,
+      await cr.handler(ictx),
+      socketFramed,
+    )
+  }
   try {
-    const { hooks } = rt
-    if (ctx === undefined) {
-      if (pendingDerive !== undefined) {
-        const val = await pendingDerive
-        if (val && typeof val === "object") Object.assign(rec, val)
-      }
-      for (let i = deriveStart; i < hooks.derive.length; i++) {
-        const added = await hooks.derive[i]!({ ctx: toAppContext(rec), env: booted.env, req })
-        if (added && typeof added === "object") Object.assign(rec, added)
-      }
-      ctx = hasContextOverrides() ? applyCtxOverride(rec, req) : toAppContext(rec)
-    }
-    if (pendingBefore !== undefined) await pendingBefore
-    for (let i = beforeStart; i < hooks.before.length; i++) {
-      await hooks.before[i]!({ req, ctx, route: cr.route })
-    }
-    const resolvedCtx = ctx
-    const runBody = async (): Promise<Response> => {
-      const r = cr.route
-      const resolvedParams =
-        inputStage >= 1
-          ? ((await parsedParams) as Record<string, string>)
-          : r.params
-            ? ((await parseStandardSync(r.params, params)) as Record<string, string>)
-            : params
-      const effReq = cr.rawBody && cr.body !== null ? cr.body.limitReq(req, cr.bodyLimitBytes) : req
-      const ictx = new RequestContext(effReq, resolvedParams, resolvedCtx, undefined, resolvedCtx)
-      if (r.query) {
-        ictx.setParsedQuery(
-          inputStage >= 2
-            ? await parsedQuery
-            : await parseQuerySync(r.query["~standard"], parseQueryFromRawUrl(req.url)),
-        )
-      }
-      if (!cr.rawBody && cr.body !== null) {
-        const raw = await cr.body.parseBody(req, {
-          maxBytes: cr.bodyLimitBytes,
-          rejectProtoKeys: rt.rejectProtoKeys,
-          maxJsonDepth: rt.maxJsonDepth,
-          socketFramed,
-        })
-        ictx.body = r.body ? await parseStandardSync(r.body, raw) : raw
-      }
-      if (r.headers) {
-        ictx.setParsedHeaders(
-          inputStage >= 3
-            ? await parsedHeaders
-            : await parseStandardSync(r.headers, readHeadersMap(req)),
-        )
-      }
-      const out = await cr.handler(ictx)
-      return finishLifecycleOut(rt, cr, req, https, booted, resolvedCtx, ictx, out, socketFramed)
-    }
     const p = runBody()
     return await (cr.timeoutMs > 0 ? withTimeout(p, cr.timeoutMs) : p)
   } catch (e) {
     return failLifecycle(rt, cr, req, https, booted, ctx, e)
   }
+}
+
+function runBodyAndHandler(
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  params: Record<string, string>,
+  req: Request,
+  https: boolean,
+  booted: BootedState,
+  ctx: AppContext,
+  socketFramed: boolean,
+): Response | Promise<Response> {
+  try {
+    const r = cr.route
+    if (socketFramed && cr.body !== null && !cr.rawBody && !r.params && !r.query && !r.headers) {
+      const fast = cr.body.lifecycleJsonPost(
+        cr,
+        params,
+        req,
+        rt,
+        ctx,
+        (ictx, out) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, true),
+        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+      )
+      if (fast !== null) return fast
+    }
+
+    let ictx: RequestContext
+    if (cr.hasInput) {
+      if (!cr.rawBody && cr.body !== null) {
+        return runInputsAsync(rt, cr, params, req, https, booted, ctx, socketFramed)
+      }
+      const pRes = r.params ? parseStandardSync(r.params, params) : params
+      const qRes =
+        !isThenable(pRes) && cr.queryStandard !== null
+          ? parseQuerySync(cr.queryStandard, parseQueryFromRawUrl(req.url))
+          : INPUT_UNSET
+      const hRes =
+        !isThenable(pRes) && !isThenable(qRes) && r.headers
+          ? parseStandardSync(r.headers, readHeadersMap(req))
+          : INPUT_UNSET
+      if (isThenable(pRes) || isThenable(qRes) || isThenable(hRes)) {
+        return runInputsAsync(
+          rt,
+          cr,
+          params,
+          req,
+          https,
+          booted,
+          ctx,
+          socketFramed,
+          pRes,
+          qRes,
+          hRes,
+        )
+      }
+      ictx = buildInputContext(
+        cr,
+        req,
+        pRes as Record<string, string>,
+        ctx,
+        booted,
+        undefined,
+        qRes,
+        hRes,
+      )
+    } else {
+      ictx = new RequestContext(
+        req,
+        params,
+        ctx,
+        undefined,
+        ctx !== booted.staticCtx ? ctx : undefined,
+      )
+    }
+
+    return settleHandlerInLifecycle(
+      rt,
+      cr,
+      req,
+      https,
+      booted,
+      ctx,
+      ictx,
+      cr.handler(ictx),
+      socketFramed,
+    )
+  } catch (e) {
+    return failLifecycle(rt, cr, req, https, booted, ctx, e)
+  }
+}
+
+function runBeforeAndBody(
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  params: Record<string, string>,
+  req: Request,
+  https: boolean,
+  booted: BootedState,
+  ctx: AppContext,
+  socketFramed: boolean,
+): Response | Promise<Response> {
+  if (rt.hooks.before.length > 0) {
+    try {
+      const p = runHookChain(rt.hooks.before, { req, ctx, route: cr.route })
+      if (p) {
+        return p.then(
+          () => runBodyAndHandler(rt, cr, params, req, https, booted, ctx, socketFramed),
+          (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+        )
+      }
+    } catch (e) {
+      return failLifecycle(rt, cr, req, https, booted, ctx, e)
+    }
+  }
+  return runBodyAndHandler(rt, cr, params, req, https, booted, ctx, socketFramed)
 }
 
 /**
@@ -479,200 +515,40 @@ export function dispatchLifecycle(
 ): Response | Promise<Response> {
   const { hooks } = rt
   const derives = hooks.derive
-  const rec: Record<string, unknown> = booted.hasStaticCtx ? { ...booted.staticCtx } : {}
-  let ctx: AppContext | undefined
+  let ctx: AppContext = booted.staticCtx
   try {
-    // 1. Derive hooks (sync-first)
-    for (let i = 0; i < derives.length; i++) {
-      const added = derives[i]!({ ctx: toAppContext(rec), env: booted.env, req })
-      if (isThenable<object>(added)) {
-        return dispatchLifecycleAsync(
-          rt,
-          cr,
-          params,
-          req,
-          https,
-          booted,
-          socketFramed,
-          rec,
-          undefined,
-          i + 1,
-          added,
-          0,
-          undefined,
-        )
-      }
-      if (added && typeof added === "object") Object.assign(rec, added)
-    }
-    ctx = hasContextOverrides() ? applyCtxOverride(rec, req) : toAppContext(rec)
-
-    // 2. Before hooks (sync-first)
-    const before = hooks.before
-    for (let i = 0; i < before.length; i++) {
-      const r = before[i]!({ req, ctx, route: cr.route })
-      if (isThenable<void>(r)) {
-        return dispatchLifecycleAsync(
-          rt,
-          cr,
-          params,
-          req,
-          https,
-          booted,
-          socketFramed,
-          rec,
-          ctx,
-          derives.length,
-          undefined,
-          i + 1,
-          r,
-        )
-      }
-    }
-
-    // 3. Socket-framed JSON POST fast path (single native `req.json()` Promise)
-    const r = cr.route
-    if (socketFramed && cr.body !== null && !cr.rawBody && !r.params && !r.query && !r.headers) {
-      const resolvedCtx = ctx
-      const fast = cr.body.lifecycleJsonPost(
-        cr,
-        params,
-        req,
-        rt,
-        resolvedCtx,
-        (ictx, out) => finishLifecycleOut(rt, cr, req, https, booted, resolvedCtx, ictx, out, true),
-        (e) => failLifecycle(rt, cr, req, https, booted, resolvedCtx, e),
-      )
-      if (fast !== null) return fast
-    }
-
-    // 4. Route inputs + handler (sync-first when no async body/schema is needed)
-    let ictx: RequestContext
-    if (cr.hasInput) {
-      if (!cr.rawBody && cr.body !== null) {
-        return dispatchLifecycleAsync(
-          rt,
-          cr,
-          params,
-          req,
-          https,
-          booted,
-          socketFramed,
-          rec,
-          ctx,
-          derives.length,
-          undefined,
-          before.length,
-          undefined,
-        )
-      }
-      const pRes = r.params ? parseStandardSync(r.params, params) : params
-      if (isThenable(pRes)) {
-        return dispatchLifecycleAsync(
-          rt,
-          cr,
-          params,
-          req,
-          https,
-          booted,
-          socketFramed,
-          rec,
-          ctx,
-          derives.length,
-          undefined,
-          before.length,
-          undefined,
-          1,
-          pRes,
-        )
-      }
-      let hasParsedQuery = false
-      let parsedQuery: unknown
-      if (cr.queryStandard !== null) {
-        const q = parseQuerySync(cr.queryStandard, parseQueryFromRawUrl(req.url))
-        if (isThenable(q)) {
-          return dispatchLifecycleAsync(
-            rt,
-            cr,
-            params,
-            req,
-            https,
-            booted,
-            socketFramed,
-            rec,
-            ctx,
-            derives.length,
-            undefined,
-            before.length,
-            undefined,
-            2,
-            pRes,
-            q,
-          )
+    if (derives.length > 0 || hooks.hasLifecycle || hasContextOverrides()) {
+      const rec: Record<string, unknown> = booted.hasStaticCtx ? { ...booted.staticCtx } : {}
+      const dCtx = toAppContext(rec)
+      if (derives.length > 0) {
+        const deriveArgs = { ctx: dCtx, env: booted.env, req }
+        for (let i = 0; i < derives.length; i++) {
+          const added = derives[i]!(deriveArgs)
+          if (isThenable<object>(added)) {
+            return (async () => {
+              try {
+                const first = await added
+                if (first && typeof first === "object") Object.assign(rec, first)
+                for (let j = i + 1; j < derives.length; j++) {
+                  const next = await derives[j]!(deriveArgs)
+                  if (next && typeof next === "object") Object.assign(rec, next)
+                }
+                const resolved = hasContextOverrides() ? applyCtxOverride(rec, req) : dCtx
+                return runBeforeAndBody(rt, cr, params, req, https, booted, resolved, socketFramed)
+              } catch (e) {
+                return failLifecycle(rt, cr, req, https, booted, undefined, e)
+              }
+            })()
+          }
+          if (added && typeof added === "object") Object.assign(rec, added)
         }
-        hasParsedQuery = true
-        parsedQuery = q
       }
-      let hasParsedHeaders = false
-      let parsedHeaders: unknown
-      if (r.headers) {
-        const h = parseStandardSync(r.headers, readHeadersMap(req))
-        if (isThenable(h)) {
-          return dispatchLifecycleAsync(
-            rt,
-            cr,
-            params,
-            req,
-            https,
-            booted,
-            socketFramed,
-            rec,
-            ctx,
-            derives.length,
-            undefined,
-            before.length,
-            undefined,
-            3,
-            pRes,
-            parsedQuery,
-            h,
-          )
-        }
-        hasParsedHeaders = true
-        parsedHeaders = h
-      }
-      // Defer `limitReq()` until all sync schemas succeed so an async handoff never double-locks `req.body`.
-      const effReq = cr.rawBody && cr.body !== null ? cr.body.limitReq(req, cr.bodyLimitBytes) : req
-      ictx = new RequestContext(effReq, pRes as Record<string, string>, ctx, undefined, ctx)
-      if (hasParsedQuery) ictx.setParsedQuery(parsedQuery)
-      if (hasParsedHeaders) ictx.setParsedHeaders(parsedHeaders)
-    } else {
-      ictx = new RequestContext(req, params, ctx, undefined, ctx)
+      ctx = hasContextOverrides() ? applyCtxOverride(rec, req) : dCtx
     }
-
-    const out = cr.handler(ictx)
-    if (
-      !isThenable<HandlerReturn>(out) &&
-      hooks.after.length === 0 &&
-      cr.headers === null &&
-      !ictx.hasResponseSideEffects
-    ) {
-      if (typeof out === "string") {
-        return rt.useHeaders
-          ? new Response(out, initSecureText200(https && rt.emitHsts))
-          : socketFramed
-            ? new Response(out)
-            : new Response(out, initText200())
-      }
-      if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-        return rt.useHeaders
-          ? Response.json(out, initSecureJson200(https && rt.emitHsts))
-          : Response.json(out)
-      }
-    }
-    return settleHandlerInLifecycle(rt, cr, req, https, booted, ctx, ictx, out, socketFramed)
   } catch (e) {
-    return failLifecycle(rt, cr, req, https, booted, ctx, e)
+    return failLifecycle(rt, cr, req, https, booted, undefined, e)
   }
+  return runBeforeAndBody(rt, cr, params, req, https, booted, ctx, socketFramed)
 }
 
 export function finalize(
@@ -689,21 +565,6 @@ export function finalize(
   }
   const emitHsts = https && rt.emitHsts
   return applyDefaultHeadersDirect(res, https, emitHsts, overrides ?? undefined)
-}
-
-function setHeaderImmutableSafe(res: Response, name: string, value: string): Response {
-  try {
-    res.headers.set(name, value)
-    return res
-  } catch {
-    const headers = new Headers(res.headers)
-    headers.set(name, value)
-    return new Response(res.body, {
-      status: res.status,
-      statusText: res.statusText,
-      headers,
-    })
-  }
 }
 
 export const BUN_BODY_LIMIT = "Request body exceeded maxRequestBodySize"
@@ -772,11 +633,8 @@ export function bootUnavailableResponse(
     true,
     req,
   )
-  return setHeaderImmutableSafe(
-    res,
-    "retry-after",
-    String(Math.max(1, Math.ceil((retryUntilMs - Date.now()) / 1000))),
-  )
+  const retryAfter = String(Math.max(1, Math.ceil((retryUntilMs - Date.now()) / 1000)))
+  return withMutableHeaders(res, (h) => h.set("retry-after", retryAfter))
 }
 
 export function rejectOverrideIfNeeded(
@@ -815,27 +673,20 @@ export function noRouteResponse(
   if (allow !== null && method === "OPTIONS") {
     return finalize(new Response(null, { status: 204, headers: { allow } }), https, rt)
   }
-  const notFoundMsg = allow === null ? `No route for ${method} ${pathname}` : ""
-  if (allow === null && rt.formatError === undefined) {
-    const body = { error: { status: 404, message: notFoundMsg } }
-    return Response.json(
-      body,
-      rt.useHeaders ? secureJsonInitForStatus(404, https && rt.emitHsts) : INIT_404_MINIMAL,
-    )
-  }
   const err =
     allow === null
       ? new HyperError({
           status: 404,
           ...(rt.formatError !== undefined && { code: "not_found" }),
-          message: notFoundMsg,
+          message: `No route for ${method} ${pathname}`,
         })
       : new HyperError({
           status: 405,
           code: "method_not_allowed",
           message: `${method} is not supported for ${pathname}. Allowed: ${allow}.`,
         })
-  let res = formatHyperError(err, rt, req)
-  if (allow !== null && !res.headers.has("allow")) res = setHeaderImmutableSafe(res, "allow", allow)
-  return finalize(res, https, rt)
+  const res = handleErrorSync(err, https, rt, true, req)
+  return allow !== null && !res.headers.has("allow")
+    ? withMutableHeaders(res, (h) => h.set("allow", allow))
+    : res
 }

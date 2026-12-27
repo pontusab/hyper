@@ -11,6 +11,7 @@ import {
   type HyperPlugin,
   STRICT_SECURITY,
   type StandardSchemaV1,
+  app,
   createError,
   defineEnv,
   route,
@@ -805,5 +806,228 @@ describe("security and fetch/serve parity regressions", () => {
     const res = await api.fetch(new Request("http://local/sync-handler"))
     expect(res.status).toBe(504)
     expect(await res.json()).toMatchObject({ error: { code: "request_timeout" } })
+  })
+
+  test("boot-aware instance.routes upgrades to warm native routes after ready() on decorated apps", async () => {
+    const api = new Hyper({ security: { headers: false } })
+      .decorate(() => ({ prefix: "hi" }))
+      .use(route.get("/static").staticJson({ ok: true }))
+      .get("/greet/:name", ({ ctx, params }) => ({ msg: `${ctx.prefix} ${params.name}` }))
+      .post(
+        "/echo",
+        {
+          body: syncSchema<{ v: number }>((v) =>
+            v && typeof v === "object" && typeof (v as { v?: unknown }).v === "number"
+              ? { v: (v as { v: number }).v }
+              : null,
+          ),
+        },
+        ({ ctx, body }) => ({ msg: `${ctx.prefix}:${body.v}` }),
+      )
+      .build()
+
+    const beforeRoutes = api.routes
+    await api.ready()
+    const afterRoutes = api.routes
+    // After ready(), `routes` recompiles once with the warm booted context (including native static Response).
+    expect(afterRoutes).not.toBe(beforeRoutes)
+    expect(typeof (beforeRoutes["/static"] as { GET: unknown }).GET).toBe("function")
+    expect((afterRoutes["/static"] as { GET: unknown }).GET).toBeInstanceOf(Response)
+    expect(api.routes).toBe(afterRoutes)
+
+    const srv = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      routes: api.routes,
+      fetch: api.fetch,
+    })
+    servers.push(srv)
+
+    const r1 = await fetch(`http://127.0.0.1:${srv.port}/static`)
+    expect(await r1.json()).toEqual({ ok: true })
+    const r2 = await fetch(`http://127.0.0.1:${srv.port}/greet/world`)
+    expect(await r2.json()).toEqual({ msg: "hi world" })
+    const r3 = await fetch(`http://127.0.0.1:${srv.port}/echo`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ v: 42 }),
+    })
+    expect(await r3.json()).toEqual({ msg: "hi:42" })
+  })
+
+  test("compiled route middleware chains preserve order, ctx spread, route .derive(), and re-entrancy", async () => {
+    const order: string[] = []
+    const r1 = route
+      .get("/single-derive")
+      .derive(() => ({ role: "admin" }))
+      .handle(({ ctx }) => ({ role: ctx.role }))
+
+    const r2 = route
+      .get("/async-derive")
+      .derive(async () => ({ user: "alice" }))
+      .derive(({ ctx }) => ({ label: `${ctx.user}:ok` }))
+      .handle(({ ctx }) => ({ label: ctx.label }))
+
+    const innerMw = ({ ctx, next }: { ctx: unknown; next: () => unknown }) => {
+      ;(ctx as Record<string, unknown>).spreadSeen = true
+      return next()
+    }
+    const r3 = route
+      .get("/two-mw-reentrant")
+      .use(async (args) => {
+        order.push("mw1:before")
+        ;(args.ctx as Record<string, unknown>).count = 0
+        const first = await innerMw({
+          ...args,
+          next: () => args.next(),
+        })
+        const second = await args.next()
+        order.push("mw1:after")
+        return {
+          first,
+          second,
+          count: (args.ctx as Record<string, unknown>).count,
+          spreadSeen: (args.ctx as Record<string, unknown>).spreadSeen,
+        }
+      })
+      .use(({ ctx, next }) => {
+        order.push("mw2")
+        ;(ctx as Record<string, unknown>).count =
+          ((ctx as Record<string, unknown>).count as number) + 1
+        return next()
+      })
+      .handle(({ ctx }) => ({ seen: (ctx as Record<string, unknown>).count }))
+
+    const api = app({ security: { headers: false }, routes: [r1, r2, r3] })
+
+    expect(await (await api.fetch(new Request("http://local/single-derive"))).json()).toEqual({
+      role: "admin",
+    })
+    expect(await (await api.fetch(new Request("http://local/async-derive"))).json()).toEqual({
+      label: "alice:ok",
+    })
+    expect(await (await api.fetch(new Request("http://local/two-mw-reentrant"))).json()).toEqual({
+      first: { seen: 1 },
+      second: { seen: 2 },
+      count: 2,
+      spreadSeen: true,
+    })
+    expect(order).toEqual(["mw1:before", "mw2", "mw2", "mw1:after"])
+  })
+
+  test("unframed app.fetch() JSON POST without Content-Length enforces limits, depth, proto-keys, and whitespace parity", async () => {
+    const api = new Hyper({
+      security: { headers: false, bodyLimitBytes: 64, maxJsonDepth: 4 },
+    })
+      .post("/items", { body: syncSchema((v) => v ?? { empty: true }) }, ({ body }) => ({ body }))
+      .build()
+
+    const rOk = await api.fetch(
+      new Request("http://local/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ok: 1 }),
+      }),
+    )
+    expect(rOk.status).toBe(200)
+    expect(await rOk.json()).toEqual({ body: { ok: 1 } })
+
+    const rWs = await api.fetch(
+      new Request("http://local/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "   ",
+      }),
+    )
+    // Strict RFC 8259 parity with Bun.serve `req.json()` and `parseJsonBody`: whitespace-only JSON is 400.
+    expect(rWs.status).toBe(400)
+
+    // Passing `server = null` before any Bun.serve request must NEVER enable socket-framed body bypass.
+    const spoofed = new Request("http://local/items", {
+      method: "POST",
+      headers: { "content-type": "application/json", "content-length": "5" },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(new TextEncoder().encode(JSON.stringify({ pad: "x".repeat(120) })))
+          c.close()
+        },
+      }),
+    })
+    const rNullServer = await api.fetch(spoofed, null)
+    expect(rNullServer.status).toBe(413)
+
+    const rLarge = await api.fetch(
+      new Request("http://local/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pad: "x".repeat(100) }),
+      }),
+    )
+    expect(rLarge.status).toBe(413)
+
+    const rDeep = await api.fetch(
+      new Request("http://local/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"a":{"b":{"c":{"d":{"e":1}}}}}',
+      }),
+    )
+    expect(rDeep.status).toBe(400)
+
+    const rProto = await api.fetch(
+      new Request("http://local/items", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: '{"__proto__":{"polluted":true}}',
+      }),
+    )
+    expect(rProto.status).toBe(400)
+  })
+
+  test("zero-arg arrow fast path preserves rest/default/function arguments, async returns, errors, and STRICT_SECURITY", async () => {
+    const fnWithArguments = function () {
+      // eslint-disable-next-line prefer-rest-params -- deliberately testing `arguments[0]` safety
+      return { path: new URL((arguments[0] as { req: Request }).req.url).pathname }
+    } as unknown as () => { path: string }
+
+    const api = new Hyper({ security: STRICT_SECURITY })
+      .get("/json0", () => ({ ok: true }))
+      .get("/async0", async () => ({ async: true }))
+      .get("/boom0", () => {
+        throw createError({ status: 418, code: "teapot", message: "short" })
+      })
+      .get("/rest", (...args) => ({ path: new URL(args[0].req.url).pathname }))
+      .get("/default", (ctx = { req: new Request("http://fallback/nope") } as never) => ({
+        path: new URL(ctx.req.url).pathname,
+      }))
+      .get("/arguments", fnWithArguments)
+      .build()
+
+    const srv = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      routes: api.routes,
+      fetch: api.fetch,
+    })
+    servers.push(srv)
+    const base = `http://127.0.0.1:${srv.port}`
+
+    const rJson = await fetch(`${base}/json0`)
+    expect(rJson.status).toBe(200)
+    expect(rJson.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(await rJson.json()).toEqual({ ok: true })
+
+    const rAsync = await fetch(`${base}/async0`)
+    expect(rAsync.status).toBe(200)
+    expect(rAsync.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(await rAsync.json()).toEqual({ async: true })
+
+    const rBoom = await fetch(`${base}/boom0`)
+    expect(rBoom.status).toBe(418)
+    expect(rBoom.headers.get("x-content-type-options")).toBe("nosniff")
+
+    expect(await (await fetch(`${base}/rest`)).json()).toEqual({ path: "/rest" })
+    expect(await (await fetch(`${base}/default`)).json()).toEqual({ path: "/default" })
+    expect(await (await fetch(`${base}/arguments`)).json()).toEqual({ path: "/arguments" })
   })
 })

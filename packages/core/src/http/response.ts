@@ -13,100 +13,66 @@ import type { BunFileLike, HandlerReturn } from "../types.ts"
 let utf8Encoder: TextEncoder | null = null
 const encodeUtf8 = (s: string): Uint8Array => (utf8Encoder ??= new TextEncoder()).encode(s)
 
-let jsonHeaders: Headers | null = null
-let textHeaders: Headers | null = null
+const CT_JSON = "application/json; charset=utf-8"
+const CT_TEXT = "text/plain; charset=utf-8"
+
 let htmlHeaders: Headers | null = null
-let json200: ResponseInit | null = null
-let text200: ResponseInit | null = null
 let html200: ResponseInit | null = null
-let secJsonHeaders: Headers | null = null
-let secJsonHstsHeaders: Headers | null = null
-let secTextHeaders: Headers | null = null
-let secTextHstsHeaders: Headers | null = null
-let secJson200: ResponseInit | null = null
-let secJsonHsts200: ResponseInit | null = null
-let secText200: ResponseInit | null = null
-let secTextHsts200: ResponseInit | null = null
-const jsonInitCache: Record<number, ResponseInit> = {}
-const secJsonInitCache: Record<number, ResponseInit> = {}
-const secJsonHstsInitCache: Record<number, ResponseInit> = {}
+// Bitmask slots: bit 0 = text (0=json, 1=text), bit 1 = secure headers, bit 2 = HSTS.
+const headerSlots: (Headers | undefined)[] = []
+const init200Slots: (ResponseInit | undefined)[] = []
+const jsonStatusCaches: Record<number, ResponseInit>[] = [{}, {}, {}]
 const emptyInitCache: Record<number, ResponseInit> = {}
 
 export const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = { status: 204 }
-export const INIT_404_MINIMAL: ResponseInit = { status: 404 }
 
 const prebakedTyped = (ct: string): Headers => new Headers({ "content-type": ct })
 
 const emptyInitForStatus = (status: number): ResponseInit =>
   status === 204 ? INIT_NO_CONTENT_204_MINIMAL : (emptyInitCache[status] ??= { status })
 
-export function prebakedJsonHeaders(): Headers {
-  return (jsonHeaders ??= prebakedTyped("application/json; charset=utf-8"))
+function getPrebakedHeaders(isText: boolean, secure: boolean, hsts: boolean): Headers {
+  const slot = (isText ? 1 : 0) | (secure ? 2 : 0) | (secure && hsts ? 4 : 0)
+  return (headerSlots[slot] ??= secure
+    ? new Headers(
+        hsts
+          ? {
+              "content-type": isText ? CT_TEXT : CT_JSON,
+              ...DEFAULT_RESPONSE_HEADERS,
+              "strict-transport-security": HSTS_HEADER_VALUE,
+            }
+          : { "content-type": isText ? CT_TEXT : CT_JSON, ...DEFAULT_RESPONSE_HEADERS },
+      )
+    : prebakedTyped(isText ? CT_TEXT : CT_JSON))
 }
 
-export function prebakedTextHeaders(): Headers {
-  return (textHeaders ??= prebakedTyped("text/plain; charset=utf-8"))
+function getInit200(isText: boolean, secure: boolean, hsts: boolean): ResponseInit {
+  const slot = (isText ? 1 : 0) | (secure ? 2 : 0) | (secure && hsts ? 4 : 0)
+  return (init200Slots[slot] ??= { headers: getPrebakedHeaders(isText, secure, hsts) })
 }
 
-export function prebakedSecureJsonHeaders(hsts: boolean): Headers {
-  if (hsts) {
-    return (secJsonHstsHeaders ??= new Headers({
-      "content-type": "application/json; charset=utf-8",
-      ...DEFAULT_RESPONSE_HEADERS,
-      "strict-transport-security": HSTS_HEADER_VALUE,
-    }))
-  }
-  return (secJsonHeaders ??= new Headers({
-    "content-type": "application/json; charset=utf-8",
-    ...DEFAULT_RESPONSE_HEADERS,
-  }))
-}
+export const prebakedJsonHeaders = (): Headers => getPrebakedHeaders(false, false, false)
+export const prebakedTextHeaders = (): Headers => getPrebakedHeaders(true, false, false)
+export const prebakedSecureJsonHeaders = (hsts: boolean): Headers =>
+  getPrebakedHeaders(false, true, hsts)
+export const prebakedSecureTextHeaders = (hsts: boolean): Headers =>
+  getPrebakedHeaders(true, true, hsts)
 
-export function prebakedSecureTextHeaders(hsts: boolean): Headers {
-  if (hsts) {
-    return (secTextHstsHeaders ??= new Headers({
-      "content-type": "text/plain; charset=utf-8",
-      ...DEFAULT_RESPONSE_HEADERS,
-      "strict-transport-security": HSTS_HEADER_VALUE,
-    }))
-  }
-  return (secTextHeaders ??= new Headers({
-    "content-type": "text/plain; charset=utf-8",
-    ...DEFAULT_RESPONSE_HEADERS,
-  }))
-}
-
-export function initJson200(): ResponseInit {
-  return (json200 ??= { headers: prebakedJsonHeaders() })
-}
-
-export function initText200(): ResponseInit {
-  return (text200 ??= { headers: prebakedTextHeaders() })
-}
-
-export function initSecureJson200(hsts: boolean): ResponseInit {
-  return hsts
-    ? (secJsonHsts200 ??= { headers: prebakedSecureJsonHeaders(true) })
-    : (secJson200 ??= { headers: prebakedSecureJsonHeaders(false) })
-}
-
-export function initSecureText200(hsts: boolean): ResponseInit {
-  return hsts
-    ? (secTextHsts200 ??= { headers: prebakedSecureTextHeaders(true) })
-    : (secText200 ??= { headers: prebakedSecureTextHeaders(false) })
-}
+export const initJson200 = (): ResponseInit => getInit200(false, false, false)
+export const initText200 = (): ResponseInit => getInit200(true, false, false)
+export const initSecureJson200 = (hsts: boolean): ResponseInit => getInit200(false, true, hsts)
+export const initSecureText200 = (hsts: boolean): ResponseInit => getInit200(true, true, hsts)
 
 export function jsonInitForStatus(status: number): ResponseInit {
   return status === 200
     ? initJson200()
-    : (jsonInitCache[status] ??= { status, headers: prebakedJsonHeaders() })
+    : (jsonStatusCaches[0]![status] ??= { status, headers: prebakedJsonHeaders() })
 }
 
 export function secureJsonInitForStatus(status: number, hsts: boolean): ResponseInit {
   if (status === 200) return initSecureJson200(hsts)
-  return hsts
-    ? (secJsonHstsInitCache[status] ??= { status, headers: prebakedSecureJsonHeaders(true) })
-    : (secJsonInitCache[status] ??= { status, headers: prebakedSecureJsonHeaders(false) })
+  const cache = jsonStatusCaches[hsts ? 2 : 1]!
+  return (cache[status] ??= { status, headers: prebakedSecureJsonHeaders(hsts) })
 }
 
 /** Branded `Response` carrying compile-time HTTP status and payload type. */

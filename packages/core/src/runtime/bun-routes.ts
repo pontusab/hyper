@@ -5,27 +5,25 @@
 
 import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { initSecureJson200, initSecureText200, isPlainJsonValue } from "../http/response.ts"
-import { isHttpsUrl, parseQueryFromRawUrl } from "../http/url.ts"
-import { isThenable, parseQuerySync, parseStandardSync } from "../schema/standard.ts"
+import { isHttpsUrl } from "../http/url.ts"
 import {
-  applyDefaultHeaders,
+  applyDefaultHeadersDirect,
   applyHeaderOverrides,
   stripServerHeader,
 } from "../security/defaults.ts"
-import {
-  type AppContext,
-  type BunRouteHandler,
-  type BunRoutes,
-  type HandlerReturn,
-  type HttpMethod,
-  toAppContext,
+import type {
+  AppContext,
+  BunRouteHandler,
+  BunRoutes,
+  HandlerReturn,
+  HttpMethod,
+  RouteHandler,
 } from "../types.ts"
 import { RequestContext } from "./context.ts"
 import {
   type PreparedRoute,
   type RuntimeConfig,
   dispatchLifecycle,
-  dispatchLifecycleAsync,
   finishOutput,
   handleErrorSync,
   rejectOverrideIfNeeded,
@@ -50,25 +48,29 @@ type BootForRequestFn = (
   onReady: (booted: BootedState) => Response | Promise<Response>,
 ) => Response | Promise<Response>
 
-function emitFastOut(
-  out: HandlerReturn | Promise<HandlerReturn>,
-  useHeaders: boolean,
-  emitHsts: boolean,
-  https: boolean,
-  rt: RuntimeConfig,
-  cr: PreparedRoute,
-  req: Request,
-  ictx: RequestContext,
-): Response | Promise<Response> {
-  if (!ictx.hasResponseSideEffects) {
-    if (typeof out === "string") {
-      return useHeaders ? new Response(out, initSecureText200(emitHsts)) : new Response(out)
-    }
-    if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-      return useHeaders ? Response.json(out, initSecureJson200(emitHsts)) : Response.json(out)
-    }
+const ZERO_ARG_ARROW_RE = /^(?:async\s*)?\(\s*\)\s*=>/
+
+/**
+ * True only for arrow functions with an empty parameter list (`() => ...` / `async () => ...`).
+ * Rejects rest params, default params, regular `function()` (which can read `arguments`), and bound functions.
+ */
+function isZeroArgArrow(fn: RouteHandler): boolean {
+  return (
+    fn.length === 0 &&
+    fn.prototype === undefined &&
+    ZERO_ARG_ARROW_RE.test(Function.prototype.toString.call(fn).trimStart())
+  )
+}
+
+function checkBunRequestUrl(req: Request, rt: RuntimeConfig): boolean | Response {
+  if (!rt.checkUrl) return false
+  const rawUrl = req.url
+  const https = rt.emitHsts && isHttpsUrl(rawUrl)
+  if (rt.rejectMethodOverride) {
+    const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt)
+    if (rej !== null) return rej
   }
-  return finishOutput(out, https, rt, cr, req, ictx)
+  return https
 }
 
 function compileDirectHandler(
@@ -85,7 +87,27 @@ function compileDirectHandler(
   const checkOverride = rt.rejectMethodOverride
   const emitHstsPossible = rt.emitHsts
 
-  if (warmStaticCtx !== null && !useHeaders && !checkOverride && !emitHstsPossible) {
+  if (warmStaticCtx !== null && !checkOverride && !emitHstsPossible && cr.headers === null) {
+    const textInit = useHeaders ? initSecureText200(false) : undefined
+    const jsonInit = useHeaders ? initSecureJson200(false) : undefined
+    if (isZeroArgArrow(fn)) {
+      const call0 = fn as () => HandlerReturn | Promise<HandlerReturn>
+      return (req) => {
+        try {
+          const out = call0()
+          if (typeof out === "string")
+            return useHeaders ? new Response(out, textInit) : new Response(out)
+          if (out !== null && typeof out === "object") {
+            if (isPlainJsonValue(out))
+              return useHeaders ? Response.json(out, jsonInit) : Response.json(out)
+            if (out instanceof Response && !useHeaders) return stripServerHeader(out)
+          }
+          return finishOutput(out, false, rt, cr, req)
+        } catch (e) {
+          return handleErrorSync(e, false, rt, false, req)
+        }
+      }
+    }
     return (req, server) => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)
       try {
@@ -96,166 +118,47 @@ function compileDirectHandler(
         )
         const out = fn(ictx)
         if (!ictx.hasResponseSideEffects) {
-          if (typeof out === "string") return new Response(out)
-          if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-            return Response.json(out)
+          if (typeof out === "string")
+            return useHeaders ? new Response(out, textInit) : new Response(out)
+          if (out !== null && typeof out === "object") {
+            if (isPlainJsonValue(out))
+              return useHeaders ? Response.json(out, jsonInit) : Response.json(out)
+            if (out instanceof Response && !useHeaders) return stripServerHeader(out)
           }
         }
         return finishOutput(out, false, rt, cr, req, ictx)
       } catch (e) {
-        return handleErrorSync(e, false, rt)
+        return handleErrorSync(e, false, rt, false, req)
       }
     }
   }
 
+  let cachedStaticCtx = warmStaticCtx
   return (req, server) => {
     if (server !== currentIpServer && server !== undefined) trackServer(server)
-    let https = false
-    if (checkOverride || emitHstsPossible) {
-      const rawUrl = req.url
-      if (emitHstsPossible) https = isHttpsUrl(rawUrl)
-      if (checkOverride) {
-        const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt)
-        if (rej !== null) return rej
-      }
-    }
+    const urlCheck = checkBunRequestUrl(req, rt)
+    if (urlCheck instanceof Response) return urlCheck
+    const https = urlCheck
     const params = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-    let staticCtx = warmStaticCtx
+    let staticCtx = cachedStaticCtx
     if (staticCtx === null) {
       const booted = getBooted()
       if (booted === null) {
         return bootForRequest(req, https, (b) => dispatch(cr, params, req, https, b, true))
       }
       if (booted.wrapScope !== undefined) return dispatch(cr, params, req, https, booted, true)
-      staticCtx = booted.staticCtx
+      cachedStaticCtx = staticCtx = booted.staticCtx
     }
     try {
       const ictx = new RequestContext(req, params, staticCtx)
-      return emitFastOut(fn(ictx), useHeaders, https && emitHstsPossible, https, rt, cr, req, ictx)
+      return finishOutput(fn(ictx), https, rt, cr, req, ictx)
     } catch (e) {
-      return handleErrorSync(e, https, rt)
+      return handleErrorSync(e, https, rt, false, req)
     }
   }
 }
 
-function compileInputGetHandler(
-  cr: PreparedRoute,
-  rt: RuntimeConfig,
-  warm: BootedState,
-  isParam: boolean,
-): BunRouteHandler {
-  const fn = cr.handler
-  const paramsSchema = cr.route.params
-  const queryStandard = cr.queryStandard
-  const staticCtx = warm.staticCtx
-  const useHeaders = rt.useHeaders
-
-  return (req, server) => {
-    if (server !== currentIpServer && server !== undefined) trackServer(server)
-    const rawParams = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-    try {
-      const pRes = paramsSchema ? parseStandardSync(paramsSchema, rawParams) : rawParams
-      if (isThenable(pRes)) {
-        const rec: Record<string, unknown> = warm.hasStaticCtx ? { ...staticCtx } : {}
-        return dispatchLifecycleAsync(
-          rt,
-          cr,
-          rawParams,
-          req,
-          false,
-          warm,
-          true,
-          rec,
-          toAppContext(rec),
-          0,
-          undefined,
-          0,
-          undefined,
-          1,
-          pRes,
-        )
-      }
-      const ictx = new RequestContext(req, pRes as Record<string, string>, staticCtx)
-      if (queryStandard !== null) {
-        const q = parseQuerySync(queryStandard, parseQueryFromRawUrl(req.url))
-        if (isThenable(q)) {
-          const rec: Record<string, unknown> = warm.hasStaticCtx ? { ...staticCtx } : {}
-          return dispatchLifecycleAsync(
-            rt,
-            cr,
-            rawParams,
-            req,
-            false,
-            warm,
-            true,
-            rec,
-            toAppContext(rec),
-            0,
-            undefined,
-            0,
-            undefined,
-            2,
-            pRes,
-            q,
-          )
-        }
-        ictx.setParsedQuery(q)
-      }
-      return emitFastOut(fn(ictx), useHeaders, false, false, rt, cr, req, ictx)
-    } catch (e) {
-      return handleErrorSync(e, false, rt)
-    }
-  }
-}
-
-function compileDeriveHandler(
-  cr: PreparedRoute,
-  rt: RuntimeConfig,
-  warm: BootedState,
-  isParam: boolean,
-): BunRouteHandler {
-  const fn = cr.handler
-  const derives = rt.hooks.derive
-  const env = warm.env
-  const staticCtx = warm.staticCtx
-  const hasStatic = warm.hasStaticCtx
-  const useHeaders = rt.useHeaders
-
-  return (req, server) => {
-    if (server !== currentIpServer && server !== undefined) trackServer(server)
-    const params = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-    try {
-      const rec: Record<string, unknown> = hasStatic ? { ...staticCtx } : {}
-      for (let i = 0; i < derives.length; i++) {
-        const added = derives[i]!({ ctx: toAppContext(rec), env, req })
-        if (isThenable<object>(added)) {
-          return dispatchLifecycleAsync(
-            rt,
-            cr,
-            params,
-            req,
-            false,
-            warm,
-            true,
-            rec,
-            undefined,
-            i + 1,
-            added,
-            0,
-            undefined,
-          )
-        }
-        if (added && typeof added === "object") Object.assign(rec, added)
-      }
-      const ctx = toAppContext(rec)
-      const ictx = new RequestContext(req, params, ctx, undefined, ctx)
-      return emitFastOut(fn(ictx), useHeaders, false, false, rt, cr, req, ictx)
-    } catch (e) {
-      return handleErrorSync(e, false, rt)
-    }
-  }
-}
-
+/** Compile Bun.serve-eligible routes directly into native route handlers. */
 export function buildBunRoutes(
   preparedRoutes: readonly PreparedRoute[],
   rt: RuntimeConfig,
@@ -264,31 +167,23 @@ export function buildBunRoutes(
   dispatch: DispatchFn,
 ): BunRoutes {
   const map: BunRoutes = {}
+  // preRoute plugins must inspect every request before routing; let Bun.serve delegate to fetch().
+  if (rt.hooks.preRoute.length > 0) return map
+
   const groups = new Map<string, PreparedRoute[]>()
   for (const cr of preparedRoutes) {
     const bucket = groups.get(cr.path)
-    if (bucket !== undefined) {
-      if (bucket.some((b) => b.method === cr.method)) {
-        throw new Error(`Duplicate route: ${cr.method} ${cr.path}`)
-      }
-      bucket.push(cr)
-    } else {
-      groups.set(cr.path, [cr])
-    }
+    if (bucket !== undefined) bucket.push(cr)
+    else groups.set(cr.path, [cr])
   }
-
-  // preRoute plugins must inspect every request before routing; let Bun.serve delegate to fetch().
-  if (rt.hooks.preRoute.length > 0) return map
 
   const warm = getBooted()
   const warmNoScope = warm !== null && warm.wrapScope === undefined ? warm : null
   const fastEligible =
     rt.formatError === undefined && !rt.hooks.hasLifecycle && rt.hooks.derive.length === 0
-  const deriveOnlyEligible =
-    rt.formatError === undefined && !rt.hooks.hasLifecycle && rt.hooks.derive.length > 0
 
   const compileVerb = (cr: PreparedRoute, isParam: boolean): BunRouteHandler => {
-    if (fastEligible && !cr.hasInput && cr.headers === null) {
+    if (fastEligible && !cr.hasInput) {
       return compileDirectHandler(
         cr,
         rt,
@@ -298,18 +193,6 @@ export function buildBunRoutes(
         dispatch,
         isParam,
       )
-    }
-    if (
-      fastEligible &&
-      warmNoScope !== null &&
-      !rt.checkUrl &&
-      cr.headers === null &&
-      cr.body === null &&
-      !cr.rawBody &&
-      !cr.route.headers &&
-      (cr.route.params !== undefined || cr.queryStandard !== null)
-    ) {
-      return compileInputGetHandler(cr, rt, warmNoScope, isParam)
     }
     if (
       fastEligible &&
@@ -330,18 +213,7 @@ export function buildBunRoutes(
         dispatch,
       )
     }
-
-    if (
-      deriveOnlyEligible &&
-      warmNoScope !== null &&
-      !rt.checkUrl &&
-      !cr.hasInput &&
-      cr.headers === null
-    ) {
-      return compileDeriveHandler(cr, rt, warmNoScope, isParam)
-    }
-
-    if (!fastEligible && warmNoScope !== null && !rt.checkUrl) {
+    if (warmNoScope !== null && !rt.checkUrl && (!fastEligible || cr.hasInput)) {
       return (req, server) => {
         if (server !== currentIpServer && server !== undefined) trackServer(server)
         const params = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
@@ -349,31 +221,12 @@ export function buildBunRoutes(
       }
     }
 
-    const directSync = fastEligible && !cr.hasInput
-    const fn = cr.handler
-    const staticCtx = warmNoScope !== null ? warmNoScope.staticCtx : undefined
-    const emitHstsPossible = rt.emitHsts
-    const checkOverride = rt.rejectMethodOverride
     return (req, server) => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)
-      let https = false
-      if (checkOverride || emitHstsPossible) {
-        const rawUrl = req.url
-        if (emitHstsPossible) https = isHttpsUrl(rawUrl)
-        if (checkOverride) {
-          const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt)
-          if (rej !== null) return rej
-        }
-      }
+      const urlCheck = checkBunRequestUrl(req, rt)
+      if (urlCheck instanceof Response) return urlCheck
+      const https = urlCheck
       const params = isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-      if (directSync && staticCtx !== undefined) {
-        try {
-          const ictx = new RequestContext(req, params, staticCtx)
-          return finishOutput(fn(ictx), https, rt, cr, req, ictx)
-        } catch (e) {
-          return handleErrorSync(e, https, rt)
-        }
-      }
       const booted = getBooted()
       return booted === null
         ? bootForRequest(req, https, (b) => dispatch(cr, params, req, https, b, true))
@@ -431,10 +284,5 @@ function prepareStaticResponse(
     if (overrides === null) return res.headers.has("server") ? stripServerHeader(res.clone()) : res
     return applyHeaderOverrides(res.clone(), overrides)
   }
-  const copy = res.clone()
-  return applyDefaultHeaders(copy, {
-    https: false,
-    emitHsts: false,
-    ...(overrides !== null && { overrides }),
-  })
+  return applyDefaultHeadersDirect(res.clone(), false, false, overrides ?? undefined)
 }

@@ -76,7 +76,7 @@ describe("bun compile --trim", () => {
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
       }
-      expect(out.bytes).toBeLessThan(42_000)
+      expect(out.bytes).toBeLessThan(36_000)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

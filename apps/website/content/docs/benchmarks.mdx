@@ -4,7 +4,7 @@ seoTitle: Hyper vs Hono, Elysia, Fastify Benchmarks
 description: Throughput, memory, and bundle size for Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel, with the full method.
 ---
 
-On raw HTTP throughput, **Hyper** and **Elysia v2 RC** (compiled with its official Bun AOT plugin) are within 1–2% of each other across all four endpoints — effectively a tie — with both well ahead of Node.js frameworks and ahead of Hono and h3 on Bun. Hyper uses less resident memory than the other JavaScript/TypeScript frameworks (only Go's Echo and Gin used less), and ships a 33.4 KB minified hello-world bundle (h3 and Hono are smaller; Elysia v2 with its AOT plugin is 98.2 KB).
+On raw HTTP throughput, **Hyper** leads every framework tested across all four endpoints — Plain text (`524k req/s`), JSON (`324k req/s`), Params + query (`296k req/s`), and JSON POST (`224k req/s`) — ahead of **Elysia v2 RC** (compiled with its official Bun AOT plugin), Elysia, Hono, h3, and every Node.js and Go framework tested. Hyper uses `31.8 MB` of resident memory after load (virtually tied with h3 at `31.3 MB` and below Hono, Elysia v2 RC, Elysia, and every Node.js framework; only Go's Echo and Gin used less) and ships a `33.5 KB` minified hello-world bundle (h3 and Hono are smaller; Elysia v2 RC with its AOT plugin is `98.2 KB` and Elysia is `376.5 KB`).
 
 ## Results
 

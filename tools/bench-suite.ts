@@ -125,6 +125,28 @@ async function ensureDeps(): Promise<void> {
       throw new Error(`bun install failed: ${await new Response(proc.stderr).text()}`)
     }
   }
+
+  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
+  if (!(await exists(join(elysiaV2Dir, "node_modules/elysia/package.json")))) {
+    console.log("Installing Elysia v2 RC (2.0.0-rc.13) into isolated temp dir...")
+    await mkdir(elysiaV2Dir, { recursive: true })
+    await writeFile(
+      join(elysiaV2Dir, "package.json"),
+      JSON.stringify({
+        name: "hyper-bench-elysia-v2",
+        private: true,
+        dependencies: { elysia: "2.0.0-rc.13" },
+      }),
+    )
+    const proc = Bun.spawn(["bun", "install", "--no-progress"], {
+      cwd: elysiaV2Dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    if ((await proc.exited) !== 0) {
+      throw new Error(`bun install elysia@rc failed: ${await new Response(proc.stderr).text()}`)
+    }
+  }
 }
 
 async function exists(p: string): Promise<boolean> {
@@ -155,7 +177,14 @@ function validateEcho(b: unknown): { id: number; title: string; tags: string[] }
 }
 `
 
-async function generateApps(): Promise<Array<{ id: string; name: string; file: string }>> {
+interface AppSpec {
+  readonly id: string
+  readonly name: string
+  readonly file: string
+  readonly elysiaV2Dir?: string
+}
+
+async function generateApps(): Promise<AppSpec[]> {
   const honoImport = join(DEPS_DIR, "node_modules/hono/dist/index.js")
   const elysiaImport = join(DEPS_DIR, "node_modules/elysia/dist/bun/index.js")
   const elysiaEntry = (await exists(elysiaImport))
@@ -299,6 +328,34 @@ e.listen({ port: PORT, hostname: "127.0.0.1" })
 console.log("READY:" + e.server!.port)
 `
 
+  const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
+  const elysiaV2File = join(elysiaV2Dir, "elysia-v2.ts")
+  const elysiaV2Code = `
+import { Elysia } from "elysia"
+${ITEMS_CODE}
+const PORT = Number(process.env.PORT ?? 0)
+export const app = new Elysia()
+  .get("/static", { ok: true, mode: "static" })
+  .get("/text", () => "Hello, World!")
+  .get("/json", () => ({ message: "Hello, World!" }))
+  .get("/items", () => ITEMS)
+  .get("/users/:id/posts/:postId", ({ params }) => ({ id: params.id, postId: params.postId }))
+  .post("/echo", ({ body }) => ({ ok: true, data: validateEcho(body) }))
+  .get("/mw", { beforeHandle: [() => {}, () => {}] }, () => ({ ok: true, tag: 3 }))
+  .group("/derive", (app) =>
+    app
+      .derive(({ request }) => ({ reqId: request.headers.get("x-req-id") ?? "anon" }))
+      .get("", ({ reqId }) => ({ ok: true, reqId })),
+  )
+
+// The AOT plugin imports this module at build time.
+if (import.meta.main) {
+  app.listen({ port: PORT, hostname: "127.0.0.1" })
+  console.log("READY:" + app.server!.port)
+}
+`
+  await writeFile(elysiaV2File, elysiaV2Code)
+
   const specs = [
     { id: "raw-bun", name: "Raw Bun.serve", code: rawCode },
     { id: "hyper", name: "Hyper", code: hyperCode },
@@ -306,12 +363,13 @@ console.log("READY:" + e.server!.port)
     { id: "elysia", name: "Elysia", code: elysiaCode },
   ]
 
-  const out: Array<{ id: string; name: string; file: string }> = []
+  const out: AppSpec[] = []
   for (const s of specs) {
     const file = join(APPS_DIR, `${s.id}.ts`)
     await writeFile(file, s.code)
     out.push({ id: s.id, name: s.name, file })
   }
+  out.push({ id: "elysia-v2", name: "Elysia v2 RC", file: elysiaV2File, elysiaV2Dir })
   return out
 }
 
@@ -673,11 +731,43 @@ async function benchmarkServer(
   }
 }
 
-async function compileAot(
-  id: string,
-  file: string,
-): Promise<{ bin: string; sizeMb: number } | null> {
+async function compileAot(spec: AppSpec): Promise<{ bin: string; sizeMb: number } | null> {
+  const { id, file, elysiaV2Dir } = spec
   const bin = join(BINS_DIR, id)
+  if (elysiaV2Dir !== undefined) {
+    const buildScript = join(elysiaV2Dir, "build.ts")
+    await writeFile(
+      buildScript,
+      `
+import { aot } from "elysia/plugin/aot/bun"
+const res = await Bun.build({
+  entrypoints: [${JSON.stringify(file)}],
+  compile: { outfile: ${JSON.stringify(bin)}, aot: true, trim: true },
+  minify: { whitespace: true, syntax: true },
+  target: "bun",
+  plugins: [aot(${JSON.stringify(file)}, { target: "bun" })],
+})
+if (!res.success) {
+  for (const log of res.logs) console.error(log)
+  process.exit(1)
+}
+process.exit(0)
+`,
+    )
+    const proc = Bun.spawn(["bun", "run", buildScript], {
+      cwd: elysiaV2Dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const code = await proc.exited
+    if (code !== 0) {
+      const err = await new Response(proc.stderr).text()
+      console.warn(`  [skip AOT] ${id}: ${err.trim().split("\n")[0]}`)
+      return null
+    }
+    const s = await stat(bin)
+    return { bin, sizeMb: Math.round((s.size / (1024 * 1024)) * 10) / 10 }
+  }
   const proc = Bun.spawn(
     [
       "bun",
@@ -749,7 +839,7 @@ async function main(): Promise<void> {
   if (!SKIP_AOT) {
     console.log("\nCompiling AOT binaries (`bun compile --production --trim`)...")
     for (const a of apps) {
-      const built = await compileAot(a.id, a.file)
+      const built = await compileAot(a)
       if (!built) continue
       // Warm once so macOS's ad-hoc signature scan doesn't skew steady-state coldStartMs.
       const warm = Bun.spawn([built.bin], {

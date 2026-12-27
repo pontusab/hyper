@@ -41,6 +41,39 @@ export function onStart<C = AppContext>(
   }
 }
 
+function afterSuccess<C>(
+  fn: (args: {
+    readonly ctx: C
+    readonly output: HandlerReturn
+    readonly req: Request
+  }) => void | Promise<void>,
+  ctx: C,
+  output: HandlerReturn,
+  req: Request,
+): HandlerReturn | Promise<HandlerReturn> {
+  const r = fn({ ctx, output, req })
+  return isThenable(r) ? r.then(() => output) : output
+}
+
+function afterError<C>(
+  fn: (args: {
+    readonly ctx: C
+    readonly error: unknown
+    readonly req: Request
+  }) => void | Promise<void>,
+  ctx: C,
+  error: unknown,
+  req: Request,
+): never | Promise<never> {
+  const r = fn({ ctx, error, req })
+  if (isThenable(r)) {
+    return r.then(() => {
+      throw error
+    })
+  }
+  throw error
+}
+
 export function onSuccess<C = AppContext>(
   fn: (args: {
     readonly ctx: C
@@ -49,12 +82,10 @@ export function onSuccess<C = AppContext>(
   }) => void | Promise<void>,
 ): Middleware<C, unknown> {
   return ({ ctx, next, req }) => {
-    const finish = (output: HandlerReturn): HandlerReturn | Promise<HandlerReturn> => {
-      const r = fn({ ctx, output, req })
-      return isThenable(r) ? r.then(() => output) : output
-    }
     const out = next()
-    return isThenable<HandlerReturn>(out) ? out.then(finish) : finish(out)
+    return isThenable<HandlerReturn>(out)
+      ? out.then((output) => afterSuccess(fn, ctx, output, req))
+      : afterSuccess(fn, ctx, out, req)
   }
 }
 
@@ -66,20 +97,13 @@ export function onError<C = AppContext>(
   }) => void | Promise<void>,
 ): Middleware<C, unknown> {
   return ({ ctx, next, req }) => {
-    const fail = (error: unknown): never | Promise<never> => {
-      const r = fn({ ctx, error, req })
-      if (isThenable(r)) {
-        return r.then(() => {
-          throw error
-        })
-      }
-      throw error
-    }
     try {
       const out = next()
-      return isThenable<HandlerReturn>(out) ? out.then(undefined, fail) : out
+      return isThenable<HandlerReturn>(out)
+        ? out.then(undefined, (error: unknown) => afterError(fn, ctx, error, req))
+        : out
     } catch (error) {
-      return fail(error)
+      return afterError(fn, ctx, error, req)
     }
   }
 }
@@ -93,26 +117,44 @@ export function onFinish<C = AppContext>(
   }) => void | Promise<void>,
 ): Middleware<C, unknown> {
   return ({ ctx, next, req }) => {
-    const ok = (output: HandlerReturn): HandlerReturn | Promise<HandlerReturn> => {
-      const r = fn({ ctx, output, req })
-      return isThenable(r) ? r.then(() => output) : output
-    }
-    const fail = (error: unknown): never | Promise<never> => {
-      const r = fn({ ctx, error, req })
-      if (isThenable(r)) {
-        return r.then(() => {
-          throw error
-        })
-      }
-      throw error
-    }
     try {
       const out = next()
-      return isThenable<HandlerReturn>(out) ? out.then(ok, fail) : ok(out)
+      return isThenable<HandlerReturn>(out)
+        ? out.then(
+            (output) => afterSuccess(fn, ctx, output, req),
+            (error: unknown) => afterError(fn, ctx, error, req),
+          )
+        : afterSuccess(fn, ctx, out, req)
     } catch (error) {
-      return fail(error)
+      return afterError(fn, ctx, error, req)
     }
   }
+}
+
+type RouteDeriveFn = (ictx: InternalHandlerCtx) => unknown
+
+let routeDerives: WeakMap<Middleware, RouteDeriveFn> | null = null
+
+/** Register a route-scoped `.derive()` function so `compileRouteChain` can run it without `MiddlewareArgs` overhead. */
+export function registerRouteDerive(mw: Middleware, fn: RouteDeriveFn): Middleware {
+  ;(routeDerives ??= new WeakMap()).set(mw, fn)
+  return mw
+}
+
+function runDirectDerive(
+  deriveFn: RouteDeriveFn,
+  ictx: InternalHandlerCtx,
+  nextStep: (ictx: InternalHandlerCtx, mapped: unknown) => Promise<HandlerReturn> | HandlerReturn,
+): Promise<HandlerReturn> | HandlerReturn {
+  const added = deriveFn(ictx)
+  if (isThenable<unknown>(added)) {
+    return Promise.resolve(added).then((val) => {
+      if (val && typeof val === "object") Object.assign(ictx.ctx, val)
+      return nextStep(ictx, undefined)
+    })
+  }
+  if (added && typeof added === "object") Object.assign(ictx.ctx, added)
+  return nextStep(ictx, undefined)
 }
 
 /** Compile a route's middleware stack directly onto its handler without mutable chain cursors. */
@@ -125,6 +167,8 @@ export function compileRouteChain(
   if (len === 0) return fn
   if (len === 1) {
     const mw0 = middleware[0]!
+    const derive0 = routeDerives?.get(mw0)
+    if (derive0 !== undefined) return (ictx) => runDirectDerive(derive0, ictx, fn)
     return (ictx) =>
       mw0({
         ctx: ictx.ctx,
@@ -135,42 +179,55 @@ export function compileRouteChain(
         next: () => fn(ictx),
       })
   }
+
   type RouteStep = (
     ictx: InternalHandlerCtx,
-    ctx: AppContext,
-    req: Request,
-    params: Record<string, string>,
     mapped: unknown,
   ) => Promise<HandlerReturn> | HandlerReturn
 
   let step: RouteStep = (ictx) => fn(ictx)
   for (let i = len - 1; i >= 0; i--) {
     const mw = middleware[i]!
+    const deriveFn = routeDerives?.get(mw)
     const nextStep = step
-    step = (ictx, ctx, req, params, mapped) =>
-      mw({
-        ctx,
-        input: mapped !== undefined ? mapped : ictx,
-        req,
-        path,
-        params,
-        next: (m?: unknown) => nextStep(ictx, ctx, req, params, m),
-      })
+    const isLast = i === len - 1
+    step =
+      deriveFn !== undefined
+        ? (ictx, mapped) =>
+            mapped === undefined
+              ? runDirectDerive(deriveFn, ictx, nextStep)
+              : mw({
+                  ctx: ictx.ctx,
+                  input: mapped,
+                  req: ictx.req,
+                  path,
+                  params: ictx.params,
+                  next: isLast ? () => fn(ictx) : (m?: unknown) => nextStep(ictx, m),
+                })
+        : (ictx, mapped) =>
+            mw({
+              ctx: ictx.ctx,
+              input: mapped !== undefined ? mapped : ictx,
+              req: ictx.req,
+              path,
+              params: ictx.params,
+              next: isLast ? () => fn(ictx) : (m?: unknown) => nextStep(ictx, m),
+            })
   }
-  return (ictx) => step(ictx, ictx.ctx, ictx.req, ictx.params, undefined)
+  return (ictx) => step(ictx, undefined)
 }
 
-const MIDDLEWARE_TAGS = new WeakMap<object, string>()
+let middlewareTags: WeakMap<object, string> | null = null
 
 /** Attach an audit/inspection tag (e.g. `"@hyper/auth"`) to a middleware without mutating it. */
 export function tagMiddleware<M extends (...args: never[]) => unknown>(mw: M, tag: string): M {
-  MIDDLEWARE_TAGS.set(mw, tag)
+  ;(middlewareTags ??= new WeakMap()).set(mw, tag)
   return mw
 }
 
 /** Explicit tag registered via `tagMiddleware()` (or legacy `__hyperTag`), if any. */
 export function explicitMiddlewareTag(mw: Middleware): string | undefined {
-  return MIDDLEWARE_TAGS.get(mw) ?? (mw as { __hyperTag?: string }).__hyperTag
+  return middlewareTags?.get(mw) ?? (mw as { __hyperTag?: string }).__hyperTag
 }
 
 /** Tag name surfaced by `hyper security --check` and `hyper mcp --audit`. */

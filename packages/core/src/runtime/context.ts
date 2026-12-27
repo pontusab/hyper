@@ -6,7 +6,9 @@
 import type { CookieMap } from "bun"
 import { copyHeadersSafe } from "../http/response.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
-import type { AppContext, InternalHandlerCtx } from "../types.ts"
+import { withMutableHeaders } from "../security/defaults.ts"
+import { type AppContext, type InternalHandlerCtx, toAppContext } from "../types.ts"
+import { EMPTY_APP_CTX } from "./plugins.ts"
 
 interface LazyRequestExtras {
   url: URL | null
@@ -115,7 +117,8 @@ export class RequestContext implements InternalHandlerCtx {
   }
 
   get ctx(): AppContext {
-    return (this.#ctx ??= { ...this.#staticCtx })
+    return (this.#ctx ??=
+      this.#staticCtx === EMPTY_APP_CTX ? toAppContext({}) : { ...this.#staticCtx })
   }
 
   get url(): URL {
@@ -178,30 +181,25 @@ export class RequestContext implements InternalHandlerCtx {
     e.cookies = null
   }
 
-  /**
-   * Consume staged `responseHeaders` and `cookies()` into a single `Headers` instance
-   * ready to pass directly into `new Response(body, { headers })`.
-   * When `base` is provided, clones it in native C++ and layers user headers on top.
-   */
-  takeHeadersForResponse(base?: Headers, defaultContentType?: string): Headers | null {
+  #drainSideEffects(): [Headers | null, readonly string[] | undefined] | null {
     const e = this.#extra
     if (e === null) return null
     const extra = e instanceof Headers ? ((this.#extra = null), e) : e.responseHeaders
     const cookies = e instanceof Headers ? undefined : takeCookies(e)
     if (extra === null && cookies === undefined) return null
     if (!(e instanceof Headers)) e.responseHeaders = null
+    return [extra, cookies]
+  }
 
-    if (base !== undefined) {
-      const headers = new Headers(base)
-      writeResponseSideEffects(headers, extra, cookies)
-      return headers
-    }
-    const headers = extra ?? new Headers()
-    headers.delete("server")
-    if (defaultContentType !== undefined && !headers.has("content-type")) {
-      headers.set("content-type", defaultContentType)
-    }
-    if (cookies !== undefined) writeResponseSideEffects(headers, null, cookies)
+  /**
+   * Consume staged `responseHeaders` and `cookies()` into a single `Headers` instance
+   * cloned from `base` in native C++, ready to pass directly into `new Response(body, { headers })`.
+   */
+  takeHeadersForResponse(base: Headers): Headers | null {
+    const drained = this.#drainSideEffects()
+    if (drained === null) return null
+    const headers = new Headers(base)
+    writeResponseSideEffects(headers, drained[0], drained[1])
     return headers
   }
 
@@ -211,20 +209,8 @@ export class RequestContext implements InternalHandlerCtx {
    * Clears the staged side effects once applied so subsequent flushes do not duplicate them.
    */
   applyResponseSideEffects(res: Response): Response {
-    const e = this.#extra
-    if (e === null) return res
-    const extra = e instanceof Headers ? ((this.#extra = null), e) : e.responseHeaders
-    const cookies = e instanceof Headers ? undefined : takeCookies(e)
-    if (extra === null && cookies === undefined) return res
-    if (!(e instanceof Headers)) e.responseHeaders = null
-
-    try {
-      writeResponseSideEffects(res.headers, extra, cookies)
-      return res
-    } catch {
-      const headers = new Headers(res.headers)
-      writeResponseSideEffects(headers, extra, cookies)
-      return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
-    }
+    const drained = this.#drainSideEffects()
+    if (drained === null) return res
+    return withMutableHeaders(res, (h) => writeResponseSideEffects(h, drained[0], drained[1]))
   }
 }
