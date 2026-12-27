@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "../index.ts"
+import { STRICT_SECURITY, app, route } from "../index.ts"
 import type { StandardSchemaV1 } from "../schema/standard.ts"
 
 // Minimal Standard Schema for tests so we don't depend on Zod at this layer.
@@ -99,26 +99,39 @@ describe("@hyper/core route builder", () => {
     expect(res.status).toBe(404)
   })
 
-  test("default security headers present", async () => {
+  test("security headers are opt-in, and the server header is always stripped", async () => {
     const r = route.get("/").handle(() => "ok")
-    const a = app({ routes: [r] })
-    const res = await a.fetch(new Request("http://localhost/"))
-    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(res.headers.get("x-frame-options")).toBe("DENY")
-    expect(res.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
-    expect(res.headers.get("cross-origin-opener-policy")).toBe("same-origin")
-    expect(res.headers.get("server")).toBeNull()
+    const plain = await app({ routes: [r] }).fetch(new Request("http://localhost/"))
+    expect(plain.headers.get("x-content-type-options")).toBeNull()
+    expect(plain.headers.get("x-frame-options")).toBeNull()
+
+    const secured = await app({ routes: [r], security: STRICT_SECURITY }).fetch(
+      new Request("http://localhost/"),
+    )
+    expect(secured.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(secured.headers.get("x-frame-options")).toBe("DENY")
+    expect(secured.headers.get("referrer-policy")).toBe("strict-origin-when-cross-origin")
+    expect(secured.headers.get("cross-origin-opener-policy")).toBe("same-origin")
+    expect(secured.headers.get("server")).toBeNull()
+    expect(plain.headers.get("server")).toBeNull()
   })
 
-  test("HSTS only on HTTPS + production (dev HTTPS localhost gets no HSTS)", async () => {
+  test("HSTS only on HTTPS + production, and only with headers enabled", async () => {
     const r = route.get("/").handle(() => "ok")
-    const a = app({ routes: [r] })
-    const httpRes = await a.fetch(new Request("http://localhost/"))
-    expect(httpRes.headers.get("strict-transport-security")).toBeNull()
     const prev = process.env.NODE_ENV
     process.env.NODE_ENV = "production"
     try {
-      const httpsRes = await a.fetch(new Request("https://localhost/"))
+      const plainHttp = await app({ routes: [r] }).fetch(new Request("http://localhost/"))
+      expect(plainHttp.headers.get("strict-transport-security")).toBeNull()
+
+      // Opted out even in production: no HSTS.
+      const optedOut = await app({ routes: [r] }).fetch(new Request("https://localhost/"))
+      expect(optedOut.headers.get("strict-transport-security")).toBeNull()
+
+      const secured = app({ routes: [r], security: STRICT_SECURITY })
+      const httpRes = await secured.fetch(new Request("http://localhost/"))
+      expect(httpRes.headers.get("strict-transport-security")).toBeNull()
+      const httpsRes = await secured.fetch(new Request("https://localhost/"))
       expect(httpsRes.headers.get("strict-transport-security")).toContain("max-age=")
     } finally {
       process.env.NODE_ENV = prev

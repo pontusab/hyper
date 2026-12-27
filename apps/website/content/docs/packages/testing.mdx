@@ -41,7 +41,7 @@ describe("users", () => {
 
     await assertResponse(res)
       .hasStatus(201)
-      .hasHeader("x-content-type-options", "nosniff")
+      .hasHeader("content-type", "application/json; charset=utf-8")
       .hasJson({ email: "ada@example.com" })
   })
 

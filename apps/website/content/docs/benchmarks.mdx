@@ -4,7 +4,7 @@ seoTitle: Hyper vs Hono, Elysia, Fastify Benchmarks
 description: Throughput, memory, and bundle size for Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel, with the full method.
 ---
 
-Hyper had the highest throughput of the 12 framework builds in Plain text, JSON, Params + query, and the Params + POST average (Elysia v2 RC edged out JSON POST by 1.4%, while Hyper keeps body size limits, JSON depth caps, and prototype-pollution guards enabled even in minimal mode). Hyper also had the lowest memory use of the JavaScript/TypeScript frameworks — only Go's Echo and Gin used less — while h3 and Hono ship smaller hello-world bundles.
+On raw HTTP throughput, **Hyper** and **Elysia v2 RC** (compiled with its official Bun AOT plugin) are within 1–2% of each other across all four endpoints — effectively a tie — with both well ahead of Node.js frameworks and ahead of Hono and h3 on Bun. Hyper uses less resident memory than the other JavaScript/TypeScript frameworks (only Go's Echo and Gin used less), and ships a 33.4 KB minified hello-world bundle (h3 and Hono are smaller; Elysia v2 with its AOT plugin is 98.2 KB).
 
 ## Results
 
@@ -23,29 +23,40 @@ Hyper had the highest throughput of the 12 framework builds in Plain text, JSON,
 
 The **Params + POST** tab on the homepage is the average of the `Params + query` and `JSON POST` columns.
 
-## Security setting
+## Methodology
 
-The Hyper build in this table runs in minimal mode (turning off response security headers, method-override checks, HSTS, and request timeouts while keeping body size limits, JSON nesting depth caps, and prototype-pollution guards on). That matches the baseline of frameworks that don't add security headers out of the box (and is the preset used behind an edge proxy like Cloudflare or Nginx).
+The table above reports the median of 3 shuffled trials × 3 s (`2026-12-27`, 1 s warmup per route, 6 s CPU cooldown between frameworks, 2 s cooldown between scenarios, fresh server process per trial). Raw per-trial samples, `p50`/`p99` latencies, and exact package versions are stored in [`apps/website/lib/benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/benchmark-data.json).
 
-Running `bun run bench:tfb` locally also benchmarks Hyper with all out-of-the-box protections enabled (`hyper-default`).
+The benchmark runner ([`tools/bench-techempower.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-techempower.ts)) uses:
+
+- **Strict response validation** — verifies HTTP `200` on every response frame and fails immediately on non-200 responses, changed frame sizes, or dropped connections.
+- **Multi-trial shuffled runs with cooldowns** — runs shuffled trials with a fresh server process per trial and configurable CPU cooldown sleeps (`TFB_COOLDOWN_MS`, `TFB_SCENARIO_COOLDOWN_MS`), recording all raw samples and full-run reservoir `p50` / `p99` latency alongside medians.
+- **Official Elysia v2 AOT plugin & version provenance** — builds Elysia v2 RC with `elysia/plugin/aot/bun` and records the Hyper git commit SHA and every pinned competitor version in the JSON output.
+- **Optional external load client** — pass `TFB_CLIENT=bombardier` to drive non-pipelined routes with `bombardier` (retaining the verified TCP worker for 16× pipelined plaintext).
 
 ## How to read these numbers
 
-- **The load generator shares the machine with the server.** Absolute numbers will differ on your hardware. Compare rows, not totals.
-- **Runtimes differ.** Hyper, Elysia, Hono, and h3 run as Bun AOT builds. Fastify, Koa, Express, and Nest run on Node.js. Part of the gap between those groups comes from the runtime, not the framework.
-- **Handlers do almost no work.** Once a route queries a database or runs schema validation, that work dominates response time and the gap between frameworks shrinks.
+- **Small leads are noise.** Differences of 1–2% fall inside run-to-run variance; check the raw per-trial samples and latency percentiles in `benchmark-data.json` alongside medians.
+- **Plain text is pipelined; the other routes are not.** Don't compare the Plain text column directly against JSON to estimate JSON serialization cost.
+- **The load generator shares the machine with the server.** Absolute numbers depend on hardware and load client (`bun-tcp` vs `bombardier`).
+- **Runtimes differ.** Hyper, Elysia, Hono, and h3 run as Bun AOT builds. Fastify, Koa, Express, and Nest run on Node.js.
+- **Handlers do almost no work.** Once a route queries a database, runs schema validation, or runs auth/logging hooks, that work dominates response time.
 
 ## Run it yourself
-
-The suite is in the Hyper repository as [`tools/bench-techempower.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-techempower.ts). These settings match the published run:
 
 ```bash title="Terminal"
 git clone https://github.com/pontusab/hyper && cd hyper
 bun install
-TFB_SERVER_WORKERS=1 TFB_LOAD_WORKERS=2 TFB_CONNS=64 TFB_DURATION_MS=2000 bun run bench:tfb
+TFB_SERVER_WORKERS=1 TFB_LOAD_WORKERS=2 TFB_CONNS=64 bun run bench:tfb
 ```
 
-Results are written to `bench-reports/techempower.json`.
+To verify non-pipelined routes with `bombardier` (and capture `bombardier` p50/p99 latency):
+
+```bash title="Terminal"
+TFB_CLIENT=bombardier TFB_SERVER_WORKERS=1 TFB_CONNS=64 bun run bench:tfb
+```
+
+Results (including per-trial samples, p50/p99 latency, and exact package versions) are written to `bench-reports/techempower.json`.
 
 ## Package impact
 

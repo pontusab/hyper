@@ -21,6 +21,7 @@ const orderBodySchema: StandardSchemaV1<{ amount: number }> = {
 describe("formatError & RFC 9457 problemJson()", () => {
   const buildApp = () =>
     new Hyper({
+      security: { headers: true, rejectMethodOverride: true },
       formatError: problemJson({ typeBase: "https://api.example.com/errors" }),
     })
       .get("/orders/:id", ({ params }) => {
@@ -160,6 +161,7 @@ describe("formatError & RFC 9457 problemJson()", () => {
 
   test("custom formatError keeps security headers and fails closed if formatter throws", async () => {
     const app = new Hyper({
+      security: { headers: true },
       formatError: (err) => {
         if (err.code === "explode_formatter") throw new Error("formatter_secret_crash")
         return Response.json({ custom: err.code }, { status: err.status })

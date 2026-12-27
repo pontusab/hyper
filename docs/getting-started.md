@@ -107,7 +107,7 @@ Use `--p50`/`--p95` as CI gates. Exits non-zero on miss.
 hyper security --check
 ```
 
-Checks default headers, timeout budgets, auth rate-limiting, CSRF coverage on
+Checks disabled security guards, `STRICT_SECURITY` headers/timeouts, auth rate-limiting, CSRF coverage on
 cookie-authenticated mutating routes, and MCP tools that change data without
 auth. `--json` for machine-readable output.
 

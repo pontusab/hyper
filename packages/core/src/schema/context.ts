@@ -3,7 +3,7 @@
  * exposed as stateless, composable `HyperPlugin`s.
  */
 
-import type { HyperPlugin } from "../runtime/plugins.ts"
+import type { HyperPlugin, PluginDeriveFn } from "../runtime/plugins.ts"
 import type { AppContext } from "../types.ts"
 
 export type DecorateFactory<Env = unknown, Added = unknown> = (env: Env) => Added | Promise<Added>
@@ -47,8 +47,6 @@ export function derive<
   return {
     name: "@hyper/core:derive",
     scope: "scoped",
-    derive(args) {
-      return factory(args as { readonly ctx: CtxIn; readonly env: Env; readonly req: Request })
-    },
+    derive: factory as unknown as PluginDeriveFn,
   }
 }

@@ -365,7 +365,7 @@ export default app({
       security: { requestTimeoutMs: 0 },
     })
     const findings = await auditApp(a)
-    expect(findings.find((f) => f.id === "sec-timeout")?.level).toBe("fail")
+    expect(findings.find((f) => f.id === "sec-timeout")?.level).toBe("warn")
     expect(findings.find((f) => f.id === "sec-route-timeout")).toBeUndefined()
   })
 

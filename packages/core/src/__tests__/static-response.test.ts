@@ -34,7 +34,7 @@ describe("route.staticResponse() + Bun.serve native static routes", () => {
       .get("/")
       .meta({ headers: { "cache-control": "max-age=60" } })
       .staticResponse(page)
-    const a = app({ routes: [r] })
+    const a = app({ routes: [r], security: { headers: true } })
     const mounted = (a.routes["/"] as Record<string, Response>).GET!
     expect(mounted).toBeInstanceOf(Response)
     expect(mounted.headers.get("x-frame-options")).toBe("DENY")

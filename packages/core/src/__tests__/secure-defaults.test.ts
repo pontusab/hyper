@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test"
-import { app, createError, route } from "../index.ts"
+import { STRICT_SECURITY, app, createError, route } from "../index.ts"
 import { PrototypePollutionError, assertSafeJson } from "../security/defaults.ts"
 
 describe("secure-defaults :: method-override guard", () => {
-  const a = app({ routes: [route.get("/x").handle(() => ({ ok: true }))] })
+  const a = app({
+    routes: [route.get("/x").handle(() => ({ ok: true }))],
+    security: STRICT_SECURITY,
+  })
 
-  test("X-HTTP-Method-Override header → 400 method_override_rejected", async () => {
+  test("X-HTTP-Method-Override header → 400 method_override_rejected (STRICT_SECURITY)", async () => {
     const res = await a.fetch(
       new Request("http://local/x", { headers: { "x-http-method-override": "DELETE" } }),
     )
@@ -14,15 +17,14 @@ describe("secure-defaults :: method-override guard", () => {
     expect(body.error.code).toBe("method_override_rejected")
   })
 
-  test("_method query param → 400", async () => {
+  test("_method query param → 400 (STRICT_SECURITY)", async () => {
     const res = await a.fetch(new Request("http://local/x?_method=DELETE"))
     expect(res.status).toBe(400)
   })
 
-  test("opt-out via app({ security: { rejectMethodOverride: false } })", async () => {
+  test("off by default so GET/POST fast paths skip per-request header/URL scans", async () => {
     const a2 = app({
       routes: [route.get("/x").handle(() => ({ ok: true }))],
-      security: { rejectMethodOverride: false },
     })
     const res = await a2.fetch(
       new Request("http://local/x", { headers: { "x-method-override": "DELETE" } }),
@@ -32,19 +34,27 @@ describe("secure-defaults :: method-override guard", () => {
 })
 
 describe("secure-defaults :: HSTS scope", () => {
-  test("HTTP → no HSTS", async () => {
-    const a = app({ routes: [route.get("/").handle(() => "ok")] })
-    const res = await a.fetch(new Request("http://local/"))
-    expect(res.headers.get("strict-transport-security")).toBeNull()
-  })
+  test("HSTS scope: off by default, on for the secure baseline in production", async () => {
+    const plain = app({ routes: [route.get("/").handle(() => "ok")] })
+    const plainRes = await plain.fetch(new Request("https://app.example.com/"))
+    expect(plainRes.headers.get("strict-transport-security")).toBeNull()
 
-  test("HTTPS + NODE_ENV=production → HSTS", async () => {
+    const secured = app({
+      routes: [route.get("/").handle(() => "ok")],
+      security: STRICT_SECURITY,
+    })
+    const httpRes = await secured.fetch(new Request("http://local/"))
+    expect(httpRes.headers.get("strict-transport-security")).toBeNull()
+
     const prev = process.env.NODE_ENV
     process.env.NODE_ENV = "production"
     try {
-      const a = app({ routes: [route.get("/").handle(() => "ok")] })
-      const res = await a.fetch(new Request("https://app.example.com/"))
-      expect(res.headers.get("strict-transport-security")).toContain("max-age=")
+      const prod = app({
+        routes: [route.get("/").handle(() => "ok")],
+        security: STRICT_SECURITY,
+      })
+      const httpsRes = await prod.fetch(new Request("https://app.example.com/"))
+      expect(httpsRes.headers.get("strict-transport-security")).toContain("max-age=")
     } finally {
       process.env.NODE_ENV = prev
     }
@@ -54,7 +64,10 @@ describe("secure-defaults :: HSTS scope", () => {
     const prev = process.env.NODE_ENV
     process.env.NODE_ENV = "development"
     try {
-      const a = app({ routes: [route.get("/").handle(() => "ok")] })
+      const a = app({
+        routes: [route.get("/").handle(() => "ok")],
+        security: STRICT_SECURITY,
+      })
       const res = await a.fetch(new Request("https://localhost/"))
       expect(res.headers.get("strict-transport-security")).toBeNull()
     } finally {

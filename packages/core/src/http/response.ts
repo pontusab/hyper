@@ -1,39 +1,44 @@
 /**
  * Typed HTTP response helpers, lazy prebaked header templates, and `coerce()`.
  *
- * Prebaked `Headers` / `ResponseInit` templates materialize lazily so minimal-security
- * apps allocate zero `Headers` at startup, while secure-by-default apps reuse native
- * header templates on the hot path.
+ * Prebaked templates carry only `content-type`. Security headers are app policy,
+ * applied once by `finalize()` when `security.headers` is enabled, so helpers stay
+ * neutral and a headers-off app never allocates or strips them.
  */
 
-import { DEFAULT_RESPONSE_HEADERS } from "../security/defaults.ts"
+import { DEFAULT_RESPONSE_HEADERS, HSTS_HEADER_VALUE } from "../security/defaults.ts"
 import { HyperError } from "../security/error.ts"
 import type { BunFileLike, HandlerReturn } from "../types.ts"
 
 let utf8Encoder: TextEncoder | null = null
 const encodeUtf8 = (s: string): Uint8Array => (utf8Encoder ??= new TextEncoder()).encode(s)
 
-let secHeaders: Headers | null = null
 let jsonHeaders: Headers | null = null
 let textHeaders: Headers | null = null
-let htmlInit200: ResponseInit | null = null
+let htmlHeaders: Headers | null = null
 let json200: ResponseInit | null = null
 let text200: ResponseInit | null = null
-let noContent204: ResponseInit | null = null
+let html200: ResponseInit | null = null
+let secJsonHeaders: Headers | null = null
+let secJsonHstsHeaders: Headers | null = null
+let secTextHeaders: Headers | null = null
+let secTextHstsHeaders: Headers | null = null
+let secJson200: ResponseInit | null = null
+let secJsonHsts200: ResponseInit | null = null
+let secText200: ResponseInit | null = null
+let secTextHsts200: ResponseInit | null = null
 const jsonInitCache: Record<number, ResponseInit> = {}
+const secJsonInitCache: Record<number, ResponseInit> = {}
+const secJsonHstsInitCache: Record<number, ResponseInit> = {}
+const emptyInitCache: Record<number, ResponseInit> = {}
 
 export const INIT_NO_CONTENT_204_MINIMAL: ResponseInit = { status: 204 }
 export const INIT_404_MINIMAL: ResponseInit = { status: 404 }
 
-function prebakedSecHeaders(): Headers {
-  return (secHeaders ??= new Headers(DEFAULT_RESPONSE_HEADERS))
-}
+const prebakedTyped = (ct: string): Headers => new Headers({ "content-type": ct })
 
-const prebakedTyped = (ct: string): Headers => {
-  const h = new Headers(DEFAULT_RESPONSE_HEADERS)
-  h.set("content-type", ct)
-  return h
-}
+const emptyInitForStatus = (status: number): ResponseInit =>
+  status === 204 ? INIT_NO_CONTENT_204_MINIMAL : (emptyInitCache[status] ??= { status })
 
 export function prebakedJsonHeaders(): Headers {
   return (jsonHeaders ??= prebakedTyped("application/json; charset=utf-8"))
@@ -41,6 +46,34 @@ export function prebakedJsonHeaders(): Headers {
 
 export function prebakedTextHeaders(): Headers {
   return (textHeaders ??= prebakedTyped("text/plain; charset=utf-8"))
+}
+
+export function prebakedSecureJsonHeaders(hsts: boolean): Headers {
+  if (hsts) {
+    return (secJsonHstsHeaders ??= new Headers({
+      "content-type": "application/json; charset=utf-8",
+      ...DEFAULT_RESPONSE_HEADERS,
+      "strict-transport-security": HSTS_HEADER_VALUE,
+    }))
+  }
+  return (secJsonHeaders ??= new Headers({
+    "content-type": "application/json; charset=utf-8",
+    ...DEFAULT_RESPONSE_HEADERS,
+  }))
+}
+
+export function prebakedSecureTextHeaders(hsts: boolean): Headers {
+  if (hsts) {
+    return (secTextHstsHeaders ??= new Headers({
+      "content-type": "text/plain; charset=utf-8",
+      ...DEFAULT_RESPONSE_HEADERS,
+      "strict-transport-security": HSTS_HEADER_VALUE,
+    }))
+  }
+  return (secTextHeaders ??= new Headers({
+    "content-type": "text/plain; charset=utf-8",
+    ...DEFAULT_RESPONSE_HEADERS,
+  }))
 }
 
 export function initJson200(): ResponseInit {
@@ -51,8 +84,16 @@ export function initText200(): ResponseInit {
   return (text200 ??= { headers: prebakedTextHeaders() })
 }
 
-export function initNoContent204(): ResponseInit {
-  return (noContent204 ??= { status: 204, headers: prebakedSecHeaders() })
+export function initSecureJson200(hsts: boolean): ResponseInit {
+  return hsts
+    ? (secJsonHsts200 ??= { headers: prebakedSecureJsonHeaders(true) })
+    : (secJson200 ??= { headers: prebakedSecureJsonHeaders(false) })
+}
+
+export function initSecureText200(hsts: boolean): ResponseInit {
+  return hsts
+    ? (secTextHsts200 ??= { headers: prebakedSecureTextHeaders(true) })
+    : (secText200 ??= { headers: prebakedSecureTextHeaders(false) })
 }
 
 export function jsonInitForStatus(status: number): ResponseInit {
@@ -61,21 +102,11 @@ export function jsonInitForStatus(status: number): ResponseInit {
     : (jsonInitCache[status] ??= { status, headers: prebakedJsonHeaders() })
 }
 
-// Single-slot pointer cache lets `finalizeFast()` skip header re-application on
-// freshly prebaked responses without mutating native `Response` instances.
-let lastPrebakedResponse: Response | null = null
-
-export function consumePrebakedFlag(res: Response): boolean {
-  if (res === lastPrebakedResponse) {
-    lastPrebakedResponse = null
-    return true
-  }
-  return false
-}
-
-function trackPrebaked<R extends Response>(res: R): R {
-  lastPrebakedResponse = res
-  return res
+export function secureJsonInitForStatus(status: number, hsts: boolean): ResponseInit {
+  if (status === 200) return initSecureJson200(hsts)
+  return hsts
+    ? (secJsonHstsInitCache[status] ??= { status, headers: prebakedSecureJsonHeaders(true) })
+    : (secJsonInitCache[status] ??= { status, headers: prebakedSecureJsonHeaders(false) })
 }
 
 /** Branded `Response` carrying compile-time HTTP status and payload type. */
@@ -85,7 +116,7 @@ export interface TypedResponse<S extends number, B> extends Response {
 
 export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
   if (!init && body !== null && body !== undefined) {
-    return trackPrebaked(Response.json(body, initJson200()))
+    return Response.json(body)
   }
   return jsonResponse<200, B>(200, body, init)
 }
@@ -99,9 +130,10 @@ export function accepted<B>(body: B, init?: ResponseInit): TypedResponse<202, B>
 }
 
 export function noContent(init?: ResponseInit): TypedResponse<204, null> {
-  if (!init) return trackPrebaked(new Response(null, initNoContent204()))
-  const headers = mergeHeadersFromPrebaked(prebakedSecHeaders(), init.headers)
-  return trackPrebaked(new Response(null, { ...init, status: 204, headers }))
+  if (!init) return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
+  if (init.headers === undefined) return new Response(null, { ...init, status: 204 })
+  const headers = mergeHeadersFromPrebaked(new Headers(), init.headers)
+  return new Response(null, { ...init, status: 204, headers })
 }
 
 export function redirect(
@@ -170,20 +202,26 @@ export function tooManyRequests<B extends { code?: string } | undefined = undefi
 }
 
 export function text(body: string, init?: ResponseInit): Response {
-  if (!init) return trackPrebaked(new Response(body, initText200()))
+  if (!init) return new Response(body, initText200())
+  if (init.headers === undefined) {
+    return new Response(body, {
+      ...init,
+      status: init.status ?? 200,
+      headers: prebakedTextHeaders(),
+    })
+  }
   const headers = mergeHeadersFromPrebaked(prebakedTextHeaders(), init.headers)
-  return trackPrebaked(new Response(body, { ...init, status: init.status ?? 200, headers }))
+  return new Response(body, { ...init, status: init.status ?? 200, headers })
 }
 
 export function html(body: string, init?: ResponseInit): Response {
-  if (htmlInit200 === null) {
-    const h = new Headers(DEFAULT_RESPONSE_HEADERS)
-    h.set("content-type", "text/html; charset=utf-8")
-    htmlInit200 = { headers: h }
+  htmlHeaders ??= new Headers({ "content-type": "text/html; charset=utf-8" })
+  if (!init) return new Response(body, (html200 ??= { headers: htmlHeaders }))
+  if (init.headers === undefined) {
+    return new Response(body, { ...init, status: init.status ?? 200, headers: htmlHeaders })
   }
-  if (!init) return trackPrebaked(new Response(body, htmlInit200))
-  const headers = mergeHeadersFromPrebaked(htmlInit200.headers as Headers, init.headers)
-  return trackPrebaked(new Response(body, { ...init, status: init.status ?? 200, headers }))
+  const headers = mergeHeadersFromPrebaked(htmlHeaders, init.headers)
+  return new Response(body, { ...init, status: init.status ?? 200, headers })
 }
 
 export interface SseEvent {
@@ -308,12 +346,18 @@ export function jsonResponse<S extends number = number, B = unknown>(
   init?: ResponseInit,
 ): TypedResponse<S, B> {
   if (body === null || body === undefined) {
-    const headers = mergeHeadersFromPrebaked(prebakedSecHeaders(), init?.headers)
-    return trackPrebaked(new Response(null, { ...init, status, headers }))
+    if (!init) return new Response(null, emptyInitForStatus(status))
+    if (init.headers === undefined) return new Response(null, { ...init, status })
+    const headers = mergeHeadersFromPrebaked(new Headers(), init.headers)
+    return new Response(null, { ...init, status, headers })
   }
-  if (!init) return trackPrebaked(Response.json(body, jsonInitForStatus(status)))
+  if (!init)
+    return status === 200 ? Response.json(body) : Response.json(body, jsonInitForStatus(status))
+  if (init.headers === undefined) {
+    return Response.json(body, { ...init, status, headers: prebakedJsonHeaders() })
+  }
   const headers = mergeHeadersFromPrebaked(prebakedJsonHeaders(), init.headers)
-  return trackPrebaked(Response.json(body, { ...init, status, headers }))
+  return Response.json(body, { ...init, status, headers })
 }
 
 /** Copy headers from `from` into `to`, stripping `server` and preserving multi-value `Set-Cookie`. */
@@ -337,7 +381,7 @@ function mergeHeadersFromPrebaked(prebaked: Headers, input: HeadersInit | undefi
       const pair = input[i]!
       const k = pair[0]
       if (k.length === 6 && k.toLowerCase() === "server") continue
-      if (k.toLowerCase() === "set-cookie") h.append(k, pair[1])
+      if (k.length === 10 && k.toLowerCase() === "set-cookie") h.append(k, pair[1])
       else h.set(k, pair[1])
     }
     return h
@@ -348,40 +392,37 @@ function mergeHeadersFromPrebaked(prebaked: Headers, input: HeadersInit | undefi
   }
   for (const k in input) {
     if (!Object.hasOwn(input, k)) continue
-    const lower = k.toLowerCase()
-    if (lower === "server") continue
+    if (k.length === 6 && k.toLowerCase() === "server") continue
     const v = (input as Record<string, string>)[k]
     if (v === undefined) continue
-    if (lower === "set-cookie") h.append(lower, v)
+    if (k.length === 10 && k.toLowerCase() === "set-cookie") h.append("set-cookie", v)
     else h.set(k, v)
   }
   return h
 }
 
 const OBJECT_PROTO: object = Object.prototype
+const ARRAY_PROTO: object = Array.prototype
 
-/** True when `out` is a plain object literal with no promise or file-stream duck-typing. */
-export function isPlainJsonObject(out: object): boolean {
-  if (Object.getPrototypeOf(out) !== OBJECT_PROTO) return false
+/** True when `out` is a plain object or array with no promise or file-stream duck-typing. */
+export function isPlainJsonValue(out: object): boolean {
+  const proto = Object.getPrototypeOf(out)
+  if (proto !== OBJECT_PROTO && proto !== ARRAY_PROTO) return false
   const o = out as { then?: unknown; stream?: unknown }
   return o.then === undefined && o.stream === undefined
 }
 
 /** Coerce a handler return value into an HTTP `Response`. */
-export function coerce(value: HandlerReturn, withSecurityHeaders = true): Response {
+export function coerce(value: HandlerReturn): Response {
   if (typeof value === "string") {
-    return withSecurityHeaders
-      ? trackPrebaked(new Response(value, initText200()))
-      : new Response(value)
+    return new Response(value, initText200())
   }
   if (value === undefined || value === null) {
-    return withSecurityHeaders
-      ? trackPrebaked(new Response(null, initNoContent204()))
-      : new Response(null, INIT_NO_CONTENT_204_MINIMAL)
+    return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
   }
   if (typeof value === "object") {
     if (value instanceof Response) return value
-    if (!Array.isArray(value) && !isPlainJsonObject(value)) {
+    if (!isPlainJsonValue(value)) {
       if (value instanceof ReadableStream) return new Response(value, { status: 200 })
       if (typeof (value as { stream?: unknown }).stream === "function") {
         const file = value as BunFileLike
@@ -393,11 +434,9 @@ export function coerce(value: HandlerReturn, withSecurityHeaders = true): Respon
       }
     }
   }
-  return withSecurityHeaders
-    ? trackPrebaked(Response.json(value, initJson200()))
-    : Response.json(value)
+  return Response.json(value)
 }
 
 export function errorResponse(err: HyperError): Response {
-  return trackPrebaked(Response.json(err.toJSON(), jsonInitForStatus(err.status)))
+  return Response.json(err.toJSON(), jsonInitForStatus(err.status))
 }

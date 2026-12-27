@@ -1,36 +1,39 @@
 #!/usr/bin/env bun
 /**
- * TechEmpower-compliant Framework Benchmark Suite (PlainText + JSON)
+ * HTTP Framework Benchmark Suite (Plaintext, JSON, Params + Query, JSON POST)
  *
- * Follows the official TechEmpower Framework Benchmarks (TFB) specification:
- *   1. PlainText (`GET /plaintext`)
+ * Scenarios:
+ *   1. Plaintext (`GET /plaintext`, HTTP/1.1 pipeline depth 16)
  *      - Response: 200 OK, `text/plain`, body `"Hello, World!"` (13 bytes)
- *      - Load: 256 concurrent HTTP/1.1 keep-alive connections, pipeline depth 16
- *   2. JSON Serialization (`GET /json`)
+ *   2. JSON Serialization (`GET /json`, no pipelining)
  *      - Response: 200 OK, `application/json`, freshly serialized `{"message":"Hello, World!"}`
- *      - Load: 256 concurrent HTTP/1.1 keep-alive connections, pipeline depth 1
+ *   3. Params + Query (`GET /users/42?name=ada`, no pipelining)
+ *   4. JSON POST (`POST /users`, no pipelining)
  *
- * Competitors (identical multi-worker process pool on the exact same machine):
- *   - Hyper        (Bun 1.5 AOT via `bun compile --production --trim`)
- *   - Elysia v2 RC (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@rc`)
- *   - Elysia       (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@latest`)
- *   - Hono         (Bun 1.5 AOT via `bun compile --production --trim`)
- *   - h3           (Bun 1.5 AOT via `bun compile --production --trim`, `h3@beta`)
- *   - Gin          (Go, release binary, GOMAXPROCS=1 per worker)
- *   - Echo         (Go, release binary, GOMAXPROCS=1 per worker)
- *   - Fastify      (Node.js)
- *   - Koa          (Node.js)
- *   - Express      (Node.js)
- *   - Nest         (Node.js, @nestjs/core + @nestjs/platform-express)
- *   - Laravel      (PHP, Laravel Octane + FrankenPHP + OPcache tracing JIT, 1 worker)
+ * Defaults: 5 shuffled trials × 10 s per scenario, fresh server process per trial,
+ * strict HTTP 200 response verification, and latency percentiles (p50/p99).
+ * Set `TFB_CLIENT=bombardier` to drive non-pipelined scenarios with `bombardier`.
+ *
+ * Competitors (identical worker pool on the same machine):
+ *   - Hyper           (Bun 1.5 AOT via `bun compile --production --trim`, default `DEFAULT_SECURITY`)
+ *   - Elysia v2 RC    (Bun.build with `elysia/plugin/aot/bun`, `elysia@rc`)
+ *   - Elysia          (Bun 1.5 AOT via `bun compile --production --trim`, `elysia@latest`)
+ *   - Hono            (Bun 1.5 AOT via `bun compile --production --trim`)
+ *   - h3              (Bun 1.5 AOT via `bun compile --production --trim`, `h3@beta`)
+ *   - Gin             (Go, release binary, GOMAXPROCS=1 per worker)
+ *   - Echo            (Go, release binary, GOMAXPROCS=1 per worker)
+ *   - Fastify         (Node.js)
+ *   - Koa             (Node.js)
+ *   - Express         (Node.js)
+ *   - Nest            (Node.js, @nestjs/core + @nestjs/platform-express)
+ *   - Laravel         (PHP, Laravel Octane + FrankenPHP + OPcache tracing JIT, 1 worker)
  *
  * Note on macOS vs Linux SO_REUSEPORT:
  *   On Linux, SO_REUSEPORT distributes connections across workers bound to one port.
  *   On macOS, the BSD kernel routes all SO_REUSEPORT connections to a single socket.
  *   To give EVERY framework identical multi-core scaling on both macOS and Linux,
  *   we spawn `SERVER_WORKERS` identical server processes (each bound to port `base + i`)
- *   and distribute the 256 connections evenly across the workers from `LOAD_WORKERS`
- *   parallel client processes.
+ *   and distribute connections evenly across workers from `LOAD_WORKERS` parallel clients.
  */
 
 import { chmod, mkdir, stat, writeFile } from "node:fs/promises"
@@ -40,6 +43,8 @@ import { join, resolve } from "node:path"
 // Load-generator child worker mode (self-invoked with TFB_LOAD_WORKER=1).
 
 const CL_BYTES = new TextEncoder().encode("content-length:")
+const STATUS_200 = new TextEncoder().encode("200")
+const LATENCY_RESERVOIR_SIZE = 16_384
 
 function findResponseEnd(data: Uint8Array, start: number, end: number): number {
   let headerEnd = -1
@@ -140,51 +145,44 @@ async function runLoadWorker(): Promise<void> {
       },
     }).catch(() => resolveProbe(-1))
   })
-  const expectedBatchBytes = expectedFrameBytes > 0 ? expectedFrameBytes * pipeline : -1
+  const fail = (reason: string): never => {
+    console.error(`invalid run: ${reason}`)
+    process.exit(1)
+  }
+  if (expectedFrameBytes <= 0) fail("probe response was not HTTP 200")
 
-  const runPhase = async (phaseMs: number): Promise<{ completed: number; elapsedSec: number }> => {
+  const runPhase = async (
+    phaseMs: number,
+    recordLatency: boolean,
+  ): Promise<{ completed: number; elapsedSec: number; latenciesMs: number[] }> => {
     let completed = 0
-    let running = true
+    let batchCount = 0
+    const latenciesMs: number[] = []
     const t0 = performance.now()
     const deadline = t0 + phaseMs
     const sockets = new Set<import("bun").Socket<undefined>>()
 
-    const hardStop = setTimeout(() => {
-      running = false
-      for (const s of sockets) {
-        try {
-          s.end()
-        } catch {
-          // ignore
-        }
-      }
-    }, phaseMs + 600)
+    const hardStop = setTimeout(
+      () => fail(`${sockets.size} connections still waiting for a response`),
+      phaseMs + 600,
+    )
 
     const spawnConn = (port: number) =>
       new Promise<void>((resolveConn) => {
-        let receivedBytes = 0
-        let leftover: Uint8Array | null = null
+        let framePos = 0
         let inFlight = 0
-        let sock: import("bun").Socket<undefined> | null = null
+        let batchStart = 0
         let done = false
-        const finish = () => {
-          if (done) return
-          done = true
-          if (sock) sockets.delete(sock)
-          resolveConn()
-        }
-        const send = () => {
-          if (!running || !sock || performance.now() >= deadline) {
-            running = false
-            try {
-              sock?.end()
-            } catch {
-              // ignore
-            }
-            finish()
+        const send = (sock: import("bun").Socket<undefined>) => {
+          if (performance.now() >= deadline) {
+            // end() can call close() synchronously.
+            done = true
+            sockets.delete(sock)
+            sock.end()
+            resolveConn()
             return
           }
-          receivedBytes = 0
+          if (recordLatency) batchStart = performance.now()
           inFlight = pipeline
           sock.write(batchBytes)
         }
@@ -193,44 +191,51 @@ async function runLoadWorker(): Promise<void> {
           port,
           socket: {
             open(s) {
-              sock = s
               sockets.add(s)
-              send()
+              send(s)
             },
-            data(_s, chunk) {
-              if (expectedBatchBytes > 0) {
-                receivedBytes += chunk.byteLength
-                if (receivedBytes >= expectedBatchBytes) {
-                  completed += pipeline
-                  send()
+            data(s, chunk) {
+              let i = 0
+              while (i < chunk.byteLength) {
+                if (inFlight === 0) fail("received more bytes than expected")
+                const take = Math.min(expectedFrameBytes - framePos, chunk.byteLength - i)
+                // The HTTP/1.1 status code at bytes 9-11 can span TCP chunks.
+                const end = Math.min(12, framePos + take)
+                for (let at = Math.max(framePos, 9); at < end; at++) {
+                  if (chunk[i + at - framePos] !== STATUS_200[at - 9]) {
+                    fail("response was not HTTP 200 or changed size")
+                  }
                 }
-                return
+                framePos += take
+                i += take
+                if (framePos === expectedFrameBytes) {
+                  framePos = 0
+                  inFlight--
+                  completed++
+                }
               }
-              let data: Uint8Array
-              if (leftover === null) {
-                data = chunk
-              } else {
-                data = new Uint8Array(leftover.length + chunk.length)
-                data.set(leftover, 0)
-                data.set(chunk, leftover.length)
-                leftover = null
+              if (inFlight === 0) {
+                if (recordLatency) {
+                  const ms = (performance.now() - batchStart) / pipeline
+                  batchCount++
+                  if (latenciesMs.length < LATENCY_RESERVOIR_SIZE) {
+                    latenciesMs.push(ms)
+                  } else {
+                    const idx = Math.floor(Math.random() * batchCount)
+                    if (idx < LATENCY_RESERVOIR_SIZE) latenciesMs[idx] = ms
+                  }
+                }
+                send(s)
               }
-              let offset = 0
-              const len = data.length
-              while (offset < len) {
-                const msgEnd = findResponseEnd(data, offset, len)
-                if (msgEnd === -1) break
-                offset = msgEnd
-                inFlight--
-                completed++
-              }
-              if (offset < len) leftover = data.slice(offset)
-              if (inFlight <= 0) send()
             },
-            close: finish,
-            error: finish,
+            close() {
+              if (!done) fail("server closed a connection during the run")
+            },
+            error() {
+              fail("socket error during the run")
+            },
           },
-        }).catch(finish)
+        }).catch(() => fail("could not connect"))
       })
 
     const tasks: Promise<void>[] = []
@@ -239,12 +244,25 @@ async function runLoadWorker(): Promise<void> {
     }
     await Promise.all(tasks)
     clearTimeout(hardStop)
-    return { completed, elapsedSec: (performance.now() - t0) / 1000 }
+    return { completed, elapsedSec: (performance.now() - t0) / 1000, latenciesMs }
   }
 
-  if (warmupMs > 0) await runPhase(warmupMs)
-  const measured = await runPhase(durationMs)
-  console.log(JSON.stringify(measured))
+  if (warmupMs > 0) await runPhase(warmupMs, false)
+  const measured = await runPhase(durationMs, true)
+  const sorted = measured.latenciesMs.sort((a, b) => a - b)
+  const pct = (p: number) =>
+    sorted.length === 0
+      ? 0
+      : Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]! * 1000) /
+        1000
+  console.log(
+    JSON.stringify({
+      completed: measured.completed,
+      elapsedSec: measured.elapsedSec,
+      p50Ms: pct(0.5),
+      p99Ms: pct(0.99),
+    }),
+  )
 }
 
 if (process.env.TFB_LOAD_WORKER === "1") {
@@ -267,12 +285,13 @@ const SERVER_WORKERS = Number(
   process.env.TFB_SERVER_WORKERS ?? Math.max(1, Math.floor(CPU_CORES * 0.6)),
 )
 const LOAD_WORKERS = Number(process.env.TFB_LOAD_WORKERS ?? Math.max(1, CPU_CORES - SERVER_WORKERS))
-const TOTAL_CONNS = Number(process.env.TFB_CONNS ?? 256)
-const DURATION_MS = Number(process.env.TFB_DURATION_MS ?? 5000)
+const TOTAL_CONNS = Number(process.env.TFB_CONNS ?? 64)
+const DURATION_MS = Number(process.env.TFB_DURATION_MS ?? 10_000)
 const WARMUP_MS = Number(process.env.TFB_WARMUP_MS ?? 1200)
-const TRIALS = Math.max(1, Number(process.env.TFB_TRIALS ?? 1))
+const TRIALS = Math.max(1, Number(process.env.TFB_TRIALS ?? 5))
 const COOLDOWN_MS = Math.max(0, Number(process.env.TFB_COOLDOWN_MS ?? 3000))
 const SCENARIO_COOLDOWN_MS = Math.max(0, Number(process.env.TFB_SCENARIO_COOLDOWN_MS ?? 750))
+const CLIENT_PREF = (process.env.TFB_CLIENT ?? "auto").toLowerCase()
 
 const PLAINTEXT_REQ = "GET /plaintext HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
 const JSON_REQ = "GET /json HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n"
@@ -321,19 +340,19 @@ async function ensureDeps(): Promise<void> {
         name: "hyper-tfb-deps",
         private: true,
         dependencies: {
-          elysia: "latest",
-          hono: "latest",
-          h3: "beta",
-          fastify: "latest",
-          koa: "latest",
-          "@koa/router": "latest",
-          "@koa/bodyparser": "latest",
-          express: "latest",
-          "@nestjs/core": "latest",
-          "@nestjs/common": "latest",
-          "@nestjs/platform-express": "latest",
-          "reflect-metadata": "latest",
-          rxjs: "latest",
+          elysia: "1.4.34",
+          hono: "5.0.5",
+          h3: "2.0.0-beta.5",
+          fastify: "5.12.10",
+          koa: "3.3.1",
+          "@koa/router": "16.0.0",
+          "@koa/bodyparser": "6.1.0",
+          express: "5.3.0",
+          "@nestjs/core": "12.7.6",
+          "@nestjs/common": "12.7.6",
+          "@nestjs/platform-express": "12.7.6",
+          "reflect-metadata": "0.2.2",
+          rxjs: "7.8.2",
         },
       }),
     )
@@ -357,7 +376,7 @@ async function ensureDeps(): Promise<void> {
       JSON.stringify({
         name: "hyper-tfb-elysia-v2",
         private: true,
-        dependencies: { elysia: "rc" },
+        dependencies: { elysia: "2.0.0-rc.13" },
       }),
     )
     const proc = Bun.spawn(["bun", "install", "--no-progress"], {
@@ -402,7 +421,11 @@ async function measureBundleKb(
   if ((await proc.exited) !== 0) {
     throw new Error(`bun build bundle failed for ${id}:\n${await new Response(proc.stderr).text()}`)
   }
-  const info = await stat(outFile)
+  return bundleSizeKb(outFile)
+}
+
+async function bundleSizeKb(file: string): Promise<number> {
+  const info = await stat(file)
   return Math.round((info.size / 1024) * 10) / 10
 }
 
@@ -461,15 +484,14 @@ async function generateCompetitors(
   nodeBin: string,
   onlySet: ReadonlySet<string> | null = null,
 ): Promise<FrameworkSpec[]> {
-  // 1. Hyper (Bun 1.5 AOT)
+  // 1. Hyper — default configuration (Bun 1.5 AOT)
   const hyperFile = join(APPS_DIR, "hyper.ts")
   await writeFile(
     hyperFile,
     `
-import { app, route, MINIMAL_SECURITY } from ${JSON.stringify(CORE_INDEX)}
+import { app, route } from ${JSON.stringify(CORE_INDEX)}
 const PORT = Number(process.env.PORT ?? 0)
 const api = app({
-  security: MINIMAL_SECURITY,
   routes: [
     route.get("/plaintext").handle(() => "Hello, World!"),
     route.get("/json").handle(() => ({ message: "Hello, World!" })),
@@ -493,8 +515,8 @@ console.log("READY:" + server.port)
   await writeFile(
     hyperHello,
     `
-import { app, route, MINIMAL_SECURITY } from ${JSON.stringify(CORE_INDEX)}
-const api = app({ security: MINIMAL_SECURITY, routes: [route.get("/").handle(() => "Hello, World!")] })
+import { app, route } from ${JSON.stringify(CORE_INDEX)}
+const api = app({ routes: [route.get("/").handle(() => "Hello, World!")] })
 export default api
 `,
   )
@@ -517,80 +539,15 @@ export default api
     throw new Error(`bun compile failed:\n${await new Response(compileProc.stderr).text()}`)
   }
 
-  // 1b. Hyper — default security (Bun 1.5 AOT)
-  const hyperDefaultFile = join(APPS_DIR, "hyper-default.ts")
-  await writeFile(
-    hyperDefaultFile,
-    `
-import { app, route } from ${JSON.stringify(CORE_INDEX)}
-const PORT = Number(process.env.PORT ?? 0)
-const api = app({
-  routes: [
-    route.get("/plaintext").handle(() => "Hello, World!"),
-    route.get("/json").handle(() => ({ message: "Hello, World!" })),
-    route.get("/users/:id").handle(({ params, query }) => ({ id: params.id, name: (query as Record<string, string>).name })),
-    route.post("/users").handle(({ body }) => {
-      const b = body as { name?: string; role?: string }
-      return { ok: true, name: b.name, role: b.role }
-    }),
-  ],
-})
-const server = Bun.serve({
-  port: PORT,
-  hostname: "127.0.0.1",
-  routes: api.routes,
-  fetch: api.fetch,
-})
-console.log("READY:" + server.port)
-`,
-  )
-  const hyperDefaultHello = join(APPS_DIR, "hyper-default.hello.ts")
-  await writeFile(
-    hyperDefaultHello,
-    `
-import { app, route } from ${JSON.stringify(CORE_INDEX)}
-const api = app({ routes: [route.get("/").handle(() => "Hello, World!")] })
-export default api
-`,
-  )
-  const hyperDefaultBin = join(BINS_DIR, "hyper-default")
-  const compileDefaultProc = Bun.spawn(
-    [
-      "bun",
-      "compile",
-      "--production",
-      "--trim",
-      `--tsconfig-override=${resolve(WORKSPACE, "tsconfig.base.json")}`,
-      `--outfile=${hyperDefaultBin}`,
-      hyperDefaultFile,
-    ],
-    { stdout: "pipe", stderr: "pipe" },
-  )
-  if ((await compileDefaultProc.exited) !== 0) {
-    throw new Error(
-      `bun compile (hyper-default) failed:\n${await new Response(compileDefaultProc.stderr).text()}`,
-    )
-  }
-
-  if (onlySet && [...onlySet].every((id) => id === "hyper-aot" || id === "hyper-default")) {
-    const [hyperBundleKb, hyperDefaultBundleKb] = await Promise.all([
-      measureBundleKb("hyper-aot", hyperHello, "bun"),
-      measureBundleKb("hyper-default", hyperDefaultHello, "bun"),
-    ])
+  if (onlySet && [...onlySet].every((id) => id === "hyper-aot")) {
+    const hyperBundleKb = await measureBundleKb("hyper-aot", hyperHello, "bun")
     return [
       {
         id: "hyper-aot",
-        name: "Hyper (minimal)",
+        name: "Hyper",
         runtime: "Bun AOT",
         cmd: [hyperBin],
         bundleKb: hyperBundleKb,
-      },
-      {
-        id: "hyper-default",
-        name: "Hyper",
-        runtime: "Bun AOT",
-        cmd: [hyperDefaultBin],
-        bundleKb: hyperDefaultBundleKb,
       },
     ]
   }
@@ -631,7 +588,7 @@ console.log("READY:" + server.server!.port)
     )
   }
 
-  // 2b. Elysia v2 RC (Bun 1.5 AOT — resolves package `aot` export condition)
+  // 2b. Elysia v2 RC (built with its official Bun AOT plugin)
   const elysiaV2Dir = join(DEPS_DIR, "elysia-v2")
   const elysiaV2File = join(elysiaV2Dir, "elysia-v2-app.ts")
   await writeFile(
@@ -639,7 +596,7 @@ console.log("READY:" + server.server!.port)
     `
 import { Elysia } from "elysia"
 const PORT = Number(process.env.PORT ?? 0)
-const server = new Elysia()
+export const app = new Elysia()
   .get("/plaintext", () => "Hello, World!")
   .get("/json", () => ({ message: "Hello, World!" }))
   .get("/users/:id", ({ params, query }) => ({ id: params.id, name: query.name }))
@@ -647,8 +604,12 @@ const server = new Elysia()
     const b = body as { name?: string; role?: string }
     return { ok: true, name: b.name, role: b.role }
   })
-  .listen({ port: PORT, hostname: "127.0.0.1" })
-console.log("READY:" + server.server!.port)
+
+// The AOT plugin imports this module at build time.
+if (import.meta.main) {
+  app.listen({ port: PORT, hostname: "127.0.0.1" })
+  console.log("READY:" + app.server!.port)
+}
 `,
   )
   const elysiaV2Hello = join(elysiaV2Dir, "elysia-v2.hello.ts")
@@ -657,11 +618,36 @@ console.log("READY:" + server.server!.port)
     `import { Elysia } from "elysia"\nexport default new Elysia().get("/", () => "Hello, World!")\n`,
   )
   const elysiaV2Bin = join(BINS_DIR, "elysia-v2-aot")
-  console.log("Compiling Elysia v2 RC with Bun 1.5 AOT (`bun compile --production --trim`)...")
-  const elysiaV2Compile = Bun.spawn(
-    ["bun", "compile", "--production", "--trim", `--outfile=${elysiaV2Bin}`, elysiaV2File],
-    { stdout: "pipe", stderr: "pipe" },
+  const elysiaV2Bundle = join(BINS_DIR, "elysia-v2.bundle.js")
+  const elysiaV2Build = join(elysiaV2Dir, "build.ts")
+  await writeFile(
+    elysiaV2Build,
+    `
+import { aot } from "elysia/plugin/aot/bun"
+const server = await Bun.build({
+  entrypoints: [${JSON.stringify(elysiaV2File)}],
+  compile: { outfile: ${JSON.stringify(elysiaV2Bin)}, aot: true, trim: true },
+  minify: { whitespace: true, syntax: true },
+  target: "bun",
+  plugins: [aot(${JSON.stringify(elysiaV2File)}, { target: "bun" })],
+})
+const hello = await Bun.build({
+  entrypoints: [${JSON.stringify(elysiaV2Hello)}],
+  minify: true,
+  target: "bun",
+  plugins: [aot(${JSON.stringify(elysiaV2Hello)}, { target: "bun" })],
+})
+if (!server.success || !hello.success) process.exit(1)
+await Bun.write(${JSON.stringify(elysiaV2Bundle)}, hello.outputs[0]!)
+process.exit(0)
+`,
   )
+  console.log("Compiling Elysia v2 RC with its AOT plugin...")
+  const elysiaV2Compile = Bun.spawn(["bun", "run", elysiaV2Build], {
+    cwd: elysiaV2Dir,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
   if ((await elysiaV2Compile.exited) !== 0) {
     throw new Error(
       `bun compile elysia-v2 failed:\n${await new Response(elysiaV2Compile.stderr).text()}`,
@@ -895,7 +881,6 @@ export const start = () => NestFactory.create(M, { logger: false })
   console.log("Measuring minified Hello World JS bundle sizes...")
   const [
     hyperBundleKb,
-    hyperDefaultBundleKb,
     elysiaV2BundleKb,
     elysiaBundleKb,
     honoBundleKb,
@@ -906,8 +891,7 @@ export const start = () => NestFactory.create(M, { logger: false })
     nestBundleKb,
   ] = await Promise.all([
     measureBundleKb("hyper-aot", hyperHello, "bun"),
-    measureBundleKb("hyper-default", hyperDefaultHello, "bun"),
-    measureBundleKb("elysia-v2", elysiaV2Hello, "bun"),
+    bundleSizeKb(elysiaV2Bundle),
     measureBundleKb("elysia", elysiaHello, "bun"),
     measureBundleKb("hono", honoHello, "bun"),
     measureBundleKb("h3", h3Hello, "bun"),
@@ -929,17 +913,10 @@ export const start = () => NestFactory.create(M, { logger: false })
   const specs: FrameworkSpec[] = [
     {
       id: "hyper-aot",
-      name: "Hyper (minimal)",
+      name: "Hyper",
       runtime: "Bun AOT",
       cmd: [hyperBin],
       bundleKb: hyperBundleKb,
-    },
-    {
-      id: "hyper-default",
-      name: "Hyper",
-      runtime: "Bun AOT",
-      cmd: [hyperDefaultBin],
-      bundleKb: hyperDefaultBundleKb,
     },
     {
       id: "elysia-v2",
@@ -1506,17 +1483,144 @@ async function verifyEndpoints(spec: FrameworkSpec, port: number): Promise<void>
   }
 }
 
+function shuffle<T>(items: readonly T[]): T[] {
+  const out = [...items]
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1))
+    ;[out[i], out[j]] = [out[j]!, out[i]!]
+  }
+  return out
+}
+
+async function readVersions(): Promise<Record<string, string>> {
+  const versions: Record<string, string> = {}
+  const packages: Record<string, string> = {
+    elysia: "node_modules/elysia",
+    "elysia-v2": "elysia-v2/node_modules/elysia",
+    hono: "node_modules/hono",
+    h3: "node_modules/h3",
+    fastify: "node_modules/fastify",
+    koa: "node_modules/koa",
+    express: "node_modules/express",
+    nest: "node_modules/@nestjs/core",
+  }
+  for (const [id, dir] of Object.entries(packages)) {
+    const file = Bun.file(join(DEPS_DIR, dir, "package.json"))
+    if (await file.exists()) {
+      const pkg = (await file.json()) as { version?: string }
+      if (pkg.version) versions[id] = pkg.version
+    }
+  }
+  const git = Bun.spawn(["git", "rev-parse", "HEAD"], {
+    cwd: WORKSPACE,
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+  const sha = (await new Response(git.stdout).text()).trim()
+  if ((await git.exited) === 0 && sha) versions.hyper = sha
+  return versions
+}
+
 function median(values: readonly number[]): number {
   const sorted = [...values].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
   return sorted.length % 2 === 1 ? sorted[mid]! : Math.round((sorted[mid - 1]! + sorted[mid]!) / 2)
 }
 
+function medianFloat(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  const raw = sorted.length % 2 === 1 ? sorted[mid]! : (sorted[mid - 1]! + sorted[mid]!) / 2
+  return Math.round(raw * 1000) / 1000
+}
+
+interface LoadSample {
+  readonly rps: number
+  readonly p50Ms: number
+  readonly p99Ms: number
+}
+
+interface ScenarioSpec {
+  readonly rawReq: string
+  readonly path: string
+  readonly method: "GET" | "POST"
+  readonly body?: string
+  readonly pipeline: number
+}
+
+async function runBombardierLoad(
+  bombardierBin: string,
+  port: number,
+  scenario: ScenarioSpec,
+): Promise<LoadSample> {
+  const durationSec = Math.max(1, Math.round(DURATION_MS / 1000))
+  const runOnce = async (sec: number) => {
+    const args = [
+      bombardierBin,
+      "--fasthttp",
+      "-c",
+      String(TOTAL_CONNS),
+      "-d",
+      `${sec}s`,
+      "-l",
+      "-p",
+      "r",
+      "-o",
+      "json",
+    ]
+    if (scenario.method === "POST") {
+      args.push("-m", "POST", "-H", "Content-Type: application/json", "-b", scenario.body ?? "")
+    }
+    args.push(`http://127.0.0.1:${port}${scenario.path}`)
+    const proc = Bun.spawn(args, { stdout: "pipe", stderr: "pipe" })
+    const out = (await new Response(proc.stdout).text()).trim()
+    const code = await proc.exited
+    if (code !== 0) {
+      throw new Error(`bombardier exited ${code}: ${await new Response(proc.stderr).text()}`)
+    }
+    return JSON.parse(out) as {
+      result: {
+        req1xx: number
+        req2xx: number
+        req3xx: number
+        req4xx: number
+        req5xx: number
+        others: number
+        rps: { mean: number }
+        latency: { percentiles: { "50": number; "99": number } }
+      }
+    }
+  }
+
+  if (WARMUP_MS > 0) {
+    await runOnce(Math.max(1, Math.round(WARMUP_MS / 1000)))
+  }
+  const parsed = await runOnce(durationSec)
+  const r = parsed.result
+  const total = r.req1xx + r.req2xx + r.req3xx + r.req4xx + r.req5xx + r.others
+  const non2xx = total - r.req2xx
+  if (total === 0 || non2xx > 0) {
+    throw new Error(
+      `invalid bombardier run on ${scenario.method} ${scenario.path}: ${r.req2xx}/${total} 2xx (${non2xx} non-2xx)`,
+    )
+  }
+  return {
+    rps: Math.round(r.rps.mean),
+    // bombardier reports latency percentiles in microseconds
+    p50Ms: Math.round((r.latency.percentiles["50"] / 1000) * 1000) / 1000,
+    p99Ms: Math.round((r.latency.percentiles["99"] / 1000) * 1000) / 1000,
+  }
+}
+
 async function runDistributedLoad(
   ports: readonly number[],
-  rawReq: string,
-  pipeline: number,
-): Promise<number> {
+  scenario: ScenarioSpec,
+  bombardierBin: string | null,
+): Promise<LoadSample> {
+  if (bombardierBin !== null && scenario.pipeline === 1 && ports.length === 1) {
+    return runBombardierLoad(bombardierBin, ports[0]!, scenario)
+  }
+
   const connsPerWorker = Math.max(1, Math.floor(TOTAL_CONNS / LOAD_WORKERS))
   const workers = Array.from({ length: LOAD_WORKERS }, () =>
     Bun.spawn(["bun", "run", import.meta.path], {
@@ -1524,9 +1628,9 @@ async function runDistributedLoad(
         ...process.env,
         TFB_LOAD_WORKER: "1",
         TFB_PORTS: ports.join(","),
-        TFB_RAW_REQ: rawReq,
+        TFB_RAW_REQ: scenario.rawReq,
         TFB_CONNS: String(connsPerWorker),
-        TFB_PIPELINE: String(pipeline),
+        TFB_PIPELINE: String(scenario.pipeline),
         TFB_DURATION_MS: String(DURATION_MS),
         TFB_WARMUP_MS: String(WARMUP_MS),
       },
@@ -1536,16 +1640,43 @@ async function runDistributedLoad(
   )
 
   let totalRps = 0
+  const p50s: number[] = []
+  const p99s: number[] = []
   for (const w of workers) {
     const out = (await new Response(w.stdout).text()).trim()
     const code = await w.exited
     if (code !== 0) {
       throw new Error(`load worker exited ${code}: ${await new Response(w.stderr).text()}`)
     }
-    const parsed = JSON.parse(out) as { completed: number; elapsedSec: number }
+    const parsed = JSON.parse(out) as {
+      completed: number
+      elapsedSec: number
+      p50Ms: number
+      p99Ms: number
+    }
     totalRps += parsed.completed / parsed.elapsedSec
+    p50s.push(parsed.p50Ms)
+    p99s.push(parsed.p99Ms)
   }
-  return Math.round(totalRps)
+  return {
+    rps: Math.round(totalRps),
+    p50Ms: medianFloat(p50s),
+    p99Ms: medianFloat(p99s),
+  }
+}
+
+interface Samples {
+  plaintext: number[]
+  json: number[]
+  paramsQuery: number[]
+  jsonPost: number[]
+  memoryMb: number[]
+  jsonP50Ms: number[]
+  jsonP99Ms: number[]
+  paramsQueryP50Ms: number[]
+  paramsQueryP99Ms: number[]
+  jsonPostP50Ms: number[]
+  jsonPostP99Ms: number[]
 }
 
 interface TfbResult {
@@ -1559,22 +1690,72 @@ interface TfbResult {
   readonly realWorldRps: number
   readonly memoryMb: number
   readonly bundleKb: number | null
+  readonly latencyMs: {
+    readonly jsonP50: number
+    readonly jsonP99: number
+    readonly paramsQueryP50: number
+    readonly paramsQueryP99: number
+    readonly jsonPostP50: number
+    readonly jsonPostP99: number
+  }
+  readonly samples: {
+    readonly plaintext: number[]
+    readonly json: number[]
+    readonly paramsQuery: number[]
+    readonly jsonPost: number[]
+    readonly memoryMb: number[]
+  }
+}
+
+const SCENARIOS = {
+  plaintext: {
+    rawReq: PLAINTEXT_REQ,
+    path: "/plaintext",
+    method: "GET",
+    pipeline: 16,
+  } satisfies ScenarioSpec,
+  json: {
+    rawReq: JSON_REQ,
+    path: "/json",
+    method: "GET",
+    pipeline: 1,
+  } satisfies ScenarioSpec,
+  paramsQuery: {
+    rawReq: PARAMS_QUERY_REQ,
+    path: "/users/42?name=ada",
+    method: "GET",
+    pipeline: 1,
+  } satisfies ScenarioSpec,
+  jsonPost: {
+    rawReq: JSON_POST_REQ,
+    path: "/users",
+    method: "POST",
+    body: POST_BODY,
+    pipeline: 1,
+  } satisfies ScenarioSpec,
 }
 
 async function main(): Promise<void> {
   const { bin: nodeBin, version: nodeVersion } = await resolveRealNode()
+  const detectedBombardier = await whichBin("bombardier")
+  if (CLIENT_PREF === "bombardier" && detectedBombardier === null) {
+    throw new Error("TFB_CLIENT=bombardier requested, but `bombardier` was not found on PATH")
+  }
+  const bombardierBin =
+    CLIENT_PREF === "bombardier" && SERVER_WORKERS === 1 ? detectedBombardier : null
+  const activeClient = bombardierBin !== null ? "bombardier (p=1) + bun-tcp (p=16)" : "bun-tcp"
 
   console.log(
     `Framework Benchmark Suite — Bun ${Bun.version} vs Node ${nodeVersion} (${process.platform}/${process.arch}, ${CPU_CORES} cores)`,
   )
   console.log(
-    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | ${TOTAL_CONNS} conns | PlainText p=16, JSON/Params/Post p=1 | ${DURATION_MS}ms/run | cooldown ${COOLDOWN_MS}ms (${SCENARIO_COOLDOWN_MS}ms/scenario)\n`,
+    `Config: ${SERVER_WORKERS} server workers | ${LOAD_WORKERS} load workers | client=${activeClient} | ${TOTAL_CONNS} conns | Plaintext p=16, JSON/Params/Post p=1 | ${TRIALS} shuffled trials × ${DURATION_MS}ms | cooldown ${COOLDOWN_MS}ms (${SCENARIO_COOLDOWN_MS}ms/scenario)\n`,
   )
 
   const onlySet = process.env.TFB_ONLY
     ? new Set(process.env.TFB_ONLY.split(",").map((s) => s.trim()))
     : null
-  if (!onlySet || ![...onlySet].every((id) => id === "hyper-aot" || id === "hyper-default")) {
+  if (!onlySet || ![...onlySet].every((id) => id === "hyper-aot")) {
     await ensureDeps()
   } else {
     await mkdir(APPS_DIR, { recursive: true })
@@ -1582,7 +1763,6 @@ async function main(): Promise<void> {
   }
   const allSpecs = await generateCompetitors(nodeBin, onlySet)
   const specs = onlySet ? allSpecs.filter((s) => onlySet.has(s.id)) : allSpecs
-  const results: TfbResult[] = []
 
   // Let CPU thermals settle after AOT compilation / build steps before the first target.
   if (COOLDOWN_MS > 0) {
@@ -1590,94 +1770,139 @@ async function main(): Promise<void> {
     await Bun.sleep(COOLDOWN_MS)
   }
 
-  for (let specIdx = 0; specIdx < specs.length; specIdx++) {
-    const spec = specs[specIdx]!
-    if (specIdx > 0 && COOLDOWN_MS > 0) {
-      await Bun.sleep(COOLDOWN_MS)
-    }
-    process.stdout.write(`Benchmarking ${spec.name} (${spec.runtime})... `)
-    const { procs, ports } = await spawnWorkerPool(spec, SERVER_WORKERS)
-    try {
-      await verifyEndpoints(spec, ports[0]!)
-      const plaintextTrials: number[] = []
-      const jsonTrials: number[] = []
-      const paramsTrials: number[] = []
-      const postTrials: number[] = []
-      for (let t = 0; t < TRIALS; t++) {
-        plaintextTrials.push(await runDistributedLoad(ports, PLAINTEXT_REQ, 16))
+  const runs = specs.map((spec): { spec: FrameworkSpec; samples: Samples } => ({
+    spec,
+    samples: {
+      plaintext: [],
+      json: [],
+      paramsQuery: [],
+      jsonPost: [],
+      memoryMb: [],
+      jsonP50Ms: [],
+      jsonP99Ms: [],
+      paramsQueryP50Ms: [],
+      paramsQueryP99Ms: [],
+      jsonPostP50Ms: [],
+      jsonPostP99Ms: [],
+    },
+  }))
+
+  let firstRun = true
+  for (let trial = 1; trial <= TRIALS; trial++) {
+    for (const { spec, samples } of shuffle(runs)) {
+      if (!firstRun && COOLDOWN_MS > 0) await Bun.sleep(COOLDOWN_MS)
+      firstRun = false
+      process.stdout.write(`[${trial}/${TRIALS}] ${spec.name} (${spec.runtime})... `)
+      const { procs, ports } = await spawnWorkerPool(spec, SERVER_WORKERS)
+      try {
+        await verifyEndpoints(spec, ports[0]!)
+        const plain = await runDistributedLoad(ports, SCENARIOS.plaintext, bombardierBin)
+        samples.plaintext.push(plain.rps)
         if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
-        jsonTrials.push(await runDistributedLoad(ports, JSON_REQ, 1))
+
+        const js = await runDistributedLoad(ports, SCENARIOS.json, bombardierBin)
+        samples.json.push(js.rps)
+        samples.jsonP50Ms.push(js.p50Ms)
+        samples.jsonP99Ms.push(js.p99Ms)
         if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
-        paramsTrials.push(await runDistributedLoad(ports, PARAMS_QUERY_REQ, 1))
+
+        const pq = await runDistributedLoad(ports, SCENARIOS.paramsQuery, bombardierBin)
+        samples.paramsQuery.push(pq.rps)
+        samples.paramsQueryP50Ms.push(pq.p50Ms)
+        samples.paramsQueryP99Ms.push(pq.p99Ms)
         if (SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
-        postTrials.push(await runDistributedLoad(ports, JSON_POST_REQ, 1))
-        if (t + 1 < TRIALS && SCENARIO_COOLDOWN_MS > 0) await Bun.sleep(SCENARIO_COOLDOWN_MS)
+
+        const jp = await runDistributedLoad(ports, SCENARIOS.jsonPost, bombardierBin)
+        samples.jsonPost.push(jp.rps)
+        samples.jsonPostP50Ms.push(jp.p50Ms)
+        samples.jsonPostP99Ms.push(jp.p99Ms)
+
+        const rss = await measureRssMb(procs)
+        samples.memoryMb.push(rss)
+        console.log(
+          `Plain(p16): ${plain.rps.toLocaleString()} | JSON: ${js.rps.toLocaleString()} (p99 ${js.p99Ms}ms) | Params: ${pq.rps.toLocaleString()} | POST: ${jp.rps.toLocaleString()} req/s | RSS: ${rss} MB`,
+        )
+      } finally {
+        for (const p of procs) p.kill()
+        await Promise.all(procs.map((p) => p.exited))
       }
-      const plaintextRps = median(plaintextTrials)
-      const jsonRps = median(jsonTrials)
-      const paramsQueryRps = median(paramsTrials)
-      const jsonPostRps = median(postTrials)
-      const realWorldRps = Math.round((paramsQueryRps + jsonPostRps) / 2)
-      const memoryMb = await measureRssMb(procs)
-      results.push({
-        id: spec.id,
-        name: spec.name,
-        runtime: spec.runtime,
-        plaintextRps,
-        jsonRps,
-        paramsQueryRps,
-        jsonPostRps,
-        realWorldRps,
-        memoryMb,
-        bundleKb: spec.bundleKb,
-      })
-      console.log(
-        `Plain: ${plaintextRps.toLocaleString()} | JSON: ${jsonRps.toLocaleString()} | Real: ${realWorldRps.toLocaleString()} req/s | RSS: ${memoryMb} MB | Bundle: ${spec.bundleKb !== null ? `${spec.bundleKb} KB` : "n/a"}`,
-      )
-    } finally {
-      for (const p of procs) p.kill()
-      await Promise.all(procs.map((p) => p.exited))
     }
   }
 
+  const results: TfbResult[] = runs.map(({ spec, samples }) => {
+    const plaintextRps = median(samples.plaintext)
+    const jsonRps = median(samples.json)
+    const paramsQueryRps = median(samples.paramsQuery)
+    const jsonPostRps = median(samples.jsonPost)
+    return {
+      id: spec.id,
+      name: spec.name,
+      runtime: spec.runtime,
+      plaintextRps,
+      jsonRps,
+      paramsQueryRps,
+      jsonPostRps,
+      realWorldRps: Math.round((paramsQueryRps + jsonPostRps) / 2),
+      memoryMb: Math.round(medianFloat(samples.memoryMb) * 10) / 10,
+      bundleKb: spec.bundleKb,
+      latencyMs: {
+        jsonP50: medianFloat(samples.jsonP50Ms),
+        jsonP99: medianFloat(samples.jsonP99Ms),
+        paramsQueryP50: medianFloat(samples.paramsQueryP50Ms),
+        paramsQueryP99: medianFloat(samples.paramsQueryP99Ms),
+        jsonPostP50: medianFloat(samples.jsonPostP50Ms),
+        jsonPostP99: medianFloat(samples.jsonPostP99Ms),
+      },
+      samples: {
+        plaintext: samples.plaintext,
+        json: samples.json,
+        paramsQuery: samples.paramsQuery,
+        jsonPost: samples.jsonPost,
+        memoryMb: samples.memoryMb,
+      },
+    }
+  })
+
   // Sort & display summary
   const byPlaintext = [...results].sort((a, b) => b.plaintextRps - a.plaintextRps)
-  const hyper = results.find((r) => r.id === "hyper-aot")!
-  const express = results.find((r) => r.id === "express")!
-  const fastify = results.find((r) => r.id === "fastify")!
+  const hyper = results.find((r) => r.id === "hyper-aot")
+  const express = results.find((r) => r.id === "express")
+  const fastify = results.find((r) => r.id === "fastify")
 
-  console.log(`\n=== TechEmpower PlainText (GET /plaintext, c=${TOTAL_CONNS}, pipeline=16) ===`)
+  console.log(
+    `\n=== Plaintext (GET /plaintext, c=${TOTAL_CONNS}, pipeline=16, median of ${TRIALS}) ===`,
+  )
   for (const r of byPlaintext) {
     const barLen = Math.max(1, Math.round((r.plaintextRps / byPlaintext[0]!.plaintextRps) * 40))
     console.log(
-      `${`${r.name} (${r.runtime})`.padEnd(22)} ${"█".repeat(barLen).padEnd(40)} ${r.plaintextRps.toLocaleString().padStart(12)} reqs/s`,
+      `${`${r.name} (${r.runtime})`.padEnd(28)} ${"█".repeat(barLen).padEnd(40)} ${r.plaintextRps.toLocaleString().padStart(12)} reqs/s`,
     )
   }
 
   const byJson = [...results].sort((a, b) => b.jsonRps - a.jsonRps)
-  console.log(`\n=== TechEmpower JSON (GET /json, c=${TOTAL_CONNS}, pipeline=1) ===`)
+  console.log(`\n=== JSON (GET /json, c=${TOTAL_CONNS}, pipeline=1, median of ${TRIALS}) ===`)
   for (const r of byJson) {
     const barLen = Math.max(1, Math.round((r.jsonRps / byJson[0]!.jsonRps) * 40))
     console.log(
-      `${`${r.name} (${r.runtime})`.padEnd(22)} ${"█".repeat(barLen).padEnd(40)} ${r.jsonRps.toLocaleString().padStart(12)} reqs/s`,
+      `${`${r.name} (${r.runtime})`.padEnd(28)} ${"█".repeat(barLen).padEnd(40)} ${r.jsonRps.toLocaleString().padStart(12)} reqs/s  (p50 ${r.latencyMs.jsonP50}ms, p99 ${r.latencyMs.jsonP99}ms)`,
     )
   }
 
   const byReal = [...results].sort((a, b) => b.realWorldRps - a.realWorldRps)
   console.log(
-    `\n=== Params + POST avg (avg GET /users/:id?name & POST /users JSON, c=${TOTAL_CONNS}, p=1) ===`,
+    `\n=== Params + POST avg (avg GET /users/:id?name & POST /users JSON, c=${TOTAL_CONNS}, p=1, median of ${TRIALS}) ===`,
   )
   for (const r of byReal) {
     const barLen = Math.max(1, Math.round((r.realWorldRps / byReal[0]!.realWorldRps) * 40))
     console.log(
-      `${`${r.name} (${r.runtime})`.padEnd(22)} ${"█".repeat(barLen).padEnd(40)} ${r.realWorldRps.toLocaleString().padStart(12)} reqs/s`,
+      `${`${r.name} (${r.runtime})`.padEnd(28)} ${"█".repeat(barLen).padEnd(40)} ${r.realWorldRps.toLocaleString().padStart(12)} reqs/s`,
     )
   }
 
   const byMem = [...results].sort((a, b) => a.memoryMb - b.memoryMb)
   console.log(`\n=== Memory RSS after load (lower is better) ===`)
   for (const r of byMem) {
-    console.log(`${`${r.name} (${r.runtime})`.padEnd(22)} ${`${r.memoryMb} MB`.padStart(10)}`)
+    console.log(`${`${r.name} (${r.runtime})`.padEnd(28)} ${`${r.memoryMb} MB`.padStart(10)}`)
   }
 
   const byBundle = results
@@ -1685,18 +1910,18 @@ async function main(): Promise<void> {
     .sort((a, b) => a.bundleKb! - b.bundleKb!)
   console.log(`\n=== Minified Hello World JS Bundle (lower is better) ===`)
   for (const r of byBundle) {
-    console.log(`${`${r.name} (${r.runtime})`.padEnd(22)} ${`${r.bundleKb} KB`.padStart(10)}`)
+    console.log(`${`${r.name} (${r.runtime})`.padEnd(28)} ${`${r.bundleKb} KB`.padStart(10)}`)
   }
 
   if (hyper && express && fastify) {
     console.log(
-      `\nMultipliers (PlainText): ${(hyper.plaintextRps / express.plaintextRps).toFixed(1)}x faster than Express | ${(hyper.plaintextRps / fastify.plaintextRps).toFixed(1)}x faster than Fastify`,
+      `\nMultipliers (${hyper.name}, Plaintext p=16): ${(hyper.plaintextRps / express.plaintextRps).toFixed(1)}x Express | ${(hyper.plaintextRps / fastify.plaintextRps).toFixed(1)}x Fastify`,
     )
     console.log(
-      `Multipliers (JSON):      ${(hyper.jsonRps / express.jsonRps).toFixed(1)}x faster than Express | ${(hyper.jsonRps / fastify.jsonRps).toFixed(1)}x faster than Fastify`,
+      `Multipliers (${hyper.name}, JSON):            ${(hyper.jsonRps / express.jsonRps).toFixed(1)}x Express | ${(hyper.jsonRps / fastify.jsonRps).toFixed(1)}x Fastify`,
     )
     console.log(
-      `Multipliers (Params + POST avg): ${(hyper.realWorldRps / express.realWorldRps).toFixed(1)}x faster than Express | ${(hyper.realWorldRps / fastify.realWorldRps).toFixed(1)}x faster than Fastify`,
+      `Multipliers (${hyper.name}, Params + POST):   ${(hyper.realWorldRps / express.realWorldRps).toFixed(1)}x Express | ${(hyper.realWorldRps / fastify.realWorldRps).toFixed(1)}x Fastify`,
     )
   }
 
@@ -1711,13 +1936,16 @@ async function main(): Promise<void> {
     cpuCores: CPU_CORES,
     serverWorkers: SERVER_WORKERS,
     loadWorkers: LOAD_WORKERS,
+    client: activeClient,
     connections: TOTAL_CONNS,
     durationMs: DURATION_MS,
+    trials: TRIALS,
+    versions: await readVersions(),
     results,
   }
   const outFile = join(outDir, "techempower.json")
   await writeFile(outFile, JSON.stringify(report, null, 2))
-  console.log(`\nSaved TechEmpower report -> ${outFile}`)
+  console.log(`\nSaved benchmark report -> ${outFile}`)
 }
 
 main().catch((err) => {

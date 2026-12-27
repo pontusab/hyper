@@ -7,7 +7,11 @@ import { HyperError } from "./error.ts"
 
 /** Security settings enforced on every `app()` unless explicitly opted out. */
 export interface SecurityDefaults {
-  /** Emit baseline security response headers. Default: `true`. */
+  /**
+   * Emit baseline security response headers (`nosniff`, frame-deny, COOP/CORP,
+   * permissions-policy) plus HSTS on HTTPS. Default: `false` — enable with
+   * `security: { headers: true }`, or `STRICT_SECURITY` for the full bundle.
+   */
   readonly headers: boolean
   /** Default body size limit in bytes. Default: `1_048_576` (1 MiB). */
   readonly bodyLimitBytes: number
@@ -17,11 +21,14 @@ export interface SecurityDefaults {
   readonly maxJsonDepth: number
   /** Suppress `Server` header on responses. Always `false`. */
   readonly serverHeader: false
-  /** Reject `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `_method` with 400. Default: `true`. */
+  /** Reject `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `_method` with 400. Default: `false` (on in `STRICT_SECURITY`). */
   readonly rejectMethodOverride: boolean
-  /** Hard per-request timeout in ms (`0` disables). Default: `30_000`. */
+  /** Hard per-request timeout in ms (`0` disables, falling back to Bun's idle timeout). Default: `0` (`30_000` in `STRICT_SECURITY`). */
   readonly requestTimeoutMs: number
-  /** `NODE_ENV` value that enables HSTS on HTTPS requests (`false` disables). Default: `"production"`. */
+  /**
+   * `NODE_ENV` value that enables HSTS on HTTPS requests (`false` disables).
+   * Default: `"production"`. Only consulted when `headers` is `true`.
+   */
   readonly hstsEnv: string | false
 }
 
@@ -31,7 +38,7 @@ export const DEFAULT_BODY_LIMIT_BYTES: number = 1_048_576
 /** Default maximum JSON nesting depth. */
 export const DEFAULT_MAX_JSON_DEPTH: number = 64
 
-/** Baseline response headers applied by default (HSTS is added conditionally on HTTPS in prod). */
+/** Baseline response headers applied when `security.headers` is enabled. */
 export const DEFAULT_RESPONSE_HEADERS: Readonly<Record<string, string>> =
   /* @__PURE__ */ Object.freeze({
     "x-content-type-options": "nosniff",
@@ -56,22 +63,14 @@ export const FORBIDDEN_JSON_KEYS: readonly string[] = /* @__PURE__ */ Object.fre
   "prototype",
 ])
 
-export const DEFAULT_SECURITY: SecurityDefaults = {
-  headers: true,
-  bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
-  rejectProtoKeys: true,
-  maxJsonDepth: DEFAULT_MAX_JSON_DEPTH,
-  serverHeader: false,
-  rejectMethodOverride: true,
-  requestTimeoutMs: 30_000,
-  hstsEnv: "production",
-} satisfies SecurityDefaults
-
 /**
- * Minimal security preset for reverse-proxied services or raw-throughput benchmarks
- * where an edge proxy owns security headers, timeouts, and method-override checks.
+ * Baseline enforced on every `app()`. Body-boundary guards (1 MiB body limit,
+ * prototype-pollution key rejection, JSON nesting depth cap 64, and `server`
+ * header suppression) are always on; per-request response headers, HSTS,
+ * method-override checks, and hard handler timeouts are opt-in via
+ * `STRICT_SECURITY` (matching frameworks like Elysia out of the box).
  */
-export const MINIMAL_SECURITY: SecurityDefaults = {
+export const DEFAULT_SECURITY: SecurityDefaults = {
   headers: false,
   bodyLimitBytes: DEFAULT_BODY_LIMIT_BYTES,
   rejectProtoKeys: true,
@@ -79,8 +78,29 @@ export const MINIMAL_SECURITY: SecurityDefaults = {
   serverHeader: false,
   rejectMethodOverride: false,
   requestTimeoutMs: 0,
-  hstsEnv: false,
+  hstsEnv: "production",
 } satisfies SecurityDefaults
+
+/**
+ * Full hardened baseline: `DEFAULT_SECURITY` plus response security headers,
+ * HSTS on HTTPS in production, HTTP method-override rejection, and a 30 s
+ * per-request handler timeout.
+ *
+ * ```ts
+ * new Hyper({ security: STRICT_SECURITY })
+ * ```
+ */
+export const STRICT_SECURITY: SecurityDefaults = {
+  ...DEFAULT_SECURITY,
+  headers: true,
+  rejectMethodOverride: true,
+  requestTimeoutMs: 30_000,
+} satisfies SecurityDefaults
+
+/**
+ * @deprecated `DEFAULT_SECURITY` now uses the zero-overhead fast path by default.
+ */
+export const MINIMAL_SECURITY: SecurityDefaults = DEFAULT_SECURITY
 
 /** Check the three standard HTTP verb-override headers without allocating. */
 export function findMethodOverrideHeader(headers: Headers): string | null {
@@ -93,6 +113,9 @@ export function findMethodOverrideHeader(headers: Headers): string | null {
 const DEFAULT_HEADER_ENTRIES: readonly (readonly [string, string])[] =
   /* @__PURE__ */ Object.entries(DEFAULT_RESPONSE_HEADERS)
 
+/** Default Strict-Transport-Security value emitted over HTTPS in production. */
+export const HSTS_HEADER_VALUE = "max-age=15552000; includeSubDomains"
+
 export function writeDefaultHeaders(
   headers: Headers,
   https: boolean,
@@ -104,13 +127,16 @@ export function writeDefaultHeaders(
     if (!headers.has(pair[0])) headers.set(pair[0], pair[1])
   }
   if (https && emitHsts !== false && !headers.has("strict-transport-security")) {
-    headers.set("strict-transport-security", "max-age=15552000; includeSubDomains")
+    headers.set("strict-transport-security", HSTS_HEADER_VALUE)
   }
   headers.delete("server")
   if (overrides) {
     for (const k in overrides) {
+      if (!Object.hasOwn(overrides, k)) continue
+      const lower = k.toLowerCase()
+      if (lower === "server") continue
       const v = overrides[k]
-      if (v !== undefined) headers.set(k.toLowerCase(), v)
+      if (v !== undefined) headers.set(lower, v)
     }
   }
 }
@@ -128,6 +154,50 @@ export function applyDefaultHeadersDirect(
   } catch {
     const headers = new Headers(resHeaders)
     writeDefaultHeaders(headers, https, emitHsts, overrides)
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
+}
+
+/**
+ * Remove a `server` header without allocating when the response has none.
+ * Runs even when `security.headers` is off, so Hyper never advertises itself.
+ */
+export function stripServerHeader(res: Response): Response {
+  if (!res.headers.has("server")) return res
+  try {
+    res.headers.delete("server")
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    headers.delete("server")
+    return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
+  }
+}
+
+/**
+ * Strip `server` and apply route header overrides (`Deprecation`, `Sunset`, etc.),
+ * cloning only if the response's `Headers` are immutable.
+ */
+export function applyHeaderOverrides(
+  res: Response,
+  overrides: Readonly<Record<string, string>>,
+): Response {
+  const write = (headers: Headers): void => {
+    headers.delete("server")
+    for (const k in overrides) {
+      if (!Object.hasOwn(overrides, k)) continue
+      const key = k.toLowerCase()
+      if (key === "server") continue
+      const v = overrides[k]
+      if (v !== undefined) headers.set(key, v)
+    }
+  }
+  try {
+    write(res.headers)
+    return res
+  } catch {
+    const headers = new Headers(res.headers)
+    write(headers)
     return new Response(res.body, { status: res.status, statusText: res.statusText, headers })
   }
 }

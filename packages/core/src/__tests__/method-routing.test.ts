@@ -54,7 +54,6 @@ describe("unsupported methods", () => {
         const res = await send("/items", { method: "DELETE" })
         expect(res.status).toBe(405)
         expect(res.headers.get("allow")).toBe("GET, HEAD, POST, OPTIONS")
-        expect(res.headers.get("x-content-type-options")).toBe("nosniff")
         expect(await res.json()).toMatchObject({
           error: { status: 405, code: "method_not_allowed" },
         })

@@ -119,7 +119,7 @@ describe("starting", () => {
   })
 
   test("boot failure returns 503 with Retry-After, security headers, and formatError under fetch() and .listen() including static routes", async () => {
-    const app = new Hyper({ formatError: problemJson() })
+    const app = new Hyper({ security: { headers: true }, formatError: problemJson() })
       .decorate(() => fail("db offline"))
       .get("/health", "ok")
       .get("/api", () => ({ ok: true }))

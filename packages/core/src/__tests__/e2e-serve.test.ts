@@ -48,9 +48,10 @@ afterAll(async () => {
 })
 
 describe("Bun.serve end-to-end", () => {
-  test("serves a basic route and applies default security headers", async () => {
+  test("serves a basic route and applies security headers when enabled", async () => {
     const api = app({
       routes: [route.get("/hello").handle(() => ok({ hello: "world" }))],
+      security: { headers: true },
     })
     const s = spawnServer(api)
     spawned.push(s)
@@ -60,6 +61,21 @@ describe("Bun.serve end-to-end", () => {
     expect(await res.json()).toEqual({ hello: "world" })
     expect(res.headers.get("x-content-type-options")).toBe("nosniff")
     expect(res.headers.get("x-frame-options")).toBe("DENY")
+    expect(res.headers.get("server")).toBeNull()
+  })
+
+  test("omits security headers by default but never leaks the server header", async () => {
+    const api = app({
+      routes: [route.get("/hello").handle(() => ok({ hello: "world" }))],
+    })
+    const s = spawnServer(api)
+    spawned.push(s)
+
+    const res = await fetch(`${s.url}/hello`)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ hello: "world" })
+    expect(res.headers.get("x-content-type-options")).toBeNull()
+    expect(res.headers.get("x-frame-options")).toBeNull()
     expect(res.headers.get("server")).toBeNull()
   })
 
@@ -77,7 +93,7 @@ describe("Bun.serve end-to-end", () => {
     const res = await fetch(`${s.url}/users/42/posts/hello`)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ id: "42", postId: "hello" })
-    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
+    expect(res.headers.get("server")).toBeNull()
   })
 
   test("multi-method native route dispatches GET/POST and returns 405 JSON on unmatched verb", async () => {
@@ -105,12 +121,12 @@ describe("Bun.serve end-to-end", () => {
     const rDel = await fetch(`${s.url}/items`, { method: "DELETE" })
     expect(rDel.status).toBe(405)
     expect(rDel.headers.get("allow")).toBe("GET, HEAD, POST, OPTIONS")
-    expect(rDel.headers.get("x-content-type-options")).toBe("nosniff")
   })
 
   test("method-override guard rejects X-HTTP-Method-Override on native Bun.serve routes", async () => {
     const api = app({
       routes: [route.get("/safe").handle(() => ok({ ok: true }))],
+      security: { rejectMethodOverride: true },
     })
     const s = spawnServer(api)
     spawned.push(s)
@@ -123,9 +139,10 @@ describe("Bun.serve end-to-end", () => {
     expect(body.error.code).toBe("method_override_rejected")
   })
 
-  test("staticJson() mounts natively with prebaked security headers", async () => {
+  test("staticJson() mounts natively and honors the app's security headers setting", async () => {
     const api = app({
       routes: [route.get("/health").staticJson({ ok: true, mode: "static" })],
+      security: { headers: true },
     })
     const s = spawnServer(api)
     spawned.push(s)
@@ -136,6 +153,15 @@ describe("Bun.serve end-to-end", () => {
     expect(res.headers.get("content-type")).toContain("application/json")
     expect(res.headers.get("x-content-type-options")).toBe("nosniff")
     expect(res.headers.get("x-frame-options")).toBe("DENY")
+
+    const bare = app({ routes: [route.get("/health").staticJson({ ok: true })] })
+    const bareServer = spawnServer(bare)
+    spawned.push(bareServer)
+    const bareRes = await fetch(`${bareServer.url}/health`)
+    expect(bareRes.status).toBe(200)
+    expect(bareRes.headers.get("content-type")).toContain("application/json")
+    expect(bareRes.headers.get("x-content-type-options")).toBeNull()
+    expect(bareRes.headers.get("x-frame-options")).toBeNull()
   })
 
   test("mutating headers on a prebaked ok() Response never leaks into subsequent responses", async () => {
@@ -145,7 +171,7 @@ describe("Bun.serve end-to-end", () => {
 
     const r2 = ok({ second: true })
     expect(r2.headers.get("x-leaked")).toBeNull()
-    expect(r2.headers.get("x-frame-options")).toBe("DENY")
+    expect(r2.headers.get("x-frame-options")).toBeNull()
   })
 
   test("streams chunked response bodies through a real socket", async () => {
@@ -309,6 +335,7 @@ describe("Bun.serve end-to-end", () => {
     multiCookie.set("x-custom", "yes")
 
     const api = app({
+      security: { headers: true },
       routes: [
         route
           .get("/ok")

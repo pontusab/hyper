@@ -49,8 +49,8 @@ describe("standalone invoke() invariants", () => {
       return { id: params.id }
     })
 
-    const built = app({ routes: [r], plugins: [plugin] })
-    const builder = new Hyper().use(plugin).use(r)
+    const built = app({ routes: [r], plugins: [plugin], security: { headers: true } })
+    const builder = new Hyper({ security: { headers: true } }).use(plugin).use(r)
 
     const resA = await invoke(built, { method: "GET", path: "/items/:id", params: { id: "42" } })
     const orderA = [...order]

@@ -18,7 +18,7 @@ This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framew
 2. Always return responses through `@hyper/core` helpers (`ok`, `created`, `accepted`, `noContent`, `badRequest`, `unauthorized`, `forbidden`, `notFound`, `conflict`, `unprocessable`, `tooManyRequests`, `redirect`, `html`, `text`, `sse`, `stream`, `file`).
 3. Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`valibot`, `zod`, `arktype`) so routes project automatically to OpenAPI, MCP, `llms.txt`, and typed clients. Prefer `valibot` in new projects, and pass `converters: [valibotConverter]` from `@hyper/openapi-valibot` to `openapiHandlers`.
 4. Attach shared services via `.decorate()` and augment `AppContext` via `declare module "@hyper/core" { interface AppContext { ... } }`.
-5. Keep secure-by-default headers, body limits, prototype-pollution guards, and timeouts enabled unless explicitly asked to adjust them.
+5. Keep request-boundary security defaults (body limits, prototype-pollution guards, JSON depth limits, and `server` header stripping) enabled; opt into `STRICT_SECURITY` for security response headers, HSTS, method-override rejection, and 30 s timeouts when appropriate.
 6. Use `.ts` extensions on relative imports (`from "./routes/users.ts"`).
 7. Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>()` for modular route files.
 

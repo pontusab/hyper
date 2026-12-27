@@ -1,11 +1,31 @@
-# Secure-by-default baseline
+# Security defaults
 
-Hyper boots with a conservative security posture. Nothing listed here
-requires configuration — it's the default for every `new Hyper()`.
+Hyper separates always-on **request-boundary protection** (`DEFAULT_SECURITY`) from opt-in **strict response/gateway hardening** (`STRICT_SECURITY`).
 
-## Response hardening
+## Always on (`DEFAULT_SECURITY`)
 
-| Header                         | Default                                                                   | Why                                        |
+Every `new Hyper()` enforces these without configuration:
+
+- **1 MB body limit** (`bodyLimitBytes: 1_048_576`, overridable per route) with early rejection.
+- **JSON prototype-pollution guard** (`rejectProtoKeys: true`) rejects bodies containing `__proto__`, `constructor`, or `prototype` keys.
+- **JSON nesting depth cap** (`maxJsonDepth: 64`) blocks deeply nested payloads before parsing.
+- **Path traversal guard** on route params (`..`, encoded variants).
+- **`Server` header suppressed** on every response — zero footprinting.
+- **Generic 500s** — only a thrown `HyperError` or a returned response reaches the client. Any other error becomes `internal_error` and is logged.
+- **Proxy headers ignored** — client addresses come from the socket until `trustedProxies` or `trustedHeader` says otherwise.
+- **Explicit CORS** — never `*` by accident. `@hyper/cors` refuses any config that would emit `*` + `credentials: true`, and rejects bare `*` unless you set `allowAnyOrigin: true`.
+
+## Opt-in response & gateway hardening (`STRICT_SECURITY`)
+
+Pass `security: STRICT_SECURITY` for browser-facing or direct-to-internet deployments to add security response headers, HSTS, method-override rejection, and a 30 s default handler timeout:
+
+```ts
+import { Hyper, STRICT_SECURITY } from "@hyper/core"
+
+export default new Hyper({ security: STRICT_SECURITY })
+```
+
+| Header                         | Value under `STRICT_SECURITY`                                             | Why                                        |
 | ------------------------------ | ------------------------------------------------------------------------- | ------------------------------------------ |
 | `X-Content-Type-Options`       | `nosniff`                                                                 | Blocks MIME sniffing on browsers           |
 | `X-Frame-Options`              | `DENY`                                                                    | Stops clickjacking for API origins         |
@@ -13,30 +33,13 @@ requires configuration — it's the default for every `new Hyper()`.
 | `Cross-Origin-Opener-Policy`   | `same-origin`                                                             | Process isolation for browsing contexts    |
 | `Cross-Origin-Resource-Policy` | `same-origin`                                                             | Blocks cross-origin asset loads by default |
 | `Strict-Transport-Security`    | `max-age=15552000; includeSubDomains` on HTTPS when `NODE_ENV=production` | HSTS never leaks on localhost/dev          |
-| `Server`                       | suppressed                                                                | Zero footprinting                          |
 
-Content Security Policy is opt-in via `@hyper/csp` (sensible strict
-API defaults + nonce support for HTML-serving apps).
+`STRICT_SECURITY` also enables:
 
-## Request hardening
+- **Method-override rejection** (`rejectMethodOverride: true`) — `X-HTTP-Method-Override`, `X-Method-Override`, and `_method` query/param return `400 method_override_rejected`.
+- **Request timeout** (`requestTimeoutMs: 30_000`) — global `30s` default; override per-route via `meta.timeoutMs`.
 
-- **1 MB body limit** (overridable per route) with early rejection.
-- **JSON prototype-pollution guard** rejects bodies containing `__proto__`,
-  `constructor`, or `prototype` keys.
-- **Path traversal guard** on route params (`..`, encoded variants).
-- **Method-override rejection** — `X-HTTP-Method-Override`,
-  `X-Method-Override`, `_method` query/param all return
-  `400 method_override_rejected`. Nothing rewrites the verb.
-- **Request timeout** — global `30s` default; override per-route via
-  `meta.timeoutMs`.
-- **Explicit CORS** — never `*` by accident. `@hyper/cors` refuses
-  any config that would emit `*` + `credentials: true`, and rejects
-  bare `*` unless you set `allowAnyOrigin: true`.
-
-- **Generic 500s** — only a thrown `HyperError` or a returned response reaches
-  the client. Any other error becomes `internal_error` and is logged.
-- **Proxy headers ignored** — client addresses come from the socket until
-  `trustedProxies` or `trustedHeader` says otherwise.
+Content Security Policy is opt-in via `@hyper/csp` (sensible strict API defaults + nonce support for HTML-serving apps).
 
 ## Secrets & auth
 
@@ -70,12 +73,12 @@ Defaults are chosen so that you don't have to think about them. Every
 override exists, but it's off the happy path:
 
 ```ts
-import { Hyper } from "@hyper/core"
+import { Hyper, STRICT_SECURITY } from "@hyper/core"
 
 export default new Hyper({
   security: {
-    rejectMethodOverride: false, // default: true
-    requestTimeoutMs: 5_000, // default: 30_000
+    ...STRICT_SECURITY,
+    requestTimeoutMs: 5_000, // default under STRICT_SECURITY: 30_000
     hstsEnv: "staging", // default: "production"
   },
 }).listen(3000)

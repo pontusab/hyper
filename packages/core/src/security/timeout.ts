@@ -84,7 +84,8 @@ function runWithDeadline<T>(
       clearTimeout(t)
       return true
     }
-    Promise.resolve(promise).then(
+    const p = promise instanceof Promise ? promise : Promise.resolve(promise)
+    p.then(
       (v) => {
         if (finish()) onValue(v)
       },
@@ -105,7 +106,8 @@ function runWithDeadline<T>(
   if (head) head.prev = entry
   head = entry
   if (wheel === null) startWheel()
-  Promise.resolve(promise).then(
+  const p = promise instanceof Promise ? promise : Promise.resolve(promise)
+  p.then(
     (v) => {
       if (settleEntry(entry)) onValue(v)
     },
@@ -140,7 +142,8 @@ export function settle<T, R>(
   onErr: (err: unknown) => R | PromiseLike<R>,
 ): Promise<R> {
   if (ms <= 0) {
-    return Promise.resolve(promise).then((value) => {
+    const p = promise instanceof Promise ? promise : Promise.resolve(promise)
+    return p.then((value) => {
       try {
         return onOk(value)
       } catch (e) {

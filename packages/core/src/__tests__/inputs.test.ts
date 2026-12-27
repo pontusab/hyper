@@ -129,7 +129,6 @@ describe("invoke()", () => {
     expect(await invoke("/nothing")).toBeOneOf([null, ""])
     const res = await app.fetch(new Request("http://x/nothing"))
     expect(res.headers.get("content-type")).toBeNull()
-    expect(res.headers.get("x-content-type-options")).toBe("nosniff")
   })
 })
 

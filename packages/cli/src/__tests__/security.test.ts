@@ -10,23 +10,40 @@ describe("hyper security --check — auditApp", () => {
     expect(failed).toEqual([])
   })
 
-  test("fails when default headers are disabled", async () => {
+  test("warns (not fails) when security headers are off — the default", async () => {
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
       security: { headers: false },
     })
     const findings = await auditApp(a)
     const f = findings.find((x) => x.id === "sec-headers")!
-    expect(f.level).toBe("fail")
+    expect(f.level).toBe("warn")
+    expect(findings.filter((x) => x.level === "fail")).toEqual([])
   })
 
-  test("fails when method-override guard is off", async () => {
+  test("passes sec-headers when the secure baseline is enabled", async () => {
+    const a = app({
+      routes: [route.get("/").handle(() => "ok")],
+      security: { headers: true },
+    })
+    const f = (await auditApp(a)).find((x) => x.id === "sec-headers")!
+    expect(f.level).toBe("pass")
+  })
+
+  test("warns when method-override guard is off — passes under STRICT_SECURITY", async () => {
     const a = app({
       routes: [route.get("/").handle(() => "ok")],
       security: { rejectMethodOverride: false },
     })
     const f = (await auditApp(a)).find((x) => x.id === "sec-method-override")!
-    expect(f.level).toBe("fail")
+    expect(f.level).toBe("warn")
+
+    const b = app({
+      routes: [route.get("/").handle(() => "ok")],
+      security: { rejectMethodOverride: true },
+    })
+    const f2 = (await auditApp(b)).find((x) => x.id === "sec-method-override")!
+    expect(f2.level).toBe("pass")
   })
 
   test("flags authEndpoint routes with no authRateLimit", async () => {

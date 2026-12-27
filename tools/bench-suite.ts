@@ -4,12 +4,11 @@
  *
  * Compares:
  *   1. Raw `Bun.serve()`       — native ceiling
- *   2. Hyper (default secure)  — full security headers, proto guard, method-override guard, 1MB limit
- *   3. Hyper (minimal)         — MINIMAL_SECURITY (apples-to-apples vs bare Hono / Elysia)
- *   4. Hono                    — installed in isolated temp dir (zero repo deps)
- *   5. Elysia                  — installed in isolated temp dir (zero repo deps)
+ *   2. Hyper                   — default security (1MB body cap, proto/depth guards, Server stripped)
+ *   3. Hono                    — installed in isolated temp dir (zero repo deps)
+ *   4. Elysia                  — installed in isolated temp dir (zero repo deps)
  *
- * Across 7 real HTTP/1.1 keep-alive scenarios:
+ * Across 8 real HTTP/1.1 keep-alive scenarios:
  *   - GET /static              (prebaked static JSON)
  *   - GET /text                (dynamic plaintext)
  *   - GET /json                (dynamic JSON object)
@@ -17,6 +16,7 @@
  *   - GET /users/42/posts/99   (multi-param route extraction)
  *   - POST /echo               (JSON body parse + validation + JSON response)
  *   - GET /mw                  (2-layer middleware + JSON)
+ *   - GET /derive              (per-request derived context + JSON)
  *
  * For BOTH:
  *   - JIT (`bun run`)
@@ -84,6 +84,12 @@ const SCENARIOS: readonly Scenario[] = [
     label: "GET /mw (2-layer)",
     rawRequest: "GET /mw HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: keep-alive\r\n\r\n",
   },
+  {
+    id: "derive",
+    label: "GET /derive",
+    rawRequest:
+      "GET /derive HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Req-Id: req-123\r\nConnection: keep-alive\r\n\r\n",
+  },
 ]
 
 // 1. Setup isolated Hono + Elysia deps
@@ -104,8 +110,8 @@ async function ensureDeps(): Promise<void> {
         name: "hyper-bench-deps",
         private: true,
         dependencies: {
-          hono: "latest",
-          elysia: "latest",
+          hono: "5.0.5",
+          elysia: "1.4.34",
         },
       }),
     )
@@ -182,14 +188,16 @@ const server = Bun.serve({
       tag += 2
       return new Response(JSON.stringify({ ok: true, tag }), JSON_INIT)
     },
+    "/derive": (req) =>
+      new Response(JSON.stringify({ ok: true, reqId: req.headers.get("x-req-id") ?? "anon" }), JSON_INIT),
   },
   fetch: () => new Response("Not Found", { status: 404 }),
 })
 console.log("READY:" + server.port)
 `
 
-  const makeHyperCode = (minimal: boolean) => `
-import { app, route, MINIMAL_SECURITY, type Middleware } from ${JSON.stringify(CORE_INDEX)}
+  const hyperCode = `
+import { app, route, type Middleware } from ${JSON.stringify(CORE_INDEX)}
 ${ITEMS_CODE}
 const PORT = Number(process.env.PORT ?? 0)
 
@@ -211,19 +219,18 @@ const mw1: Middleware = ({ next }) => next()
 const mw2: Middleware = ({ next }) => next()
 
 const api = app({
-  ${minimal ? "security: MINIMAL_SECURITY," : ""}
   routes: [
-    ${
-      minimal
-        ? 'route.get("/static").staticResponse(Response.json({ ok: true, mode: "static" })),'
-        : 'route.get("/static").staticJson({ ok: true, mode: "static" }),'
-    }
+    route.get("/static").staticResponse(Response.json({ ok: true, mode: "static" })),
     route.get("/text").handle(() => "Hello, World!"),
     route.get("/json").handle(() => ({ message: "Hello, World!" })),
     route.get("/items").handle(() => ITEMS),
     route.get("/users/:id/posts/:postId").handle(({ params }) => ({ id: params.id, postId: params.postId })),
     route.post("/echo").body(echoSchema).handle(({ body }) => ({ ok: true, data: body })),
     route.get("/mw").use(mw1).use(mw2).handle(() => ({ ok: true, tag: 3 })),
+    route
+      .get("/derive")
+      .derive(({ req }) => ({ reqId: req.headers.get("x-req-id") ?? "anon" }))
+      .handle(({ ctx }) => ({ ok: true, reqId: ctx.reqId })),
   ],
 })
 
@@ -241,7 +248,7 @@ import { Hono } from ${JSON.stringify(honoImport)}
 ${ITEMS_CODE}
 const PORT = Number(process.env.PORT ?? 0)
 const STATIC_RES = Response.json({ ok: true, mode: "static" })
-const h = new Hono()
+const h = new Hono<{ Variables: { reqId: string } }>()
 h.get("/static", () => STATIC_RES.clone())
 h.get("/text", (c) => c.text("Hello, World!"))
 h.get("/json", (c) => c.json({ message: "Hello, World!" }))
@@ -254,6 +261,11 @@ h.post("/echo", async (c) => {
 h.use("/mw", async (_c, next) => { await next() })
 h.use("/mw", async (_c, next) => { await next() })
 h.get("/mw", (c) => c.json({ ok: true, tag: 3 }))
+h.use("/derive", async (c, next) => {
+  c.set("reqId", c.req.header("x-req-id") ?? "anon")
+  await next()
+})
+h.get("/derive", (c) => c.json({ ok: true, reqId: c.get("reqId") }))
 
 const server = Bun.serve({
   port: PORT,
@@ -277,19 +289,19 @@ const e = new Elysia()
   .get("/mw", () => ({ ok: true, tag: 3 }), {
     beforeHandle: [() => {}, () => {}],
   })
+  .group("/derive", (app) =>
+    app
+      .derive(({ request }) => ({ reqId: request.headers.get("x-req-id") ?? "anon" }))
+      .get("", ({ reqId }) => ({ ok: true, reqId })),
+  )
 
-const server = Bun.serve({
-  port: PORT,
-  hostname: "127.0.0.1",
-  fetch: e.fetch,
-})
-console.log("READY:" + server.port)
+e.listen({ port: PORT, hostname: "127.0.0.1" })
+console.log("READY:" + e.server!.port)
 `
 
   const specs = [
     { id: "raw-bun", name: "Raw Bun.serve", code: rawCode },
-    { id: "hyper-secure", name: "Hyper (secure)", code: makeHyperCode(false) },
-    { id: "hyper-minimal", name: "Hyper (minimal)", code: makeHyperCode(true) },
+    { id: "hyper", name: "Hyper", code: hyperCode },
     { id: "hono", name: "Hono", code: honoCode },
     { id: "elysia", name: "Elysia", code: elysiaCode },
   ]
@@ -400,6 +412,8 @@ async function runHttpLoad(
 
   const latencies: number[] = []
   let totalCompleted = 0
+  let totalBatches = 0
+  let firstError: Error | null = null
   let running = true
   const startWall = performance.now()
   const deadline = startWall + durationMs
@@ -473,6 +487,22 @@ async function runHttpLoad(
         while (offset < len) {
           const msgEnd = findResponseEnd(data, offset, len)
           if (msgEnd === -1) break
+          if (
+            msgEnd - offset < 12 ||
+            data[offset + 9] !== 50 ||
+            data[offset + 10] !== 48 ||
+            data[offset + 11] !== 48
+          ) {
+            firstError ??= new Error(`bench-suite invalid response status (expected HTTP 200)`)
+            running = false
+            try {
+              sock?.end()
+            } catch {
+              // ignore
+            }
+            finish()
+            return
+          }
           offset = msgEnd
           inFlight--
           totalCompleted++
@@ -484,7 +514,13 @@ async function runHttpLoad(
 
         if (inFlight <= 0) {
           const perReqUs = ((performance.now() - batchStart) * 1000) / pipeline
-          if (latencies.length < 40_000) latencies.push(perReqUs)
+          totalBatches++
+          if (latencies.length < 40_000) {
+            latencies.push(perReqUs)
+          } else {
+            const idx = Math.floor(Math.random() * totalBatches)
+            if (idx < 40_000) latencies[idx] = perReqUs
+          }
           sendBatch()
         }
       }
@@ -516,6 +552,7 @@ async function runHttpLoad(
   for (let i = 0; i < concurrency; i++) workers.push(worker())
   await Promise.all(workers)
   clearTimeout(hardStop)
+  if (firstError !== null) throw firstError
 
   const elapsedSec = (performance.now() - startWall) / 1000
   latencies.sort((a, b) => a - b)

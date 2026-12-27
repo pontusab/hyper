@@ -55,6 +55,7 @@ const nameBodySchema: StandardSchemaV1<unknown, { readonly name: string }> = {
 describe("ctx.cookies() & ctx.responseHeaders flushing", () => {
   test("flushes multiple cookies, deletions, and custom headers across response types", async () => {
     const api = app({
+      security: { headers: true },
       routes: [
         route.get("/text").handle(({ cookies, responseHeaders }) => {
           cookies().set("sid", "abc123", { httpOnly: true, path: "/" })
@@ -580,6 +581,7 @@ describe("audit regressions: sub-app isolation, route.derive context, static hea
 
   test("rejects percent-encoded _method query overrides, normalizes resource() trailing slash, and guards invoke() params", async () => {
     const api = app({
+      security: { rejectMethodOverride: true },
       routes: [
         route.post("/submit").handle(() => ({ ok: true })),
         route.get("/p/:toString").handle(({ params }) => ({ v: params.toString })),
@@ -621,6 +623,7 @@ describe("audit regressions: sub-app isolation, route.derive context, static hea
 
   test("direct-header fast path preserves multi-value cookies, strips server, and honors custom content-type", async () => {
     const api = app({
+      security: { headers: true },
       routes: [
         route.get("/text").handle(({ responseHeaders, cookies }) => {
           responseHeaders.set("x-powered-by", "custom")

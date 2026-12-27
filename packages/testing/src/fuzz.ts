@@ -92,8 +92,8 @@ const ATTACK_CASES: readonly FuzzCase[] = [
   {
     name: "smuggled method via X-HTTP-Method-Override",
     build: (m, p) => fakeRequest(m, p, { headers: { "x-http-method-override": "DELETE" } }),
-    // Default security must reject method-override headers with 400.
-    expectStatus: (s) => s === 400,
+    // Rejects with 400 when rejectMethodOverride is enabled; otherwise must not 500.
+    expectStatus: (s) => s < 500,
   },
   {
     name: "overlong header",

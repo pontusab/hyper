@@ -8,6 +8,7 @@
 import type { CookieMap, WebSocketHandler } from "bun"
 import type { ReadBodyOptions } from "./http/request.ts"
 import type { WsServerOptions, WsSocketData } from "./http/ws.ts"
+import type { RequestContext } from "./runtime/context.ts"
 import type { PreparedRoute, RuntimeConfig } from "./runtime/dispatch.ts"
 import type { BootedState, HyperPlugin } from "./runtime/plugins.ts"
 import type { StandardSchemaV1, StandardSchemaV1Props } from "./schema/standard.ts"
@@ -91,20 +92,36 @@ export interface BodyRuntime {
     https: boolean,
     rt: RuntimeConfig,
     staticCtx: AppContext,
+    socketFramed?: boolean,
+  ) => Response | Promise<Response> | null
+  readonly lifecycleJsonPost: (
+    cr: PreparedRoute,
+    params: Record<string, string>,
+    req: Request,
+    rt: RuntimeConfig,
+    ctx: AppContext,
+    onDone: (ictx: RequestContext, out: HandlerReturn) => Response | Promise<Response>,
+    onError: (err: unknown) => Response | Promise<Response>,
   ) => Response | Promise<Response> | null
   readonly compileJsonPost: (
     cr: PreparedRoute,
     rt: RuntimeConfig,
-    staticCtx: AppContext,
     bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
     isParam: boolean,
-    warmBooted: BootedState,
+    warmBooted: BootedState | null,
+    getBooted: () => BootedState | null,
+    bootForRequest: (
+      req: Request,
+      https: boolean,
+      onReady: (booted: BootedState) => Response | Promise<Response>,
+    ) => Response | Promise<Response>,
     dispatchWithScope: (
       cr: PreparedRoute,
       params: Record<string, string>,
       req: Request,
       https: boolean,
       booted: BootedState,
+      socketFramed?: boolean,
     ) => Response | Promise<Response>,
   ) => BunRouteHandler
 }
@@ -180,7 +197,7 @@ export interface AppConfig {
   readonly routes?: readonly Route[]
   readonly groups?: readonly (GroupConfigEntry | RouteGroup)[]
   readonly router?: PlainRouterConfig
-  /** Overrides merged onto `DEFAULT_SECURITY`. All protections are on by default. */
+  /** Overrides merged onto `DEFAULT_SECURITY` (body/JSON/server guards always on; pass `STRICT_SECURITY` for headers, HSTS, method-override, and 30 s timeout). */
   readonly security?: Partial<SecurityDefaults>
   /** Plugins installed in registration order (including `defineEnv()`, `decorate()`, `derive()`). */
   readonly plugins?: readonly HyperPlugin[]

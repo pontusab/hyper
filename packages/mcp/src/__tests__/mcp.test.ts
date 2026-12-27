@@ -303,7 +303,7 @@ describe("@hyper/mcp security", () => {
   ;(requireToken as { __hyperTag?: string }).__hyperTag = "@hyper/auth-jwt"
 
   const mcp = { description: "d" }
-  const built = new Hyper()
+  const built = new Hyper({ security: { headers: true } })
     .post("/open", { meta: { name: "open", mcp } }, () => ok({ ok: true }))
     .get("/boom", { meta: { name: "boom", mcp } }, () => {
       throw new Error("password=hunter2")
@@ -601,8 +601,6 @@ describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => 
 
     const standalone = protectedResourceMetadata(oauthConfig)
     expect(standalone.status).toBe(200)
-    expect(standalone.headers.get("x-content-type-options")).toBe("nosniff")
-    expect(standalone.headers.get("x-frame-options")).toBe("DENY")
     expect((await standalone.json()).resource).toBe("https://api.example.com/mcp")
   })
 

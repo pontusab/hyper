@@ -182,7 +182,7 @@ function buildPackageAgentPrompt(pkgName: string, title: string, description: st
     `Add and wire ${title} into this Hyper app (${description}):`,
     `1. Run \`hyper add ${pkgName}\` (and \`hyper add agent-rules\` if AGENTS.md is missing).`,
     `2. Read the docs at ${mdUrl} (or call MCP tool \`getComponent({ name: "${pkgName}" })\` on https://hyperjs.ai/mcp) and inspect the installed source in \`src/hyper/${pkgName}/\`.`,
-    `3. Wire \`${title}\` cleanly into \`src/app.ts\` following AGENTS.md conventions (strict security defaults, Standard Schema validation, @hyper/core response helpers).`,
+    `3. Wire \`${title}\` cleanly into \`src/app.ts\` following AGENTS.md conventions (request-boundary security defaults or STRICT_SECURITY, Standard Schema validation, @hyper/core response helpers).`,
     "4. Add or update an in-process test using `app.fetch(new Request(...))` and verify with `bun check && bun test`.",
   ].join("\n")
 }

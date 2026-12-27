@@ -153,6 +153,7 @@ export {
   FORBIDDEN_JSON_KEYS,
   MINIMAL_SECURITY,
   PrototypePollutionError,
+  STRICT_SECURITY,
   SUPPRESSED_HEADERS,
   type SecurityDefaults,
   applyDefaultHeaders,

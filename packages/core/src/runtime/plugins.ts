@@ -69,7 +69,7 @@ export interface HyperPlugin {
 
 type ReqHooks = NonNullable<HyperPlugin["request"]>
 
-export interface CompiledHooks {
+export class CompiledHooks {
   readonly derive: readonly PluginDeriveFn[]
   readonly preRoute: readonly NonNullable<ReqHooks["preRoute"]>[]
   readonly before: readonly NonNullable<ReqHooks["before"]>[]
@@ -79,11 +79,33 @@ export interface CompiledHooks {
   readonly onResponse: readonly NonNullable<ReqHooks["onResponse"]>[]
   readonly hasLifecycle: boolean
   readonly reportsErrors: boolean
+
+  constructor(
+    derive: readonly PluginDeriveFn[],
+    preRoute: readonly NonNullable<ReqHooks["preRoute"]>[],
+    before: readonly NonNullable<ReqHooks["before"]>[],
+    after: readonly NonNullable<ReqHooks["after"]>[],
+    onNotFound: readonly NonNullable<ReqHooks["onNotFound"]>[],
+    onError: readonly NonNullable<ReqHooks["onError"]>[],
+    onResponse: readonly NonNullable<ReqHooks["onResponse"]>[],
+    reportsErrors: boolean,
+  ) {
+    this.derive = derive
+    this.preRoute = preRoute
+    this.before = before
+    this.after = after
+    this.onNotFound = onNotFound
+    this.onError = onError
+    this.onResponse = onResponse
+    this.hasLifecycle = before.length + after.length + onError.length > 0
+    this.reportsErrors = reportsErrors
+  }
 }
 
 export interface BootedState {
   readonly env: Record<string, unknown>
   readonly staticCtx: AppContext
+  readonly hasStaticCtx: boolean
   readonly wrapScope?: <T>(fn: () => T) => T
   readonly disposeContext?: () => Promise<void>
 }
@@ -93,22 +115,22 @@ const EMPTY_OBJ: Record<string, unknown> = /* @__PURE__ */ Object.freeze({})
 
 export async function noopAsync(): Promise<void> {}
 
-export const EMPTY_HOOKS: CompiledHooks = /* @__PURE__ */ Object.freeze({
-  derive: EMPTY_ARR,
-  preRoute: EMPTY_ARR,
-  before: EMPTY_ARR,
-  after: EMPTY_ARR,
-  onNotFound: EMPTY_ARR,
-  onError: EMPTY_ARR,
-  onResponse: EMPTY_ARR,
-  hasLifecycle: false,
-  reportsErrors: false,
-})
+export const EMPTY_HOOKS: CompiledHooks = /* @__PURE__ */ new CompiledHooks(
+  EMPTY_ARR,
+  EMPTY_ARR,
+  EMPTY_ARR,
+  EMPTY_ARR,
+  EMPTY_ARR,
+  EMPTY_ARR,
+  EMPTY_ARR,
+  false,
+)
 
-export const WARM_EMPTY_BOOT: BootedState = /* @__PURE__ */ Object.freeze({
+export const WARM_EMPTY_BOOT: BootedState = {
   env: EMPTY_OBJ,
   staticCtx: toAppContext(EMPTY_OBJ),
-})
+  hasStaticCtx: false,
+}
 
 export function compileHooks(plugins: readonly HyperPlugin[]): CompiledHooks {
   if (plugins.length === 0) return EMPTY_HOOKS
@@ -132,7 +154,7 @@ export function compileHooks(plugins: readonly HyperPlugin[]): CompiledHooks {
     if (r.onError) onError.push(r.onError)
     if (r.onResponse) onResponse.push(r.onResponse)
   }
-  return {
+  return new CompiledHooks(
     derive,
     preRoute,
     before,
@@ -140,9 +162,8 @@ export function compileHooks(plugins: readonly HyperPlugin[]): CompiledHooks {
     onNotFound,
     onError,
     onResponse,
-    hasLifecycle: before.length + after.length + onError.length > 0,
     reportsErrors,
-  }
+  )
 }
 
 export async function disposePlugins(
@@ -262,6 +283,7 @@ export function bootPlugins(
     return {
       env,
       staticCtx: toAppContext(staticCtx),
+      hasStaticCtx: Reflect.ownKeys(staticCtx).length > 0,
       ...(wrapScope !== undefined && { wrapScope }),
       ...(disposers.length > 0 && { disposeContext: () => runDisposers(disposers) }),
     }
@@ -301,7 +323,7 @@ export function applyOnResponse(
       if (pending !== null) pending = pending.then(run).catch(fail)
       else {
         const r = run()
-        if (isThenable<void>(r)) pending = r.catch(fail)
+        if (isThenable<void>(r)) pending = Promise.resolve(r).catch(fail)
       }
     } catch (e) {
       fail(e)

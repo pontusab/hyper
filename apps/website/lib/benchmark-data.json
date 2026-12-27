@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-25",
+  "date": "2026-12-27",
   "bunVersion": "1.5.0",
   "nodeVersion": "v26.15.1",
   "platform": "darwin/arm64",
@@ -7,152 +7,345 @@
   "cpuCores": 10,
   "serverWorkers": 1,
   "loadWorkers": 2,
+  "client": "bun-tcp",
   "connections": 64,
-  "durationMs": 2000,
+  "durationMs": 3000,
+  "trials": 3,
+  "versions": {
+    "elysia": "1.4.34",
+    "elysia-v2": "2.0.0-rc.13",
+    "hono": "5.0.5",
+    "h3": "2.0.0-beta.5",
+    "fastify": "5.12.10",
+    "koa": "3.3.1",
+    "express": "5.3.0",
+    "nest": "12.7.6",
+    "hyper": "ee967594bdb1fb13c5b4a8e075063560d5436725"
+  },
   "results": [
     {
       "id": "hyper-aot",
       "name": "Hyper",
       "runtime": "Bun AOT",
-      "plaintextRps": 516347,
-      "jsonRps": 317703,
-      "paramsQueryRps": 289685,
-      "jsonPostRps": 219780,
-      "realWorldRps": 254733,
-      "memoryMb": 30.2,
-      "bundleKb": 28.3
+      "plaintextRps": 510677,
+      "jsonRps": 316555,
+      "paramsQueryRps": 293531,
+      "jsonPostRps": 218252,
+      "realWorldRps": 255892,
+      "memoryMb": 31,
+      "bundleKb": 33.4,
+      "latencyMs": {
+        "jsonP50": 0.192,
+        "jsonP99": 0.392,
+        "paramsQueryP50": 0.208,
+        "paramsQueryP99": 0.423,
+        "jsonPostP50": 0.283,
+        "jsonPostP99": 0.573
+      },
+      "samples": {
+        "plaintext": [495784, 510677, 512086],
+        "json": [316555, 317903, 313679],
+        "paramsQuery": [294862, 292454, 293531],
+        "jsonPost": [218252, 225050, 217217],
+        "memoryMb": [31, 31, 31.1]
+      }
     },
     {
       "id": "elysia-v2",
       "name": "Elysia v2 RC",
       "runtime": "Bun AOT",
-      "plaintextRps": 497578,
-      "jsonRps": 314564,
-      "paramsQueryRps": 283470,
-      "jsonPostRps": 222930,
-      "realWorldRps": 253200,
-      "memoryMb": 37.9,
-      "bundleKb": 155.9
+      "plaintextRps": 504470,
+      "jsonRps": 317466,
+      "paramsQueryRps": 288665,
+      "jsonPostRps": 221472,
+      "realWorldRps": 255069,
+      "memoryMb": 38.3,
+      "bundleKb": 98.2,
+      "latencyMs": {
+        "jsonP50": 0.192,
+        "jsonP99": 0.391,
+        "paramsQueryP50": 0.212,
+        "paramsQueryP99": 0.431,
+        "jsonPostP50": 0.28,
+        "jsonPostP99": 0.563
+      },
+      "samples": {
+        "plaintext": [504470, 507721, 503291],
+        "json": [317466, 319686, 315866],
+        "paramsQuery": [288665, 290895, 286984],
+        "jsonPost": [218976, 221472, 222349],
+        "memoryMb": [39.1, 38.3, 38.1]
+      }
     },
     {
       "id": "elysia",
       "name": "Elysia",
       "runtime": "Bun AOT",
-      "plaintextRps": 435738,
-      "jsonRps": 299610,
-      "paramsQueryRps": 261273,
-      "jsonPostRps": 193992,
-      "realWorldRps": 227633,
+      "plaintextRps": 436795,
+      "jsonRps": 306595,
+      "paramsQueryRps": 265608,
+      "jsonPostRps": 190629,
+      "realWorldRps": 228119,
       "memoryMb": 40.2,
-      "bundleKb": 376.5
+      "bundleKb": 376.5,
+      "latencyMs": {
+        "jsonP50": 0.199,
+        "jsonP99": 0.406,
+        "paramsQueryP50": 0.233,
+        "paramsQueryP99": 0.47,
+        "jsonPostP50": 0.32,
+        "jsonPostP99": 0.724
+      },
+      "samples": {
+        "plaintext": [429682, 436795, 441938],
+        "json": [302674, 308173, 306595],
+        "paramsQuery": [265608, 265628, 261407],
+        "jsonPost": [192880, 190629, 181030],
+        "memoryMb": [41.1, 40.2, 40.2]
+      }
     },
     {
       "id": "hono",
       "name": "Hono",
       "runtime": "Bun AOT",
-      "plaintextRps": 425397,
-      "jsonRps": 276678,
-      "paramsQueryRps": 249109,
-      "jsonPostRps": 200469,
-      "realWorldRps": 224789,
-      "memoryMb": 32.2,
-      "bundleKb": 19.3
+      "plaintextRps": 419114,
+      "jsonRps": 282695,
+      "paramsQueryRps": 253244,
+      "jsonPostRps": 201549,
+      "realWorldRps": 227397,
+      "memoryMb": 32.4,
+      "bundleKb": 19.3,
+      "latencyMs": {
+        "jsonP50": 0.217,
+        "jsonP99": 0.439,
+        "paramsQueryP50": 0.244,
+        "paramsQueryP99": 0.492,
+        "jsonPostP50": 0.308,
+        "jsonPostP99": 0.617
+      },
+      "samples": {
+        "plaintext": [420648, 419114, 415810],
+        "json": [282240, 285588, 282695],
+        "paramsQuery": [252900, 255360, 253244],
+        "jsonPost": [200499, 203477, 201549],
+        "memoryMb": [32.6, 32.4, 32.4]
+      }
     },
     {
       "id": "h3",
       "name": "h3",
       "runtime": "Bun AOT",
-      "plaintextRps": 346420,
-      "jsonRps": 247443,
-      "paramsQueryRps": 242083,
-      "jsonPostRps": 197995,
-      "realWorldRps": 220039,
-      "memoryMb": 31.6,
-      "bundleKb": 12.5
+      "plaintextRps": 396792,
+      "jsonRps": 276490,
+      "paramsQueryRps": 253959,
+      "jsonPostRps": 202650,
+      "realWorldRps": 228305,
+      "memoryMb": 31.5,
+      "bundleKb": 12.5,
+      "latencyMs": {
+        "jsonP50": 0.221,
+        "jsonP99": 0.452,
+        "paramsQueryP50": 0.243,
+        "paramsQueryP99": 0.492,
+        "jsonPostP50": 0.306,
+        "jsonPostP99": 0.617
+      },
+      "samples": {
+        "plaintext": [354641, 396792, 399255],
+        "json": [265603, 278757, 276490],
+        "paramsQuery": [246707, 253959, 254070],
+        "jsonPost": [199264, 202650, 204290],
+        "memoryMb": [31.7, 31.4, 31.5]
+      }
     },
     {
       "id": "fastify",
       "name": "Fastify",
       "runtime": "Node",
-      "plaintextRps": 309320,
-      "jsonRps": 171173,
-      "paramsQueryRps": 174382,
-      "jsonPostRps": 123099,
-      "realWorldRps": 148741,
-      "memoryMb": 127.3,
-      "bundleKb": 652.1
+      "plaintextRps": 319680,
+      "jsonRps": 180629,
+      "paramsQueryRps": 174388,
+      "jsonPostRps": 123377,
+      "realWorldRps": 148883,
+      "memoryMb": 129,
+      "bundleKb": 652.1,
+      "latencyMs": {
+        "jsonP50": 0.346,
+        "jsonP99": 0.685,
+        "paramsQueryP50": 0.359,
+        "paramsQueryP99": 0.714,
+        "jsonPostP50": 0.51,
+        "jsonPostP99": 0.808
+      },
+      "samples": {
+        "plaintext": [319680, 274843, 320310],
+        "json": [180629, 174134, 183311],
+        "paramsQuery": [175166, 172243, 174388],
+        "jsonPost": [123377, 123361, 124199],
+        "memoryMb": [135.2, 129, 126.1]
+      }
     },
     {
       "id": "koa",
       "name": "Koa",
       "runtime": "Node",
-      "plaintextRps": 177555,
-      "jsonRps": 104544,
-      "paramsQueryRps": 93653,
-      "jsonPostRps": 76265,
-      "realWorldRps": 84959,
-      "memoryMb": 169.2,
-      "bundleKb": 357.7
+      "plaintextRps": 180892,
+      "jsonRps": 107895,
+      "paramsQueryRps": 94178,
+      "jsonPostRps": 76627,
+      "realWorldRps": 85403,
+      "memoryMb": 171.5,
+      "bundleKb": 357.7,
+      "latencyMs": {
+        "jsonP50": 0.585,
+        "jsonP99": 0.93,
+        "paramsQueryP50": 0.669,
+        "paramsQueryP99": 1.059,
+        "jsonPostP50": 0.819,
+        "jsonPostP99": 1.289
+      },
+      "samples": {
+        "plaintext": [179422, 182113, 180892],
+        "json": [107895, 107757, 108625],
+        "paramsQuery": [94042, 94178, 95109],
+        "jsonPost": [76627, 76611, 77275],
+        "memoryMb": [171, 171.5, 172.4]
+      }
     },
     {
       "id": "express",
       "name": "Express",
       "runtime": "Node",
-      "plaintextRps": 177411,
-      "jsonRps": 106359,
-      "paramsQueryRps": 97873,
-      "jsonPostRps": 79040,
-      "realWorldRps": 88457,
-      "memoryMb": 123.4,
-      "bundleKb": 595.7
+      "plaintextRps": 178618,
+      "jsonRps": 106316,
+      "paramsQueryRps": 97464,
+      "jsonPostRps": 79309,
+      "realWorldRps": 88387,
+      "memoryMb": 124.9,
+      "bundleKb": 595.7,
+      "latencyMs": {
+        "jsonP50": 0.593,
+        "jsonP99": 0.931,
+        "paramsQueryP50": 0.645,
+        "paramsQueryP99": 1.018,
+        "jsonPostP50": 0.794,
+        "jsonPostP99": 1.568
+      },
+      "samples": {
+        "plaintext": [178618, 175903, 180828],
+        "json": [108018, 104653, 106316],
+        "paramsQuery": [98132, 96338, 97464],
+        "jsonPost": [80125, 76734, 79309],
+        "memoryMb": [124.4, 126, 124.9]
+      }
     },
     {
       "id": "nest",
       "name": "Nest",
       "runtime": "Node",
-      "plaintextRps": 120022,
-      "jsonRps": 47781,
-      "paramsQueryRps": 63190,
-      "jsonPostRps": 59716,
-      "realWorldRps": 61453,
-      "memoryMb": 186.7,
-      "bundleKb": 1265.5
+      "plaintextRps": 122433,
+      "jsonRps": 75323,
+      "paramsQueryRps": 69142,
+      "jsonPostRps": 59032,
+      "realWorldRps": 64087,
+      "memoryMb": 197.3,
+      "bundleKb": 1265.5,
+      "latencyMs": {
+        "jsonP50": 0.831,
+        "jsonP99": 1.624,
+        "paramsQueryP50": 0.905,
+        "paramsQueryP99": 1.495,
+        "jsonPostP50": 1.057,
+        "jsonPostP99": 1.735
+      },
+      "samples": {
+        "plaintext": [123412, 122433, 118109],
+        "json": [75423, 71968, 75323],
+        "paramsQuery": [68692, 69142, 69641],
+        "jsonPost": [59032, 58392, 59464],
+        "memoryMb": [190.8, 197.5, 197.3]
+      }
     },
     {
       "id": "gin",
       "name": "Gin",
       "runtime": "Go",
-      "plaintextRps": 210518,
-      "jsonRps": 159626,
-      "paramsQueryRps": 121332,
-      "jsonPostRps": 107700,
-      "realWorldRps": 114516,
-      "memoryMb": 21.3,
-      "bundleKb": null
+      "plaintextRps": 219110,
+      "jsonRps": 162980,
+      "paramsQueryRps": 155083,
+      "jsonPostRps": 132182,
+      "realWorldRps": 143633,
+      "memoryMb": 21.4,
+      "bundleKb": null,
+      "latencyMs": {
+        "jsonP50": 0.38,
+        "jsonP99": 0.917,
+        "paramsQueryP50": 0.396,
+        "paramsQueryP99": 0.956,
+        "jsonPostP50": 0.467,
+        "jsonPostP99": 1.068
+      },
+      "samples": {
+        "plaintext": [219110, 221627, 212713],
+        "json": [164245, 162302, 162980],
+        "paramsQuery": [156340, 155083, 153506],
+        "jsonPost": [133061, 132182, 108592],
+        "memoryMb": [21.6, 21.4, 21.4]
+      }
     },
     {
       "id": "echo",
       "name": "Echo",
       "runtime": "Go",
-      "plaintextRps": 220216,
-      "jsonRps": 143706,
-      "paramsQueryRps": 121738,
-      "jsonPostRps": 98634,
-      "realWorldRps": 110186,
+      "plaintextRps": 233041,
+      "jsonRps": 165251,
+      "paramsQueryRps": 159942,
+      "jsonPostRps": 137703,
+      "realWorldRps": 148823,
       "memoryMb": 16.8,
-      "bundleKb": null
+      "bundleKb": null,
+      "latencyMs": {
+        "jsonP50": 0.385,
+        "jsonP99": 0.726,
+        "paramsQueryP50": 0.396,
+        "paramsQueryP99": 0.751,
+        "jsonPostP50": 0.459,
+        "jsonPostP99": 0.85
+      },
+      "samples": {
+        "plaintext": [236683, 233041, 230171],
+        "json": [169997, 161403, 165251],
+        "paramsQuery": [163345, 159942, 159430],
+        "jsonPost": [141636, 137703, 137331],
+        "memoryMb": [16.8, 16.7, 17.1]
+      }
     },
     {
       "id": "laravel",
       "name": "Laravel",
       "runtime": "PHP",
-      "plaintextRps": 3395,
-      "jsonRps": 3437,
-      "paramsQueryRps": 3284,
-      "jsonPostRps": 3238,
-      "realWorldRps": 3261,
-      "memoryMb": 169.5,
-      "bundleKb": null
+      "plaintextRps": 4023,
+      "jsonRps": 3468,
+      "paramsQueryRps": 3281,
+      "jsonPostRps": 3252,
+      "realWorldRps": 3267,
+      "memoryMb": 180.5,
+      "bundleKb": null,
+      "latencyMs": {
+        "jsonP50": 18.345,
+        "jsonP99": 28.295,
+        "paramsQueryP50": 19.417,
+        "paramsQueryP99": 29.539,
+        "jsonPostP50": 19.386,
+        "jsonPostP99": 28.836
+      },
+      "samples": {
+        "plaintext": [4160, 4023, 3919],
+        "json": [3519, 3455, 3468],
+        "paramsQuery": [3328, 3275, 3281],
+        "jsonPost": [3292, 3252, 3216],
+        "memoryMb": [182.4, 180.5, 180.3]
+      }
     }
   ]
 }

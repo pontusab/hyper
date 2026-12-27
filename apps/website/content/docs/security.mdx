@@ -1,16 +1,33 @@
 ---
 title: Security Defaults
 seoTitle: API Security Defaults and Headers
-description: Six default security headers, 1 MB body cap, prototype-pollution guard, method-override rejection, and audit checks.
+description: Opt-in security headers, always-on 1 MB body cap, prototype-pollution guard, method-override rejection, and audit checks.
 ---
 
-Every `Hyper` instance ships with `DEFAULT_SECURITY` enabled. Security protections are opt-out, never opt-in.
+Hyper's defaults split into two groups.
 
-## Default response headers
+**Body-boundary guards are always on.** These bound what a request body can make your server allocate or parse, with zero overhead on GET routes:
 
-Applied to every response unless explicitly overridden per route or disabled in `security`:
+- `bodyLimitBytes` (1 MB), `rejectProtoKeys`, and `maxJsonDepth` (64).
+- The `server` header is always suppressed, with or without the header baseline.
 
-| Header                         | Default value                                                              |
+**Per-request headers, method-override rejection, and hard handler timeouts are opt-in.** A default app does no per-response header allocation, no HSTS check, and no per-request override-header scan — matching Elysia's zero-overhead default path while keeping body limits, JSON depth caps, and prototype-pollution guards active. Enable the full hardened preset with `STRICT_SECURITY` when an edge proxy in front does not already enforce them:
+
+```ts title="src/app.ts"
+import { Hyper, STRICT_SECURITY } from "@hyper/core"
+
+export default new Hyper({ security: STRICT_SECURITY }).get("/health", "ok")
+```
+
+Or enable individual options, keeping everything else at the default:
+
+```ts
+new Hyper({ security: { headers: true } })
+```
+
+## What `security: { headers: true }` adds
+
+| Header                         | Value                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------- |
 | `x-content-type-options`       | `nosniff`                                                                  |
 | `x-frame-options`              | `DENY`                                                                     |
@@ -20,17 +37,17 @@ Applied to every response unless explicitly overridden per route or disabled in 
 | `permissions-policy`           | `camera=(), microphone=(), geolocation=(), interest-cohort=()`             |
 | `strict-transport-security`    | `max-age=15552000; includeSubDomains` (HTTPS + `NODE_ENV=production` only) |
 
-The `server` header is suppressed by default (`serverHeader: false`).
+Per-route `meta.headers` (such as `Deprecation` / `Sunset`) apply either way — they are contract, not policy.
 
 ## Request boundary protections
 
-| Guard                  | Default            | Behavior                                                                                                               |
-| ---------------------- | ------------------ | ---------------------------------------------------------------------------------------------------------------------- |
-| `bodyLimitBytes`       | `1_048_576` (1 MB) | Largest request body. Larger ones get `413`. Can be set per route.                                                     |
-| `rejectProtoKeys`      | `true`             | Rejects JSON keys named `__proto__`, `constructor`, or `prototype` with `400` (`PrototypePollutionError`).             |
-| `maxJsonDepth`         | `64`               | Maximum JSON nesting depth accepted by the body parser (`400 json_too_deep`). Set to `0` to disable.                   |
-| `rejectMethodOverride` | `true`             | Rejects `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `?_method=` smuggling attempts with `400`. |
-| `requestTimeoutMs`     | `30_000` (30 s)    | Aborts stalled handlers and returns `504`. Set to `0` to disable for long-lived streams.                               |
+| Guard                  | Default            | Behavior                                                                                                                       |
+| ---------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `bodyLimitBytes`       | `1_048_576` (1 MB) | Largest request body. Larger ones get `413`. Can be set per route.                                                             |
+| `rejectProtoKeys`      | `true`             | Rejects JSON keys named `__proto__`, `constructor`, or `prototype` with `400` (`PrototypePollutionError`).                     |
+| `maxJsonDepth`         | `64`               | Maximum JSON nesting depth accepted by the body parser (`400 json_too_deep`). Set to `0` to disable.                           |
+| `rejectMethodOverride` | `false`            | Opt-in (`true` in `STRICT_SECURITY`). Rejects `X-HTTP-Method-Override`, `X-Method-Override`, `X-HTTP-Method`, and `?_method=`. |
+| `requestTimeoutMs`     | `0`                | Opt-in (`30_000` in `STRICT_SECURITY`, or per-route `.timeout(ms)`). Aborts stalled async handlers with `504`.                 |
 
 ## Overriding defaults
 
@@ -47,7 +64,7 @@ export default new Hyper({
 }).get("/health", "ok")
 ```
 
-### Behind a trusted edge proxy (`MINIMAL_SECURITY`)
+### Large uploads and streaming
 
 Raising the limit for the whole app also raises it for login and other public routes. For uploads, set it on the route instead. Add `rawBody: true` to stream the body rather than hold it in memory:
 
@@ -66,13 +83,12 @@ export const videos = new Hyper().post(
 
 With `rawBody`, `body` is `undefined`, a `body` schema isn't allowed, and the limit applies while you read.
 
-If an edge proxy (Cloudflare, Envoy, nginx) already sets response headers, enforces timeouts, and blocks method overrides, pass `MINIMAL_SECURITY` to strip per-request header overhead while keeping `bodyLimitBytes` and `rejectProtoKeys` active:
+### Presets
 
-```ts title="src/app.ts"
-import { Hyper, MINIMAL_SECURITY } from "@hyper/core"
-
-export default new Hyper({ security: MINIMAL_SECURITY }).get("/health", "ok")
-```
+| Preset             | Headers | Timeout | Method-override | Body limit / proto keys / depth |
+| ------------------ | ------- | ------- | --------------- | ------------------------------- |
+| `DEFAULT_SECURITY` | off     | off     | off             | on                              |
+| `STRICT_SECURITY`  | on      | 30 s    | on              | on                              |
 
 ## Static security audit
 

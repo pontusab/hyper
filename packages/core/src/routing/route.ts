@@ -3,7 +3,6 @@
  */
 
 import type { CookieMap } from "bun"
-import { prebakedJsonHeaders } from "../http/response.ts"
 import { RequestContext } from "../runtime/context.ts"
 import {
   type Middleware,
@@ -11,7 +10,7 @@ import {
   explicitMiddlewareTag,
   tagMiddleware,
 } from "../runtime/middleware.ts"
-import type { StandardSchemaV1 } from "../schema/standard.ts"
+import { type StandardSchemaV1, isThenable } from "../schema/standard.ts"
 import type {
   AppContext,
   HandlerReturn,
@@ -196,10 +195,17 @@ export class RouteBuilder<
     return this.#finish(base, res)
   }
 
-  /** Pre-serialize a constant JSON `Response` with baseline security headers baked in. */
+  /**
+   * Pre-serialize a constant JSON `Response` mounted natively on `Bun.serve({ routes })`.
+   * Security headers are applied (or stripped) by the app's own `security` config, so
+   * this stays neutral rather than baking in headers a headers-off app would have to undo.
+   */
   staticJson(body: unknown, status = 200): Route<M> {
     return this.staticResponse(
-      new Response(JSON.stringify(body), { status, headers: prebakedJsonHeaders() }),
+      new Response(JSON.stringify(body), {
+        status,
+        headers: { "content-type": "application/json; charset=utf-8" },
+      }),
     )
   }
 
@@ -224,12 +230,12 @@ export class RouteBuilder<
       readonly responseHeaders: Headers
     }) => A | Promise<A>,
   ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx & Readonly<A>> {
-    const mw: Middleware = async ({ req, ctx, params, input, next }) => {
+    const mw: Middleware = ({ req, ctx, params, input, next }) => {
       const hctx =
         input instanceof RequestContext
           ? input
           : new RequestContext(req, params, ctx, undefined, ctx)
-      const added = await fn(
+      const added = fn(
         hctx as unknown as {
           readonly req: Request
           readonly url: URL
@@ -241,6 +247,12 @@ export class RouteBuilder<
           readonly responseHeaders: Headers
         },
       )
+      if (isThenable<A>(added)) {
+        return Promise.resolve(added).then((val) => {
+          if (val && typeof val === "object") Object.assign(ctx, val)
+          return next()
+        })
+      }
       if (added && typeof added === "object") Object.assign(ctx, added)
       return next()
     }

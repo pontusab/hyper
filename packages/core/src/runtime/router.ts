@@ -69,6 +69,8 @@ export const lastRouterMissSawOtherMethod = (): boolean => lastWalkSawAnySlot
 export class Router<T extends RouteLike = Route> {
   readonly #root = makeNode<T>()
   readonly #statics = new Map<string, SlotMap<T>>()
+  readonly #staticGet = new Map<string, T>()
+  readonly #staticPost = new Map<string, T>()
   #hasDynamic = false
 
   add(route: T): void {
@@ -129,6 +131,8 @@ export class Router<T extends RouteLike = Route> {
       let s = this.#statics.get(norm)
       if (!s) this.#statics.set(norm, (s = {}))
       s[route.method] = route
+      if (route.method === "GET") this.#staticGet.set(norm, route)
+      else if (route.method === "POST") this.#staticPost.set(norm, route)
     } else {
       this.#hasDynamic = true
     }
@@ -139,6 +143,16 @@ export class Router<T extends RouteLike = Route> {
    * route is registered for `pathname`, or the matched route / `null` (405).
    */
   matchStatic(method: string, pathname: string): T | null | undefined {
+    if (method === "GET") {
+      const hit = this.#staticGet.get(pathname)
+      if (hit !== undefined) return hit
+      return this.#statics.has(pathname) ? null : undefined
+    }
+    if (method === "POST") {
+      const hit = this.#staticPost.get(pathname)
+      if (hit !== undefined) return hit
+      return this.#statics.has(pathname) ? null : undefined
+    }
     const slots = this.#statics.get(pathname)
     return slots === undefined ? undefined : slotFor(slots, method)
   }
@@ -149,10 +163,19 @@ export class Router<T extends RouteLike = Route> {
   }
 
   allow(pathname: string): string | null {
-    if (
-      !this.#statics.has(pathname) &&
-      (!this.#hasDynamic || walk(this.#root, pathname, ANY) === null)
-    ) {
+    if (!this.#hasDynamic) {
+      const slots = this.#statics.get(pathname)
+      if (slots === undefined) return null
+      const methods: string[] = []
+      for (let i = 0; i < METHODS.length; i++) {
+        const m = METHODS[i]!
+        if (slotFor(slots, m) !== null) methods.push(m)
+      }
+      if (methods.length === 0) return null
+      if (slots.OPTIONS === undefined) methods.push("OPTIONS")
+      return methods.join(", ")
+    }
+    if (!this.#statics.has(pathname) && walk(this.#root, pathname, ANY) === null) {
       return null
     }
     const methods = METHODS.filter((m) => this.find(m, pathname) !== null)

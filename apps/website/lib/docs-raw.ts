@@ -127,7 +127,7 @@ export async function buildLlmsTxt(): Promise<string> {
     "",
     `> ${HOME_HEADLINE}. ${DESCRIPTION}`,
     "",
-    "Hyper is an open-source (MIT) API framework that runs on Bun. Routes compile onto `Bun.serve({ routes })` with Standard Schema validation and secure-by-default headers. Components are copied into your repository as TypeScript source.",
+    "Hyper is an open-source (MIT) API framework that runs on Bun. Routes compile onto `Bun.serve({ routes })` with Standard Schema validation and request-boundary security defaults (plus opt-in `STRICT_SECURITY` headers). Components are copied into your repository as TypeScript source.",
     "",
     "## Quick start for coding agents",
     "",

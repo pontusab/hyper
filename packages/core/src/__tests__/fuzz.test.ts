@@ -71,8 +71,11 @@ describe("fuzz corpus — request boundary", () => {
     expect(payload.error.fix).toBeTruthy()
   })
 
-  test("X-HTTP-Method-Override is rejected (CSRF/verb smuggling guard)", async () => {
-    const a = buildApp()
+  test("X-HTTP-Method-Override is rejected when rejectMethodOverride is enabled", async () => {
+    const a = app({
+      security: { rejectMethodOverride: true },
+      routes: [route.get("/").handle(() => "ok")],
+    })
     const res = await a.fetch(
       new Request("http://localhost/", {
         method: "GET",

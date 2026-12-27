@@ -65,12 +65,11 @@ export function parseStandardSync<I, O>(
   return isThenable<StandardSchemaV1Result<O>>(r) ? Promise.resolve(r).then(unwrap) : unwrap(r)
 }
 
-/** Validate query parameters; retries failed single-string keys as 1-element lists for array schemas. */
-export async function parseQuery<O>(
+function finishQueryValidation<O>(
   std: StandardSchemaV1Props<unknown, O>,
   query: Record<string, string | string[]>,
-): Promise<O> {
-  const first = await std.validate(query)
+  first: StandardSchemaV1Result<O>,
+): O | Promise<O> {
   if (!first.issues?.length) return unwrap(first)
   const lists: Record<string, string | string[]> = { ...query }
   let changed = false
@@ -82,8 +81,21 @@ export async function parseQuery<O>(
     }
   }
   if (!changed) return unwrap(first)
-  const second = await std.validate(lists)
-  return unwrap(second.issues?.length ? first : second)
+  const second = std.validate(lists)
+  return isThenable<StandardSchemaV1Result<O>>(second)
+    ? Promise.resolve(second).then((res) => unwrap(res.issues?.length ? first : res))
+    : unwrap(second.issues?.length ? first : second)
+}
+
+/** Sync-first query validation; retries failed single-string keys as 1-element lists for array schemas. */
+export function parseQuerySync<O>(
+  std: StandardSchemaV1Props<unknown, O>,
+  query: Record<string, string | string[]>,
+): O | Promise<O> {
+  const first = std.validate(query)
+  return isThenable<StandardSchemaV1Result<O>>(first)
+    ? Promise.resolve(first).then((res) => finishQueryValidation(std, query, res))
+    : finishQueryValidation(std, query, first)
 }
 
 export async function parseStandard<I, O>(

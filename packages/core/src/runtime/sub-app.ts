@@ -108,7 +108,7 @@ export function mountSubApp(
           for (const dp of scopedDecorators) {
             const added = await dp.context!(env)
             if (added && typeof added === "object") {
-              copyOwnProps(subStaticCtx, added)
+              Object.assign(subStaticCtx, added)
               collectContextDisposers(added, subDisposers)
             }
           }
@@ -147,19 +147,10 @@ export function mountSubApp(
 
 function wrapSubDecorate(subStaticCtx: Record<string, unknown>): Middleware {
   const mw: Middleware = ({ ctx, next }) => {
-    copyOwnProps(ctx as unknown as Record<string, unknown>, subStaticCtx)
+    Object.assign(ctx as unknown as Record<string, unknown>, subStaticCtx)
     return next()
   }
   return tagMiddleware(mw, "@hyper/core:decorate")
-}
-
-function copyOwnProps(target: Record<string, unknown>, source: object): void {
-  const rec = source as Record<string, unknown>
-  const keys = Object.keys(rec)
-  for (let i = 0; i < keys.length; i++) {
-    const k = keys[i]!
-    target[k] = rec[k]
-  }
 }
 
 function wrapSubDerives(derives: readonly PluginDeriveFn[]): Middleware {
@@ -171,7 +162,7 @@ function wrapSubDerives(derives: readonly PluginDeriveFn[]): Middleware {
       if (isThenable<object>(added)) {
         return finishSubDerives(added, derives, i + 1, target, ctx, env, req, next)
       }
-      if (added && typeof added === "object") copyOwnProps(target, added)
+      if (added && typeof added === "object") Object.assign(target, added)
     }
     return next()
   }
@@ -189,10 +180,10 @@ async function finishSubDerives(
   next: () => HandlerReturn | Promise<HandlerReturn>,
 ): Promise<HandlerReturn> {
   const firstVal = await first
-  if (firstVal && typeof firstVal === "object") copyOwnProps(target, firstVal)
+  if (firstVal && typeof firstVal === "object") Object.assign(target, firstVal)
   for (let i = startIndex; i < derives.length; i++) {
     const added = await derives[i]!({ ctx, env, req })
-    if (added && typeof added === "object") copyOwnProps(target, added)
+    if (added && typeof added === "object") Object.assign(target, added)
   }
   return next()
 }
@@ -235,7 +226,7 @@ function wrapSubPluginHooks(plugin: HyperPlugin, baseRoute: Route): Middleware {
     route: Route,
   ): HandlerReturn | Promise<HandlerReturn> => {
     if (!after) return out
-    const res = out instanceof Response ? out : coerce(out, false)
+    const res = out instanceof Response ? out : coerce(out)
     const r = after({ req, ctx, res, route })
     return isThenable(r) ? Promise.resolve(r).then(() => res) : res
   }

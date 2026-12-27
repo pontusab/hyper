@@ -135,14 +135,13 @@ describe("fuzzRoute()", () => {
 
   test("reports disabled security guards instead of passing on 200", async () => {
     const app = new Hyper({
-      security: { rejectMethodOverride: false, rejectProtoKeys: false, maxJsonDepth: 0 },
+      security: { rejectProtoKeys: false, maxJsonDepth: 0 },
     })
       .post("/items", ({ body }) => ({ received: Boolean(body) }))
       .build()
     const report = await fuzzRoute(app, "POST /items")
     expect(report.ok).toBe(false)
     const failedNames = report.failed.map((f) => f.case)
-    expect(failedNames).toContain("smuggled method via X-HTTP-Method-Override")
     expect(failedNames).toContain("proto-pollution via __proto__")
     expect(failedNames).toContain("deeply nested JSON (>64 levels)")
   })

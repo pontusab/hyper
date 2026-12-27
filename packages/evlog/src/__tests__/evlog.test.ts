@@ -902,7 +902,7 @@ describe("@hyper/evlog pressure & security audit tests", () => {
   test("security boundaries log accurate 400/413 statuses (proto pollution, deep JSON, spoofed CL:0, method override)", async () => {
     const { events, drain } = collectEvents()
 
-    const server = hyper({ security: { bodyLimitBytes: 256 } })
+    const server = hyper({ security: { bodyLimitBytes: 256, rejectMethodOverride: true } })
       .use(evlog({ service: "sec-bounds", silent: true, drain }))
       .post("/items", ({ body }) => ({ received: body }))
 

@@ -18,7 +18,7 @@ const api = new Hyper()
   .delete("/users/:id", () => noContent())
 ```
 
-Passing a string literal as the second argument (like `.get("/health", "ok")`) or calling `route.<verb>(path).staticResponse(res)` registers a static `Response` directly on `Bun.serve({ routes })` with default security headers baked in at build time and zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
+Passing a string literal as the second argument (like `.get("/health", "ok")`) or calling `route.<verb>(path).staticResponse(res)` registers a static `Response` directly on `Bun.serve({ routes })` with security headers baked in when enabled and zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
 
 Paths match exactly: `/users/` is not `/users`.
 

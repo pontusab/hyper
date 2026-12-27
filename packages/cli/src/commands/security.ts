@@ -91,9 +91,9 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
   const cfg = app.config
   const security = cfg.security ?? {}
 
-  push(out, "sec-headers", security.headers !== false, "Default security headers enabled", {
-    fail: "Default security headers are off. Re-enable unless you're behind a proxy that already applies them.",
-    fix: "Set `security: { headers: true }` (or omit — it's the default).",
+  push(out, "sec-headers", security.headers === true, "Security response headers enabled", {
+    warn: "Security response headers (nosniff, frame-deny, COOP/CORP, HSTS) are off — the default. Fine behind an edge proxy that already sets them; otherwise enable them.",
+    fix: "Use `security: STRICT_SECURITY` (or `security: { headers: true }`) unless a proxy in front already applies these headers.",
   })
 
   const bodyLimit = security.bodyLimitBytes ?? 1_048_576
@@ -146,21 +146,28 @@ async function audit(app: HyperApp): Promise<readonly Finding[]> {
   push(
     out,
     "sec-method-override",
-    security.rejectMethodOverride !== false,
+    security.rejectMethodOverride === true,
     "Method-override guard enabled",
     {
-      fail: "Headers like X-HTTP-Method-Override can rewrite the verb — CSRF/verb-smuggling risk.",
-      fix: "Leave `security.rejectMethodOverride` on (default).",
+      warn: "Method-override rejection is off — the default. Enable when an upstream proxy or legacy client may honor X-HTTP-Method-Override / _method.",
+      fix: "Use `security: STRICT_SECURITY` (or `security: { rejectMethodOverride: true }`).",
     },
   )
-  const timeout = security.requestTimeoutMs ?? 30_000
-  if (!(Number.isFinite(timeout) && timeout > 0)) {
+  const timeout = security.requestTimeoutMs ?? 0
+  if (!Number.isFinite(timeout) || timeout < 0) {
     out.push({
       id: "sec-timeout",
       level: "fail",
       message: `requestTimeoutMs is ${timeout}`,
-      why: "Handlers without a deadline can hog workers forever.",
-      fix: "Set `security.requestTimeoutMs` to a finite positive number (default 30_000).",
+      why: "Invalid requestTimeoutMs value.",
+      fix: "Set `security.requestTimeoutMs` to a finite non-negative number (or use `STRICT_SECURITY` for 30_000ms).",
+    })
+  } else if (timeout === 0) {
+    out.push({
+      id: "sec-timeout",
+      level: "warn",
+      message: "Per-request handler timeout is off (0ms — relying on Bun's idle timeout)",
+      fix: "Use `security: STRICT_SECURITY` (or set `security.requestTimeoutMs: 30_000`) to abort stalled async handlers.",
     })
   } else {
     out.push({ id: "sec-timeout", level: "pass", message: `Hard timeout: ${timeout}ms` })
@@ -297,11 +304,18 @@ function push(
   id: string,
   passed: boolean,
   message: string,
-  onFail: { fail: string; fix: string },
+  onFail: { fail?: string; warn?: string; fix: string },
 ): void {
-  out.push(
-    passed
-      ? { id, level: "pass", message }
-      : { id, level: "fail", message, why: onFail.fail, fix: onFail.fix },
-  )
+  if (passed) {
+    out.push({ id, level: "pass", message })
+    return
+  }
+  const why = onFail.fail ?? onFail.warn
+  out.push({
+    id,
+    level: onFail.fail === undefined ? "warn" : "fail",
+    message,
+    ...(why !== undefined && { why }),
+    fix: onFail.fix,
+  })
 }

@@ -4,7 +4,7 @@ seoTitle: "@hyper/core API Reference"
 description: Core HTTP runtime, Bun.serve({ routes }) compiler, Standard Schema validation, security defaults, and response helpers.
 ---
 
-`@hyper/core` is the runtime foundation of every Hyper app. It compiles verb chains, route builders, static responses (with default security headers baked in for both `app.fetch()` and `.listen()`), and sub-apps onto `Bun.serve({ routes })`.
+`@hyper/core` is the runtime foundation of every Hyper app. It compiles verb chains, route builders, static responses, and sub-apps onto `Bun.serve({ routes })`. Request-boundary guards are always on; response security headers are opt-in via `security: { headers: true }` or `STRICT_SECURITY`.
 
 ## Install
 
@@ -47,5 +47,5 @@ export default new Hyper()
 | `problemJson(opts?)` / `problem(status, init?)`                       | RFC 9457 `application/problem+json` error formatter (`formatError`) and response helper.                                                                      |
 | `acceptsEncoding(header, encoding)`                                   | Whether an `Accept-Encoding` header allows an encoding, including `q=0` and `*`.                                                                              |
 | `onStart`, `onSuccess`, `onError`, `onFinish`                         | Non-wrapping lifecycle middleware helpers.                                                                                                                    |
-| `DEFAULT_SECURITY` / `MINIMAL_SECURITY`                               | Opt-out security baselines.                                                                                                                                   |
+| `DEFAULT_SECURITY` / `STRICT_SECURITY`                                | Security presets: body-boundary guards only (default) or full headers + HSTS + method-override + 30 s timeout.                                                |
 | `parseEnv` / `secret` / `useEnv`                                      | Boot-time environment validation, request-scoped env access, and log redaction markers.                                                                       |

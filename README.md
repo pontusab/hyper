@@ -59,26 +59,26 @@ export default new Hyper()
 
 Hyper compiles routes onto native `Bun.serve({ routes })` tables, supports HTTP/3, and compiles to standalone binaries via `bun compile` (`hyper build`).
 
-Single worker, 64 concurrent connections, Apple M4, Bun 1.5.0 ([source](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Hyper runs in `MINIMAL_SECURITY` mode in this table (response security headers, method-override check, HSTS, and request timeouts disabled to match frameworks that don't enable them by default; run `bun run bench:tfb` locally to also measure `hyper-default`):
+Measured 2026-12-27: median of 3 shuffled trials × 3 s (with 6 s CPU cooldown between frameworks and 2 s between scenarios) on an Apple M4 with Bun 1.5.0, 1 server worker, and 64 concurrent connections ([data](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Plaintext uses 16× HTTP/1.1 pipelining; JSON, Params + query, and JSON POST are non-pipelined. Elysia v2 RC is compiled with its official `elysia/plugin/aot/bun` plugin:
 
-| Framework           | Runtime |         Plaintext |              JSON |         JSON POST | Params + POST avg |   Memory |
-| ------------------- | ------- | ----------------: | ----------------: | ----------------: | ----------------: | -------: |
-| **Hyper (minimal)** | Bun AOT | **511,875 req/s** | **310,063 req/s** | **215,484 req/s** | **249,492 req/s** |    32 MB |
-| Hono                | Bun AOT |     406,430 req/s |     246,826 req/s |     186,647 req/s |     206,116 req/s |  30.7 MB |
-| Elysia v2 RC        | Bun AOT |     402,964 req/s |     265,057 req/s |     163,083 req/s |     196,350 req/s |  34.8 MB |
-| Elysia              | Bun AOT |     385,145 req/s |     253,445 req/s |     175,366 req/s |     206,331 req/s |  38.5 MB |
-| h3                  | Bun AOT |     386,745 req/s |     233,551 req/s |     180,500 req/s |     199,811 req/s |  30.1 MB |
-| Fastify             | Node 26 |     234,200 req/s |     163,987 req/s |     119,629 req/s |     141,790 req/s | 131.7 MB |
-| Gin                 | Go      |     214,747 req/s |     155,839 req/s |     124,978 req/s |     134,931 req/s |  21.4 MB |
-| Express             | Node 26 |     171,007 req/s |     107,302 req/s |      73,374 req/s |      86,055 req/s | 129.1 MB |
+| Framework    | Runtime |     Plaintext |          JSON |     JSON POST | Params + POST avg |   Memory |
+| ------------ | ------- | ------------: | ------------: | ------------: | ----------------: | -------: |
+| **Hyper**    | Bun AOT | 510,677 req/s | 316,555 req/s | 218,252 req/s |     255,892 req/s |  31.0 MB |
+| Elysia v2 RC | Bun AOT | 504,470 req/s | 317,466 req/s | 221,472 req/s |     255,069 req/s |  38.3 MB |
+| Elysia       | Bun AOT | 436,795 req/s | 306,595 req/s | 190,629 req/s |     228,119 req/s |  40.2 MB |
+| Hono         | Bun AOT | 419,114 req/s | 282,695 req/s | 201,549 req/s |     227,397 req/s |  32.4 MB |
+| h3           | Bun AOT | 396,792 req/s | 276,490 req/s | 202,650 req/s |     228,305 req/s |  31.5 MB |
+| Fastify      | Node 26 | 319,680 req/s | 180,629 req/s | 123,377 req/s |     148,883 req/s | 129.0 MB |
+| Gin          | Go      | 219,110 req/s | 162,980 req/s | 132,182 req/s |     143,633 req/s |  21.4 MB |
+| Express      | Node 26 | 178,618 req/s | 106,316 req/s |  79,309 req/s |      88,387 req/s | 124.9 MB |
 
 ## What it includes
 
 - **Bun-native HTTP & WebSockets:** compiles routes onto `Bun.serve({ routes })` and `Bun.serve({ websocket })` with precompressed static assets (`.zst`/`.br`/`.gz`) and Redis/SQLite stores.
 - **Standard Schema validation:** validate `params`, `query`, `headers`, JSON `body`, WebSocket messages, and responses with Valibot, Zod, ArkType, or any Standard Schema v1 library.
 - **One route table, multiple outputs:** generate OpenAPI 3.1/3.2 specs, typed RPC clients, OpenTelemetry spans, and MCP servers from the same route definitions.
-- **Copy-in components:** install any of the 53 registry components as editable TypeScript in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and pull updates with `hyper update`.
-- **Safe defaults:** security headers, HSTS in production, JSON nesting depth caps, body size limits, prototype-pollution guards, CSWSH `Origin` checks on WebSockets, and static audits via `hyper security --check`.
+- **Copy-in components:** install any of the 54 registry components as editable TypeScript in `src/hyper/` via `hyper add`, inspect diffs with `hyper diff`, and pull updates with `hyper update`.
+- **Safe defaults:** always-on body-boundary guards (1 MB body cap, JSON nesting depth cap, prototype-pollution guard, `server` header stripping, CSWSH `Origin` checks on WebSockets), opt-in hardened preset (`STRICT_SECURITY` for response security headers, HSTS, method-override rejection, and 30 s handler timeout), and static audits via `hyper security --check`.
 
 ## Packages
 

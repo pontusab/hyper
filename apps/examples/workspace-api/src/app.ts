@@ -1,4 +1,4 @@
-import { Hyper, ok } from "@hyper/core"
+import { Hyper, STRICT_SECURITY, ok } from "@hyper/core"
 import { cors } from "@hyper/cors"
 import { health } from "@hyper/health"
 import { idempotency } from "@hyper/idempotency"
@@ -40,6 +40,7 @@ export function createWorkspaceApp(options: CreateWorkspaceAppOptions = {}) {
   const app = new Hyper({
     name: "workspace-api",
     port: config.port,
+    security: STRICT_SECURITY,
   })
     // Core observability, resilience, and transport plugins
     .use(
