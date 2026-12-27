@@ -59,18 +59,7 @@ export default new Hyper()
 
 Hyper compiles routes onto native `Bun.serve({ routes })` tables, supports HTTP/3, and compiles to standalone binaries via `bun compile` (`hyper build`).
 
-Measured 2026-12-27: median of 3 shuffled trials × 3 s (with 6 s CPU cooldown between frameworks and 2 s between scenarios) on an Apple M4 with Bun 1.5.0, 1 server worker, and 64 concurrent connections ([data](./apps/website/lib/benchmark-data.json), [runner](./tools/bench-techempower.ts)). Plaintext uses 16× HTTP/1.1 pipelining; JSON, Params + query, and JSON POST are non-pipelined. Elysia v2 RC is compiled with its official `elysia/plugin/aot/bun` plugin:
-
-| Framework    | Runtime |     Plaintext |          JSON |     JSON POST | Params + POST avg |   Memory |
-| ------------ | ------- | ------------: | ------------: | ------------: | ----------------: | -------: |
-| **Hyper**    | Bun AOT | 510,677 req/s | 316,555 req/s | 218,252 req/s |     255,892 req/s |  31.0 MB |
-| Elysia v2 RC | Bun AOT | 504,470 req/s | 317,466 req/s | 221,472 req/s |     255,069 req/s |  38.3 MB |
-| Elysia       | Bun AOT | 436,795 req/s | 306,595 req/s | 190,629 req/s |     228,119 req/s |  40.2 MB |
-| Hono         | Bun AOT | 419,114 req/s | 282,695 req/s | 201,549 req/s |     227,397 req/s |  32.4 MB |
-| h3           | Bun AOT | 396,792 req/s | 276,490 req/s | 202,650 req/s |     228,305 req/s |  31.5 MB |
-| Fastify      | Node 26 | 319,680 req/s | 180,629 req/s | 123,377 req/s |     148,883 req/s | 129.0 MB |
-| Gin          | Go      | 219,110 req/s | 162,980 req/s | 132,182 req/s |     143,633 req/s |  21.4 MB |
-| Express      | Node 26 | 178,618 req/s | 106,316 req/s |  79,309 req/s |      88,387 req/s | 124.9 MB |
+See [hyperjs.ai/docs/benchmarks](https://hyperjs.ai/docs/benchmarks) for full throughput, latency, memory, and bundle size comparisons (raw data in [`apps/website/lib/benchmark-data.json`](./apps/website/lib/benchmark-data.json), reproducible runner in [`tools/bench-techempower.ts`](./tools/bench-techempower.ts)).
 
 ## What it includes
 
