@@ -69,7 +69,15 @@ export const users = new Hyper().post(
 )
 ```
 
-They replace the default `200` in the spec, and [generated clients](/docs/client) use them as the result type. On `route.<verb>` builders the method is `.responses({ 201: User })`. The schemas are documentation: responses aren't checked against them.
+They replace the default `200` in the spec, and [generated clients](/docs/client) use them as the result type. On `route.<verb>` builders the method is `.responses({ 201: User })`. By default, response schemas have zero runtime overhead; add `.use(validateResponses())` from `@hyper/core` when you want runtime validation and unknown-key stripping on both `.responses()` and returned `.throws()` JSON responses.
+
+## Security schemes, RFC 9457 errors, and multipart bodies
+
+`@hyper/openapi` infers common API conventions directly from your routes and app config:
+
+- **Auto-detected `securitySchemes` & `security`**: routes protected by `@hyper/auth-jwt`, `@hyper/api-key`, `@hyper/basic-auth`, `@hyper/auth`, or `@hyper/session` automatically register matching `components.securitySchemes` (`bearerAuth`, `apiKeyAuth`, `basicAuth`, `sessionCookie`) and operation-level `security` requirements. Set `meta: { auth: false }` to mark an operation public (`security: []`), `meta: { security: [...] }` for custom requirements, or pass top-level `securitySchemes` / `security` / `tags` to `generate()` / `openapiHandlers()`.
+- **RFC 9457 `problemJson()` detection**: when an app uses `formatError: problemJson()`, error responses emit `"application/problem+json"` and hoist a canonical `ProblemDetails` component schema automatically. Pass `includeDefaultErrors: true` on any app to automatically emit `400` (validated routes), `401` (auth-protected routes), and `403` (CSRF-protected mutations).
+- **Multipart & binary uploads**: body schemas containing binary fields (`v.file()`, `v.blob()`, `v.instance(File)`, or Zod `z.file()`) automatically emit `"multipart/form-data"` instead of `"application/json"`. Override any route's media type with `meta: { contentType: "application/x-www-form-urlencoded" }`.
 
 ## Static spec generation via CLI
 
@@ -99,10 +107,10 @@ With Zod, `z.date()` and `z.coerce.date()` are documented as `date-time` strings
 
 Annotate routes via `meta` to enrich the generated spec:
 
-| `meta` field  | OpenAPI mapping                                                                    |
-| ------------- | ---------------------------------------------------------------------------------- |
-| `name`        | `operationId`                                                                      |
-| `summary`     | `summary`                                                                          |
-| `description` | `description`                                                                      |
-| `tags`        | `tags`                                                                             |
-| `deprecated`  | `deprecated: true` + `Sunset` response header when using `.deprecated({ sunset })` |
+| `meta` field  | OpenAPI mapping                                                                                                                      |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `name`        | `operationId`                                                                                                                        |
+| `summary`     | `summary`                                                                                                                            |
+| `description` | `description`                                                                                                                        |
+| `tags`        | `tags`                                                                                                                               |
+| `deprecated`  | `deprecated: true` and `x-sunset` in OpenAPI (emits `Deprecation: true` + `Sunset` headers at runtime via `.deprecated({ sunset })`) |

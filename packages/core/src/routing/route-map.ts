@@ -336,11 +336,56 @@ type StripGenericResponse<T> =
           : T
       : never
 
-/** Combine a handler's return type with any declared `.responses(...)` schema map. */
-export type ResolveRouteOutput<Out, RespMap> = [ResponsesOutput<RespMap>] extends [never]
-  ? Awaited<Out>
-  : HasSuccessTypedResponse<ResponsesOutput<RespMap>> extends true
-    ? [StripGenericResponse<Awaited<Out>>] extends [never]
-      ? ResponsesOutput<RespMap>
-      : StripGenericResponse<Awaited<Out>> | ResponsesOutput<RespMap>
-    : Awaited<Out> | ResponsesOutput<RespMap>
+/** Extract compile-time `TypedResponse` errors attached to a `TypedMiddleware` (or `never`). */
+export type MiddlewareErrors<M> = M extends { readonly __hyperErrors?: infer E }
+  ? unknown extends E
+    ? never
+    : Exclude<E, undefined>
+  : never
+
+/** Extract compile-time errors from a tuple/array of route or guard middleware. */
+export type MiddlewareListErrors<U> = U extends readonly (infer M)[] ? MiddlewareErrors<M> : never
+
+/** Extract declared `.throws(...)` responses and `use` middleware errors from `RouteOpts`. */
+export type RouteOptsErrors<Opts> =
+  | (Opts extends { readonly throws: infer T } ? ResponsesOutput<T> : never)
+  | (Opts extends { readonly use: infer U } ? MiddlewareListErrors<U> : never)
+
+/** Merge two numeric status-to-schema response maps, preserving literal status keys. */
+export type MergeRespMaps<
+  Prev,
+  Next extends Record<number, StandardSchemaV1>,
+> = number extends keyof Next
+  ? Prev
+  : Prev extends Record<number, StandardSchemaV1>
+    ? number extends keyof Prev
+      ? Next
+      : Omit<Prev, keyof Next> & Next
+    : Next
+
+type AttachErrorsToRouteMapRaw<M extends RouteMap, Errs> = [Errs] extends [never]
+  ? M
+  : {
+      readonly [K in keyof M]: {
+        readonly [Method in keyof M[K]]: Method extends HttpMethod
+          ? NonNullable<M[K][Method]> extends RouteDef<infer P, infer Q, infer B, infer H, infer O>
+            ? RouteDef<P, Q, B, H, O | Errs>
+            : never
+          : M[K][Method]
+      }
+    }
+
+/** Union `Errs` into every HTTP method's `output` in `M` (O(1) no-op when `Errs` is `never`). */
+export type AttachErrorsToRouteMap<M extends RouteMap, Errs> =
+  AttachErrorsToRouteMapRaw<M, Errs> extends infer R extends RouteMap ? R : RouteMap
+
+/** Combine a handler's return type with declared `.responses(...)` and error outputs. */
+export type ResolveRouteOutput<Out, RespMap, ExtraErrs = never> =
+  | ([ResponsesOutput<RespMap>] extends [never]
+      ? Awaited<Out>
+      : HasSuccessTypedResponse<ResponsesOutput<RespMap>> extends true
+        ? [StripGenericResponse<Awaited<Out>>] extends [never]
+          ? ResponsesOutput<RespMap>
+          : StripGenericResponse<Awaited<Out>> | ResponsesOutput<RespMap>
+        : Awaited<Out> | ResponsesOutput<RespMap>)
+  | ExtraErrs

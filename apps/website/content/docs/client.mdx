@@ -29,7 +29,7 @@ const api = createRpcClient<App>(fetchTransport({ baseUrl: "https://api.example.
 const user = await api.users({ id: "u_1" }).get()
 ```
 
-Pass `{ resultTypes: true }` to receive discriminated per-status `{ ok: true, status, data } | { ok: false, status, error }` unions (narrowing declared 2xx/4xx/5xx `TypedResponse` and `.responses()` payloads without mixing `HyperRpcError` into explicitly declared statuses), consume `sse()` / `sseJson()` routes as typed `AsyncGenerator` streams, open `.ws()` routes via `.subscribe()` (`RpcWebSocket`), or pass any HTTP method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
+Pass `{ resultTypes: true }` to receive discriminated per-status `{ ok: true, status, data } | { ok: false, status, error }` unions — automatically narrowing declared 2xx/4xx/5xx `TypedResponse`, `.responses()`, `.throws()`, `group().guard({ throws, use })`, and built-in auth/CSRF middleware errors (`requireSession()`, `authJwt()`, `apiKey()`, `basicAuth()`, `csrfGuard()`), while parsing both Hyper error envelopes and RFC 9457 `application/problem+json` responses. You can also consume `sse()` / `sseJson()` routes as typed `AsyncGenerator` streams, open `.ws()` routes via `.subscribe()` (`RpcWebSocket`), or pass any HTTP method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
 
 ## Generate a typed client
 
@@ -37,7 +37,7 @@ Install the client component, then generate from your app entrypoint:
 
 ```bash title="Terminal"
 hyper add client
-hyper client ./src/generated src/app.ts --baseUrl https://api.example.com
+hyper client ./src/generated src/app.ts --base-url https://api.example.com
 ```
 
 The first argument is a directory. Use `api` as it is, or `build` to set the base URL and headers:
@@ -57,7 +57,7 @@ const user = await api.users.get<User>({ params: { id: "u_1" } })
 
 ### Inputs and outputs
 
-Inputs are typed from each route's `params`, `query`, and `body` schemas. Results are typed from the route's `responses`:
+Inputs are typed from each route's `params` (including wildcard `*`), `query`, `headers`, and `body` schemas (binary fields map to `Blob | File`). Results are typed from the route's `responses`, and `--result-types` narrows error branches from `.throws()` schemas as well as 4xx/5xx `responses`:
 
 ```ts
 new Hyper().get("/users/:id", { responses: { 200: User } }, ({ params }) => ok(find(params.id)))
@@ -124,4 +124,4 @@ const res = await client.call({
 ## SSE subscriptions & TanStack Query
 
 - **Server-Sent Events**: `import { subscribe } from "@hyper/client"` reads events with `fetch`, so it can send headers. It throws when the server answers with an error, and disconnects when you leave the loop.
-- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` builds query keys and options from a generated method: `useQuery(queryOptions(api.users.get, { params: { id } }))`.
+- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` builds query keys and options from either an inferred `createRpcClient` method (`api.users({ id }).get`) or a generated `hyper client` method (`api.users.get`).

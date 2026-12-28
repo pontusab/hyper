@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { app, route } from "@hyper/core"
+import { Hyper, app, group, problemJson, route, tagMiddleware } from "@hyper/core"
 import {
   type SchemaConverter,
   DEFAULT_SCALAR_CDN_URL,
@@ -555,5 +555,166 @@ describe("declared responses", () => {
       ],
     })
     expect(assertAllRefsResolve(out as never)).toBeGreaterThan(0)
+  })
+
+  test("auto-detects securitySchemes, respects meta.auth: false and meta.security, and merges config schemes", () => {
+    const jwtMw = tagMiddleware(({ next }) => next(), "@hyper/auth-jwt")
+    const keyMw = tagMiddleware(({ next }) => next(), "@hyper/api-key")
+    const csrfMw = tagMiddleware(({ next }) => next(), "@hyper/session:csrf")
+
+    const built = new Hyper()
+      .get("/private", { use: [jwtMw] }, () => ({ ok: true }))
+      .post("/webhook", { use: [keyMw, csrfMw] }, () => ({ ok: true }))
+      .get("/public", { use: [jwtMw], meta: { auth: false } }, () => ({ ok: true }))
+      .get("/custom", { meta: { security: [{ oauth2: ["read:items"] }] } }, () => ({ ok: true }))
+      .build()
+
+    const out = generate(built, {
+      tags: [{ name: "core", description: "Core endpoints" }],
+      securitySchemes: {
+        oauth2: {
+          type: "oauth2",
+          flows: { clientCredentials: { tokenUrl: "https://auth.example.com/token", scopes: {} } },
+        },
+      },
+      includeDefaultErrors: true,
+    })
+
+    expect(out.tags).toEqual([{ name: "core", description: "Core endpoints" }])
+    expect(out.components?.securitySchemes).toMatchObject({
+      bearerAuth: { type: "http", scheme: "bearer", bearerFormat: "JWT" },
+      apiKeyAuth: { type: "apiKey", in: "header", name: "x-api-key" },
+      oauth2: { type: "oauth2" },
+    })
+    expect(out.paths["/private"]!.get!.security).toEqual([{ bearerAuth: [] }])
+    expect(out.paths["/private"]!.get!.responses["401"]?.description).toBe("Unauthorized")
+    expect(out.paths["/webhook"]!.post!.responses["403"]?.description).toBe("Forbidden")
+    expect(out.paths["/public"]!.get!.security).toEqual([])
+    expect(out.paths["/public"]!.get!.responses["401"]).toBeUndefined()
+    expect(out.paths["/custom"]!.get!.security).toEqual([{ oauth2: ["read:items"] }])
+    expect(out.components?.schemas?.HyperError).toBeDefined()
+    expect(assertAllRefsResolve(out as never)).toBeGreaterThan(0)
+  })
+
+  test("detects problemJson() formatter and emits application/problem+json + ProblemDetails schema", () => {
+    const built = new Hyper({ formatError: problemJson() })
+      .post(
+        "/items",
+        {
+          body: schema({
+            type: "object",
+            properties: { name: { type: "string" } },
+            required: ["name"],
+          }),
+          throws: {
+            409: schema(
+              { type: "string" },
+              { type: "object", properties: { code: { const: "dup" } }, required: ["code"] },
+            ),
+          },
+        },
+        () => ({ id: "1" }),
+      )
+      .build()
+
+    const out = generate(built)
+    expect(out.components?.schemas?.ProblemDetails).toBeDefined()
+    const res400 = out.paths["/items"]!.post!.responses["400"]!
+    expect(res400.description).toBe("Bad Request")
+    expect(res400.content?.["application/problem+json"]?.schema).toEqual({
+      $ref: "#/components/schemas/ProblemDetails",
+    })
+    // throws uses output side and application/problem+json media type
+    const res409 = out.paths["/items"]!.post!.responses["409"]!
+    expect(res409.description).toBe("Conflict")
+    expect(res409.content?.["application/problem+json"]?.schema).toEqual({
+      type: "object",
+      properties: { code: { const: "dup" } },
+      required: ["code"],
+    })
+    expect(assertAllRefsResolve(out as never)).toBeGreaterThan(0)
+  })
+
+  test("detects multipart/form-data for binary schemas, merges overlapping throws with anyOf, omits 204 content, handles wildcards & composed guards & status-targeted examples", () => {
+    const uploadSchema = schema({
+      type: "object",
+      properties: {
+        avatar: { type: "string", format: "binary" },
+        caption: { type: "string" },
+      },
+      required: ["avatar"],
+    })
+    const q1 = schema({
+      type: "object",
+      properties: { tenant: { type: "string" } },
+      required: ["tenant"],
+    })
+    const q2 = schema({ type: "object", properties: { page: { type: "number" } } })
+
+    const g = group("/v1")
+      .guard({ query: q1 })
+      .get("/files/*", { query: q2 }, () => ({ ok: true }))
+
+    const built = new Hyper()
+      .use(g)
+      .post("/upload", { body: uploadSchema }, () => ({ ok: true }))
+      .post(
+        "/form",
+        {
+          body: schema({ type: "object", properties: { a: { type: "string" } } }),
+          meta: { contentType: "application/x-www-form-urlencoded" },
+        },
+        () => ({ ok: true }),
+      )
+      .delete(
+        "/items/:id",
+        {
+          responses: {
+            204: schema({ type: "null" }),
+            404: schema({ type: "object", properties: { kind: { const: "a" } } }),
+          },
+          throws: {
+            404: schema({ type: "object", properties: { kind: { const: "b" } } }),
+          },
+          meta: {
+            examples: [
+              { name: "missing_a", output: { status: 404, body: { kind: "a" } } },
+              { name: "missing_b", output: { status: 404, body: { kind: "b" } } },
+            ],
+          },
+        },
+        () => null,
+      )
+      .build()
+
+    const out = generate(built)
+    // Multipart binary detection
+    expect(out.paths["/upload"]!.post!.requestBody!.content["multipart/form-data"]).toBeDefined()
+    expect(out.paths["/upload"]!.post!.requestBody!.content["application/json"]).toBeUndefined()
+    // Explicit contentType override
+    expect(
+      out.paths["/form"]!.post!.requestBody!.content["application/x-www-form-urlencoded"],
+    ).toBeDefined()
+    // Wildcard path + composed guard query params
+    const filesOp = out.paths["/v1/files/{wildcard}"]!.get!
+    expect(filesOp.parameters).toEqual([
+      { name: "wildcard", in: "path", required: true, schema: { type: "string" } },
+      { name: "tenant", in: "query", required: true, schema: { type: "string" } },
+      { name: "page", in: "query", required: false, schema: { type: "number" } },
+    ])
+    // 204 omits content, 404 merges responses + throws via anyOf, multiple examples target 404
+    const delOp = out.paths["/items/{id}"]!.delete!
+    expect(delOp.responses["204"]).toEqual({ description: "No Content" })
+    expect(delOp.responses["404"]!.description).toBe("Not Found")
+    expect(delOp.responses["404"]!.content!["application/json"]!.schema).toEqual({
+      anyOf: [
+        { type: "object", properties: { kind: { const: "a" } } },
+        { type: "object", properties: { kind: { const: "b" } } },
+      ],
+    })
+    expect(delOp.responses["404"]!.content!["application/json"]!.examples).toEqual({
+      missing_a: { value: { kind: "a" } },
+      missing_b: { value: { kind: "b" } },
+    })
   })
 })

@@ -17,7 +17,16 @@ export {
 } from "./converter.ts"
 export type { JsonSchema, SchemaConverter } from "./converter.ts"
 export { generate } from "./generate.ts"
-export type { GenerateConfig, OpenAPIDoc, OpenAPIVersion } from "./generate.ts"
+export type {
+  GenerateConfig,
+  OpenAPIDoc,
+  OpenAPIOperation,
+  OpenAPIParam,
+  OpenAPISecurityRequirement,
+  OpenAPISecurityScheme,
+  OpenAPITag,
+  OpenAPIVersion,
+} from "./generate.ts"
 export { openapiHandlers } from "./plugin.ts"
 export type { OpenApiPluginConfig, OpenApiUi } from "./plugin.ts"
 export { DEFAULT_SCALAR_CDN_URL, scalarHtml } from "./scalar.ts"

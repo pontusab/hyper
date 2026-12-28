@@ -645,6 +645,7 @@ interface BenchRow {
 async function sampleRssMib(pid: number): Promise<number> {
   const proc = Bun.spawn(["ps", "-o", "rss=", "-p", String(pid)], { stdout: "pipe" })
   const txt = (await new Response(proc.stdout).text()).trim()
+  await proc.exited
   const kb = Number.parseInt(txt, 10)
   return Number.isFinite(kb) ? Math.round((kb / 1024) * 10) / 10 : 0
 }

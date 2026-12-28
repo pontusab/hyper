@@ -24,13 +24,20 @@ interface JsonSchemaOptions {
   readonly libraryOptions?: Record<string, unknown>
 }
 
-/** Zod refuses the whole schema when one field, such as a date, has no JSON Schema form. */
+/** Zod refuses the whole schema when one field, such as a date or file, has no JSON Schema form. */
 const LIBRARY_OPTIONS = {
   unrepresentable: "any",
   override({ zodSchema, jsonSchema }: { zodSchema?: ZodLike; jsonSchema?: JsonSchema }) {
-    if (jsonSchema === undefined || zodSchema?._zod?.def?.type !== "date") return
-    jsonSchema.type = "string"
-    jsonSchema.format = "date-time"
+    if (jsonSchema === undefined) return
+    const type = zodSchema?._zod?.def?.type
+    if (type === "date") {
+      jsonSchema.type = "string"
+      jsonSchema.format = "date-time"
+    } else if (type === "file") {
+      jsonSchema.type = "string"
+      jsonSchema.format = "binary"
+      jsonSchema.contentEncoding = "binary"
+    }
   },
 }
 

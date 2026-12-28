@@ -12,8 +12,20 @@ const PRIMITIVES: Readonly<Record<string, string>> = {
 
 /** Anything it can't express becomes `unknown`, so a valid call is never a type error. */
 export function schemaToTs(schema: JsonSchema): string {
-  const defs = isRecord(schema.$defs) ? (schema.$defs as Record<string, JsonSchema>) : {}
+  const defs: Record<string, JsonSchema> = {}
+  if (isRecord(schema.$defs)) Object.assign(defs, schema.$defs)
+  if (isRecord(schema.definitions)) Object.assign(defs, schema.definitions)
+  if (isRecord(schema.components) && isRecord(schema.components.schemas)) {
+    Object.assign(defs, schema.components.schemas)
+  }
   return convert(schema, defs, [])
+}
+
+function refName(ref: string): string {
+  if (ref.startsWith("#/$defs/")) return ref.slice("#/$defs/".length)
+  if (ref.startsWith("#/definitions/")) return ref.slice("#/definitions/".length)
+  if (ref.startsWith("#/components/schemas/")) return ref.slice("#/components/schemas/".length)
+  return ""
 }
 
 function convert(
@@ -26,7 +38,7 @@ function convert(
   const each = (value: unknown): string[] => (value as unknown[]).map((v) => convert(v, defs, refs))
 
   if (typeof s.$ref === "string") {
-    const name = s.$ref.startsWith("#/$defs/") ? s.$ref.slice("#/$defs/".length) : ""
+    const name = refName(s.$ref)
     // A recursive type would need a named declaration.
     if (!Object.hasOwn(defs, name) || refs.includes(name)) return "unknown"
     return convert(defs[name], defs, [...refs, name])
@@ -37,6 +49,9 @@ function convert(
   if (Array.isArray(s.oneOf)) return union(each(s.oneOf))
   if (Array.isArray(s.allOf)) return each(s.allOf).map(parens).join(" & ") || "unknown"
   if (Array.isArray(s.type)) return union(s.type.map((type) => convert({ ...s, type }, defs, refs)))
+  if ((s.type === "string" && s.format === "binary") || s.contentEncoding === "binary") {
+    return "Blob | File"
+  }
   if (s.type === "array") {
     if (Array.isArray(s.prefixItems) && s.items === undefined) {
       return `[${each(s.prefixItems).join(", ")}]`

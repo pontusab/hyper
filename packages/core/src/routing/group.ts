@@ -45,18 +45,23 @@ import {
   joinPaths,
   normalizePrefix,
 } from "./paths.ts"
-import { type HandlerCtx, type InferIn, RouteBuilder } from "./route.ts"
+import { type HandlerCtx, type InferIn, RouteBuilder, applyRouteOpts } from "./route.ts"
 import type {
+  AttachErrorsToRouteMap,
   InferSchemaInput,
   JoinPath,
   MergeAllRoutes,
   MergeRoute,
   MergeRouteMaps,
+  MiddlewareErrors,
+  MiddlewareListErrors,
   NormalizePrefix,
   ResolveRouteOutput,
+  ResponsesOutput,
   RouteDef,
   RouteFieldInput,
   RouteMap,
+  RouteOptsErrors,
   RoutesFromRouteArray,
 } from "./route-map.ts"
 
@@ -89,17 +94,27 @@ type MergeGuardSchemaIn<Prev, S> = S extends StandardSchemaV1
     : Prev & InferSchemaInput<S, InferIn<S>>
   : Prev
 
+type GuardOptsErrors<O> =
+  | (O extends { readonly throws: infer T } ? ResponsesOutput<T> : never)
+  | (O extends { readonly use: infer U } ? MiddlewareListErrors<U> : never)
+
 type NextGuard<G extends GroupGuardTypes, O extends GroupGuardOptions> = GroupGuardTypes<
   MergeGuardSchema<G["params"], O["params"]>,
   MergeGuardSchema<G["query"], O["query"]>,
-  MergeGuardSchema<G["headers"], O["headers"]>
+  MergeGuardSchema<G["headers"], O["headers"]>,
+  G["errors"] | GuardOptsErrors<O>
 >
 
 type NextGuardIn<G extends GroupGuardTypes, O extends GroupGuardOptions> = GroupGuardTypes<
   MergeGuardSchemaIn<G["params"], O["params"]>,
   MergeGuardSchemaIn<G["query"], O["query"]>,
-  MergeGuardSchemaIn<G["headers"], O["headers"]>
+  MergeGuardSchemaIn<G["headers"], O["headers"]>,
+  G["errors"] | GuardOptsErrors<O>
 >
+
+type AddGuardError<G extends GroupGuardTypes, Errs> = [Errs] extends [never]
+  ? G
+  : GroupGuardTypes<G["params"], G["query"], G["headers"], G["errors"] | Errs>
 
 type MergeParams<Base, Parsed> = unknown extends Parsed ? Base : Omit<Base, keyof Parsed> & Parsed
 
@@ -188,7 +203,11 @@ type WithGroupVerb<
       RouteGuardFieldInput<GuardIn["query"], Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteGuardFieldInput<GuardIn["headers"], Opts, "headers">,
-      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+      ResolveRouteOutput<
+        Out,
+        Opts extends { readonly responses: infer R } ? R : unknown,
+        GuardIn["errors"] | RouteOptsErrors<Opts>
+      >
     >
   >,
   Prefix
@@ -215,7 +234,7 @@ type WithGroupStaticVerb<
       GuardIn["query"],
       unknown,
       GuardIn["headers"],
-      string
+      string | GuardIn["errors"]
     >
   >,
   Prefix
@@ -242,7 +261,11 @@ type WithGroupAllVerbs<
       RouteGuardFieldInput<GuardIn["query"], Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteGuardFieldInput<GuardIn["headers"], Opts, "headers">,
-      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+      ResolveRouteOutput<
+        Out,
+        Opts extends { readonly responses: infer R } ? R : unknown,
+        GuardIn["errors"] | RouteOptsErrors<Opts>
+      >
     >
   >,
   Prefix
@@ -267,7 +290,7 @@ type WithGroupAllStaticVerbs<
       GuardIn["query"],
       unknown,
       GuardIn["headers"],
-      string
+      string | GuardIn["errors"]
     >
   >,
   Prefix
@@ -308,7 +331,7 @@ type ApplyGuardToMethodMap<MM, GIn extends GroupGuardTypes> = {
         MergeRouteFieldIn<GIn["query"], Q>,
         B,
         MergeRouteFieldIn<GIn["headers"], H>,
-        O
+        O | GIn["errors"]
       >
     : never
 }
@@ -371,11 +394,25 @@ export class GroupBuilder<
   }
 
   /** Attach middleware to every route in the group (existing and future) in registration order. */
-  use(mw: Middleware): this {
+  use<Mw extends Middleware>(
+    mw: Mw,
+  ): GroupBuilder<
+    Ctx,
+    AddGuardError<Guard, MiddlewareErrors<Mw>>,
+    AddGuardError<GuardIn, MiddlewareErrors<Mw>>,
+    AttachErrorsToRouteMap<Routes, MiddlewareErrors<Mw>>,
+    Prefix
+  > {
     this.#middleware.push(mw)
     for (const e of this.#entries) e.middleware.push(mw)
     for (const l of this.#lazyEntries) l.middleware.push(mw)
-    return this
+    return this as unknown as GroupBuilder<
+      Ctx,
+      AddGuardError<Guard, MiddlewareErrors<Mw>>,
+      AddGuardError<GuardIn, MiddlewareErrors<Mw>>,
+      AttachErrorsToRouteMap<Routes, MiddlewareErrors<Mw>>,
+      Prefix
+    >
   }
 
   /** Derive per-request typed `ctx` properties for all subsequent routes in this group. */
@@ -641,19 +678,7 @@ export class GroupBuilder<
 
     const caps = hasBody(method) || opts?.rawBody === true ? BODY_CAPS : undefined
     let builder: RouteBuilder = new RouteBuilder(method, fullPath, undefined, caps)
-    if (opts) {
-      if (opts.params) builder = builder.params(opts.params)
-      if (opts.query) builder = builder.query(opts.query)
-      if (opts.body) builder = builder.body(opts.body)
-      if (opts.headers) builder = builder.headers(opts.headers)
-      if (opts.meta) builder = builder.meta(opts.meta)
-      if (opts.responses) builder = builder.responses(opts.responses)
-      if (opts.bodyLimitBytes !== undefined) builder = builder.bodyLimit(opts.bodyLimitBytes)
-      if (opts.rawBody) builder = builder.rawBody()
-      if (opts.throws) builder = builder.throws(opts.throws)
-      if (opts.errors) builder = builder.errors(opts.errors)
-      if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
-    }
+    if (opts) builder = applyRouteOpts(builder, opts)
 
     const builtRoute = builder.handle(handler)
     const guarded = applyGuardToRoute(

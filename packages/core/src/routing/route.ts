@@ -10,7 +10,13 @@ import {
   explicitMiddlewareTag,
 } from "../runtime/middleware.ts"
 import type { StandardSchemaV1 } from "../schema/standard.ts"
-import type { InferSchemaInput, ResolveRouteOutput } from "./route-map.ts"
+import type {
+  InferSchemaInput,
+  MergeRespMaps,
+  MiddlewareErrors,
+  ResolveRouteOutput,
+  ResponsesOutput,
+} from "./route-map.ts"
 import type {
   AppContext,
   HandlerReturn,
@@ -111,13 +117,36 @@ type ReplaceIn<In extends RouteInputs, K extends keyof RouteInputs, V> = RouteIn
   K extends "headers" ? V : In["headers"]
 >
 
-type MergeRespMaps<Prev, Next extends Record<number, StandardSchemaV1>> = number extends keyof Next
-  ? Prev
-  : Prev extends Record<number, StandardSchemaV1>
-    ? number extends keyof Prev
-      ? Next
-      : Omit<Prev, keyof Next> & Next
-    : Next
+export interface RouteOptsLike {
+  readonly params?: StandardSchemaV1 | undefined
+  readonly query?: StandardSchemaV1 | undefined
+  readonly body?: StandardSchemaV1 | undefined
+  readonly headers?: StandardSchemaV1 | undefined
+  readonly meta?: RouteMeta | undefined
+  readonly use?: readonly Middleware[] | undefined
+  readonly responses?: Record<number, StandardSchemaV1> | undefined
+  readonly bodyLimitBytes?: number | undefined
+  readonly rawBody?: boolean | undefined
+  readonly throws?: Record<number, StandardSchemaV1> | undefined
+  readonly errors?: Record<string, StandardSchemaV1> | undefined
+}
+
+/** Shared option cascade from `RouteOpts` onto a `RouteBuilder` (reused by `Hyper` and `GroupBuilder`). */
+export function applyRouteOpts(builder: RouteBuilder, opts: RouteOptsLike): RouteBuilder {
+  let out = builder
+  if (opts.params) out = out.params(opts.params)
+  if (opts.query) out = out.query(opts.query)
+  if (opts.body) out = out.body(opts.body)
+  if (opts.headers) out = out.headers(opts.headers)
+  if (opts.meta) out = out.meta(opts.meta)
+  if (opts.responses) out = out.responses(opts.responses)
+  if (opts.bodyLimitBytes !== undefined) out = out.bodyLimit(opts.bodyLimitBytes)
+  if (opts.rawBody) out = out.rawBody()
+  if (opts.throws) out = out.throws(opts.throws)
+  if (opts.errors) out = out.errors(opts.errors)
+  if (opts.use) for (const mw of opts.use) out = out.use(mw)
+  return out
+}
 
 export class RouteBuilder<
   M extends HttpMethod = HttpMethod,
@@ -129,6 +158,7 @@ export class RouteBuilder<
   Path extends string = string,
   RouteIn extends RouteInputs = RouteInputs<Params, Query, Body, HeadersT>,
   RespMap = unknown,
+  ErrOut = never,
 > {
   readonly #method: M
   readonly #path: Path
@@ -155,13 +185,14 @@ export class RouteBuilder<
     C2 extends AppContext = Ctx,
     In2 extends RouteInputs = RouteIn,
     R2 = RespMap,
-  >(patch: Partial<BuilderState>): RouteBuilder<M, P2, Q2, B2, H2, C2, Path, In2, R2> {
+    E2 = ErrOut,
+  >(patch: Partial<BuilderState>): RouteBuilder<M, P2, Q2, B2, H2, C2, Path, In2, R2, E2> {
     return new RouteBuilder(this.#method, this.#path, { ...this.#state, ...patch }, this.#caps)
   }
 
   #meta(
     patch: Partial<RouteMeta>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#clone({ meta: { ...this.#state.meta, ...patch } })
   }
 
@@ -176,7 +207,8 @@ export class RouteBuilder<
     Ctx,
     Path,
     ReplaceIn<RouteIn, "params", SchemaIn<S>>,
-    RespMap
+    RespMap,
+    ErrOut
   > {
     return this.#clone({ params: s })
   }
@@ -192,7 +224,8 @@ export class RouteBuilder<
     Ctx,
     Path,
     ReplaceIn<RouteIn, "query", SchemaIn<S>>,
-    RespMap
+    RespMap,
+    ErrOut
   > {
     return this.#clone({ query: s })
   }
@@ -208,7 +241,8 @@ export class RouteBuilder<
     Ctx,
     Path,
     ReplaceIn<RouteIn, "body", SchemaIn<S>>,
-    RespMap
+    RespMap,
+    ErrOut
   > {
     return this.#clone({ body: s })
   }
@@ -224,21 +258,22 @@ export class RouteBuilder<
     Ctx,
     Path,
     ReplaceIn<RouteIn, "headers", SchemaIn<S>>,
-    RespMap
+    RespMap,
+    ErrOut
   > {
     return this.#clone({ headers: s })
   }
 
   meta(
     meta: RouteMeta,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#meta(meta)
   }
 
   /** Mark deprecated — emits `Deprecation` / `Sunset` headers and flags OpenAPI + client docs. */
   deprecated(
     opts: boolean | { readonly reason?: string; readonly sunset?: Date | string } = true,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     const sunset =
       typeof opts === "object" && opts.sunset !== undefined
         ? opts.sunset instanceof Date
@@ -255,18 +290,22 @@ export class RouteBuilder<
     return this.#meta({ deprecated: value, headers })
   }
 
-  version(v: string): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  version(
+    v: string,
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#meta({ version: v })
   }
 
   example(
     ex: RouteExample,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#meta({ examples: [...(this.#state.meta.examples ?? []), ex] })
   }
 
   /** Per-route timeout in ms (overrides `security.requestTimeoutMs`). */
-  timeout(ms: number): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  timeout(
+    ms: number,
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     assertNonNegative("timeout", ms)
     return this.#meta({ timeoutMs: ms })
   }
@@ -274,13 +313,13 @@ export class RouteBuilder<
   /** Maximum body size in bytes (overrides `security.bodyLimitBytes`). */
   bodyLimit(
     bytes: number,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     assertNonNegative("bodyLimit", bytes)
     return this.#meta({ bodyLimitBytes: bytes })
   }
 
   /** Skip automatic body parsing so the handler can stream `req.body` directly. */
-  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#meta({ rawBody: true })
   }
 
@@ -304,7 +343,7 @@ export class RouteBuilder<
     RouteIn["query"],
     RouteIn["body"],
     RouteIn["headers"],
-    T,
+    T | ErrOut,
     Path
   > {
     return this.staticResponse(
@@ -318,17 +357,50 @@ export class RouteBuilder<
       RouteIn["query"],
       RouteIn["body"],
       RouteIn["headers"],
-      T,
+      T | ErrOut,
       Path
     >
   }
 
-  actionable(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  actionable(): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    RouteIn,
+    RespMap,
+    ErrOut
+  > {
     return this.#meta({ action: true })
   }
 
-  use(mw: Middleware): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
-    return this.#clone({ middleware: [...this.#state.middleware, mw] })
+  use<Mw extends Middleware>(
+    mw: Mw,
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    RouteIn,
+    RespMap,
+    ErrOut | MiddlewareErrors<Mw>
+  > {
+    return this.#clone<
+      Params,
+      Query,
+      Body,
+      HeadersT,
+      Ctx,
+      RouteIn,
+      RespMap,
+      ErrOut | MiddlewareErrors<Mw>
+    >({ middleware: [...this.#state.middleware, mw] })
   }
 
   /** Derive per-request typed `ctx` properties scoped to this route (runs in `.use()` order). */
@@ -344,8 +416,19 @@ export class RouteBuilder<
       readonly responseHeaders: Headers
       readonly defer: (fn: () => void | Promise<unknown>) => void
     }) => A | Promise<A>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx & Readonly<A>, Path, RouteIn, RespMap> {
-    return this.#clone<Params, Query, Body, HeadersT, Ctx & Readonly<A>, RouteIn, RespMap>({
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    HeadersT,
+    Ctx & Readonly<A>,
+    Path,
+    RouteIn,
+    RespMap,
+    ErrOut
+  > {
+    return this.#clone<Params, Query, Body, HeadersT, Ctx & Readonly<A>, RouteIn, RespMap, ErrOut>({
       middleware: [
         ...this.#state.middleware,
         createRouteDeriveMiddleware(fn as unknown as (ictx: InternalHandlerCtx) => unknown),
@@ -355,21 +438,61 @@ export class RouteBuilder<
 
   responses<const R extends Record<number, StandardSchemaV1>>(
     map: R,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, MergeRespMaps<RespMap, R>> {
-    return this.#clone<Params, Query, Body, HeadersT, Ctx, RouteIn, MergeRespMaps<RespMap, R>>({
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    RouteIn,
+    MergeRespMaps<RespMap, R>,
+    ErrOut
+  > {
+    return this.#clone<
+      Params,
+      Query,
+      Body,
+      HeadersT,
+      Ctx,
+      RouteIn,
+      MergeRespMaps<RespMap, R>,
+      ErrOut
+    >({
       responses: { ...this.#state.responses, ...map },
     })
   }
 
-  throws(
-    map: Record<number, StandardSchemaV1>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
-    return this.#clone({ throws: { ...this.#state.throws, ...map } })
+  throws<const T extends Record<number, StandardSchemaV1>>(
+    map: T,
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    RouteIn,
+    RespMap,
+    ErrOut | ResponsesOutput<T>
+  > {
+    return this.#clone<
+      Params,
+      Query,
+      Body,
+      HeadersT,
+      Ctx,
+      RouteIn,
+      RespMap,
+      ErrOut | ResponsesOutput<T>
+    >({ throws: { ...this.#state.throws, ...map } })
   }
 
   errors(
     map: Record<string, StandardSchemaV1>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn, RespMap, ErrOut> {
     return this.#clone({ errors: { ...this.#state.errors, ...map } })
   }
 
@@ -381,7 +504,7 @@ export class RouteBuilder<
     RouteIn["query"],
     RouteIn["body"],
     RouteIn["headers"],
-    ResolveRouteOutput<O, RespMap>,
+    ResolveRouteOutput<O, RespMap, ErrOut>,
     Path
   > {
     return this.#finish(fn as unknown as RouteHandler)

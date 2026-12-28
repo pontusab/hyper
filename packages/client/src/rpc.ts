@@ -273,17 +273,20 @@ const VERB_MAP: Readonly<Record<string, HttpMethod>> = {
   options: "OPTIONS",
 }
 
-const IGNORED_PROPS: readonly string[] = [
-  "then",
-  "catch",
-  "finally",
-  "toJSON",
-  "toString",
-  "valueOf",
-  "constructor",
-  "prototype",
-  "__proto__",
-]
+let ignoredPropsSet: ReadonlySet<string> | undefined
+function getIgnoredProps(): ReadonlySet<string> {
+  return (ignoredPropsSet ??= new Set([
+    "then",
+    "catch",
+    "finally",
+    "toJSON",
+    "toString",
+    "valueOf",
+    "constructor",
+    "prototype",
+    "__proto__",
+  ]))
+}
 
 function buildPath(segments: readonly string[]): string {
   return segments.length === 0 ? "/" : `/${segments.join("/")}`
@@ -366,7 +369,7 @@ function createProxyNode(
         if (prop === "method") return verb.method
         if (prop === "path") return leafPath
       }
-      if (IGNORED_PROPS.includes(prop)) return undefined
+      if (getIgnoredProps().has(prop)) return undefined
       if (Object.hasOwn(VERB_MAP, prop)) {
         return createProxyNode(transport, childSegments, resultTypes, {
           prop,

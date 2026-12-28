@@ -254,6 +254,16 @@ function toJson(v: ValibotSchema): JsonSchema {
       return { anyOf: (v.options ?? []).filter(isValibot).map(toJson) }
     case "intersect":
       return { allOf: (v.options ?? []).filter(isValibot).map(toJson) }
+    case "file":
+    case "blob":
+      return { type: "string", format: "binary", contentEncoding: "binary" }
+    case "instance": {
+      const cls = v.class
+      if (cls === File || cls === Blob) {
+        return { type: "string", format: "binary", contentEncoding: "binary" }
+      }
+      return {}
+    }
     default:
       return {}
   }

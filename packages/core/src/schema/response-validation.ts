@@ -78,7 +78,10 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
     scope: "scoped",
     transformRoute(route: Route): Route {
       const responses = route.responses
-      if (!responses || Object.keys(responses).length === 0) return route
+      const throwsMap = route.throws
+      const hasResponses = responses !== undefined && Object.keys(responses).length > 0
+      const hasThrows = throwsMap !== undefined && Object.keys(throwsMap).length > 0
+      if (!hasResponses && !hasThrows) return route
 
       const origHandler = route.handler
       const { staticResponse: _dropped, ...rest } = route
@@ -91,7 +94,7 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
 
           if (out instanceof Response) {
             if (out.status === 204 || out.status === 304 || ictx.req.method === "HEAD") return out
-            const schema = responses[out.status]
+            const schema = responses?.[out.status] ?? throwsMap?.[out.status]
             if (!schema) return out
             if (!isJsonContentType(out.headers.get("content-type"))) return out
 
@@ -133,7 +136,7 @@ export function validateResponses(options: ValidateResponsesOptions = {}): Hyper
           }
 
           const status = out === undefined || out === null ? 204 : 200
-          const schema = responses[status]
+          const schema = responses?.[status]
           if (!schema) return out
 
           const checked = await validateAgainstSchema(schema, out)

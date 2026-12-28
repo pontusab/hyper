@@ -22,6 +22,7 @@
     "test:fuzz": "bun run --filter='packages/*' test:fuzz 2>/dev/null || true",
     "bench": "bun run ./tools/bench.ts",
     "bench:full": "bun run ./tools/bench-suite.ts",
+    "bench:scale": "bun run ./tools/bench-scale.ts",
     "bench:tfb": "bun run ./tools/bench-techempower.ts",
     "bench:packages": "bun run ./tools/bench-packages.ts",
     "bench:pkg": "bun run --filter='packages/*' bench 2>/dev/null || true",

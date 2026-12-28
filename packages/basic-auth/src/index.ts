@@ -7,7 +7,14 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
-import { type Middleware, isThenable, tagMiddleware } from "@hyper/core"
+import {
+  type HyperErrorPayload,
+  type Middleware,
+  type TypedMiddleware,
+  type TypedResponse,
+  isThenable,
+  tagMiddleware,
+} from "@hyper/core"
 
 export interface BasicAuthConfig {
   /** Single static username (paired with `password`). */
@@ -62,7 +69,9 @@ function parseBasicHeader(
   }
 }
 
-export function basicAuth(config: BasicAuthConfig): Middleware {
+export function basicAuth(
+  config: BasicAuthConfig,
+): TypedMiddleware<TypedResponse<401, HyperErrorPayload<401, "unauthorized">>> {
   const hasSingle = config.username !== undefined && config.password !== undefined
   const hasUsers = config.users !== undefined && Object.keys(config.users).length > 0
   const hasVerify = config.verify !== undefined

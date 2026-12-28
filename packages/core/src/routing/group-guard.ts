@@ -20,18 +20,40 @@ export interface GroupGuardOptions<
   readonly query?: Q
   readonly headers?: H
   readonly use?: readonly Middleware[]
+  readonly throws?: Record<number, StandardSchemaV1>
 }
 
-export interface GroupGuardTypes<Params = unknown, Query = unknown, HeadersT = unknown> {
+export interface GroupGuardTypes<
+  Params = unknown,
+  Query = unknown,
+  HeadersT = unknown,
+  Errors = never,
+> {
   readonly params: Params
   readonly query: Query
   readonly headers: HeadersT
+  readonly errors: Errors
 }
 
 export interface GuardState {
   readonly params?: StandardSchemaV1
   readonly query?: StandardSchemaV1
   readonly headers?: StandardSchemaV1
+  readonly throws?: Record<number, StandardSchemaV1>
+}
+
+let composedSchemasMap: WeakMap<StandardSchemaV1, readonly StandardSchemaV1[]> | null = null
+
+/** Return the constituent Standard Schemas of a composed guard schema (or `[schema]` otherwise). */
+export function unwrapComposedSchemas(schema: StandardSchemaV1): readonly StandardSchemaV1[] {
+  return composedSchemasMap?.get(schema) ?? [schema]
+}
+
+function recordComposedSchemas(
+  wrapper: StandardSchemaV1,
+  parts: readonly StandardSchemaV1[],
+): void {
+  ;(composedSchemasMap ??= new WeakMap()).set(wrapper, parts)
 }
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
@@ -84,7 +106,7 @@ function combineStandardSchemas(
       : finishInner(outerVal, innerRes)
   }
 
-  return {
+  const combined: StandardSchemaV1 = {
     "~standard": {
       version: 1,
       vendor: "@hyper/core",
@@ -99,16 +121,23 @@ function combineStandardSchemas(
       },
     },
   }
+  recordComposedSchemas(combined, [
+    ...unwrapComposedSchemas(outer),
+    ...unwrapComposedSchemas(inner),
+  ])
+  return combined
 }
 
 export function composeGuardState(prev: GuardState, opts: GroupGuardOptions): GuardState {
   const params = combineStandardSchemas(prev.params, opts.params)
   const query = combineStandardSchemas(prev.query, opts.query)
   const headers = combineStandardSchemas(prev.headers, opts.headers)
+  const throws = prev.throws || opts.throws ? { ...prev.throws, ...opts.throws } : undefined
   return {
     ...(params !== undefined && { params }),
     ...(query !== undefined && { query }),
     ...(headers !== undefined && { headers }),
+    ...(throws !== undefined && { throws }),
   }
 }
 
@@ -143,6 +172,7 @@ function wrapGuardParams(guardParams: StandardSchemaV1): StandardSchemaV1 {
     },
   }
   ;(wrappedGuardParamsMap ??= new WeakMap()).set(wrapped, guardParams)
+  recordComposedSchemas(wrapped, unwrapComposedSchemas(guardParams))
   return wrapped
 }
 
@@ -150,7 +180,19 @@ export function applyGuardToRoute<M extends HttpMethod>(
   route: Route<M>,
   guard: GuardState,
 ): Route<M> {
-  if (!guard.params && !guard.query && !guard.headers) return route
+  const hasSchemaGuard =
+    guard.params !== undefined || guard.query !== undefined || guard.headers !== undefined
+  const mergedThrows =
+    guard.throws !== undefined
+      ? route.throws !== undefined
+        ? { ...guard.throws, ...route.throws }
+        : { ...guard.throws }
+      : route.throws
+  if (!hasSchemaGuard) {
+    return mergedThrows !== route.throws && mergedThrows !== undefined
+      ? { ...route, throws: mergedThrows }
+      : route
+  }
   const { staticResponse: _dropped, ...rest } = route
   let params: StandardSchemaV1 | undefined = route.params
   if (guard.params) {
@@ -172,5 +214,6 @@ export function applyGuardToRoute<M extends HttpMethod>(
     ...(params !== undefined && { params }),
     ...(query !== undefined && { query }),
     ...(headers !== undefined && { headers }),
+    ...(mergedThrows !== undefined && { throws: mergedThrows }),
   }
 }

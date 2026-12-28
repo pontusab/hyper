@@ -39,28 +39,27 @@ export const users = new Hyper()
 
 All four input surfaces are supported:
 
-| Option    | Source                      | Notes                                                                                               |
-| --------- | --------------------------- | --------------------------------------------------------------------------------------------------- |
-| `params`  | URL path parameters (`:id`) | Overrides inferred `Record<string, string>` type with schema output.                                |
-| `query`   | URL search parameters       | Strings; convert numbers with `v.pipe(v.unknown(), v.toNumber())`. A repeated key is a list.        |
-| `body`    | Parsed JSON request body    | Enforces `bodyLimitBytes` and rejects `__proto__`/`constructor`/`prototype` keys before validation. |
-| `headers` | Lowercased request headers  | Useful for required tokens, API versions, or idempotency keys.                                      |
+| Option    | Source                      | Notes                                                                                                                                                                                          |
+| --------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `params`  | URL path parameters (`:id`) | Overrides inferred `Record<string, string>` type with schema output.                                                                                                                           |
+| `query`   | URL search parameters       | Strings; convert numbers with `v.pipe(v.unknown(), v.toNumber())`. A repeated key is a list.                                                                                                   |
+| `body`    | Parsed request body         | Parses JSON, `multipart/form-data`, `application/x-www-form-urlencoded`, and `text/plain`; enforces `bodyLimitBytes` and rejects `__proto__`/`constructor`/`prototype` keys before validation. |
+| `headers` | Lowercased request headers  | Useful for required tokens, API versions, or idempotency keys.                                                                                                                                 |
 
 `?tag=a&tag=b` arrives as `["a", "b"]`. For `?tag=a`, `v.array(v.string())` gets `["a"]`: a single value the schema refuses is tried again as a list. A repeated key where the schema wants one value is a `400`.
 
 ## Choosing a validator
 
-Hyper does not depend on a validator, so you can use any of them, or several in one app. We measured the same small app with each one, compiled with `bun compile --production --trim` on an Apple silicon Mac:
+Hyper does not depend on a validator, so you can use any of them, or several in one app. In our reproducible scale and real-app suite ([`bun run bench:scale`](/docs/benchmarks#scale-real-app-workload-and-typecheck), Apple M4, Bun 1.5.0):
 
-| Validator | Binary  | Memory after load | Requests/s |
-| --------- | ------- | ----------------- | ---------- |
-| Valibot   | 40.2 MB | 28.0 MB           | 180k       |
-| Zod       | 51.9 MB | 31.0 MB           | 170k       |
-| ArkType   | 63.0 MB | 36.6 MB           | 178k       |
+| Validator | Startup (400 routes) | RSS (400 routes) | Auth + validated + logged RPS |
+| --------- | -------------------- | ---------------- | ----------------------------- |
+| Valibot   | `4.2 ms`             | `40.0 MB`        | `123,531 req/s`               |
+| Zod v4    | `11.1 ms`            | `56.1 MB`        | `120,835 req/s`               |
 
-- **Valibot** gives the smallest build and uses the least memory. OpenAPI needs one extra step: pass [`valibotConverter`](/docs/packages/openapi-valibot).
-- **Zod** v4 converts to OpenAPI with no setup.
-- **ArkType** validates fastest per call, but adds the most to binary size and memory.
+- **Valibot** gives the fastest startup, smallest compiled build, and lowest memory per route (`+23.2 kB/route`). OpenAPI needs one extra step: pass [`valibotConverter`](/docs/packages/openapi-valibot).
+- **Zod v4** converts to OpenAPI out of the box via Standard JSON Schema v1 (`~standard.jsonSchema`) with zero extra converter setup.
+- **ArkType** also implements Standard JSON Schema v1 natively and validates quickly per call with a larger startup footprint.
 
 Swapping the library doesn't change any Hyper code:
 
@@ -89,7 +88,7 @@ export const cart = new Hyper().post("/cart", { body: payload }, ({ body }) => c
 
 ## Validation error payload
 
-When validation fails, Hyper throws a `SchemaValidationError` (subclass of `HyperError`) and returns `400 Bad Request`:
+When validation fails, Hyper throws a `SchemaValidationError` (an `Error` subclass carrying `.issues`), which the error boundary maps to a `400 Bad Request` `HyperError` response:
 
 ```json title="400 response"
 {
@@ -97,8 +96,6 @@ When validation fails, Hyper throws a `SchemaValidationError` (subclass of `Hype
     "status": 400,
     "message": "Request failed validation.",
     "code": "validation_failed",
-    "why": "One or more inputs did not match the declared schema.",
-    "fix": "Check the `details` field for per-field issues and correct the payload.",
     "details": {
       "issues": [
         {

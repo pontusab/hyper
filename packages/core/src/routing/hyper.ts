@@ -62,20 +62,23 @@ import {
   normalizeMountPrefix,
   resolveMountFetch,
 } from "./mount.ts"
-import { type HandlerCtx, RouteBuilder } from "./route.ts"
+import { type HandlerCtx, RouteBuilder, applyRouteOpts } from "./route.ts"
 import type {
+  AttachErrorsToRouteMap,
   InferSchemaInput,
   JoinPath,
   MergeAllRoutes,
   MergeRoute,
   MergeRouteMaps,
   MergeWsRoute,
+  MiddlewareErrors,
   NormalizePrefix,
   PrefixRoutes,
   ResolveRouteOutput,
   RouteDef,
   RouteFieldInput,
   RouteMap,
+  RouteOptsErrors,
   RouteParamsInput,
   RoutesFromPlainRouter,
   RoutesFromRouteArray,
@@ -85,7 +88,7 @@ import type {
 
 export type { MountHandler, MountOptions, PathParams, RouteDef, RouteMap, WsRouteDef }
 
-export const VERSION: string = "1.6.0"
+export const VERSION: string = "1.7.0"
 
 export interface HyperOptions<Prefix extends string = string> {
   /** Mount all routes registered on this instance under this prefix. */
@@ -164,6 +167,7 @@ type WithVerb<
   Ctx extends AppContext,
   Routes extends RouteMap,
   Prefix extends string,
+  AppErrs,
   M extends HttpMethod,
   Path extends string,
   Opts,
@@ -179,10 +183,15 @@ type WithVerb<
       RouteFieldInput<Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteFieldInput<Opts, "headers">,
-      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+      ResolveRouteOutput<
+        Out,
+        Opts extends { readonly responses: infer R } ? R : unknown,
+        AppErrs | RouteOptsErrors<Opts>
+      >
     >
   >,
-  Prefix
+  Prefix,
+  AppErrs
 >
 
 type WsServerMsg<R, Out> = R extends StandardSchemaV1
@@ -195,6 +204,7 @@ type WithStaticVerb<
   Ctx extends AppContext,
   Routes extends RouteMap,
   Prefix extends string,
+  AppErrs,
   M extends HttpMethod,
   Path extends string,
 > = Hyper<
@@ -203,15 +213,17 @@ type WithStaticVerb<
     Routes,
     JoinPath<Prefix, Path>,
     M,
-    RouteDef<PathParams<Path>, unknown, unknown, unknown, string>
+    RouteDef<PathParams<Path>, unknown, unknown, unknown, string | AppErrs>
   >,
-  Prefix
+  Prefix,
+  AppErrs
 >
 
 type WithAllVerbs<
   Ctx extends AppContext,
   Routes extends RouteMap,
   Prefix extends string,
+  AppErrs,
   Path extends string,
   Opts,
   Out,
@@ -225,25 +237,32 @@ type WithAllVerbs<
       RouteFieldInput<Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteFieldInput<Opts, "headers">,
-      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+      ResolveRouteOutput<
+        Out,
+        Opts extends { readonly responses: infer R } ? R : unknown,
+        AppErrs | RouteOptsErrors<Opts>
+      >
     >
   >,
-  Prefix
+  Prefix,
+  AppErrs
 >
 
 type WithAllStaticVerbs<
   Ctx extends AppContext,
   Routes extends RouteMap,
   Prefix extends string,
+  AppErrs,
   Path extends string,
 > = Hyper<
   Ctx,
   MergeAllRoutes<
     Routes,
     JoinPath<Prefix, Path>,
-    RouteDef<PathParams<Path>, unknown, unknown, unknown, string>
+    RouteDef<PathParams<Path>, unknown, unknown, unknown, string | AppErrs>
   >,
-  Prefix
+  Prefix,
+  AppErrs
 >
 
 export type UseArg =
@@ -289,9 +308,11 @@ export class Hyper<
   Ctx extends AppContext = AppContext,
   Routes extends RouteMap = {},
   const Prefix extends string = "",
+  AppErrs = never,
 > implements HyperBuilderLike {
   readonly __hyperBuilder__ = true as const
   declare readonly __hyperRoutes?: Routes
+  declare readonly __hyperAppErrors?: AppErrs
   readonly #prefix: string
   readonly #options: HyperOptions
   readonly #routes: Route[] = []
@@ -381,16 +402,16 @@ export class Hyper<
   get<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "GET", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "GET", Path, undefined, Out>
   get<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "GET", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "GET", Path, O, Out>
   get<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "GET", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "GET", Path>
   get(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("GET", path, a, b)
   }
@@ -398,16 +419,16 @@ export class Hyper<
   post<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "POST", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "POST", Path, undefined, Out>
   post<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "POST", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "POST", Path, O, Out>
   post<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "POST", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "POST", Path>
   post(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("POST", path, a, b)
   }
@@ -415,16 +436,16 @@ export class Hyper<
   put<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "PUT", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "PUT", Path, undefined, Out>
   put<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "PUT", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "PUT", Path, O, Out>
   put<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "PUT", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "PUT", Path>
   put(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("PUT", path, a, b)
   }
@@ -432,16 +453,16 @@ export class Hyper<
   patch<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "PATCH", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "PATCH", Path, undefined, Out>
   patch<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "PATCH", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "PATCH", Path, O, Out>
   patch<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "PATCH", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "PATCH", Path>
   patch(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("PATCH", path, a, b)
   }
@@ -449,16 +470,16 @@ export class Hyper<
   delete<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "DELETE", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "DELETE", Path, undefined, Out>
   delete<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "DELETE", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "DELETE", Path, O, Out>
   delete<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "DELETE", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "DELETE", Path>
   delete(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("DELETE", path, a, b)
   }
@@ -466,16 +487,16 @@ export class Hyper<
   head<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "HEAD", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "HEAD", Path, undefined, Out>
   head<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "HEAD", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "HEAD", Path, O, Out>
   head<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "HEAD", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "HEAD", Path>
   head(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("HEAD", path, a, b)
   }
@@ -483,7 +504,7 @@ export class Hyper<
   options<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "OPTIONS", Path, undefined, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "OPTIONS", Path, undefined, Out>
   options<
     Path extends string,
     const O extends RouteOpts,
@@ -492,11 +513,11 @@ export class Hyper<
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithVerb<Ctx, Routes, Prefix, "OPTIONS", Path, O, Out>
+  ): WithVerb<Ctx, Routes, Prefix, AppErrs, "OPTIONS", Path, O, Out>
   options<Path extends string>(
     path: Path,
     body: string,
-  ): WithStaticVerb<Ctx, Routes, Prefix, "OPTIONS", Path>
+  ): WithStaticVerb<Ctx, Routes, Prefix, AppErrs, "OPTIONS", Path>
   options(path: string, a: unknown, b?: unknown): unknown {
     return this.#addRoute("OPTIONS", path, a, b)
   }
@@ -505,13 +526,16 @@ export class Hyper<
   all<Path extends string, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     handler: VerbHandler<Path, undefined, Ctx, Out>,
-  ): WithAllVerbs<Ctx, Routes, Prefix, Path, undefined, Out>
+  ): WithAllVerbs<Ctx, Routes, Prefix, AppErrs, Path, undefined, Out>
   all<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
     path: Path,
     opts: O,
     handler: VerbHandler<Path, O, Ctx, Out>,
-  ): WithAllVerbs<Ctx, Routes, Prefix, Path, O, Out>
-  all<Path extends string>(path: Path, body: string): WithAllStaticVerbs<Ctx, Routes, Prefix, Path>
+  ): WithAllVerbs<Ctx, Routes, Prefix, AppErrs, Path, O, Out>
+  all<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithAllStaticVerbs<Ctx, Routes, Prefix, AppErrs, Path>
   all(path: string, a: unknown, b?: unknown): unknown {
     for (const method of ALL_HTTP_METHODS) {
       this.#addRoute(method, path, a, b)
@@ -594,7 +618,8 @@ export class Hyper<
         WsServerMsg<R, Out>
       >
     >,
-    Prefix
+    Prefix,
+    AppErrs
   > {
     this.#invalidate()
     const fullPath = joinPaths(this.#prefix, path)
@@ -674,50 +699,89 @@ export class Hyper<
           WsServerMsg<R, Out>
         >
       >,
-      Prefix
+      Prefix,
+      AppErrs
     >
   }
 
   router<const T extends PlainRouterConfig>(
     cfg: T,
-  ): Hyper<Ctx, MergeRouteMaps<Routes, RoutesFromPlainRouter<T, Prefix>>, Prefix> {
+  ): Hyper<
+    Ctx,
+    MergeRouteMaps<Routes, AttachErrorsToRouteMap<RoutesFromPlainRouter<T, Prefix>, AppErrs>>,
+    Prefix,
+    AppErrs
+  > {
     this.#invalidate()
     return this.#useRoutes(flattenPlainRouter(cfg, "")) as unknown as Hyper<
       Ctx,
-      MergeRouteMaps<Routes, RoutesFromPlainRouter<T, Prefix>>,
-      Prefix
+      MergeRouteMaps<Routes, AttachErrorsToRouteMap<RoutesFromPlainRouter<T, Prefix>, AppErrs>>,
+      Prefix,
+      AppErrs
     >
   }
 
-  use(mw: Middleware): this
-  use<Added extends object>(ext: HyperContextExtension<Added>): Hyper<Ctx & Added, Routes, Prefix>
-  use<Out extends HyperBuilderLike>(ext: (app: Hyper<Ctx, Routes, Prefix>) => Out): Out
-  use<SubCtx extends AppContext, SubRoutes extends RouteMap, SubPrefix extends string>(
-    sub: Hyper<SubCtx, SubRoutes, SubPrefix>,
-  ): Hyper<Ctx, MergeRouteMaps<Routes, PrefixRoutes<Prefix, SubRoutes>>, Prefix>
+  use<Mw extends Middleware>(mw: Mw): Hyper<Ctx, Routes, Prefix, AppErrs | MiddlewareErrors<Mw>>
+  use<Added extends object>(
+    ext: HyperContextExtension<Added>,
+  ): Hyper<Ctx & Added, Routes, Prefix, AppErrs>
+  use<Out extends HyperBuilderLike>(ext: (app: Hyper<Ctx, Routes, Prefix, AppErrs>) => Out): Out
+  use<
+    SubCtx extends AppContext,
+    SubRoutes extends RouteMap,
+    SubPrefix extends string,
+    SubErrs = never,
+  >(
+    sub: Hyper<SubCtx, SubRoutes, SubPrefix, SubErrs>,
+  ): Hyper<
+    Ctx,
+    MergeRouteMaps<Routes, AttachErrorsToRouteMap<PrefixRoutes<Prefix, SubRoutes>, AppErrs>>,
+    Prefix,
+    AppErrs
+  >
   use<
     MountPrefix extends string,
     SubCtx extends AppContext,
     SubRoutes extends RouteMap,
     SubPrefix extends string,
+    SubErrs = never,
   >(
     prefix: MountPrefix,
-    sub: Hyper<SubCtx, SubRoutes, SubPrefix>,
+    sub: Hyper<SubCtx, SubRoutes, SubPrefix, SubErrs>,
   ): Hyper<
     Ctx,
-    MergeRouteMaps<Routes, PrefixRoutes<JoinPath<Prefix, MountPrefix>, SubRoutes>>,
-    Prefix
+    MergeRouteMaps<
+      Routes,
+      AttachErrorsToRouteMap<PrefixRoutes<JoinPath<Prefix, MountPrefix>, SubRoutes>, AppErrs>
+    >,
+    Prefix,
+    AppErrs
   >
   use(prefix: string, sub: HyperBuilderLike): this
   use<GRoutes extends RouteMap>(
     group: GroupBuilderLike<GRoutes>,
-  ): Hyper<Ctx, MergeRouteMaps<Routes, PrefixRoutes<Prefix, GRoutes>>, Prefix>
+  ): Hyper<
+    Ctx,
+    MergeRouteMaps<Routes, AttachErrorsToRouteMap<PrefixRoutes<Prefix, GRoutes>, AppErrs>>,
+    Prefix,
+    AppErrs
+  >
   use<R extends Route>(
     route: R,
-  ): Hyper<Ctx, MergeRouteMaps<Routes, RoutesFromTypedRoute<R, Prefix>>, Prefix>
+  ): Hyper<
+    Ctx,
+    MergeRouteMaps<Routes, AttachErrorsToRouteMap<RoutesFromTypedRoute<R, Prefix>, AppErrs>>,
+    Prefix,
+    AppErrs
+  >
   use<const R extends readonly Route[]>(
     routes: R,
-  ): Hyper<Ctx, MergeRouteMaps<Routes, RoutesFromRouteArray<R, Prefix>>, Prefix>
+  ): Hyper<
+    Ctx,
+    MergeRouteMaps<Routes, AttachErrorsToRouteMap<RoutesFromRouteArray<R, Prefix>, AppErrs>>,
+    Prefix,
+    AppErrs
+  >
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
     if (arg2 === undefined && isPluginExtension(arg1)) return arg1(this)
@@ -762,10 +826,10 @@ export class Hyper<
   /** Attach static context constructed once at boot (widens `Ctx` for downstream routes). */
   decorate<A extends object>(
     factory: (env?: unknown) => A | Promise<A>,
-  ): Hyper<Ctx & Readonly<A>, Routes, Prefix> {
+  ): Hyper<Ctx & Readonly<A>, Routes, Prefix, AppErrs> {
     this.#invalidate()
     this.#plugins.push(decorate(factory))
-    return this as unknown as Hyper<Ctx & Readonly<A>, Routes, Prefix>
+    return this as unknown as Hyper<Ctx & Readonly<A>, Routes, Prefix, AppErrs>
   }
 
   /** Attach per-request context derivation run before route handlers (widens `Ctx`). */
@@ -775,10 +839,10 @@ export class Hyper<
       readonly env?: unknown
       readonly req: Request
     }) => A | Promise<A>,
-  ): Hyper<Ctx & Readonly<A>, Routes, Prefix> {
+  ): Hyper<Ctx & Readonly<A>, Routes, Prefix, AppErrs> {
     this.#invalidate()
     this.#plugins.push(derive(factory))
-    return this as unknown as Hyper<Ctx & Readonly<A>, Routes, Prefix>
+    return this as unknown as Hyper<Ctx & Readonly<A>, Routes, Prefix, AppErrs>
   }
 
   /** Declare env schema parsed at boot; replaces any prior `.env()` configuration. */
@@ -938,19 +1002,7 @@ export class Hyper<
     ) => HandlerReturn | Promise<HandlerReturn>
 
     let builder: RouteBuilder = this.#verbBuilder(method, fullPath, opts?.rawBody === true)
-    if (opts) {
-      if (opts.params) builder = builder.params(opts.params)
-      if (opts.query) builder = builder.query(opts.query)
-      if (opts.body) builder = builder.body(opts.body)
-      if (opts.headers) builder = builder.headers(opts.headers)
-      if (opts.meta) builder = builder.meta(opts.meta)
-      if (opts.responses) builder = builder.responses(opts.responses)
-      if (opts.bodyLimitBytes !== undefined) builder = builder.bodyLimit(opts.bodyLimitBytes)
-      if (opts.rawBody) builder = builder.rawBody()
-      if (opts.throws) builder = builder.throws(opts.throws)
-      if (opts.errors) builder = builder.errors(opts.errors)
-      if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
-    }
+    if (opts) builder = applyRouteOpts(builder, opts)
 
     // Instance middleware wraps route middleware so app-wide guards run before route-level middleware.
     const builtRoute = builder.handle(handler)
@@ -1043,7 +1095,7 @@ function isHyperBuilderLike(x: unknown): x is HyperBuilderLike {
 
 function isPluginExtension(
   x: unknown,
-): x is HyperPluginExtension<Hyper<AppContext, RouteMap, string>, unknown> {
+): x is HyperPluginExtension<Hyper<AppContext, RouteMap, string, unknown>, unknown> {
   return (
     typeof x === "function" &&
     HYPER_PLUGIN_EXTEND in x &&

@@ -27,6 +27,35 @@ export type Middleware<C = AppContext, I = unknown> = (
   args: MiddlewareArgs<C, I>,
 ) => Promise<HandlerReturn> | HandlerReturn
 
+/** Structured error payload shape produced by Hyper error envelopes and auth middleware. */
+export interface HyperErrorPayload<S extends number = number, C extends string = string> {
+  readonly status: S
+  readonly code: C
+  readonly message: string
+  readonly why?: string
+  readonly fix?: string
+  readonly details?: unknown
+}
+
+/**
+ * Middleware carrying a compile-time union of `TypedResponse<S, B>` errors it may emit.
+ * Zero runtime cost; structurally assignable to `Middleware<C, I>` everywhere.
+ */
+export interface TypedMiddleware<Errs = never, C = AppContext, I = unknown> extends Middleware<
+  C,
+  I
+> {
+  readonly __hyperErrors?: Errs
+}
+
+/** Canonical tags for built-in authentication middleware (shared by OpenAPI, MCP, and audits). */
+export const AUTH_MIDDLEWARE_TAGS: readonly string[] = [
+  "@hyper/auth",
+  "@hyper/auth-jwt",
+  "@hyper/api-key",
+  "@hyper/basic-auth",
+]
+
 export type ChainRunner = (
   args: Omit<MiddlewareArgs, "next">,
   base: () => Promise<HandlerReturn> | HandlerReturn,

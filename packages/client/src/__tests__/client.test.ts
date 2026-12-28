@@ -6,6 +6,7 @@ import { applyPathParams, createClient, routerToClient } from "../client.ts"
 import { generateClient } from "../codegen.ts"
 import { schemaToTs } from "../schema-to-ts.ts"
 import { queryOptions } from "../tanstack-query.ts"
+import { fetchTransport } from "../transport.ts"
 import type { Transport } from "../types.ts"
 
 function appAsTransport(a: ReturnType<typeof app>, baseUrl = "http://local"): Transport {
@@ -367,5 +368,146 @@ team.size
         required: "not-an-array",
       }),
     ).toBe('{ "a"?: string }')
+    expect(schemaToTs({ type: "string", format: "binary" })).toBe("Blob | File")
+    expect(schemaToTs({ contentEncoding: "binary" })).toBe("Blob | File")
+    expect(
+      schemaToTs({
+        $ref: "#/components/schemas/Item",
+        components: {
+          schemas: {
+            Item: { type: "object", properties: { id: { type: "string" } }, required: ["id"] },
+          },
+        },
+      }),
+    ).toBe('{ "id": string }')
+  })
+
+  test("extractError parses RFC 9457 problem+json responses while preserving custom fields", async () => {
+    const problemApp = new Hyper()
+      .get(
+        "/fail",
+        () =>
+          new Response(
+            JSON.stringify({
+              type: "https://example.com/probs/out-of-credit",
+              title: "You do not have enough credit.",
+              detail: "Your current balance is 30, but that costs 50.",
+              instance: "/account/12345/msgs/abc",
+              balance: 30,
+            }),
+            {
+              status: 403,
+              headers: { "content-type": "application/problem+json" },
+            },
+          ),
+      )
+      .build()
+
+    const c = createClient(
+      fetchTransport({
+        baseUrl: "http://local",
+        fetch: (input, init) => problemApp.fetch(new Request(input, init)),
+      }),
+    )
+    let caught: unknown
+    try {
+      await c.call({ method: "GET", path: "/fail" })
+    } catch (e) {
+      caught = e
+    }
+    expect(caught).toMatchObject({
+      status: 403,
+      message: "You do not have enough credit.",
+      why: "Your current balance is 30, but that costs 50.",
+      type: "https://example.com/probs/out-of-credit",
+      balance: 30,
+    })
+  })
+
+  test("generated client narrows typed .throws() error schemas and typed params/headers", async () => {
+    const errApp = new Hyper()
+      .post(
+        "/orders/:id",
+        {
+          meta: { name: "orders.update" },
+          params: jsonSchema({
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+          }),
+          headers: jsonSchema({
+            type: "object",
+            properties: { "x-idempotency-key": { type: "string" } },
+            required: ["x-idempotency-key"],
+          }),
+          throws: {
+            409: jsonSchema({
+              type: "object",
+              properties: {
+                code: { const: "order_locked" },
+                lockedBy: { type: "string" },
+              },
+              required: ["code", "lockedBy"],
+            }),
+          },
+          responses: {
+            200: jsonSchema({
+              type: "object",
+              properties: { ok: { const: true } },
+              required: ["ok"],
+            }),
+          },
+        },
+        ({ params }) =>
+          params.id === "locked"
+            ? new Response(
+                JSON.stringify({
+                  code: "order_locked",
+                  message: "Order locked",
+                  lockedBy: "alice",
+                }),
+                { status: 409, headers: { "content-type": "application/json" } },
+              )
+            : ok({ ok: true as const }),
+      )
+      .build()
+
+    const dir = mkdtempSync(join(import.meta.dir, "generated-"))
+    try {
+      const out = generateClient({ manifest: toClientManifest(errApp), resultTypes: true })
+      await Bun.write(join(dir, "client.js"), out.runtime)
+      await Bun.write(join(dir, "client.d.ts"), out.declaration)
+      await Bun.write(
+        join(dir, "check.ts"),
+        `import { api } from "./client"
+const res = await api.orders.update({
+  params: { id: "locked" },
+  headers: { "x-idempotency-key": "k1" },
+})
+if (!res.ok && res.error.status === 409) {
+  const lockedBy: string = res.error.lockedBy
+  void lockedBy
+}
+`,
+      )
+      const tsc = Bun.spawnSync(["bun", "check", "--no-script", join(dir, "check.ts")], {
+        cwd: join(import.meta.dir, "../.."),
+        stderr: "pipe",
+      })
+      expect(tsc.stdout.toString() + tsc.stderr.toString()).toContain("No type errors")
+
+      const mod = (await import(join(dir, "client.js"))) as Generated
+      const client = mod.build({ transport: appAsTransport(errApp) })
+      const errRes = await client.orders.update({
+        params: { id: "locked" },
+        headers: { "x-idempotency-key": "k1" },
+      })
+      expect(errRes).toMatchObject({
+        ok: false,
+        error: { status: 409, code: "order_locked", lockedBy: "alice" },
+      })
+    } finally {
+      rmSync(dir, { recursive: true })
+    }
   })
 })

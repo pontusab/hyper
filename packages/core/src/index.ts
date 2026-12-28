@@ -33,9 +33,12 @@ export type {
 // Runtime
 export { app } from "./runtime/app.ts"
 export {
+  AUTH_MIDDLEWARE_TAGS,
   type ChainRunner,
+  type HyperErrorPayload,
   type Middleware,
   type MiddlewareArgs,
+  type TypedMiddleware,
   applyMiddleware,
   compileChain,
   middlewareTag,
@@ -69,6 +72,15 @@ export {
   type VerbHandler,
   type WsRouteDef,
 } from "./routing/hyper.ts"
+export type {
+  AttachErrorsToRouteMap,
+  MergeRespMaps,
+  MiddlewareErrors,
+  MiddlewareListErrors,
+  ResolveRouteOutput,
+  RouteOptsErrors,
+} from "./routing/route-map.ts"
+export { unwrapComposedSchemas } from "./routing/group-guard.ts"
 export {
   RouteBuilder,
   type BuilderState,
@@ -177,6 +189,7 @@ export {
 } from "./security/defaults.ts"
 export { type HyperErrorInit, HyperError, asHyperError, createError } from "./security/error.ts"
 export {
+  ERROR_FORMAT_SYMBOL,
   type ErrorFormatter,
   type ProblemInit,
   type ProblemJsonOptions,

@@ -124,6 +124,9 @@ function toJson(schema: ZodLike): JsonSchema {
       const options = (def as { options: readonly ZodLike[] }).options
       return { anyOf: options.map(toJson) }
     }
+    case "ZodFile":
+    case "file":
+      return { type: "string", format: "binary", contentEncoding: "binary" }
     default:
       return {}
   }

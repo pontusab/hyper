@@ -11,7 +11,15 @@
  */
 
 import { HyperError, RouteBuilder, applyMiddleware, isThenable, tagMiddleware } from "@hyper/core"
-import type { AppContext, HyperPlugin, Middleware, MiddlewareArgs } from "@hyper/core"
+import type {
+  AppContext,
+  HyperErrorPayload,
+  HyperPlugin,
+  Middleware,
+  MiddlewareArgs,
+  TypedMiddleware,
+  TypedResponse,
+} from "@hyper/core"
 import { type JwksOptions, JwksUnavailableError, compileJwksVerifier } from "./jwks.ts"
 import { JwtError, type JwtPayload, type VerifyOptions, compileJwtVerifier } from "./jwt.ts"
 
@@ -81,7 +89,9 @@ function getUnauthInit(): ResponseInit {
   })
 }
 
-export function authJwt(config: AuthJwtConfig): Middleware {
+export function authJwt(
+  config: AuthJwtConfig,
+): TypedMiddleware<TypedResponse<401, HyperErrorPayload<401, string>>> {
   const extract = config.extract ?? defaultExtract
   const verifier = compileVerifier(config)
   const loadUser = config.loadUser

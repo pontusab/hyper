@@ -55,21 +55,30 @@ Wire response emitted to clients:
 | `details` | `Record<string, unknown>` | Yes          | Structured metadata (secrets are redacted in logs).                       |
 | `cause`   | `unknown`                 | **No**       | Preserved on `Error.cause` for server logs, stripped from HTTP responses. |
 
-## Declaring route error contracts with `.throws()`
+## Declaring route error contracts with `.throws()` and guards
 
-On `route.<verb>` builders, declare expected error statuses with `.throws()` so OpenAPI specs and generated clients include typed error branches:
+Declare expected error statuses with `.throws()` on `route.<verb>` builders, `Hyper` verb options, or `group().guard({ throws })`. Hyper flows those error types — together with built-in auth/CSRF middleware errors (`requireSession()`, `authJwt()`, `apiKey()`, `basicAuth()`, `csrfGuard()`) — end-to-end into `RouteMap`, `createRpcClient({ resultTypes: true })`, `hyper client --result-types`, OpenAPI specs, and MCP manifests with zero hot-path overhead:
 
 ```ts title="src/routes/users.ts"
-import { ok, route } from "@hyper/core"
+import { Hyper, group, notFound, ok } from "@hyper/core"
 import * as v from "valibot"
 
-export const getUser = route
-  .get("/users/:id")
-  .throws({
-    404: v.object({ code: v.literal("user_not_found"), message: v.string() }),
+const NotFound = v.object({ code: v.literal("user_not_found"), id: v.string() })
+const Forbidden = v.object({ code: v.literal("forbidden"), message: v.string() })
+
+const admin = group("/admin")
+  .guard({ throws: { 403: Forbidden } })
+  .get("/users/:id", { throws: { 404: NotFound } }, ({ params }) => {
+    if (params.id === "0") {
+      return notFound({ code: "user_not_found" as const, id: params.id })
+    }
+    return ok({ id: params.id })
   })
-  .handle(({ params }) => ok({ id: params.id }))
+
+export const api = new Hyper().use(admin)
 ```
+
+Returned 4xx/5xx responses (such as `notFound(...)`) carry your exact declared payload shape, while thrown `HyperError`s are serialized by Hyper's error boundary (or your custom `formatError`). Enable opt-in runtime enforcement with `validateResponses()` from `@hyper/core` to validate and strip unknown keys from both `.responses()` and returned `.throws()` JSON responses.
 
 ## Unknown paths and methods
 

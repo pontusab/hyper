@@ -59,9 +59,10 @@ const makeNode = <T extends RouteLike>(): TrieNode<T> => ({
   slots: null,
 })
 
-// Synchronous single-slot miss flag: `walk()` never yields, so this avoids
-// allocating a `{ route, params, sawOtherMethod }` wrapper on every 404.
+// Synchronous single-slot flags: `walk()` never yields, so this avoids
+// allocating result wrappers or per-request closures on every dynamic match/404.
 let lastWalkSawAnySlot = false
+let lastWalkHadParams = false
 
 /** True if the immediately preceding `findDynamic()` miss saw another verb at the same path. */
 export const lastRouterMissSawOtherMethod = (): boolean => lastWalkSawAnySlot
@@ -180,10 +181,12 @@ export class Router<T extends RouteLike = Route> {
   }
 }
 
-export const isBunNativePath = (path: string): boolean =>
-  splitPath(path).every(
+export const isBunNativePath = (path: string): boolean => {
+  if (path.indexOf("*") === -1 && path.indexOf(":") === -1) return true
+  return splitPath(path).every(
     (s) => s.charCodeAt(0) !== 42 && (s.indexOf(":") === -1 || PURE_PARAM_RE.test(s)),
   )
+}
 
 interface SegmentShape {
   readonly rank: 0 | 1 | 2 | 3
@@ -268,11 +271,9 @@ function walk<T extends RouteLike>(
     return hit === null ? null : { route: hit, params: EMPTY_PARAMS }
   }
   const params: Record<string, string> = {}
-  let hasParams = false
-  const hit = walkNode(root, pathname, len, start, method, params, () => {
-    hasParams = true
-  })
-  return hit === null ? null : { route: hit, params: hasParams ? params : EMPTY_PARAMS }
+  lastWalkHadParams = false
+  const hit = walkNode(root, pathname, len, start, method, params)
+  return hit === null ? null : { route: hit, params: lastWalkHadParams ? params : EMPTY_PARAMS }
 }
 
 function restoreParam(params: Record<string, string>, name: string, prev: string | undefined) {
@@ -287,7 +288,6 @@ function walkNode<T extends RouteLike>(
   i: number,
   method: string,
   params: Record<string, string>,
-  markParam: () => void,
 ): T | null {
   if (i > len) {
     if (node.slots === null) return null
@@ -300,34 +300,46 @@ function walkNode<T extends RouteLike>(
 
   const stat = node.statics?.get(seg)
   if (stat !== undefined) {
-    const r = walkNode(stat, pathname, len, next, method, params, markParam)
+    const r = walkNode(stat, pathname, len, next, method, params)
     if (r !== null) return r
   }
   if (node.mixed !== null) {
     for (const mp of node.mixed) {
       const m = mp.regex.exec(seg)
       if (m === null) continue
-      const saved: Array<[string, string | undefined]> = []
-      for (let k = 0; k < mp.names.length; k++) {
-        const name = mp.names[k]!
-        saved.push([name, Object.hasOwn(params, name) ? params[name] : undefined])
-        params[name] = m[k + 1] === undefined ? "" : decodeSeg(m[k + 1]!)
+      if (mp.names.length === 1) {
+        const name = mp.names[0]!
+        const prev = Object.hasOwn(params, name) ? params[name] : undefined
+        params[name] = m[1] === undefined ? "" : decodeSeg(m[1])
+        const r = walkNode(mp.node, pathname, len, next, method, params)
+        if (r !== null) {
+          lastWalkHadParams = true
+          return r
+        }
+        restoreParam(params, name, prev)
+      } else {
+        const saved: Array<[string, string | undefined]> = []
+        for (let k = 0; k < mp.names.length; k++) {
+          const name = mp.names[k]!
+          saved.push([name, Object.hasOwn(params, name) ? params[name] : undefined])
+          params[name] = m[k + 1] === undefined ? "" : decodeSeg(m[k + 1]!)
+        }
+        const r = walkNode(mp.node, pathname, len, next, method, params)
+        if (r !== null) {
+          lastWalkHadParams = true
+          return r
+        }
+        for (const [name, prev] of saved) restoreParam(params, name, prev)
       }
-      const r = walkNode(mp.node, pathname, len, next, method, params, markParam)
-      if (r !== null) {
-        markParam()
-        return r
-      }
-      for (const [name, prev] of saved) restoreParam(params, name, prev)
     }
   }
   if (node.param !== null && seg !== "") {
     const { name, node: child } = node.param
     const prev = Object.hasOwn(params, name) ? params[name] : undefined
     params[name] = decodeSeg(seg)
-    const r = walkNode(child, pathname, len, next, method, params, markParam)
+    const r = walkNode(child, pathname, len, next, method, params)
     if (r !== null) {
-      markParam()
+      lastWalkHadParams = true
       return r
     }
     restoreParam(params, name, prev)
@@ -337,7 +349,7 @@ function walkNode<T extends RouteLike>(
     const r = slotFor(node.wild.slots, method)
     if (r !== null) {
       params["*"] = decodeSeg(pathname.slice(i))
-      markParam()
+      lastWalkHadParams = true
       return r
     }
   }

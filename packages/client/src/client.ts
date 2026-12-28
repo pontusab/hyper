@@ -547,12 +547,12 @@ function extractError(data: unknown, status: number): HyperRpcError {
     bodyKeys.length === 1 && nested !== null && typeof nested === "object" && !Array.isArray(nested)
   const e = (isErrorEnvelope ? nested : body) as Record<string, unknown>
   const text = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
-  const why = text(e.why)
+  const why = text(e.why) ?? text(e.detail)
   const fix = text(e.fix)
   const out: Record<string, unknown> = {
     status,
     code: text(e.code) ?? text(nested) ?? "unknown",
-    message: text(e.message) ?? `HTTP ${status}`,
+    message: text(e.message) ?? text(e.title) ?? `HTTP ${status}`,
     ...(why !== undefined && { why }),
     ...(fix !== undefined && { fix }),
     ...(e.details !== undefined && { details: e.details }),

@@ -577,6 +577,34 @@ function fastJsonPost(
     : p
 }
 
+interface JsonPostErrorResponders {
+  readonly badHttp: (err: unknown) => Response
+  readonly badHttps: (err: unknown) => Response
+  readonly mapBodyErr: (err: unknown) => Response
+}
+
+let jsonPostResponders: WeakMap<RuntimeConfig, JsonPostErrorResponders> | undefined
+
+function getJsonPostResponders(rt: RuntimeConfig): JsonPostErrorResponders {
+  const map = (jsonPostResponders ??= new WeakMap())
+  let cached = map.get(rt)
+  if (cached === undefined) {
+    cached = {
+      badHttp: (err: unknown): Response => handleErrorSync(mapJsonReadError(err), false, rt),
+      badHttps: (err: unknown): Response => handleErrorSync(mapJsonReadError(err), true, rt),
+      mapBodyErr: (e: unknown): Response =>
+        handleErrorSync(
+          e instanceof PrototypePollutionError ? protoToHyperError(e) : e,
+          false,
+          rt,
+          false,
+        ),
+    }
+    map.set(rt, cached)
+  }
+  return cached
+}
+
 /**
  * Pure-input Bun native JSON POST/PUT/PATCH fast path for `({ body }) => ...` and
  * `({ params, body }) => ...` handlers: skips `RequestContext` and, for body-only
@@ -592,6 +620,7 @@ function compilePureJsonPost(
   textInitHttp: ResponseInit | undefined,
   jsonInitHttp: ResponseInit | undefined,
   badHttp: (err: unknown) => Response,
+  mapBodyErr: (err: unknown) => Response,
   dispatchWithScope: (
     cr: PreparedRoute,
     params: Record<string, string>,
@@ -609,14 +638,6 @@ function compilePureJsonPost(
   const callBody = cr.handler as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
   const includeParams = (shape & HANDLER_PARAMS) !== 0
   const needParams = isParam && includeParams
-
-  const mapBodyErr = (e: unknown): Response =>
-    handleErrorSync(
-      e instanceof PrototypePollutionError ? protoToHyperError(e) : e,
-      false,
-      rt,
-      false,
-    )
 
   const emitPure = (
     body: unknown,
@@ -758,6 +779,27 @@ function compileJsonPost(
   const checkOverride = rt.rejectMethodOverride
   const textInitHttp = useHeaders ? initSecureText200(false) : undefined
   const jsonInitHttp = useHeaders ? initSecureJson200(false) : undefined
+  const { badHttp, badHttps, mapBodyErr } = getJsonPostResponders(rt)
+
+  // Check the zero-RequestContext fast path BEFORE allocating invokeDirect/runParsed closures.
+  if (warmBooted !== null && !rt.checkUrl && timeoutMs === 0 && noRouteHeaders) {
+    const shape = classifyHandler(fn)
+    if (shape === HANDLER_BODY || shape === (HANDLER_PARAMS | HANDLER_BODY)) {
+      return compilePureJsonPost(
+        cr,
+        rt,
+        bodyStandard,
+        isParam,
+        shape,
+        warmBooted,
+        textInitHttp,
+        jsonInitHttp,
+        badHttp,
+        mapBodyErr,
+        dispatchWithScope,
+      )
+    }
+  }
 
   const invokeDirect = (
     body: unknown,
@@ -837,26 +879,7 @@ function compileJsonPost(
     }
   }
 
-  const badHttp = (err: unknown): Response => handleErrorSync(mapJsonReadError(err), false, rt)
-  const badHttps = (err: unknown): Response => handleErrorSync(mapJsonReadError(err), true, rt)
-
   if (warmBooted !== null && !rt.checkUrl && timeoutMs === 0) {
-    const shape = noRouteHeaders ? classifyHandler(fn) : -1
-    if (shape === HANDLER_BODY || shape === (HANDLER_PARAMS | HANDLER_BODY)) {
-      return compilePureJsonPost(
-        cr,
-        rt,
-        bodyStandard,
-        isParam,
-        shape,
-        warmBooted,
-        textInitHttp,
-        jsonInitHttp,
-        badHttp,
-        dispatchWithScope,
-      )
-    }
-
     const staticCtx = warmBooted.staticCtx
     return (req: Request, server?: unknown): Response | Promise<Response> => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)

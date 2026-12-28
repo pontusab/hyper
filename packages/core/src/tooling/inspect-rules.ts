@@ -5,6 +5,7 @@
  * so both surfaces emit identical, security-safe optimization hints and guardrails.
  */
 
+import { AUTH_MIDDLEWARE_TAGS } from "../runtime/middleware.ts"
 import { isBunNativePath } from "../runtime/router.ts"
 import type { AppPerfFinding, AppPerfProfile, RoutePerfTier } from "./inspect.ts"
 
@@ -48,26 +49,11 @@ const EXPENSIVE_AFTER_CHEAP_GUARDS: ReadonlyArray<{
 }> = [
   {
     expensive: "@hyper/compress",
-    guards: [
-      "@hyper/ip-filter",
-      "@hyper/rate-limit",
-      "@hyper/auth",
-      "@hyper/auth-jwt",
-      "@hyper/api-key",
-      "@hyper/basic-auth",
-      "@hyper/session",
-    ],
+    guards: ["@hyper/ip-filter", "@hyper/rate-limit", ...AUTH_MIDDLEWARE_TAGS, "@hyper/session"],
   },
   {
     expensive: "@hyper/etag",
-    guards: [
-      "@hyper/ip-filter",
-      "@hyper/rate-limit",
-      "@hyper/auth",
-      "@hyper/auth-jwt",
-      "@hyper/api-key",
-      "@hyper/basic-auth",
-    ],
+    guards: ["@hyper/ip-filter", "@hyper/rate-limit", ...AUTH_MIDDLEWARE_TAGS],
   },
 ]
 

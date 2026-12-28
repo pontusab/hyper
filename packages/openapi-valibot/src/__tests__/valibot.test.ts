@@ -205,4 +205,12 @@ describe("real Valibot schemas", () => {
     }
     expect(json(schema)).toEqual({ type: "string" })
   })
+
+  test("converts v.file(), v.blob(), and v.instance(File) to binary JSON Schema", () => {
+    const expected = { type: "string", format: "binary", contentEncoding: "binary" }
+    expect(json(v.file())).toEqual(expected)
+    expect(json(v.blob())).toEqual(expected)
+    expect(json(v.instance(File))).toEqual(expected)
+    expect(json(v.instance(Blob))).toEqual(expected)
+  })
 })

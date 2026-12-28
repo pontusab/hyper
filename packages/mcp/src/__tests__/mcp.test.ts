@@ -866,4 +866,74 @@ describe("@hyper/mcp OAuth 2.1 Resource Server (RFC 9728 / 8707 / 6750)", () => 
     // Clean -32601 unknown tool instead of -32603 unhandled TypeError.
     expect(body.error?.code).toBe(-32601)
   })
+
+  test("tools/list includes outputSchema from 2xx object responses and preserves HyperError data on -32602", async () => {
+    const outSchema = {
+      "~standard": {
+        version: 1 as const,
+        vendor: "test",
+        validate: (v: unknown) => ({ value: v }),
+        jsonSchema: {
+          input: () => ({
+            type: "object",
+            properties: { id: { type: "string" } },
+            required: ["id"],
+          }),
+          output: () => ({
+            type: "object",
+            properties: { id: { type: "string" }, total: { type: "number" } },
+            required: ["id", "total"],
+          }),
+        },
+      },
+    }
+    const a = new Hyper()
+      .get(
+        "/orders/:id",
+        {
+          meta: { name: "orders.get", mcp: { description: "Fetch an order" } },
+          responses: { 200: outSchema },
+          throws: { 404: outSchema },
+        },
+        ({ params }) => ({ id: params.id, total: 99 }),
+      )
+      .build()
+    const srv = mcpServer(a)
+
+    const listRes = await srv.handle(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+      }),
+    )
+    const listBody = (await listRes.json()) as {
+      result: { tools: Array<{ name: string; outputSchema?: Record<string, unknown> }> }
+    }
+    expect(listBody.result.tools[0]?.outputSchema).toEqual({
+      type: "object",
+      properties: { id: { type: "string" }, total: { type: "number" } },
+      required: ["id", "total"],
+    })
+    expect(srv.manifest.tools[0]?.throws).toEqual([404])
+
+    // Missing required path param throws HyperError in invoke -> JSON-RPC -32602 with structured data
+    const badRes = await srv.handle(
+      new Request("http://localhost/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: { name: "orders.get", arguments: {} },
+        }),
+      }),
+    )
+    const badBody = (await badRes.json()) as {
+      error?: { code: number; message: string; data?: { code?: string } }
+    }
+    expect(badBody.error?.code).toBe(-32602)
+    expect(badBody.error?.data?.code).toBeDefined()
+  })
 })

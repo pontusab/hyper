@@ -67,15 +67,15 @@ export interface DrainableServer {
   close(drain?: boolean, drainLimitMs?: number): Promise<void>
 }
 
-const activeServers = new Map<DrainableServer, number>()
+let activeServers: Map<DrainableServer, number> | undefined
 let drainInstalled = false
 
 function installDrainHandlersOnce(): void {
   if (drainInstalled) return
   drainInstalled = true
   const shutdown = (signal: string): void => {
-    const entries = [...activeServers.entries()]
-    activeServers.clear()
+    const entries = activeServers ? [...activeServers.entries()] : []
+    activeServers?.clear()
     Promise.allSettled(entries.map(([s, limit]) => s.close(true, limit))).finally(() => {
       process.exit(signal === "SIGINT" ? 130 : 143)
     })
@@ -138,7 +138,7 @@ export function startServer(
   }
 
   if (drainOn) {
-    activeServers.set(owner, opts.drainTimeoutMs ?? 9_000)
+    ;(activeServers ??= new Map()).set(owner, opts.drainTimeoutMs ?? 9_000)
     installDrainHandlersOnce()
   }
 
@@ -152,7 +152,7 @@ export async function stopServer(
   drainLimitMs?: number,
 ): Promise<void> {
   if (!server) return
-  activeServers.delete(owner)
+  activeServers?.delete(owner)
   const stopped = server.stop(!drain)
   if (drain && drainLimitMs !== undefined) {
     let limit: ReturnType<typeof setTimeout> | undefined

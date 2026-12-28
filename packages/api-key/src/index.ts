@@ -8,7 +8,14 @@
  */
 
 import { createHash, timingSafeEqual } from "node:crypto"
-import { type Middleware, isThenable, tagMiddleware } from "@hyper/core"
+import {
+  type HyperErrorPayload,
+  type Middleware,
+  type TypedMiddleware,
+  type TypedResponse,
+  isThenable,
+  tagMiddleware,
+} from "@hyper/core"
 
 export interface ApiKeyInfo {
   readonly id: string
@@ -111,7 +118,23 @@ function normalizeVerifyResult(res: ApiKeyInfo | boolean | null | undefined): Ap
   return typeof res === "object" ? res : { id: "verified" }
 }
 
-export function apiKey(config: ApiKeyConfig): Middleware {
+export function apiKey(
+  config: ApiKeyConfig & { readonly scopes: readonly string[] },
+): TypedMiddleware<
+  | TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
+  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>
+>
+export function apiKey(
+  config: ApiKeyConfig,
+): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
+>
+export function apiKey(
+  config: ApiKeyConfig,
+): TypedMiddleware<
+  | TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
+  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>
+> {
   if (config.keys === undefined && config.verify === undefined) {
     throw new Error(
       "@hyper/api-key: supply either `keys` or `verify`. " +

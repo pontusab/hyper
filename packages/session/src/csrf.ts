@@ -22,7 +22,10 @@
 import { randomBytes } from "node:crypto"
 import {
   type HandlerReturn,
+  type HyperErrorPayload,
   type Middleware,
+  type TypedMiddleware,
+  type TypedResponse,
   coerce,
   createError,
   isThenable,
@@ -47,7 +50,9 @@ export interface CsrfConfig {
 
 const DEFAULT_EXEMPT = ["GET", "HEAD", "OPTIONS"] as const
 
-export function csrfGuard(config: CsrfConfig = {}): Middleware {
+export function csrfGuard(
+  config: CsrfConfig = {},
+): TypedMiddleware<TypedResponse<403, HyperErrorPayload<403, "csrf_token_mismatch">>> {
   const cookieName = config.cookieName ?? "csrf"
   const headerName = (config.headerName ?? "x-csrf-token").toLowerCase()
   const sameSite = config.sameSite ?? "Lax"

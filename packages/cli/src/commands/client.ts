@@ -41,7 +41,12 @@ export async function runClient(args: ParsedArgs): Promise<number> {
     )
     return 2
   }
-  const baseUrl = typeof args.flags.baseUrl === "string" ? args.flags.baseUrl : ""
+  const baseUrl =
+    typeof args.flags.baseUrl === "string"
+      ? args.flags.baseUrl
+      : typeof args.flags["base-url"] === "string"
+        ? args.flags["base-url"]
+        : ""
   const manifest = core.toClientManifest(app, { converters: await loadInstalledConverters() })
   let result: { runtime: string; declaration: string }
   try {

@@ -4,8 +4,10 @@
 
 import { copyHeadersSafe } from "../http/response.ts"
 import { extractPathname } from "../http/url.ts"
-import { DEFAULT_RESPONSE_HEADERS } from "./defaults.ts"
 import type { HyperError } from "./error.ts"
+
+/** Symbol attached to built-in `ErrorFormatter`s (such as `problemJson()`) for tooling introspection. */
+export const ERROR_FORMAT_SYMBOL: unique symbol = Symbol.for("@hyper/core/error-format")
 
 const PROBLEM_CONTENT_TYPE = "application/problem+json; charset=utf-8"
 
@@ -14,7 +16,6 @@ let cachedProblemHeaders: Headers | null = null
 function getProblemHeaders(): Headers {
   return (cachedProblemHeaders ??= new Headers({
     "content-type": PROBLEM_CONTENT_TYPE,
-    ...DEFAULT_RESPONSE_HEADERS,
   }))
 }
 
@@ -74,7 +75,7 @@ function resolveTypeUri(code: string | undefined, typeBase: string | undefined):
 export function problemJson(options: ProblemJsonOptions = {}): ErrorFormatter {
   const { typeBase, includeInstance = true } = options
 
-  return (err: HyperError, req?: Request): Response => {
+  const formatter: ErrorFormatter = (err: HyperError, req?: Request): Response => {
     const body: Record<string, unknown> = {
       type: resolveTypeUri(err.code, typeBase),
       title: err.message || STATUS_TITLES[err.status] || "Error",
@@ -94,6 +95,10 @@ export function problemJson(options: ProblemJsonOptions = {}): ErrorFormatter {
       headers: getProblemHeaders(),
     })
   }
+
+  return Object.assign(formatter, {
+    [ERROR_FORMAT_SYMBOL]: "application/problem+json" as const,
+  })
 }
 
 /** Return-value helper for sending an RFC 9457 `application/problem+json` response from a handler. */

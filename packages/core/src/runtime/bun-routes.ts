@@ -72,14 +72,12 @@ function compileDirectHandler(
 ): BunRouteHandler {
   const fn = cr.handler
   const useHeaders = rt.useHeaders
-  const checkOverride = rt.rejectMethodOverride
-  const emitHstsPossible = rt.emitHsts
 
-  if (warmStaticCtx !== null && !checkOverride && !emitHstsPossible && cr.headers === null) {
+  if (warmStaticCtx !== null && !rt.checkUrl && cr.headers === null) {
     const textInit = useHeaders ? initSecureText200(false) : undefined
     const jsonInit = useHeaders ? initSecureJson200(false) : undefined
     const shape = classifyHandler(fn)
-    if (shape >= 0 && (shape & HANDLER_BODY) === 0) {
+    if (isDirectPureEligible(rt, cr, shape)) {
       const needParams = isParam && (shape & HANDLER_PARAMS) !== 0
       const needQuery = (shape & HANDLER_QUERY) !== 0
       const call0 = fn as () => HandlerReturn | Promise<HandlerReturn>

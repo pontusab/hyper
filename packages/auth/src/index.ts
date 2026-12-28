@@ -12,8 +12,11 @@ import {
   type Hyper,
   type HyperContextExtension,
   HyperError,
+  type HyperErrorPayload,
   type Middleware,
   type RouteMap,
+  type TypedMiddleware,
+  type TypedResponse,
   tagMiddleware,
 } from "@hyper/core"
 
@@ -96,7 +99,9 @@ export function authExtension<S extends object>(
 }
 
 /** Middleware that responds with `401` unless the caller is signed in. */
-export function requireSession(): Middleware {
+export function requireSession(): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, "unauthenticated">>
+> {
   const mw: Middleware = async ({ ctx, next }) => {
     const auth = (ctx as { auth?: unknown }).auth
     if (!(auth instanceof RequestAuth)) {

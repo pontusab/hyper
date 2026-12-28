@@ -51,60 +51,46 @@ export async function* parseSseStream<T = string>(
   let bufBytes = 0
   // Lines may end in \r\n, and a chunk may end between the two.
   let heldReturn = ""
+
+  const exceedsLimit = (s: string): boolean =>
+    s.length * 3 > maxEventBytes && encoder.encode(s).byteLength > maxEventBytes
+
+  const drainChunk = function* (chunk: string): Generator<ClientSseEvent<T>> {
+    buf += chunk
+    bufBytes += encoder.encode(chunk).byteLength
+    let idx = buf.indexOf("\n\n")
+    let drained = false
+    while (idx >= 0) {
+      drained = true
+      const raw = buf.slice(0, idx)
+      if (exceedsLimit(raw)) {
+        throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
+      }
+      buf = buf.slice(idx + 2)
+      const event = parseSseEvent<T>(raw, decodeJson)
+      if (event !== null) yield event
+      idx = buf.indexOf("\n\n")
+    }
+    if (drained) {
+      bufBytes = buf.length === 0 ? 0 : encoder.encode(buf).byteLength
+    }
+    if (bufBytes > maxEventBytes) {
+      throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
+    }
+  }
+
   try {
     while (true) {
       const { value, done } = await reader.read()
       if (done) {
         const tail = (heldReturn + decoder.decode()).replace(/\r\n?/g, "\n")
-        if (tail.length > 0) {
-          buf += tail
-          bufBytes += encoder.encode(tail).byteLength
-          let idx = buf.indexOf("\n\n")
-          let drained = false
-          while (idx >= 0) {
-            drained = true
-            const raw = buf.slice(0, idx)
-            if (encoder.encode(raw).byteLength > maxEventBytes) {
-              throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
-            }
-            buf = buf.slice(idx + 2)
-            const event = parseSseEvent<T>(raw, decodeJson)
-            if (event !== null) yield event
-            idx = buf.indexOf("\n\n")
-          }
-          if (drained) {
-            bufBytes = buf.length === 0 ? 0 : encoder.encode(buf).byteLength
-          }
-          if (bufBytes > maxEventBytes) {
-            throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
-          }
-        }
+        if (tail.length > 0) yield* drainChunk(tail)
         break
       }
       const text = heldReturn + decoder.decode(value, { stream: true })
       heldReturn = text.endsWith("\r") ? "\r" : ""
       const chunk = text.slice(0, text.length - heldReturn.length).replace(/\r\n?/g, "\n")
-      buf += chunk
-      bufBytes += encoder.encode(chunk).byteLength
-      let idx = buf.indexOf("\n\n")
-      let drained = false
-      while (idx >= 0) {
-        drained = true
-        const raw = buf.slice(0, idx)
-        if (encoder.encode(raw).byteLength > maxEventBytes) {
-          throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
-        }
-        buf = buf.slice(idx + 2)
-        const event = parseSseEvent<T>(raw, decodeJson)
-        if (event !== null) yield event
-        idx = buf.indexOf("\n\n")
-      }
-      if (drained) {
-        bufBytes = buf.length === 0 ? 0 : encoder.encode(buf).byteLength
-      }
-      if (bufBytes > maxEventBytes) {
-        throw new Error(`sse: event exceeded maxEventBytes (${maxEventBytes})`)
-      }
+      yield* drainChunk(chunk)
     }
   } finally {
     // Otherwise the server keeps sending to a loop that has ended.

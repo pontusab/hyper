@@ -1,0 +1,72 @@
+{
+  "date": "2026-12-28",
+  "bunVersion": "1.5.0",
+  "platform": "darwin/arm64",
+  "cpuModel": "Apple M4",
+  "cpuCores": 10,
+  "gitSha": "7b4016cac299672743fa5056ce820b18355ea84f",
+  "versions": {
+    "valibot": "1.6.0",
+    "zod": "4.6.7"
+  },
+  "workloadConfig": {
+    "connections": 32,
+    "warmupMs": 500,
+    "durationMs": 2500,
+    "trials": 3
+  },
+  "startupScale": [
+    {
+      "validator": "none",
+      "label": "No validator",
+      "startupMs25": 1.8,
+      "startupMs400": 3.4,
+      "rssMb25": 29.3,
+      "rssMb400": 35,
+      "marginalKbPerRoute": 15.6
+    },
+    {
+      "validator": "valibot",
+      "label": "Valibot",
+      "startupMs25": 2,
+      "startupMs400": 4.2,
+      "rssMb25": 31.5,
+      "rssMb400": 40,
+      "marginalKbPerRoute": 23.2
+    },
+    {
+      "validator": "zod",
+      "label": "Zod v4",
+      "startupMs25": 3.1,
+      "startupMs400": 11.1,
+      "rssMb25": 40,
+      "rssMb400": 56.1,
+      "marginalKbPerRoute": 44
+    }
+  ],
+  "realAppWorkload": [
+    {
+      "validator": "valibot",
+      "label": "Hyper + authJwt + Valibot + JSON logger",
+      "rps": 123531,
+      "p50Ms": 0.242,
+      "p99Ms": 0.5,
+      "postLoadRssMb": 56.4,
+      "samples": [123531, 123803, 123430]
+    },
+    {
+      "validator": "zod",
+      "label": "Hyper + authJwt + Zod v4 + JSON logger",
+      "rps": 120835,
+      "p50Ms": 0.246,
+      "p99Ms": 0.509,
+      "postLoadRssMb": 65.3,
+      "samples": [120835, 121107, 120578]
+    }
+  ],
+  "typecheckScale": {
+    "routeCount": 400,
+    "bunCheckMs": 165,
+    "tscMs": 3348
+  }
+}

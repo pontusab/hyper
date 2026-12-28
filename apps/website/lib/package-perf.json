@@ -6,10 +6,10 @@
   "iterations": 50000,
   "rounds": 7,
   "coreBaseline": {
-    "p50Us": 0.31,
-    "rps": 3235434,
-    "minKb": 98.1,
-    "gzipKb": 32.8
+    "p50Us": 0.3,
+    "rps": 3315842,
+    "minKb": 100.3,
+    "gzipKb": 33.6
   },
   "packages": {
     "agent-rules": {
@@ -36,8 +36,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.34,
-        "rpsDeltaPct": -43.9
+        "overheadUs": 0.32,
+        "rpsDeltaPct": -43
       },
       "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
     },
@@ -79,8 +79,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.03,
-        "rpsDeltaPct": -69.3
+        "overheadUs": 1.04,
+        "rpsDeltaPct": -70.5
       },
       "tags": ["0 deps", "HMAC/JWKS", "AOT"]
     },
@@ -89,12 +89,12 @@
       "scope": "hot-path",
       "bundle": {
         "minKb": 2.1,
-        "gzipKb": 1,
+        "gzipKb": 1.1,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.46,
-        "rpsDeltaPct": -50.5
+        "overheadUs": 0.45,
+        "rpsDeltaPct": -50.7
       },
       "tags": ["0 deps", "timingSafeEqual", "SHA-256"]
     },
@@ -136,8 +136,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.28,
-        "rpsDeltaPct": -37.9
+        "overheadUs": 0.3,
+        "rpsDeltaPct": -40.3
       },
       "tags": ["0 deps", "LRU + SWR", "xxHash3"]
     },
@@ -175,7 +175,7 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1565.1,
+        "minKb": 1565.4,
         "gzipKb": 415.3,
         "externalDeps": 0
       },
@@ -190,8 +190,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 23.3,
-        "gzipKb": 8.2,
+        "minKb": 25.1,
+        "gzipKb": 8.8,
         "externalDeps": 0
       },
       "runtime": {
@@ -209,8 +209,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 4.67,
-        "rpsDeltaPct": -82.2
+        "overheadUs": 4.77,
+        "rpsDeltaPct": -83.3
       },
       "tags": ["0 deps", "Bun.zstd/gzip", "streaming"]
     },
@@ -223,8 +223,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.18,
-        "rpsDeltaPct": -25.9
+        "overheadUs": 0.12,
+        "rpsDeltaPct": -19.4
       },
       "tags": ["0 deps", "AsyncLocalStorage", "UUIDv7"]
     },
@@ -233,12 +233,12 @@
       "scope": "hot-path",
       "standalone": true,
       "bundle": {
-        "minKb": 98.1,
-        "gzipKb": 32.8,
+        "minKb": 100.3,
+        "gzipKb": 33.6,
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.31,
+        "overheadUs": 0.3,
         "rpsDeltaPct": 0
       },
       "tags": ["0 deps", "Bun.serve", "AOT"]
@@ -252,8 +252,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.21,
-        "rpsDeltaPct": -29
+        "overheadUs": 0.22,
+        "rpsDeltaPct": -30.6
       },
       "tags": ["0 deps", "pre-compiled", "AOT"]
     },
@@ -352,8 +352,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.92,
-        "rpsDeltaPct": -77.5
+        "overheadUs": 1.93,
+        "rpsDeltaPct": -78.3
       },
       "tags": ["0 deps", "Bun.hash.xxHash3", "304"]
     },
@@ -410,8 +410,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.64,
-        "rpsDeltaPct": -62.2
+        "overheadUs": 1.77,
+        "rpsDeltaPct": -70.6
       },
       "tags": ["0 deps", "caller-scoped", "AOT"]
     },
@@ -467,8 +467,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.49,
-        "rpsDeltaPct": -47.7
+        "overheadUs": 0.54,
+        "rpsDeltaPct": -52.8
       },
       "tags": ["0 deps", "wide-event", "auto-redact"]
     },
@@ -476,8 +476,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 10.9,
-        "gzipKb": 4.2,
+        "minKb": 11.1,
+        "gzipKb": 4.3,
         "externalDeps": 0
       },
       "runtime": {
@@ -495,8 +495,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 1.01,
-        "rpsDeltaPct": -64.8
+        "overheadUs": 1.06,
+        "rpsDeltaPct": -67.9
       },
       "tags": ["0 deps", "binary codec", "AOT"]
     },
@@ -518,8 +518,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 9.3,
-        "gzipKb": 3.6,
+        "minKb": 14.6,
+        "gzipKb": 5.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -532,8 +532,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 1.1,
-        "gzipKb": 0.5,
+        "minKb": 1.2,
+        "gzipKb": 0.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -546,8 +546,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 4.4,
-        "gzipKb": 1.7,
+        "minKb": 4.7,
+        "gzipKb": 1.8,
         "externalDeps": 0
       },
       "runtime": {
@@ -560,8 +560,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 2.3,
-        "gzipKb": 1,
+        "minKb": 2.5,
+        "gzipKb": 1.1,
         "externalDeps": 0
       },
       "runtime": {
@@ -637,8 +637,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.08,
-        "rpsDeltaPct": -12.4
+        "overheadUs": 0.06,
+        "rpsDeltaPct": -10.3
       },
       "tags": ["0 deps", "bounded LRU", "IPv6 /64"]
     },
@@ -666,8 +666,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.95,
-        "rpsDeltaPct": -62.9
+        "overheadUs": 0.97,
+        "rpsDeltaPct": -64.4
       },
       "tags": ["0 deps", "HMAC cookie", "CSRF-bound"]
     },
@@ -753,8 +753,8 @@
         "externalDeps": 0
       },
       "runtime": {
-        "overheadUs": 0.16,
-        "rpsDeltaPct": -21.6
+        "overheadUs": 0.17,
+        "rpsDeltaPct": -24.3
       },
       "tags": ["0 deps", "Bun.nanoseconds", "Server-Timing"]
     },

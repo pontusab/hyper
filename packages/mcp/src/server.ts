@@ -40,14 +40,17 @@ export const SUPPORTED_MCP_PROTOCOL_VERSIONS = [
   "2024-11-05",
 ] as const
 
-const SUPPORTED_PROTOCOL_SET: ReadonlySet<string> = new Set(SUPPORTED_MCP_PROTOCOL_VERSIONS)
+let supportedProtocolSet: ReadonlySet<string> | undefined
+function getSupportedProtocols(): ReadonlySet<string> {
+  return (supportedProtocolSet ??= new Set(SUPPORTED_MCP_PROTOCOL_VERSIONS))
+}
 
 function negotiateProtocolVersion(params: unknown): string {
   const requested =
     params && typeof params === "object"
       ? (params as { protocolVersion?: unknown }).protocolVersion
       : undefined
-  if (typeof requested === "string" && SUPPORTED_PROTOCOL_SET.has(requested)) {
+  if (typeof requested === "string" && getSupportedProtocols().has(requested)) {
     return requested
   }
   return LATEST_MCP_PROTOCOL_VERSION
@@ -106,31 +109,35 @@ export interface McpServerConfig {
 }
 
 /** Describe the MCP request itself, not the call it carries. */
-const NOT_FORWARDED = new Set([
-  "accept",
-  "accept-encoding",
-  "connection",
-  "content-encoding",
-  "content-length",
-  "content-type",
-  "expect",
-  "host",
-  "idempotency-key",
-  "if-none-match",
-  "if-modified-since",
-  "keep-alive",
-  "origin",
-  "range",
-  "te",
-  "trailer",
-  "transfer-encoding",
-  "upgrade",
-])
+let notForwardedSet: ReadonlySet<string> | undefined
+function getNotForwarded(): ReadonlySet<string> {
+  return (notForwardedSet ??= new Set([
+    "accept",
+    "accept-encoding",
+    "connection",
+    "content-encoding",
+    "content-length",
+    "content-type",
+    "expect",
+    "host",
+    "idempotency-key",
+    "if-none-match",
+    "if-modified-since",
+    "keep-alive",
+    "origin",
+    "range",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "upgrade",
+  ]))
+}
 
 function forwardedHeaders(req: Request): Record<string, string> {
+  const skip = getNotForwarded()
   const out: Record<string, string> = {}
   req.headers.forEach((value, name) => {
-    if (!NOT_FORWARDED.has(name) && !name.startsWith("mcp-")) out[name] = value
+    if (!skip.has(name) && !name.startsWith("mcp-")) out[name] = value
   })
   return out
 }
@@ -186,6 +193,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     name: t.name,
     description: t.description,
     inputSchema: t.inputSchema,
+    ...(t.outputSchema !== undefined && { outputSchema: t.outputSchema }),
   }))
   const summaryTools = manifest.tools.map((t) => ({ name: t.name, description: t.description }))
   const serverInfo = cfg.info ?? { name: "hyper-mcp", version: "0.0.0" }
@@ -255,7 +263,7 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     }
 
     const headerVersion = req.headers.get("mcp-protocol-version")
-    if (headerVersion !== null && !SUPPORTED_PROTOCOL_SET.has(headerVersion)) {
+    if (headerVersion !== null && !getSupportedProtocols().has(headerVersion)) {
       return json(
         {
           jsonrpc: "2.0",
@@ -366,7 +374,14 @@ export function mcpServer(app: HyperApp, cfg: McpServerConfig = {}): McpServer {
     } catch (e) {
       const id = msg.id ?? null
       // Bad arguments, such as a missing path param.
-      if (e instanceof HyperError) return rpcErr(id, -32602, e.message)
+      if (e instanceof HyperError) {
+        return rpcErr(id, -32602, e.message, {
+          code: e.code,
+          ...(e.why !== undefined && { why: e.why }),
+          ...(e.fix !== undefined && { fix: e.fix }),
+          ...(e.details !== undefined && { details: e.details }),
+        })
+      }
       if (e instanceof McpRpcError) return rpcErr(id, e.code, e.message, e.data)
       console.error("hyper: MCP request failed:", e)
       return rpcErr(id, -32603, "internal error")
