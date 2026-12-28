@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "bunVersion": "1.5.0",
   "platform": "darwin/arm64",
   "cpuModel": "Apple M4",
@@ -8,8 +8,8 @@
   "coreBaseline": {
     "p50Us": 0.31,
     "rps": 3235434,
-    "minKb": 93.3,
-    "gzipKb": 31.2
+    "minKb": 95.7,
+    "gzipKb": 32.1
   },
   "packages": {
     "agent-rules": {
@@ -233,8 +233,8 @@
       "scope": "hot-path",
       "standalone": true,
       "bundle": {
-        "minKb": 93.3,
-        "gzipKb": 31.2,
+        "minKb": 95.7,
+        "gzipKb": 32.1,
         "externalDeps": 0
       },
       "runtime": {

@@ -5,20 +5,13 @@
 
 import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { initSecureJson200, initSecureText200, isPlainJsonValue } from "../http/response.ts"
-import { isHttpsUrl } from "../http/url.ts"
+import { isHttpsUrl, parseQueryFromRawUrl } from "../http/url.ts"
 import {
   applyDefaultHeadersDirect,
   applyHeaderOverrides,
   stripServerHeader,
 } from "../security/defaults.ts"
-import type {
-  AppContext,
-  BunRouteHandler,
-  BunRoutes,
-  HandlerReturn,
-  HttpMethod,
-  RouteHandler,
-} from "../types.ts"
+import type { AppContext, BunRouteHandler, BunRoutes, HandlerReturn, HttpMethod } from "../types.ts"
 import { RequestContext } from "./context.ts"
 import {
   type PreparedRoute,
@@ -28,6 +21,14 @@ import {
   handleErrorSync,
   rejectOverrideIfNeeded,
 } from "./dispatch.ts"
+import {
+  HANDLER_BODY,
+  HANDLER_PARAMS,
+  HANDLER_QUERY,
+  HANDLER_ZERO_ARG,
+  type PureHandlerInput,
+  classifyHandler,
+} from "./handler-shape.ts"
 import { type BootedState, applyOnResponse } from "./plugins.ts"
 import { EMPTY_PARAMS, hasPathParams, isBunNativePath, shadowedPaths } from "./router.ts"
 
@@ -47,20 +48,6 @@ type BootForRequestFn = (
   https: boolean,
   onReady: (booted: BootedState) => Response | Promise<Response>,
 ) => Response | Promise<Response>
-
-const ZERO_ARG_ARROW_RE = /^(?:async\s*)?\(\s*\)\s*=>/
-
-/**
- * True only for arrow functions with an empty parameter list (`() => ...` / `async () => ...`).
- * Rejects rest params, default params, regular `function()` (which can read `arguments`), and bound functions.
- */
-function isZeroArgArrow(fn: RouteHandler): boolean {
-  return (
-    fn.length === 0 &&
-    fn.prototype === undefined &&
-    ZERO_ARG_ARROW_RE.test(Function.prototype.toString.call(fn).trimStart())
-  )
-}
 
 function checkBunRequestUrl(req: Request, rt: RuntimeConfig): boolean | Response {
   if (!rt.checkUrl) return false
@@ -90,11 +77,31 @@ function compileDirectHandler(
   if (warmStaticCtx !== null && !checkOverride && !emitHstsPossible && cr.headers === null) {
     const textInit = useHeaders ? initSecureText200(false) : undefined
     const jsonInit = useHeaders ? initSecureJson200(false) : undefined
-    if (isZeroArgArrow(fn)) {
+    const shape = classifyHandler(fn)
+    if (shape >= 0 && (shape & HANDLER_BODY) === 0) {
+      const needParams = isParam && (shape & HANDLER_PARAMS) !== 0
+      const needQuery = (shape & HANDLER_QUERY) !== 0
       const call0 = fn as () => HandlerReturn | Promise<HandlerReturn>
+      const callPure = fn as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
       return (req) => {
         try {
-          const out = call0()
+          const out =
+            shape === HANDLER_ZERO_ARG
+              ? call0()
+              : callPure(
+                  needQuery
+                    ? {
+                        params: needParams
+                          ? ((req as BunReq).params ?? EMPTY_PARAMS)
+                          : EMPTY_PARAMS,
+                        query: parseQueryFromRawUrl(req.url),
+                      }
+                    : {
+                        params: needParams
+                          ? ((req as BunReq).params ?? EMPTY_PARAMS)
+                          : EMPTY_PARAMS,
+                      },
+                )
           if (typeof out === "string")
             return useHeaders ? new Response(out, textInit) : new Response(out)
           if (out !== null && typeof out === "object") {

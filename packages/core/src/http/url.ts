@@ -29,6 +29,8 @@ export function requestPathname(req: Request): string {
 /**
  * Single-pass ASCII query parser that falls back to `URLSearchParams` only when
  * `%` or `+` encoding appears. Repeated keys collect into arrays (`?tag=a&tag=b`).
+ *
+ * The common single-key assignment is inlined to avoid per-key call overhead in Bun's AOT compiler.
  */
 export function parseQueryFromRawUrl(
   rawUrl: string,
@@ -41,38 +43,62 @@ export function parseQueryFromRawUrl(
   const out: Record<string, string | string[]> = {}
   let keyStart = qStart + 1
   let eqPos = -1
-  let i = keyStart
-  for (; i < len; i++) {
-    const c = rawUrl.charCodeAt(i)
-    if (c === 38) {
-      if (eqPos >= 0) addQueryValue(out, rawUrl.slice(keyStart, eqPos), rawUrl.slice(eqPos + 1, i))
-      else if (i > keyStart) addQueryValue(out, rawUrl.slice(keyStart, i), "")
+  for (let i = keyStart; i <= len; i++) {
+    const c = i < len ? rawUrl.charCodeAt(i) : 35
+    if (c > 61) continue
+    if (c === 61) {
+      if (eqPos < 0) eqPos = i
+    } else if (c === 38 || c === 35) {
+      if (eqPos >= 0) {
+        const key = rawUrl.slice(keyStart, eqPos)
+        if (!isForbiddenJsonKey(key)) {
+          const val = rawUrl.slice(eqPos + 1, i)
+          const prev = out[key]
+          if (prev === undefined) out[key] = val
+          else appendQueryCollision(out, key, prev, val)
+        }
+      } else if (i > keyStart) {
+        addQueryValue(out, rawUrl.slice(keyStart, i), "")
+      }
+      if (c === 35) break
       keyStart = i + 1
       eqPos = -1
-    } else if (c === 61 && eqPos < 0) {
-      eqPos = i
     } else if (c === 37 || c === 43) {
-      const hash = rawUrl.indexOf("#", qStart)
-      const decoded: Record<string, string | string[]> = {}
-      for (const [k, v] of new URLSearchParams(rawUrl.slice(qStart + 1, hash < 0 ? len : hash))) {
-        addQueryValue(decoded, k, v)
-      }
-      return decoded
-    } else if (c === 35) {
-      break
+      return decodeQueryFallback(rawUrl, qStart, len)
     }
   }
-  if (eqPos >= 0) addQueryValue(out, rawUrl.slice(keyStart, eqPos), rawUrl.slice(eqPos + 1, i))
-  else if (i > keyStart) addQueryValue(out, rawUrl.slice(keyStart, i), "")
   return out
 }
 
 function addQueryValue(out: Record<string, string | string[]>, key: string, value: string): void {
   if (isForbiddenJsonKey(key)) return
   const prev = out[key]
-  if (prev === undefined || !Object.hasOwn(out, key)) out[key] = value
+  if (prev === undefined) out[key] = value
+  else appendQueryCollision(out, key, prev, value)
+}
+
+function appendQueryCollision(
+  out: Record<string, string | string[]>,
+  key: string,
+  prev: string | string[],
+  value: string,
+): void {
+  if (!Object.hasOwn(out, key)) out[key] = value
   else if (typeof prev === "string") out[key] = [prev, value]
   else prev.push(value)
+}
+
+function decodeQueryFallback(
+  rawUrl: string,
+  qStart: number,
+  len: number,
+): Record<string, string | string[]> {
+  const hash = rawUrl.indexOf("#", qStart)
+  const decoded: Record<string, string | string[]> = {}
+  for (const [k, v] of new URLSearchParams(rawUrl.slice(qStart + 1, hash < 0 ? len : hash))) {
+    addQueryValue(decoded, k, v)
+  }
+  return decoded
 }
 
 export function urlHasQueryKey(url: string, qStart: number, key: string): boolean {

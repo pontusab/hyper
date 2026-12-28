@@ -12,6 +12,12 @@ import {
   handleErrorSync,
   rejectOverrideIfNeeded,
 } from "../runtime/dispatch.ts"
+import {
+  HANDLER_BODY,
+  HANDLER_PARAMS,
+  type PureHandlerInput,
+  classifyHandler,
+} from "../runtime/handler-shape.ts"
 import type { BootedState } from "../runtime/plugins.ts"
 import { EMPTY_PARAMS } from "../runtime/router.ts"
 import {
@@ -571,6 +577,154 @@ function fastJsonPost(
     : p
 }
 
+/**
+ * Pure-input Bun native JSON POST/PUT/PATCH fast path for `({ body }) => ...` and
+ * `({ params, body }) => ...` handlers: skips `RequestContext` and, for body-only
+ * routes, pre-allocates stateless `.then()` continuations at boot time.
+ */
+function compilePureJsonPost(
+  cr: PreparedRoute,
+  rt: RuntimeConfig,
+  bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  isParam: boolean,
+  shape: number,
+  warmBooted: BootedState,
+  textInitHttp: ResponseInit | undefined,
+  jsonInitHttp: ResponseInit | undefined,
+  badHttp: (err: unknown) => Response,
+  dispatchWithScope: (
+    cr: PreparedRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    booted: BootedState,
+    socketFramed?: boolean,
+  ) => Response | Promise<Response>,
+): BunRouteHandler {
+  const limit = cr.bodyLimitBytes
+  const maxDepth = rt.maxJsonDepth
+  const rejectProto = rt.rejectProtoKeys
+  const useHeaders = rt.useHeaders
+  const shallowMax = maxDepth > 0 ? maxDepth * 2 : Number.MAX_SAFE_INTEGER
+  const callBody = cr.handler as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
+  const includeParams = (shape & HANDLER_PARAMS) !== 0
+  const needParams = isParam && includeParams
+
+  const mapBodyErr = (e: unknown): Response =>
+    handleErrorSync(
+      e instanceof PrototypePollutionError ? protoToHyperError(e) : e,
+      false,
+      rt,
+      false,
+    )
+
+  const emitPure = (
+    body: unknown,
+    params: Record<string, string>,
+  ): Response | Promise<Response> => {
+    const out = callBody(includeParams ? { params, body } : { body })
+    if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
+      return useHeaders ? Response.json(out, jsonInitHttp) : Response.json(out)
+    }
+    if (typeof out === "string") {
+      return useHeaders ? new Response(out, textInitHttp) : new Response(out)
+    }
+    return finishOutput(out, false, rt, cr)
+  }
+
+  const runValidatedBody = (
+    parsed: unknown,
+    checkDepth: boolean,
+    params: Record<string, string>,
+  ): Response | Promise<Response> => {
+    try {
+      if (checkDepth) assertSafeJson(parsed, maxDepth, rejectProto)
+      else if (rejectProto) assertNoProtoKeys(parsed)
+      if (bodyStandard === null) return emitPure(parsed, params)
+      const r = bodyStandard.validate(parsed)
+      if (isThenable<StandardSchemaV1Result<unknown>>(r)) {
+        return Promise.resolve(r).then((res) => {
+          try {
+            if (res.issues) {
+              return handleErrorSync(new SchemaValidationError(res.issues), false, rt, false)
+            }
+            return emitPure(res.value, params)
+          } catch (e) {
+            return mapBodyErr(e)
+          }
+        }, mapBodyErr)
+      }
+      if (r.issues) {
+        return handleErrorSync(new SchemaValidationError(r.issues), false, rt, false)
+      }
+      return emitPure(r.value, params)
+    } catch (e) {
+      return mapBodyErr(e)
+    }
+  }
+
+  // Dedicated zero-indirection continuation for the common unvalidated `({ body }) => ...` path.
+  const onShallowBody =
+    bodyStandard === null && !includeParams
+      ? (parsed: unknown): Response | Promise<Response> => {
+          try {
+            if (rejectProto) assertNoProtoKeys(parsed)
+            const out = callBody({ body: parsed })
+            if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
+              return useHeaders ? Response.json(out, jsonInitHttp) : Response.json(out)
+            }
+            if (typeof out === "string") {
+              return useHeaders ? new Response(out, textInitHttp) : new Response(out)
+            }
+            return finishOutput(out, false, rt, cr)
+          } catch (e) {
+            return mapBodyErr(e)
+          }
+        }
+      : (parsed: unknown): Response | Promise<Response> =>
+          runValidatedBody(parsed, false, EMPTY_PARAMS)
+  const onDeepBody = (parsed: unknown): Response | Promise<Response> =>
+    runValidatedBody(parsed, true, EMPTY_PARAMS)
+
+  if (!needParams) {
+    return (req: Request): Response | Promise<Response> => {
+      const h = req.headers
+      const ct = h.get("content-type")
+      const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
+      if (clHeader === null) {
+        const params = isParam
+          ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+          : EMPTY_PARAMS
+        return dispatchWithScope(cr, params, req, false, warmBooted, true)
+      }
+      const cl = parseStrictContentLength(clHeader)
+      if (cl <= 0) {
+        const params = isParam
+          ? ((req as BunRequestWithParams).params ?? EMPTY_PARAMS)
+          : EMPTY_PARAMS
+        return dispatchWithScope(cr, params, req, false, warmBooted, true)
+      }
+      if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), false, rt, false, req)
+      return req.json().then(cl <= shallowMax ? onShallowBody : onDeepBody, badHttp)
+    }
+  }
+
+  return (req: Request): Response | Promise<Response> => {
+    const h = req.headers
+    const ct = h.get("content-type")
+    const clHeader = ct !== null && isJsonType(ct) ? h.get("content-length") : null
+    const params = (req as BunRequestWithParams).params ?? EMPTY_PARAMS
+    if (clHeader === null) return dispatchWithScope(cr, params, req, false, warmBooted, true)
+    const cl = parseStrictContentLength(clHeader)
+    if (cl <= 0) return dispatchWithScope(cr, params, req, false, warmBooted, true)
+    if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), false, rt, false, req)
+    const checkDepth = cl > shallowMax
+    return req
+      .json()
+      .then((parsed: unknown) => runValidatedBody(parsed, checkDepth, params), badHttp)
+  }
+}
+
 /** Single-Promise Bun native fast path for JSON POST/PUT/PATCH routes. */
 function compileJsonPost(
   cr: PreparedRoute,
@@ -602,6 +756,8 @@ function compileJsonPost(
   const noRouteHeaders = cr.headers === null
   const emitHstsPossible = rt.emitHsts
   const checkOverride = rt.rejectMethodOverride
+  const textInitHttp = useHeaders ? initSecureText200(false) : undefined
+  const jsonInitHttp = useHeaders ? initSecureJson200(false) : undefined
 
   const invokeDirect = (
     body: unknown,
@@ -620,13 +776,13 @@ function compileJsonPost(
         if (typeof out === "string") {
           ictx.flushDeferred()
           return useHeaders
-            ? new Response(out, initSecureText200(https && emitHstsPossible))
+            ? new Response(out, https && emitHstsPossible ? initSecureText200(true) : textInitHttp)
             : new Response(out)
         }
         if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
           ictx.flushDeferred()
           return useHeaders
-            ? Response.json(out, initSecureJson200(https && emitHstsPossible))
+            ? Response.json(out, https && emitHstsPossible ? initSecureJson200(true) : jsonInitHttp)
             : Response.json(out)
         }
       }
@@ -685,6 +841,22 @@ function compileJsonPost(
   const badHttps = (err: unknown): Response => handleErrorSync(mapJsonReadError(err), true, rt)
 
   if (warmBooted !== null && !rt.checkUrl && timeoutMs === 0) {
+    const shape = noRouteHeaders ? classifyHandler(fn) : -1
+    if (shape === HANDLER_BODY || shape === (HANDLER_PARAMS | HANDLER_BODY)) {
+      return compilePureJsonPost(
+        cr,
+        rt,
+        bodyStandard,
+        isParam,
+        shape,
+        warmBooted,
+        textInitHttp,
+        jsonInitHttp,
+        badHttp,
+        dispatchWithScope,
+      )
+    }
+
     const staticCtx = warmBooted.staticCtx
     return (req: Request, server?: unknown): Response | Promise<Response> => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)

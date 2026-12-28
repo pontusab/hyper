@@ -23,6 +23,7 @@ interface LazyRequestExtras {
   cookies: CookieMap | null
   deferred: DeferredTask[] | null
   deferredFlushed: boolean
+  deferFn: ((fn: DeferredTask) => void) | null
 }
 
 const QUERY_UNSET: unknown = {}
@@ -112,6 +113,7 @@ export class RequestContext implements InternalHandlerCtx {
       cookies: null,
       deferred: null,
       deferredFlushed: e === FINALIZED,
+      deferFn: null,
     }
     this.#extra = box
     return box
@@ -174,16 +176,16 @@ export class RequestContext implements InternalHandlerCtx {
   }
 
   get defer(): (fn: DeferredTask) => void {
-    return (fn: DeferredTask) => {
+    const e = this.#ensureExtra()
+    return (e.deferFn ??= (fn: DeferredTask) => {
       if (typeof fn !== "function") throw new TypeError("defer() expects a function")
-      const e = this.#ensureExtra()
       if (e.deferredFlushed) throw new Error("defer() called after response finalized")
       const list = (e.deferred ??= [])
       if (list.length >= MAX_DEFERRED_PER_REQUEST) {
         throw new Error(`defer() limit exceeded (${MAX_DEFERRED_PER_REQUEST})`)
       }
       list.push(fn)
-    }
+    })
   }
 
   /** Fast check avoiding response header flushing when neither `responseHeaders` nor `cookies()` was touched. */
