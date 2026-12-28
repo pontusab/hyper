@@ -99,11 +99,15 @@ export interface WsRouteOpts<
   Headers = unknown,
   Msg = string | Buffer,
   Ctx extends AppContext = AppContext,
+  R extends StandardSchemaV1 | undefined = undefined,
+  Out = unknown,
 > {
   readonly params?: P
   readonly query?: Q
   readonly headers?: H
   readonly message?: M
+  /** Optional server-to-client message schema for typed RPC WebSocket clients (`.subscribe()`). */
+  readonly response?: R
   readonly use?: readonly Middleware[]
   readonly meta?: RouteMeta
   /** Trusted browser origins allowed in addition to same-origin, loopback, and non-browser clients. */
@@ -112,9 +116,7 @@ export interface WsRouteOpts<
   readonly allowAnyOrigin?: boolean
   readonly subprotocols?: readonly string[]
   readonly open?: (ctx: WsEventCtx<Params, Query, Headers, Ctx>) => void | Promise<void>
-  readonly onMessage?: (
-    ctx: WsMessageCtx<Params, Query, Headers, Msg, Ctx>,
-  ) => unknown | Promise<unknown>
+  readonly onMessage?: (ctx: WsMessageCtx<Params, Query, Headers, Msg, Ctx>) => Out | Promise<Out>
   readonly drain?: (ctx: WsEventCtx<Params, Query, Headers, Ctx>) => void | Promise<void>
   readonly close?: (ctx: WsCloseCtx<Params, Query, Headers, Ctx>) => void | Promise<void>
   readonly error?: (ctx: WsErrorCtx<Params, Query, Headers, Ctx>) => void | Promise<void>

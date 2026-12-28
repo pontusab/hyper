@@ -18,14 +18,14 @@ Choose Hyper if you deploy on Bun, want the framework's source code in your repo
 
 ## Hyper vs Hono
 
-[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code on Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper runs on Bun only and uses Bun's native router directly.
+[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code on Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper runs on Bun only, uses Bun's native router directly, and can mount any WinterCG Fetch app (including Hono, Better Auth, or GraphQL Yoga) via `.mount()`.
 
 - **Pick Hono** if you deploy to the edge, or may change runtime later.
 - **Pick Hyper** if you are committed to Bun and want validation, OpenAPI, a typed client, and MCP to come from the same route definition.
 
 ## Hyper vs Elysia
 
-[Elysia](https://elysiajs.com/at-glance.html) is the closest alternative: both are TypeScript frameworks designed around Bun with end-to-end inferred typed clients. Hyper supports both a zero-codegen inferred client (`createRpcClient<typeof app>()`) and [generated clients](/docs/client) from the same route graph.
+[Elysia](https://elysiajs.com/at-glance.html) is the closest alternative: both are TypeScript frameworks designed around Bun with end-to-end inferred typed clients. Hyper supports both a zero-codegen inferred client (`createRpcClient<typeof app>()`, including typed SSE, typed WebSockets, and per-status `Result` unions) and [generated clients](/docs/client) from the same route graph.
 
 - **Pick Elysia** if you want built-in TypeBox schemas or multi-runtime adapters beyond Bun.
 - **Pick Hyper** if you want to own and edit the framework code, use any Standard Schema library, or expose selected routes to agents as [MCP tools](/docs/mcp).

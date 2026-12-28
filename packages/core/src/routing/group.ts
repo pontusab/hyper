@@ -37,6 +37,7 @@ import {
 import type { RouteOpts } from "./hyper.ts"
 import type { PathParams } from "./path-params.ts"
 import {
+  ALL_HTTP_METHODS,
   type GroupBuilderLike,
   flattenPlainRouter,
   isGroupBuilderLike,
@@ -48,9 +49,11 @@ import { type HandlerCtx, type InferIn, RouteBuilder } from "./route.ts"
 import type {
   InferSchemaInput,
   JoinPath,
+  MergeAllRoutes,
   MergeRoute,
   MergeRouteMaps,
   NormalizePrefix,
+  ResolveRouteOutput,
   RouteDef,
   RouteFieldInput,
   RouteMap,
@@ -58,6 +61,7 @@ import type {
 } from "./route-map.ts"
 
 export {
+  ALL_HTTP_METHODS,
   type GroupBuilderLike,
   type GroupGuardOptions,
   type GroupGuardTypes,
@@ -184,7 +188,7 @@ type WithGroupVerb<
       RouteGuardFieldInput<GuardIn["query"], Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteGuardFieldInput<GuardIn["headers"], Opts, "headers">,
-      Awaited<Out>
+      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
     >
   >,
   Prefix
@@ -206,6 +210,58 @@ type WithGroupStaticVerb<
     Routes,
     JoinPath<Prefix, Path>,
     M,
+    RouteDef<
+      MergeParams<PathParams<JoinPath<Prefix, Path>>, GuardIn["params"]>,
+      GuardIn["query"],
+      unknown,
+      GuardIn["headers"],
+      string
+    >
+  >,
+  Prefix
+>
+
+type WithGroupAllVerbs<
+  Ctx extends AppContext,
+  Guard extends GroupGuardTypes,
+  GuardIn extends GroupGuardTypes,
+  Routes extends RouteMap,
+  Prefix extends string,
+  Path extends string,
+  Opts,
+  Out,
+> = GroupBuilder<
+  Ctx,
+  Guard,
+  GuardIn,
+  MergeAllRoutes<
+    Routes,
+    JoinPath<Prefix, Path>,
+    RouteDef<
+      RouteGuardParamsInput<JoinPath<Prefix, Path>, GuardIn["params"], Opts>,
+      RouteGuardFieldInput<GuardIn["query"], Opts, "query">,
+      RouteFieldInput<Opts, "body">,
+      RouteGuardFieldInput<GuardIn["headers"], Opts, "headers">,
+      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+    >
+  >,
+  Prefix
+>
+
+type WithGroupAllStaticVerbs<
+  Ctx extends AppContext,
+  Guard extends GroupGuardTypes,
+  GuardIn extends GroupGuardTypes,
+  Routes extends RouteMap,
+  Prefix extends string,
+  Path extends string,
+> = GroupBuilder<
+  Ctx,
+  Guard,
+  GuardIn,
+  MergeAllRoutes<
+    Routes,
+    JoinPath<Prefix, Path>,
     RouteDef<
       MergeParams<PathParams<JoinPath<Prefix, Path>>, GuardIn["params"]>,
       GuardIn["query"],
@@ -538,11 +594,32 @@ export class GroupBuilder<
     return this.#addVerb("OPTIONS", path, a, b)
   }
 
+  /** Register the same handler across all 7 HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`). */
+  all<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupAllVerbs<Ctx, Guard, GuardIn, Routes, Prefix, Path, undefined, Out>
+  all<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupAllVerbs<Ctx, Guard, GuardIn, Routes, Prefix, Path, O, Out>
+  all<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupAllStaticVerbs<Ctx, Guard, GuardIn, Routes, Prefix, Path>
+  all(path: string, a: unknown, b?: unknown): unknown {
+    for (const method of ALL_HTTP_METHODS) {
+      this.#addVerb(method, path, a, b)
+    }
+    return this
+  }
+
   #addVerb(method: HttpMethod, path: string, optsOrHandler: unknown, maybeHandler?: unknown): this {
     const fullPath = joinPaths(this.#prefix, path)
-    const caps = hasBody(method) ? BODY_CAPS : undefined
 
     if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
+      const caps = hasBody(method) ? BODY_CAPS : undefined
       const staticRoute = new RouteBuilder(method, fullPath, undefined, caps).staticResponse(
         new Response(optsOrHandler, {
           status: 200,
@@ -562,6 +639,7 @@ export class GroupBuilder<
       ctx: HandlerCtx,
     ) => HandlerReturn | Promise<HandlerReturn>
 
+    const caps = hasBody(method) || opts?.rawBody === true ? BODY_CAPS : undefined
     let builder: RouteBuilder = new RouteBuilder(method, fullPath, undefined, caps)
     if (opts) {
       if (opts.params) builder = builder.params(opts.params)

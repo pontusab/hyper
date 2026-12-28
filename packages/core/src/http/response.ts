@@ -190,13 +190,23 @@ export function html(body: string, init?: ResponseInit): Response {
   return new Response(body, { ...init, status: init.status ?? 200, headers })
 }
 
-export interface SseEvent {
-  readonly data: string
+export interface SseEvent<T = string> {
+  readonly data: T
   readonly event?: string
   /** Reconnection cursor sent back by the browser as `Last-Event-ID`. */
   readonly id?: string
   /** Browser reconnect delay in milliseconds. */
   readonly retry?: number
+}
+
+declare const SSE_BRAND: unique symbol
+
+/** Branded `Response` carrying compile-time SSE event payload and encoding format. */
+export interface SseResponse<
+  E extends SseEvent<unknown> = SseEvent<string>,
+  Format extends "text" | "json" = "text",
+> extends Response {
+  readonly [SSE_BRAND]: { readonly event: E; readonly format: Format }
 }
 
 export interface SseInit extends ResponseInit {
@@ -206,18 +216,22 @@ export interface SseInit extends ResponseInit {
 
 const READ_AHEAD = 1024
 
-/** Build a Server-Sent Events (`text/event-stream`) response with backpressure and keep-alive pings. */
-export function sse(source: AsyncIterable<SseEvent>, init: SseInit = {}): Response {
+function buildSseResponse<E extends SseEvent<unknown>>(
+  source: AsyncIterable<E>,
+  init: SseInit,
+  encodeData: (data: E["data"]) => string,
+  jsonEncoding: boolean,
+): Response {
   const { keepAliveMs = 5_000, ...rest } = init
   const strip = (s: string): string => s.replace(/[\r\n\0]/g, "")
-  const encode = (ev: SseEvent): Uint8Array => {
+  const encode = (ev: E): Uint8Array => {
     let chunk = ""
     if (ev.retry !== undefined && Number.isFinite(ev.retry)) {
       chunk += `retry: ${Math.max(0, Math.trunc(ev.retry))}\n`
     }
     if (ev.id) chunk += `id: ${strip(ev.id)}\n`
     if (ev.event) chunk += `event: ${strip(ev.event)}\n`
-    for (const line of ev.data.split(/\r\n|\r|\n/)) chunk += `data: ${line}\n`
+    for (const line of encodeData(ev.data).split(/\r\n|\r|\n/)) chunk += `data: ${line}\n`
     return encodeUtf8(`${chunk}\n`)
   }
   const ping = keepAliveMs > 0 ? { ms: keepAliveMs, bytes: encodeUtf8(": ping\n\n") } : null
@@ -226,7 +240,32 @@ export function sse(source: AsyncIterable<SseEvent>, init: SseInit = {}): Respon
   if (!headers.has("content-type")) headers.set("content-type", "text/event-stream")
   if (!headers.has("cache-control")) headers.set("cache-control", "no-cache, no-transform")
   if (!headers.has("x-accel-buffering")) headers.set("x-accel-buffering", "no")
+  if (jsonEncoding) headers.set("x-hyper-sse-encoding", "json")
   return new Response(readable, { ...rest, status: rest.status ?? 200, headers })
+}
+
+/** Build a Server-Sent Events (`text/event-stream`) response with backpressure and keep-alive pings. */
+export function sse<E extends SseEvent<string> = SseEvent<string>>(
+  source: AsyncIterable<E>,
+  init: SseInit = {},
+): SseResponse<E, "text"> {
+  return buildSseResponse(source, init, (data) => data, false) as SseResponse<E, "text">
+}
+
+/**
+ * Build a JSON-encoded Server-Sent Events response (`x-hyper-sse-encoding: json`).
+ * Serializes each `event.data` with `JSON.stringify()` so `createRpcClient` decodes typed payloads deterministically.
+ */
+export function sseJson<E extends SseEvent<unknown>>(
+  source: AsyncIterable<E>,
+  init: SseInit = {},
+): SseResponse<E, "json"> {
+  return buildSseResponse(
+    source,
+    init,
+    (data) => JSON.stringify(data) ?? "null",
+    true,
+  ) as SseResponse<E, "json">
 }
 
 /** Build a streaming HTTP response from an `AsyncIterable` of strings or byte chunks. */

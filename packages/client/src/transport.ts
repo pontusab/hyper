@@ -7,12 +7,20 @@
 
 import type { Transport, TransportRequest, TransportResponse } from "./types.ts"
 
+/** Fetch-compatible function accepted by `fetchTransport` (supports `globalThis.fetch` and in-process `app.fetch` shims). */
+export type FetchLike = (
+  input: string | URL | Request,
+  init?: RequestInit,
+) => Promise<Response> | Response
+
 export interface FetchTransportConfig {
   readonly baseUrl: string
   /** Sent with every request. Pass a function for values that change, such as a token. */
   readonly headers?:
     Record<string, string> | (() => Record<string, string> | Promise<Record<string, string>>)
-  readonly fetch?: typeof fetch
+  readonly fetch?: FetchLike
+  /** Custom `WebSocket` constructor used by typed `.subscribe()` calls. */
+  readonly WebSocket?: typeof WebSocket
   readonly encode?: (body: unknown) => BodyInit | undefined
   readonly decode?: (res: Response) => Promise<unknown>
 }
@@ -73,7 +81,7 @@ function encodeBody(body: unknown, headers: Headers): BodyInit | undefined {
   return JSON.stringify(body)
 }
 
-const defaultDecode = async (res: Response): Promise<unknown> => {
+export const defaultDecode = async (res: Response): Promise<unknown> => {
   const ct = res.headers.get("content-type") ?? ""
   if (/^application\/([^;]+\+)?json\b/i.test(ct)) {
     const text = await res.text()
@@ -91,29 +99,46 @@ const defaultDecode = async (res: Response): Promise<unknown> => {
   return ct === "" && bytes.byteLength === 0 ? undefined : bytes
 }
 
+async function buildFetchCall(
+  cfg: FetchTransportConfig,
+  cleanBase: string,
+  input: TransportRequest,
+): Promise<{ readonly url: string; readonly init: RequestInit & { duplex?: "half" } }> {
+  const headers = new Headers(typeof cfg.headers === "function" ? await cfg.headers() : cfg.headers)
+  for (const [name, value] of Object.entries(input.headers ?? {})) headers.set(name, value)
+  if (cfg.encode && !headers.has("content-type")) {
+    headers.set("content-type", "application/json")
+  }
+  const body = cfg.encode ? cfg.encode(input.body) : encodeBody(input.body, headers)
+  const url = joinUrl(cleanBase, input.url)
+  const init: RequestInit & { duplex?: "half" } = { method: input.method, headers }
+  if (body !== undefined) init.body = body
+  if (body instanceof ReadableStream) init.duplex = "half"
+  if (input.signal) init.signal = input.signal
+  return { url, init }
+}
+
 export function fetchTransport(cfg: FetchTransportConfig): Transport {
   const decode = cfg.decode ?? defaultDecode
   const fetchImpl = cfg.fetch ?? globalThis.fetch.bind(globalThis)
   const cleanBase = cfg.baseUrl.replace(/\/+$/, "")
   return {
     async request(input: TransportRequest): Promise<TransportResponse> {
-      const headers = new Headers(
-        typeof cfg.headers === "function" ? await cfg.headers() : cfg.headers,
-      )
-      for (const [name, value] of Object.entries(input.headers ?? {})) headers.set(name, value)
-      if (cfg.encode && !headers.has("content-type")) {
-        headers.set("content-type", "application/json")
-      }
-      const body = cfg.encode ? cfg.encode(input.body) : encodeBody(input.body, headers)
-      const url = joinUrl(cleanBase, input.url)
-      const init: RequestInit & { duplex?: "half" } = { method: input.method, headers }
-      if (body !== undefined) init.body = body
-      if (body instanceof ReadableStream) init.duplex = "half"
-      if (input.signal) init.signal = input.signal
+      const { url, init } = await buildFetchCall(cfg, cleanBase, input)
       const res = await fetchImpl(url, init)
       const data = await decode(res)
       return { status: res.status, data, headers: res.headers }
     },
+    async stream(input: TransportRequest): Promise<Response> {
+      const { url, init } = await buildFetchCall(cfg, cleanBase, input)
+      const res = await fetchImpl(url, init)
+      return res
+    },
+    decode,
+    wsUrl(path: string): string {
+      return toWebSocketUrl(cleanBase, path)
+    },
+    ...(cfg.WebSocket !== undefined && { WebSocket: cfg.WebSocket }),
   }
 }
 
@@ -136,4 +161,22 @@ function joinUrl(cleanBase: string, path: string): string {
     return trimmed
   }
   return path.charCodeAt(0) === 47 /* '/' */ ? `${cleanBase}${path}` : `${cleanBase}/${path}`
+}
+
+function toWebSocketUrl(cleanBase: string, path: string): string {
+  const joined = joinUrl(cleanBase, path)
+  let parsed: URL
+  try {
+    parsed = new URL(joined)
+  } catch {
+    throw new Error(
+      `fetchTransport: cannot resolve WebSocket URL from "${joined}". Provide an absolute http(s) baseUrl.`,
+    )
+  }
+  if (parsed.protocol === "http:") parsed.protocol = "ws:"
+  else if (parsed.protocol === "https:") parsed.protocol = "wss:"
+  else if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+    throw new Error(`fetchTransport: unsupported WebSocket scheme "${parsed.protocol}"`)
+  }
+  return parsed.toString()
 }

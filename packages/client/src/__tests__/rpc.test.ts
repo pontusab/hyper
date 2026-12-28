@@ -271,7 +271,7 @@ describe("createRpcClient", () => {
       const api = createRpcClient<ServerApp>(fetchTransport({ baseUrl }), { resultTypes: true })
 
       const found = await api.users({ id: "7" }).get()
-      expect(found).toEqual({ ok: true, data: { id: "7", name: "User 7" } })
+      expect(found).toEqual({ ok: true, status: 200, data: { id: "7", name: "User 7" } })
       if (found.ok) {
         const name: string = found.data.name
         expect(name).toBe("User 7")
@@ -280,6 +280,7 @@ describe("createRpcClient", () => {
       const missed = await api.users({ id: "missing" }).get()
       expect(missed.ok).toBe(false)
       if (!missed.ok) {
+        expect(missed.status).toBe(404)
         expect(missed.error.status).toBe(404)
         expect(missed.error.code).toBe("user_not_found")
       }
@@ -718,7 +719,7 @@ describe("routerToClient typed inference", () => {
         resultTypes: true,
       })
       const okRes = await resultApi.items.get({ params: { id: "x3" } })
-      expect(okRes).toEqual({ ok: true, data: { id: "x3", page: 1 } })
+      expect(okRes).toEqual({ ok: true, status: 200, data: { id: "x3", page: 1 } })
 
       const _typeChecks = () => {
         // @ts-expect-error params.id is required

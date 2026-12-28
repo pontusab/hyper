@@ -58,4 +58,27 @@ describe("@hyper/cors", () => {
     )
     expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com")
   })
+
+  test("automatically exposes x-hyper-sse-encoding on sseJson() responses for cross-origin browsers", async () => {
+    const sseApp = app({
+      plugins: [cors({ origin: ["https://example.com"], exposeHeaders: ["x-request-id"] })],
+      routes: [
+        route.get("/events").handle(
+          () =>
+            new Response("data: {}\n\n", {
+              headers: {
+                "content-type": "text/event-stream",
+                "x-hyper-sse-encoding": "json",
+              },
+            }),
+        ),
+      ],
+    })
+    const res = await sseApp.fetch(
+      new Request("http://local/events", { headers: { origin: "https://example.com" } }),
+    )
+    expect(res.headers.get("access-control-expose-headers")).toBe(
+      "x-request-id, x-hyper-sse-encoding",
+    )
+  })
 })

@@ -102,8 +102,8 @@ export interface PreparedRoute {
 }
 
 export function prepareRoute(route: Route, security: SecurityDefaults): PreparedRoute {
-  const body = hasBody(route.method) ? (route.capabilities?.body ?? null) : null
   const rawBody = route.meta.rawBody === true
+  const body = hasBody(route.method) || rawBody ? (route.capabilities?.body ?? null) : null
   if (rawBody && route.body !== undefined) {
     throw new Error(
       `hyper: ${route.method} ${route.path} has both \`rawBody\` and a body schema; remove one.`,

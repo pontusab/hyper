@@ -81,7 +81,7 @@ export function cors(config: CorsConfig): HyperPlugin {
   const resolveOrigin = compileOriginResolver(config.origin)
   const allowMethods = (config.methods ?? DEFAULT_METHODS).join(", ")
   const allowHeaders = (config.headers ?? DEFAULT_HEADERS).join(", ")
-  const exposeHeaders = config.exposeHeaders?.join(", ")
+  const exposeHeaders = config.exposeHeaders?.length ? config.exposeHeaders.join(", ") : undefined
   const maxAge = (config.maxAge ?? 600).toString()
   const credentials = Boolean(config.credentials)
   const wildcardPreflightInit: ResponseInit | null =
@@ -130,7 +130,16 @@ export function cors(config: CorsConfig): HyperPlugin {
         if (!allowed) return
         rh.set("access-control-allow-origin", allowed)
         if (credentials) rh.set("access-control-allow-credentials", "true")
-        if (exposeHeaders) rh.set("access-control-expose-headers", exposeHeaders)
+        const hasSseEncoding = rh.has("x-hyper-sse-encoding")
+        if (exposeHeaders || hasSseEncoding) {
+          const exposed =
+            exposeHeaders && hasSseEncoding
+              ? /\bx-hyper-sse-encoding\b/i.test(exposeHeaders)
+                ? exposeHeaders
+                : `${exposeHeaders}, x-hyper-sse-encoding`
+              : (exposeHeaders ?? "x-hyper-sse-encoding")
+          rh.set("access-control-expose-headers", exposed)
+        }
       },
     },
   }

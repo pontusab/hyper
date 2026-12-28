@@ -59,12 +59,15 @@ export {
   type HyperOptions,
   type HyperPluginExtension,
   type InferSchema,
+  type MountHandler,
+  type MountOptions,
   type PathParams,
   type RouteDef,
   type RouteMap,
   type RouteOpts,
   type UseArg,
   type VerbHandler,
+  type WsRouteDef,
 } from "./routing/hyper.ts"
 export {
   RouteBuilder,
@@ -110,6 +113,7 @@ export {
 export {
   type SseEvent,
   type SseInit,
+  type SseResponse,
   type TypedResponse,
   accepted,
   badRequest,
@@ -125,6 +129,7 @@ export {
   ok,
   redirect,
   sse,
+  sseJson,
   stream,
   text,
   tooManyRequests,

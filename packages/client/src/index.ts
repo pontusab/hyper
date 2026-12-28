@@ -16,17 +16,22 @@ export type {
   ClientLeaf,
   ClientOptions,
   ClientTree,
+  SseClientEventOf,
+  StatusResult,
   TypedClientLeaf,
 } from "./client.ts"
 export { createRpcClient } from "./rpc.ts"
-export type { ExtractAppRoutes, RpcClient, RpcLeaf } from "./rpc.ts"
+export type { ExtractAppRoutes, RpcClient, RpcLeaf, RpcWsLeaf } from "./rpc.ts"
 export { generateClient } from "./codegen.ts"
 export type { CodegenOptions } from "./codegen.ts"
-export { subscribe } from "./sse.ts"
-export type { SubscribeOptions } from "./sse.ts"
+export { DEFAULT_MAX_EVENT_BYTES, parseSseStream, subscribe } from "./sse.ts"
+export type { ClientSseEvent, ParseSseOptions, SubscribeOptions } from "./sse.ts"
 export { fetchTransport } from "./transport.ts"
-export type { FetchTransportConfig } from "./transport.ts"
+export type { FetchLike, FetchTransportConfig } from "./transport.ts"
+export { DEFAULT_WS_MAX_QUEUE_SIZE, RpcWebSocket } from "./ws.ts"
+export type { RpcWebSocketEventMap, RpcWebSocketOptions } from "./ws.ts"
 export type {
+  HttpErrorStatus,
   HyperRpcError,
   Result,
   Transport,

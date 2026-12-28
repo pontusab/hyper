@@ -128,6 +128,13 @@ export function mountSubApp(
   }
 
   const deriveMw = subDerives.length > 0 ? wrapSubDerives(subDerives) : null
+  const rootWildMethods = new Set<string>()
+  if (parentPrefix !== "") {
+    for (const r of built.routeList) {
+      if (r.path === "/*") rootWildMethods.add(r.method)
+    }
+  }
+
   const routes: Route[] = []
   for (const r of built.routeList) {
     const combined = joinPaths(parentPrefix, r.path)
@@ -140,6 +147,17 @@ export function mountSubApp(
     }
     const wrapped = subWrappers.length > 0 ? applyMiddleware(r, subWrappers, combined) : r
     routes.push(applyMiddleware(wrapped, parentMiddleware, combined))
+    if (
+      r.path === "/" &&
+      combined !== "/" &&
+      !combined.endsWith("/") &&
+      rootWildMethods.has(r.method)
+    ) {
+      const trailingPath = `${combined}/`
+      const trailingWrapped =
+        subWrappers.length > 0 ? applyMiddleware(r, subWrappers, trailingPath) : r
+      routes.push(applyMiddleware(trailingWrapped, parentMiddleware, trailingPath))
+    }
   }
 
   return { routes, rootPlugins }

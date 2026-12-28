@@ -32,24 +32,24 @@ export default new Hyper()
 
 ## Primary exports
 
-| Export                                                                | Purpose                                                                                                                                                       |
-| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Hyper` / `hyper(opts?)`                                              | Chainable app builder with `.get()`, `.post()`, `.ws()`, `.use()`, `.decorate()`, `.derive()`, `.ready()`, `.listen()` (with `startup: "strict" \| "retry"`). |
-| `app(config)`                                                         | Low-level immutable app compiler returning `HyperApp` (`fetch`, `routes`, `websocket`, `routeList`, `config`, `ready`, `dispose`, `Symbol.asyncDispose`).     |
-| `route.<verb>(path)`                                                  | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.derive()`, `.responses()`, `.throws()`, `.meta()`, `.handle()`.             |
-| `group(prefix)` / `resource(...)`                                     | Modular route groups with typed `.derive()`, fluent & callback `.guard()`, verb methods, and REST resource builders.                                          |
-| `formDataToObject(fd, opts?)`                                         | Prototype-safe, field-capped `FormData` coercion (also applied automatically on schema-validated `multipart/form-data` routes).                               |
-| `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                      | Composable plugins for validated boot-time env (`useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                       |
-| `validateResponses(opts?)`                                            | Composable scoped plugin that validates and strips undeclared fields against `.responses()` Standard Schemas (`mode: "throw" \| "log"`).                      |
-| `invoke(api, input)` / `testApp(api, overrides)`                      | Standalone in-process route invocation and isolated scoped test clones accepting either `HyperApp` or `Hyper`.                                                |
-| `toOpenAPI` / `toMCPManifest` / `toClientManifest`                    | Standalone contract projections accepting `HyperApp`, `Hyper`, or `readonly Route[]`.                                                                         |
-| `ok`, `created`, `noContent`, `text`, `html`, `sse`, `stream`, `file` | Zero-allocation prebaked response helpers.                                                                                                                    |
-| `HyperError` / `createError` / `asHyperError`                         | Structured wire errors with `status`, `code`, `why`, `fix`.                                                                                                   |
-| `problemJson(opts?)` / `problem(status, init?)`                       | RFC 9457 `application/problem+json` error formatter (`formatError`) and response helper.                                                                      |
-| `acceptsEncoding(header, encoding)`                                   | Whether an `Accept-Encoding` header allows an encoding, including `q=0` and `*`.                                                                              |
-| `onStart`, `onSuccess`, `onError`, `onFinish`                         | Non-wrapping lifecycle middleware helpers.                                                                                                                    |
-| `DEFAULT_SECURITY` / `STRICT_SECURITY`                                | Security presets: body-boundary guards only (default) or full headers + HSTS + method-override + 30 s timeout.                                                |
-| `parseEnv` / `secret` / `useEnv`                                      | Boot-time environment validation, request-scoped env access, and log redaction markers.                                                                       |
+| Export                                                                           | Purpose                                                                                                                                                                             |
+| -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Hyper` / `hyper(opts?)`                                                         | Chainable app builder with `.get()`, `.post()`, `.all()`, `.mount()`, `.ws()`, `.use()`, `.decorate()`, `.derive()`, `.ready()`, `.listen()` (with `startup: "strict" \| "retry"`). |
+| `app(config)`                                                                    | Low-level immutable app compiler returning `HyperApp` (`fetch`, `routes`, `websocket`, `routeList`, `config`, `ready`, `dispose`, `Symbol.asyncDispose`).                           |
+| `route.<verb>(path)`                                                             | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.derive()`, `.responses()`, `.throws()`, `.meta()`, `.handle()`.                                   |
+| `group(prefix)` / `resource(...)`                                                | Modular route groups with typed `.derive()`, fluent & callback `.guard()`, verb methods, and REST resource builders.                                                                |
+| `formDataToObject(fd, opts?)`                                                    | Prototype-safe, field-capped `FormData` coercion (also applied automatically on schema-validated `multipart/form-data` routes).                                                     |
+| `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                                 | Composable plugins for validated boot-time env (`useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                                             |
+| `validateResponses(opts?)`                                                       | Composable scoped plugin that validates and strips undeclared fields against `.responses()` Standard Schemas (`mode: "throw" \| "log"`).                                            |
+| `invoke(api, input)` / `testApp(api, overrides)`                                 | Standalone in-process route invocation and isolated scoped test clones accepting either `HyperApp` or `Hyper`.                                                                      |
+| `toOpenAPI` / `toMCPManifest` / `toClientManifest`                               | Standalone contract projections accepting `HyperApp`, `Hyper`, or `readonly Route[]`.                                                                                               |
+| `ok`, `created`, `noContent`, `text`, `html`, `sse`, `sseJson`, `stream`, `file` | Zero-allocation prebaked response helpers and typed SSE (`text` / `json`) streams.                                                                                                  |
+| `HyperError` / `createError` / `asHyperError`                                    | Structured wire errors with `status`, `code`, `why`, `fix`.                                                                                                                         |
+| `problemJson(opts?)` / `problem(status, init?)`                                  | RFC 9457 `application/problem+json` error formatter (`formatError`) and response helper.                                                                                            |
+| `acceptsEncoding(header, encoding)`                                              | Whether an `Accept-Encoding` header allows an encoding, including `q=0` and `*`.                                                                                                    |
+| `onStart`, `onSuccess`, `onError`, `onFinish`                                    | Non-wrapping lifecycle middleware helpers.                                                                                                                                          |
+| `DEFAULT_SECURITY` / `STRICT_SECURITY`                                           | Security presets: body-boundary guards only (default) or full headers + HSTS + method-override + 30 s timeout.                                                                      |
+| `parseEnv` / `secret` / `useEnv`                                                 | Boot-time environment validation, request-scoped env access, and log redaction markers.                                                                                             |
 
 ## Background tasks, form uploads, and guarded groups
 
@@ -76,3 +76,23 @@ const api = group("/v1").guard({ headers: v.object({ "x-api-key": v.string() }) 
 
 export default hyper().use(api)
 ```
+
+## WinterCG Fetch mounting (`.mount()` & `.all()`)
+
+Mount any standard WinterCG Fetch handler `(req) => Response` or `{ fetch(req) }` (Better Auth, Hono, GraphQL Yoga, or another Hyper app) under a prefix, or register a handler across all 7 HTTP methods with `.all()`:
+
+```ts title="src/mount.ts"
+import { Hyper, STRICT_SECURITY } from "@hyper/core"
+
+const externalApp = {
+  fetch(req: Request) {
+    return Response.json({ mountedPath: new URL(req.url).pathname })
+  },
+}
+
+export default new Hyper({ security: STRICT_SECURITY })
+  .all("/ping", ({ req }) => ({ method: req.method }))
+  .mount("/auth", externalApp, { bodyLimitBytes: 64 * 1024 })
+```
+
+Mounted handlers run through Hyper's middleware, `rawBody` size limits, error sanitization, `STRICT_SECURITY` headers, `server` header stripping, and verified `clientIp()` propagation across both `app.fetch()` and `.listen()`. Prefix stripping is on by default (`stripPrefix: false` keeps the original path).

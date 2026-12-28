@@ -2,6 +2,7 @@
  * Compile-time route table types for `Hyper<Ctx, Routes, Prefix>`.
  */
 
+import type { SseEvent, SseResponse, TypedResponse } from "../http/response.ts"
 import type { StandardSchemaV1 } from "../schema/standard.ts"
 import type { HttpMethod, Route } from "../types.ts"
 import type { PathParams } from "./path-params.ts"
@@ -90,11 +91,28 @@ export interface RouteDef<
   readonly output: Output
 }
 
-type RouteMethodMap = {
-  readonly [method in HttpMethod]?: RouteDef
+/** WebSocket route contract recorded under `RouteMethodMap["WS"]` (compile-time only). */
+export interface WsRouteDef<
+  Params = unknown,
+  Query = unknown,
+  HeadersT = unknown,
+  ClientMsg = unknown,
+  ServerMsg = unknown,
+> {
+  readonly params: Params
+  readonly query: Query
+  readonly headers: HeadersT
+  readonly message: ClientMsg
+  readonly response: ServerMsg
 }
 
-/** Flat map from full route path to HTTP method definitions (`O(1)` type merge per new path). */
+type RouteMethodMap = {
+  readonly [method in HttpMethod]?: RouteDef
+} & {
+  readonly WS?: WsRouteDef
+}
+
+/** Flat map from full route path to HTTP/WS method definitions (`O(1)` type merge per new path). */
 export type RouteMap = {
   readonly [path: string]: RouteMethodMap
 }
@@ -119,9 +137,43 @@ export type MergeRoute<
         }
       : Routes & { readonly [P in FullPath]: { readonly [K in M]: Def } }
 
+type MergeWsRouteRaw<Routes extends RouteMap, FullPath extends string, Def extends WsRouteDef> =
+  HasWideHole<FullPath> extends true
+    ? Routes
+    : FullPath extends keyof Routes
+      ? {
+          readonly [P in keyof Routes]: P extends FullPath
+            ? Omit<Routes[P], "WS"> & { readonly WS: Def }
+            : Routes[P]
+        }
+      : Routes & { readonly [P in FullPath]: { readonly WS: Def } }
+
+/** Merge one route definition across all HTTP methods (`.all()`) into a flat `RouteMap`. */
+type AllHttpMethodMap<Def extends RouteDef> = {
+  readonly [K in HttpMethod]: Def
+}
+
+type MergeAllRoutesRaw<Routes extends RouteMap, FullPath extends string, Def extends RouteDef> =
+  HasWideHole<FullPath> extends true
+    ? Routes
+    : FullPath extends keyof Routes
+      ? {
+          readonly [P in keyof Routes]: P extends FullPath
+            ? Omit<Routes[P], HttpMethod> & AllHttpMethodMap<Def>
+            : Routes[P]
+        }
+      : Routes & { readonly [P in FullPath]: AllHttpMethodMap<Def> }
+
+export type MergeAllRoutes<Routes extends RouteMap, FullPath extends string, Def extends RouteDef> =
+  MergeAllRoutesRaw<Routes, FullPath, Def> extends infer R extends RouteMap ? R : RouteMap
+
+/** Merge one WebSocket route definition (`WS`) into a flat `RouteMap`. */
+export type MergeWsRoute<Routes extends RouteMap, FullPath extends string, Def extends WsRouteDef> =
+  MergeWsRouteRaw<Routes, FullPath, Def> extends infer R extends RouteMap ? R : RouteMap
+
 type MergeMethodMaps<A extends RouteMethodMap, B extends RouteMethodMap> = Omit<
   A,
-  keyof B & HttpMethod
+  keyof B & (HttpMethod | "WS")
 > &
   B
 
@@ -250,3 +302,45 @@ export type RouteFieldInput<Opts, Key extends "query" | "body" | "headers"> = Op
 }
   ? InferSchemaInput<S, unknown>
   : unknown
+
+/** Expand a `.responses({ [status]: Schema })` map into a union of `TypedResponse<S, O>`. */
+export type ResponsesOutput<R> =
+  R extends Record<number, StandardSchemaV1>
+    ? number extends keyof R
+      ? never
+      : {
+          [S in keyof R & number]: R[S] extends StandardSchemaV1<infer _I, infer O>
+            ? TypedResponse<S, O>
+            : never
+        }[keyof R & number]
+    : never
+
+type HasSuccessTypedResponse<U> = [
+  U extends TypedResponse<infer S, unknown>
+    ? `${S}` extends `${4 | 5}${number}`
+      ? never
+      : S
+    : never,
+] extends [never]
+  ? false
+  : true
+
+type StripGenericResponse<T> =
+  T extends SseResponse<SseEvent<unknown>, "text" | "json">
+    ? T
+    : T extends unknown
+      ? "__hyper" extends keyof T
+        ? T
+        : Response extends T
+          ? never
+          : T
+      : never
+
+/** Combine a handler's return type with any declared `.responses(...)` schema map. */
+export type ResolveRouteOutput<Out, RespMap> = [ResponsesOutput<RespMap>] extends [never]
+  ? Awaited<Out>
+  : HasSuccessTypedResponse<ResponsesOutput<RespMap>> extends true
+    ? [StripGenericResponse<Awaited<Out>>] extends [never]
+      ? ResponsesOutput<RespMap>
+      : StripGenericResponse<Awaited<Out>> | ResponsesOutput<RespMap>
+    : Awaited<Out> | ResponsesOutput<RespMap>

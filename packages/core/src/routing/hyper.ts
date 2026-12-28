@@ -46,6 +46,7 @@ import type {
   RouteMeta,
 } from "../types.ts"
 import {
+  ALL_HTTP_METHODS,
   type GroupBuilderLike,
   flattenPlainRouter,
   isGroupBuilderLike,
@@ -54,13 +55,24 @@ import {
   normalizePrefix,
 } from "./paths.ts"
 import type { PathParams } from "./path-params.ts"
+import {
+  type MountHandler,
+  type MountOptions,
+  createMountRouteHandler,
+  normalizeMountPrefix,
+  resolveMountFetch,
+} from "./mount.ts"
 import { type HandlerCtx, RouteBuilder } from "./route.ts"
 import type {
+  InferSchemaInput,
   JoinPath,
+  MergeAllRoutes,
   MergeRoute,
   MergeRouteMaps,
+  MergeWsRoute,
   NormalizePrefix,
   PrefixRoutes,
+  ResolveRouteOutput,
   RouteDef,
   RouteFieldInput,
   RouteMap,
@@ -68,9 +80,10 @@ import type {
   RoutesFromPlainRouter,
   RoutesFromRouteArray,
   RoutesFromTypedRoute,
+  WsRouteDef,
 } from "./route-map.ts"
 
-export type { PathParams, RouteDef, RouteMap }
+export type { MountHandler, MountOptions, PathParams, RouteDef, RouteMap, WsRouteDef }
 
 export const VERSION: string = "1.6.0"
 
@@ -166,11 +179,17 @@ type WithVerb<
       RouteFieldInput<Opts, "query">,
       RouteFieldInput<Opts, "body">,
       RouteFieldInput<Opts, "headers">,
-      Awaited<Out>
+      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
     >
   >,
   Prefix
 >
+
+type WsServerMsg<R, Out> = R extends StandardSchemaV1
+  ? InferSchema<R, unknown>
+  : [Exclude<Awaited<Out>, void | undefined | null>] extends [never]
+    ? unknown
+    : Exclude<Awaited<Out>, void | undefined | null>
 
 type WithStaticVerb<
   Ctx extends AppContext,
@@ -184,6 +203,44 @@ type WithStaticVerb<
     Routes,
     JoinPath<Prefix, Path>,
     M,
+    RouteDef<PathParams<Path>, unknown, unknown, unknown, string>
+  >,
+  Prefix
+>
+
+type WithAllVerbs<
+  Ctx extends AppContext,
+  Routes extends RouteMap,
+  Prefix extends string,
+  Path extends string,
+  Opts,
+  Out,
+> = Hyper<
+  Ctx,
+  MergeAllRoutes<
+    Routes,
+    JoinPath<Prefix, Path>,
+    RouteDef<
+      RouteParamsInput<Path, Opts>,
+      RouteFieldInput<Opts, "query">,
+      RouteFieldInput<Opts, "body">,
+      RouteFieldInput<Opts, "headers">,
+      ResolveRouteOutput<Out, Opts extends { readonly responses: infer R } ? R : unknown>
+    >
+  >,
+  Prefix
+>
+
+type WithAllStaticVerbs<
+  Ctx extends AppContext,
+  Routes extends RouteMap,
+  Prefix extends string,
+  Path extends string,
+> = Hyper<
+  Ctx,
+  MergeAllRoutes<
+    Routes,
+    JoinPath<Prefix, Path>,
     RouteDef<PathParams<Path>, unknown, unknown, unknown, string>
   >,
   Prefix
@@ -444,6 +501,62 @@ export class Hyper<
     return this.#addRoute("OPTIONS", path, a, b)
   }
 
+  /** Register the same handler across all 7 HTTP methods (`GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`). */
+  all<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: VerbHandler<Path, undefined, Ctx, Out>,
+  ): WithAllVerbs<Ctx, Routes, Prefix, Path, undefined, Out>
+  all<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: VerbHandler<Path, O, Ctx, Out>,
+  ): WithAllVerbs<Ctx, Routes, Prefix, Path, O, Out>
+  all<Path extends string>(path: Path, body: string): WithAllStaticVerbs<Ctx, Routes, Prefix, Path>
+  all(path: string, a: unknown, b?: unknown): unknown {
+    for (const method of ALL_HTTP_METHODS) {
+      this.#addRoute(method, path, a, b)
+    }
+    return this
+  }
+
+  /**
+   * Mount any WinterCG Fetch handler `(req) => Response` or `{ fetch(req) }` under `prefix`.
+   * Runs Hyper's middleware, body size caps (`rawBody`), security headers, `server` header
+   * stripping, error sanitization, and `clientIp()` propagation uniformly across `fetch()` and `.listen()`.
+   */
+  mount(prefix: string, handler: MountHandler, opts?: MountOptions): this {
+    const normPrefix = normalizeMountPrefix(prefix)
+    const fetchFn = resolveMountFetch(handler)
+    const stripPrefix = opts?.stripPrefix ?? true
+    const routeMeta: RouteMeta = {
+      internal: true,
+      ...opts?.meta,
+      ...(opts?.timeoutMs !== undefined && { timeoutMs: opts.timeoutMs }),
+    }
+    const routeOpts: RouteOpts = {
+      rawBody: true,
+      meta: routeMeta,
+      ...(opts?.use !== undefined && { use: opts.use }),
+      ...(opts?.bodyLimitBytes !== undefined && { bodyLimitBytes: opts.bodyLimitBytes }),
+    }
+
+    const exactHandler = createMountRouteHandler(fetchFn, stripPrefix, true)
+    const wildHandler = createMountRouteHandler(fetchFn, stripPrefix, false)
+    const wildPath = normPrefix === "/" ? "/*" : `${normPrefix}/*`
+    const trailingFullPath = normPrefix === "/" && this.#prefix !== "" ? `${this.#prefix}/` : null
+
+    for (const method of ALL_HTTP_METHODS) {
+      this.#addRoute(method, normPrefix, routeOpts, exactHandler)
+      if (normPrefix !== "/") {
+        this.#addRoute(method, `${normPrefix}/`, routeOpts, exactHandler)
+      } else if (trailingFullPath !== null) {
+        this.#addRouteWithFullPath(method, trailingFullPath, routeOpts, exactHandler)
+      }
+      this.#addRoute(method, wildPath, routeOpts, wildHandler)
+    }
+    return this
+  }
+
   /** Register a WebSocket route with middleware, schema validation, and default CSWSH Origin checks. */
   ws<
     Path extends string,
@@ -451,6 +564,8 @@ export class Hyper<
     Q extends StandardSchemaV1 | undefined = undefined,
     H extends StandardSchemaV1 | undefined = undefined,
     M extends StandardSchemaV1 | undefined = undefined,
+    R extends StandardSchemaV1 | undefined = undefined,
+    Out = unknown,
   >(
     path: Path,
     opts: WsRouteOpts<
@@ -462,9 +577,25 @@ export class Hyper<
       InferSchema<Q, unknown>,
       InferSchema<H, unknown>,
       InferSchema<M, string | Buffer>,
-      Ctx
+      Ctx,
+      R,
+      Out
     >,
-  ): this {
+  ): Hyper<
+    Ctx,
+    MergeWsRoute<
+      Routes,
+      JoinPath<Prefix, Path>,
+      WsRouteDef<
+        P extends StandardSchemaV1 ? InferSchemaInput<P, PathParams<Path>> : PathParams<Path>,
+        Q extends StandardSchemaV1 ? InferSchemaInput<Q, unknown> : unknown,
+        H extends StandardSchemaV1 ? InferSchemaInput<H, unknown> : unknown,
+        M extends StandardSchemaV1 ? InferSchemaInput<M, string | Buffer> : string | Buffer,
+        WsServerMsg<R, Out>
+      >
+    >,
+    Prefix
+  > {
     this.#invalidate()
     const fullPath = joinPaths(this.#prefix, path)
     let builder: RouteBuilder = new RouteBuilder("GET", fullPath, undefined, WS_CAPS)
@@ -530,7 +661,21 @@ export class Hyper<
     }
 
     this.#routes.push(applyMiddleware(builder.handle(handler), this.#middleware.slice(), fullPath))
-    return this
+    return this as unknown as Hyper<
+      Ctx,
+      MergeWsRoute<
+        Routes,
+        JoinPath<Prefix, Path>,
+        WsRouteDef<
+          P extends StandardSchemaV1 ? InferSchemaInput<P, PathParams<Path>> : PathParams<Path>,
+          Q extends StandardSchemaV1 ? InferSchemaInput<Q, unknown> : unknown,
+          H extends StandardSchemaV1 ? InferSchemaInput<H, unknown> : unknown,
+          M extends StandardSchemaV1 ? InferSchemaInput<M, string | Buffer> : string | Buffer,
+          WsServerMsg<R, Out>
+        >
+      >,
+      Prefix
+    >
   }
 
   router<const T extends PlainRouterConfig>(
@@ -758,11 +903,24 @@ export class Hyper<
     optsOrHandler: unknown,
     maybeHandler?: unknown,
   ): this {
+    return this.#addRouteWithFullPath(
+      method,
+      joinPaths(this.#prefix, path),
+      optsOrHandler,
+      maybeHandler,
+    )
+  }
+
+  #addRouteWithFullPath(
+    method: HttpMethod,
+    fullPath: string,
+    optsOrHandler: unknown,
+    maybeHandler?: unknown,
+  ): this {
     this.#invalidate()
-    const fullPath = joinPaths(this.#prefix, path)
 
     if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
-      const r = this.#verbBuilder(method, fullPath).staticResponse(
+      const r = this.#verbBuilder(method, fullPath, false).staticResponse(
         new Response(optsOrHandler, {
           status: 200,
           headers: { "content-type": "text/plain; charset=utf-8" },
@@ -779,7 +937,7 @@ export class Hyper<
       ctx: HandlerCtx,
     ) => HandlerReturn | Promise<HandlerReturn>
 
-    let builder: RouteBuilder = this.#verbBuilder(method, fullPath)
+    let builder: RouteBuilder = this.#verbBuilder(method, fullPath, opts?.rawBody === true)
     if (opts) {
       if (opts.params) builder = builder.params(opts.params)
       if (opts.query) builder = builder.query(opts.query)
@@ -804,8 +962,13 @@ export class Hyper<
     return this
   }
 
-  #verbBuilder(method: HttpMethod, path: string): RouteBuilder {
-    return new RouteBuilder(method, path, undefined, hasBody(method) ? BODY_CAPS : undefined)
+  #verbBuilder(method: HttpMethod, path: string, rawBody: boolean): RouteBuilder {
+    return new RouteBuilder(
+      method,
+      path,
+      undefined,
+      hasBody(method) || rawBody ? BODY_CAPS : undefined,
+    )
   }
 
   #useSubApp(sub: HyperBuilderLike, extraPrefix: string): this {

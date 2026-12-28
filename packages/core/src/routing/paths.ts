@@ -2,8 +2,19 @@
  * Pure route path normalization, joining, and structural route/group guards.
  */
 
-import type { GroupConfigEntry, PlainRouterConfig, Route } from "../types.ts"
+import type { GroupConfigEntry, HttpMethod, PlainRouterConfig, Route } from "../types.ts"
 import type { RouteMap } from "./route-map.ts"
+
+/** All 7 HTTP methods registered by `.all()` and `.mount()`. */
+export const ALL_HTTP_METHODS: readonly HttpMethod[] = [
+  "GET",
+  "POST",
+  "PUT",
+  "PATCH",
+  "DELETE",
+  "HEAD",
+  "OPTIONS",
+]
 
 /** Structural interface for any `GroupBuilder` carrying compile-time route metadata. */
 export interface GroupBuilderLike<Routes extends RouteMap = RouteMap> extends GroupConfigEntry {

@@ -29,7 +29,7 @@ const api = createRpcClient<App>(fetchTransport({ baseUrl: "https://api.example.
 const user = await api.users({ id: "u_1" }).get()
 ```
 
-Pass `{ resultTypes: true }` to receive `{ ok: true, data } | { ok: false, error }` discriminated unions instead of throwing, or pass any method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
+Pass `{ resultTypes: true }` to receive discriminated per-status `{ ok: true, status, data } | { ok: false, status, error }` unions (narrowing declared 2xx/4xx/5xx `TypedResponse` and `.responses()` payloads without mixing `HyperRpcError` into explicitly declared statuses), consume `sse()` / `sseJson()` routes as typed `AsyncGenerator` streams, open `.ws()` routes via `.subscribe()` (`RpcWebSocket`), or pass any HTTP method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
 
 ## Generate a typed client
 

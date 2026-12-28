@@ -38,6 +38,56 @@ const created = await api.users.post({ body: { email: "ada@example.com" } })
 
 `fetchTransport` automatically encodes plain objects containing `File` / `Blob` fields as `multipart/form-data`, and also accepts explicit `FormData` or `URLSearchParams`.
 
+## Typed SSE, WebSockets, and per-status `Result` unions
+
+Routes returning `sse()` / `sseJson()`, `.ws()` routes, and multi-status `TypedResponse` / `.responses()` handlers infer end-to-end through `createRpcClient`:
+
+```ts title="src/streaming-rpc.ts"
+import { createRpcClient, fetchTransport } from "@hyper/client"
+import { hyper, notFound, ok, sseJson } from "@hyper/core"
+import * as v from "valibot"
+
+const server = hyper()
+  .get("/users/:id", ({ params }) =>
+    params.id === "1"
+      ? ok({ id: "1", name: "Ada" })
+      : notFound({ code: "user_not_found" as const, missingId: params.id }),
+  )
+  .get("/events", () =>
+    sseJson(
+      (async function* () {
+        yield { event: "token" as const, data: { text: "hello" } }
+      })(),
+    ),
+  )
+  .ws("/chat/:room", {
+    message: v.object({ text: v.string() }),
+    onMessage: ({ message }) => ({ echoed: message.text }),
+  })
+
+const api = createRpcClient<typeof server>(fetchTransport({ baseUrl: "https://api.example.com" }), {
+  resultTypes: true,
+})
+
+const res = await api.users({ id: "42" }).get()
+if (!res.ok && res.status === 404) {
+  console.log(res.error.missingId)
+}
+
+const stream = await api.events.get()
+if (stream.ok) {
+  for await (const ev of stream.data) {
+    console.log(ev.type, ev.data.text)
+  }
+}
+
+const ws = api.chat({ room: "general" }).subscribe()
+ws.send({ text: "hi" })
+ws.close()
+```
+
+When serving `sseJson()` cross-origin to browsers, `@hyper/cors` automatically includes `x-hyper-sse-encoding` in `Access-Control-Expose-Headers` (if using an external proxy/CORS layer, expose `x-hyper-sse-encoding` so browsers can detect JSON-encoded streams).
+
 ## Low-level `createClient`
 
 ```ts title="src/api-client.ts"
@@ -59,11 +109,12 @@ const user = await client.call({
 
 ## Exports
 
-| Export                             | Entrypoint                     | Purpose                                                                                             |
-| ---------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
-| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client inferred directly from `typeof app`.                 |
-| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).           |
-| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, custom `fetch`, and automatic multipart files. |
-| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`.              |
-| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                                            |
-| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings (compatible with `createRpcClient`, `routerToClient`, & codegen). |
+| Export                             | Entrypoint                     | Purpose                                                                                                           |
+| ---------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client (HTTP, SSE, WebSocket `.subscribe()`, per-status `Result` unions). |
+| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).                         |
+| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport with `request()`, `stream()`, `wsUrl()`, headers, and automatic multipart files.           |
+| `RpcWebSocket`                     | `@hyper/client`                | Typed WebSocket wrapper with `.send()`, `.on()`, `.close()`, and bounded `[Symbol.asyncIterator]()`.              |
+| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`.                            |
+| `subscribe` / `parseSseStream`     | `@hyper/client`                | Bounded SSE client subscription and stream-parsing helpers with `AbortSignal` and `maxEventBytes`.                |
+| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings (compatible with `createRpcClient`, `routerToClient`, & codegen).               |

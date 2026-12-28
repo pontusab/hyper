@@ -6,25 +6,134 @@
  *   inferred params/query/body/headers/output types and TanStack Query metadata.
  */
 
-import type { HttpMethod, TypedResponse, TypedRoute } from "@hyper/core"
-import type { HyperRpcError, Result, Transport } from "./types.ts"
+import type { HttpMethod, SseEvent, SseResponse, TypedResponse, TypedRoute } from "@hyper/core"
+import { type ClientSseEvent, parseSseStream } from "./sse.ts"
+import { defaultDecode } from "./transport.ts"
+import type { HttpErrorStatus, HyperRpcError, Result, Transport } from "./types.ts"
+
+type IsErrorStatus<S extends number> = `${S}` extends `${4 | 5}${number}` ? true : false
+
+/** Map a server `SseEvent` union into a discriminated client SSE event union. */
+export type SseClientEventOf<E, Format extends "text" | "json"> =
+  E extends SseEvent<infer D>
+    ? {
+        readonly type: "event" extends keyof E
+          ? E extends { readonly event: infer Ev extends string }
+            ? Ev
+            : string
+          : "message"
+        readonly data: Format extends "json" ? D : string
+        readonly id?: string
+      }
+    : ClientSseEvent<Format extends "json" ? unknown : string>
+
+type SseClientStream<E, Format extends "text" | "json"> = AsyncGenerator<
+  SseClientEventOf<E, Format>
+>
 
 type UnwrapSuccessOutput<U> =
-  U extends TypedResponse<infer S, infer B>
-    ? `${S}` extends `${4 | 5}${number}`
-      ? never
-      : B
-    : U extends Response
-      ? unknown
-      : U
+  U extends SseResponse<infer E, infer Format>
+    ? SseClientStream<E, Format>
+    : U extends unknown
+      ? "__hyper" extends keyof U
+        ? U extends TypedResponse<infer S, infer B>
+          ? IsErrorStatus<S> extends true
+            ? never
+            : B
+          : never
+        : U extends Response
+          ? unknown
+          : U
+      : never
 
 type UnwrapAnyOutput<U> =
-  U extends TypedResponse<infer _S, infer B> ? B : U extends Response ? unknown : U
+  U extends SseResponse<infer E, infer Format>
+    ? SseClientStream<E, Format>
+    : U extends unknown
+      ? "__hyper" extends keyof U
+        ? U extends TypedResponse<infer _S, infer B>
+          ? B
+          : never
+        : U extends Response
+          ? unknown
+          : U
+      : never
 
-/** Unwrap `Promise<T>`, `TypedResponse<S, B>`, and `Response` for HTTP client success payloads. */
+/** Unwrap `Promise<T>`, `SseResponse<E, F>`, `TypedResponse<S, B>`, and `Response` for HTTP client success payloads. */
 export type UnwrapClientOutput<O> = [UnwrapSuccessOutput<Awaited<O>>] extends [never]
   ? UnwrapAnyOutput<Awaited<O>>
   : UnwrapSuccessOutput<Awaited<O>>
+
+type DeclaredSuccessBranches<U> =
+  U extends SseResponse<infer E, infer Format>
+    ? {
+        readonly ok: true
+        readonly status: 200
+        readonly data: SseClientStream<E, Format>
+      }
+    : U extends unknown
+      ? "__hyper" extends keyof U
+        ? U extends TypedResponse<infer S, infer B>
+          ? IsErrorStatus<S> extends true
+            ? never
+            : { readonly ok: true; readonly status: S; readonly data: B }
+          : never
+        : U extends Response
+          ? { readonly ok: true; readonly status: number; readonly data: unknown }
+          : U extends null | undefined
+            ? { readonly ok: true; readonly status: 204; readonly data: U }
+            : { readonly ok: true; readonly status: 200; readonly data: U }
+      : never
+
+type DeclaredErrorBranches<U> = U extends unknown
+  ? "__hyper" extends keyof U
+    ? U extends TypedResponse<infer S, infer B>
+      ? IsErrorStatus<S> extends true
+        ? { readonly ok: false; readonly status: S; readonly error: B }
+        : never
+      : never
+    : never
+  : never
+
+/** True when `O` declares at least one typed 4xx/5xx `TypedResponse` branch. */
+export type HasDeclaredErrors<O> = [DeclaredErrorBranches<Awaited<O>>] extends [never]
+  ? false
+  : true
+
+type DeclaredErrorStatuses<U> = U extends unknown
+  ? "__hyper" extends keyof U
+    ? U extends TypedResponse<infer S, unknown>
+      ? IsErrorStatus<S> extends true
+        ? S
+        : never
+      : never
+    : never
+  : never
+
+type FallbackErrorBranch<U> = [Exclude<HttpErrorStatus, DeclaredErrorStatuses<U>>] extends [never]
+  ? never
+  : {
+      readonly ok: false
+      readonly status: Exclude<HttpErrorStatus, DeclaredErrorStatuses<U>>
+      readonly error: HyperRpcError
+    }
+
+/**
+ * Discriminated per-status `Result` union for `resultTypes: true`.
+ * Narrows `res.data` on 2xx statuses and `res.error` on declared 4xx/5xx statuses
+ * without mixing `HyperRpcError` into explicitly declared error statuses.
+ */
+export type StatusResult<O> =
+  | DeclaredSuccessBranches<Awaited<O>>
+  | DeclaredErrorBranches<Awaited<O>>
+  | FallbackErrorBranch<Awaited<O>>
+
+/** True when a route output type includes an `SseResponse`. */
+export type HasSseOutput<O> = [
+  Extract<Awaited<O>, SseResponse<SseEvent<unknown>, "text" | "json">>,
+] extends [never]
+  ? false
+  : true
 
 // Shared internal type utilities reused by `rpc.ts`.
 export type IsUnknown<T> = unknown extends T ? true : false
@@ -106,10 +215,12 @@ export interface ClientCallInput {
   readonly body?: unknown
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
+  /** Maximum buffered SSE event size in bytes when calling an SSE route (default: 1 MiB). */
+  readonly maxEventBytes?: number
 }
 
 export interface ClientOptions<ResultMode extends boolean = false> {
-  /** Return `{ ok: true, data } | { ok: false, error }` instead of throwing on 4xx/5xx. */
+  /** Return discriminated `{ ok: true, status, data } | { ok: false, status, error }` instead of throwing on 4xx/5xx. */
   readonly resultTypes?: ResultMode
 }
 
@@ -133,26 +244,46 @@ type ParamsPart<P> =
       ? {}
       : { readonly params: ParamInputOf<P> }
 
-type TypedRouteInput<M extends HttpMethod, P, Q, B, H> = ParamsPart<P> &
+type TypedRouteInput<M extends HttpMethod, P, Q, B, H, O = unknown> = ParamsPart<P> &
   FieldPart<"query", Q, Record<string, unknown>> &
   BodyPart<M, B> &
   FieldPart<"headers", H, Record<string, string>> & {
     readonly signal?: AbortSignal
-  }
+  } & (HasSseOutput<O> extends true ? { readonly maxEventBytes?: number } : {})
 
-export type TypedClientLeaf<I, O, ResultMode extends boolean = false> =
-  IsUnknown<O> extends true
-    ? {
-        <T = unknown>(
-          ...args: HasRequiredKeys<I> extends true ? [input: Simplify<I>] : [input?: Simplify<I>]
-        ): Promise<ResultMode extends true ? Result<T> : T>
-        readonly method: string
-        readonly path: string
-      }
+export type TypedClientLeaf<I, RawO, ResultMode extends boolean = false> =
+  IsUnknown<UnwrapClientOutput<RawO>> extends true
+    ? ResultMode extends true
+      ? HasDeclaredErrors<RawO> extends true
+        ? {
+            (
+              ...args: HasRequiredKeys<I> extends true
+                ? [input: Simplify<I>]
+                : [input?: Simplify<I>]
+            ): Promise<StatusResult<RawO>>
+            readonly method: string
+            readonly path: string
+          }
+        : {
+            <T = unknown>(
+              ...args: HasRequiredKeys<I> extends true
+                ? [input: Simplify<I>]
+                : [input?: Simplify<I>]
+            ): Promise<Result<T>>
+            readonly method: string
+            readonly path: string
+          }
+      : {
+          <T = unknown>(
+            ...args: HasRequiredKeys<I> extends true ? [input: Simplify<I>] : [input?: Simplify<I>]
+          ): Promise<T>
+          readonly method: string
+          readonly path: string
+        }
     : {
         (
           ...args: HasRequiredKeys<I> extends true ? [input: Simplify<I>] : [input?: Simplify<I>]
-        ): Promise<ResultMode extends true ? Result<O> : O>
+        ): Promise<ResultMode extends true ? StatusResult<RawO> : UnwrapClientOutput<RawO>>
         readonly method: string
         readonly path: string
       }
@@ -167,7 +298,7 @@ export type ClientTree<R, ResultMode extends boolean = false> = {
     infer O,
     infer _Path
   >
-    ? TypedClientLeaf<TypedRouteInput<M, P, Q, B, H>, UnwrapClientOutput<O>, ResultMode>
+    ? TypedClientLeaf<TypedRouteInput<M, P, Q, B, H, O>, O, ResultMode>
     : R[K] extends CallableRouteLike
       ? ClientLeaf
       : R[K] extends RouterLike
@@ -183,6 +314,7 @@ export interface ClientCallRequest {
   readonly body?: unknown
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
+  readonly maxEventBytes?: number
 }
 
 /**
@@ -198,6 +330,7 @@ export interface ClientContract {
     body?: unknown
     headers?: Record<string, string>
     signal?: AbortSignal
+    maxEventBytes?: number
   }): Promise<T>
 }
 
@@ -206,6 +339,27 @@ export interface TransportCallOptions {
   readonly body?: unknown
   readonly headers?: Record<string, string>
   readonly signal?: AbortSignal
+  readonly maxEventBytes?: number
+}
+
+const SSE_CT_RE = /^text\/event-stream\b/i
+
+function createRpcErrorInstance(err: HyperRpcError): Error {
+  const thrown = new Error(err.message)
+  const target = thrown as unknown as Record<string, unknown>
+  for (const [k, v] of Object.entries(err)) {
+    if (
+      k === "name" ||
+      k === "stack" ||
+      k === "__proto__" ||
+      k === "constructor" ||
+      k === "prototype"
+    ) {
+      continue
+    }
+    target[k] = v
+  }
+  return thrown
 }
 
 /** Shared transport execution for an already-resolved URL path (used by `client.ts` and `rpc.ts`). */
@@ -218,19 +372,40 @@ export async function sendTransportCall<T = unknown>(
 ): Promise<T | Result<T>> {
   const qs = opts.query ? encodeQuery(opts.query) : ""
   const url = qs.length > 0 ? `${path}?${qs}` : path
-  const res = await transport.request({
+  const req = {
     method,
     url,
     ...(opts.headers ? { headers: opts.headers } : {}),
     ...(opts.body !== undefined ? { body: opts.body } : {}),
     ...(opts.signal ? { signal: opts.signal } : {}),
-  })
-  if (res.status >= 400) {
-    const err = extractError(res.data, res.status)
-    if (resultTypes) return { ok: false, error: err }
-    throw Object.assign(new Error(err.message), err)
   }
-  return resultTypes ? { ok: true, data: res.data as T } : (res.data as T)
+
+  let status: number
+  let data: unknown
+  if (transport.stream) {
+    const res = await transport.stream(req)
+    status = res.status
+    const ct = res.headers.get("content-type") ?? ""
+    if (status < 400 && SSE_CT_RE.test(ct)) {
+      const stream = parseSseStream(
+        res,
+        opts.maxEventBytes !== undefined ? { maxEventBytes: opts.maxEventBytes } : undefined,
+      )
+      return resultTypes ? { ok: true, status, data: stream as T } : (stream as T)
+    }
+    data = transport.decode ? await transport.decode(res) : await defaultDecode(res)
+  } else {
+    const res = await transport.request(req)
+    status = res.status
+    data = res.data
+  }
+
+  if (status >= 400) {
+    const err = extractError(data, status)
+    if (resultTypes) return { ok: false, status, error: err }
+    throw createRpcErrorInstance(err)
+  }
+  return resultTypes ? { ok: true, status, data: data as T } : (data as T)
 }
 
 /** Shared low-level call runner supporting both throwing and `Result<T>` modes. */
@@ -345,7 +520,7 @@ export function encodeWildcardPath(value: unknown): string {
 }
 
 /** Lists repeat the key: `{ tag: ["a", "b"] }` is `tag=a&tag=b`. */
-function encodeQuery(q: Record<string, unknown>): string {
+export function encodeQuery(q: Record<string, unknown>): string {
   let out = ""
   for (const [k, v] of Object.entries(q)) {
     for (const item of Array.isArray(v) ? v : [v]) {
@@ -358,18 +533,23 @@ function encodeQuery(q: Record<string, unknown>): string {
   return out
 }
 
-/** Reads both `{ error: { code, message } }` and a top-level `{ code, message }`. */
+/**
+ * Reads `{ error: { code, message } }`, top-level `{ code, message }`, and custom
+ * per-status JSON error payloads while preserving custom fields safely.
+ */
 function extractError(data: unknown, status: number): HyperRpcError {
-  const body = (data !== null && typeof data === "object" ? data : {}) as Record<string, unknown>
+  const body = (
+    data !== null && typeof data === "object" && !Array.isArray(data) ? data : {}
+  ) as Record<string, unknown>
   const nested = body.error
-  const e = (nested !== null && typeof nested === "object" ? nested : body) as Record<
-    string,
-    unknown
-  >
+  const bodyKeys = Object.keys(body)
+  const isErrorEnvelope =
+    bodyKeys.length === 1 && nested !== null && typeof nested === "object" && !Array.isArray(nested)
+  const e = (isErrorEnvelope ? nested : body) as Record<string, unknown>
   const text = (v: unknown): string | undefined => (typeof v === "string" ? v : undefined)
   const why = text(e.why)
   const fix = text(e.fix)
-  return {
+  const out: Record<string, unknown> = {
     status,
     code: text(e.code) ?? text(nested) ?? "unknown",
     message: text(e.message) ?? `HTTP ${status}`,
@@ -377,6 +557,11 @@ function extractError(data: unknown, status: number): HyperRpcError {
     ...(fix !== undefined && { fix }),
     ...(e.details !== undefined && { details: e.details }),
   }
+  for (const [k, v] of Object.entries(e)) {
+    if (k === "__proto__" || k === "constructor" || k === "prototype") continue
+    if (!Object.hasOwn(out, k)) out[k] = v
+  }
+  return out as unknown as HyperRpcError
 }
 
 /**
@@ -414,6 +599,7 @@ export function routerToClient<R extends RouterLike>(
             ...(input?.body !== undefined && { body: input.body }),
             ...(input?.headers && { headers: input.headers }),
             ...(input?.signal && { signal: input.signal }),
+            ...(input?.maxEventBytes !== undefined && { maxEventBytes: input.maxEventBytes }),
           },
           resultTypes,
         )
