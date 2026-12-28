@@ -10,8 +10,10 @@ import {
   type AppContext,
   HYPER_PLUGIN_EXTEND,
   type Hyper,
+  type HyperContextExtension,
   HyperError,
   type Middleware,
+  type RouteMap,
   tagMiddleware,
 } from "@hyper/core"
 
@@ -23,10 +25,9 @@ export interface AuthSource<S extends object> {
 }
 
 /** Adds `ctx.auth` to the app it's passed to with `.use()`. */
-export interface AuthExtension<S extends object> {
-  <C extends AppContext>(app: Hyper<C>): Hyper<C & { readonly auth: RequestAuth<S> }>
-  readonly [HYPER_PLUGIN_EXTEND]: true
-}
+export interface AuthExtension<S extends object> extends HyperContextExtension<{
+  readonly auth: RequestAuth<S>
+}> {}
 
 /** One request's session, as `ctx.auth`. Looked up when first asked for, and once at most. */
 export class RequestAuth<S extends object = object> {
@@ -87,7 +88,9 @@ export function authContext<S extends object>(source: AuthSource<S>): AuthExtens
 
 /** Mark a function as an extension, for providers that also add routes. */
 export function authExtension<S extends object>(
-  apply: <C extends AppContext>(app: Hyper<C>) => Hyper<C & { readonly auth: RequestAuth<S> }>,
+  apply: <C extends AppContext, R extends RouteMap = {}, P extends string = string>(
+    app: Hyper<C, R, P>,
+  ) => Hyper<C & { readonly auth: RequestAuth<S> }, R, P>,
 ): AuthExtension<S> {
   return Object.assign(apply, { [HYPER_PLUGIN_EXTEND]: true as const })
 }

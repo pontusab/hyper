@@ -110,25 +110,33 @@ function compileDirectHandler(
     }
     return (req, server) => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)
+      let ictx: RequestContext | undefined
       try {
-        const ictx = new RequestContext(
+        ictx = new RequestContext(
           req,
           isParam ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS,
           warmStaticCtx,
         )
         const out = fn(ictx)
-        if (!ictx.hasResponseSideEffects) {
-          if (typeof out === "string")
+        if (!ictx.hasPendingWork) {
+          if (typeof out === "string") {
+            ictx.flushDeferred()
             return useHeaders ? new Response(out, textInit) : new Response(out)
+          }
           if (out !== null && typeof out === "object") {
-            if (isPlainJsonValue(out))
+            if (isPlainJsonValue(out)) {
+              ictx.flushDeferred()
               return useHeaders ? Response.json(out, jsonInit) : Response.json(out)
-            if (out instanceof Response && !useHeaders) return stripServerHeader(out)
+            }
+            if (out instanceof Response && !useHeaders) {
+              ictx.flushDeferred()
+              return stripServerHeader(out)
+            }
           }
         }
         return finishOutput(out, false, rt, cr, req, ictx)
       } catch (e) {
-        return handleErrorSync(e, false, rt, false, req)
+        return handleErrorSync(e, false, rt, false, req, ictx)
       }
     }
   }
@@ -149,11 +157,12 @@ function compileDirectHandler(
       if (booted.wrapScope !== undefined) return dispatch(cr, params, req, https, booted, true)
       cachedStaticCtx = staticCtx = booted.staticCtx
     }
+    let ictx: RequestContext | undefined
     try {
-      const ictx = new RequestContext(req, params, staticCtx)
+      ictx = new RequestContext(req, params, staticCtx)
       return finishOutput(fn(ictx), https, rt, cr, req, ictx)
     } catch (e) {
-      return handleErrorSync(e, https, rt, false, req)
+      return handleErrorSync(e, https, rt, false, req, ictx)
     }
   }
 }

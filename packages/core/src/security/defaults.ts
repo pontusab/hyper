@@ -68,7 +68,7 @@ export const FORBIDDEN_JSON_KEYS: readonly string[] = /* @__PURE__ */ Object.fre
  * prototype-pollution key rejection, JSON nesting depth cap 64, and `server`
  * header suppression) are always on; per-request response headers, HSTS,
  * method-override checks, and hard handler timeouts are opt-in via
- * `STRICT_SECURITY` (matching frameworks like Elysia out of the box).
+ * `STRICT_SECURITY`.
  */
 export const DEFAULT_SECURITY: SecurityDefaults = {
   headers: false,

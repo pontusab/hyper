@@ -55,10 +55,13 @@ export {
   Hyper,
   hyper,
   type HyperBuilderLike,
+  type HyperContextExtension,
   type HyperOptions,
   type HyperPluginExtension,
   type InferSchema,
   type PathParams,
+  type RouteDef,
+  type RouteMap,
   type RouteOpts,
   type UseArg,
   type VerbHandler,
@@ -73,6 +76,10 @@ export {
 export * as route from "./routing/verbs.ts"
 export {
   GroupBuilder,
+  type GroupBuilderLike,
+  type GroupGuardOptions,
+  type GroupGuardTypes,
+  type GroupVerbHandler,
   fromPlainRouter,
   group,
   joinPaths,
@@ -90,6 +97,9 @@ export {
 // HTTP Primitives
 export {
   BODY_RUNTIME,
+  DEFAULT_MAX_FORM_FIELDS,
+  type FormDataToObjectOptions,
+  formDataToObject,
   limitBody,
   parseBodyAuto,
   parseJsonBody,

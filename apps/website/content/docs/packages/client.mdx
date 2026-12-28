@@ -4,7 +4,7 @@ seoTitle: Typed RPC Client Package
 description: Typed RPC client runtime, fetchTransport, codegen, SSE subscriptions, and TanStack Query adapters.
 ---
 
-`@hyper/client` powers generated typed clients (`hyper client <outDir>`) and also exposes a lightweight runtime client for calling Hyper APIs from browsers, Bun, or Node.
+`@hyper/client` provides both a zero-codegen end-to-end typed RPC client (`createRpcClient<typeof app>()`) and static client generation (`hyper client <outDir>`), backed by a lightweight `fetchTransport` for browsers, Bun, or Node.
 
 ## Install
 
@@ -12,7 +12,33 @@ description: Typed RPC client runtime, fetchTransport, codegen, SSE subscription
 hyper add client
 ```
 
-## Usage
+## Zero-codegen typed RPC (`createRpcClient`)
+
+Import only the server's `type` — zero server code ships to your frontend bundle:
+
+```ts title="src/rpc-client.ts"
+import { createRpcClient, fetchTransport } from "@hyper/client"
+import { hyper } from "@hyper/core"
+import * as v from "valibot"
+
+const server = hyper()
+  .get("/users/:id", ({ params }) => ({ id: params.id, name: "Ada" }))
+  .post("/users", { body: v.object({ email: v.string() }) }, ({ body }) => ({
+    id: "u_1",
+    email: body.email,
+  }))
+
+type App = typeof server
+
+const api = createRpcClient<App>(fetchTransport({ baseUrl: "https://api.example.com" }))
+
+const user = await api.users({ id: "u_1" }).get()
+const created = await api.users.post({ body: { email: "ada@example.com" } })
+```
+
+`fetchTransport` automatically encodes plain objects containing `File` / `Blob` fields as `multipart/form-data`, and also accepts explicit `FormData` or `URLSearchParams`.
+
+## Low-level `createClient`
 
 ```ts title="src/api-client.ts"
 import { createClient, fetchTransport, subscribe } from "@hyper/client"
@@ -33,10 +59,11 @@ const user = await client.call({
 
 ## Exports
 
-| Export                             | Entrypoint                     | Purpose                                                                                |
-| ---------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------- |
-| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller with `:param` interpolation (`applyPathParams`).                      |
-| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, and custom `fetch`.               |
-| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`. |
-| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                               |
-| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings.                                                     |
+| Export                             | Entrypoint                     | Purpose                                                                                             |
+| ---------------------------------- | ------------------------------ | --------------------------------------------------------------------------------------------------- |
+| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client inferred directly from `typeof app`.                 |
+| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).           |
+| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport supporting base URL, headers, custom `fetch`, and automatic multipart files. |
+| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`.              |
+| `subscribe`                        | `@hyper/client`                | Typed SSE client subscription helper with `AbortSignal`.                                            |
+| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings (compatible with `createRpcClient`, `routerToClient`, & codegen). |

@@ -92,4 +92,26 @@ describe("@hyper/auth", () => {
       expect((await app.fetch(as("/x", "ada"))).status).toBe(401)
     }
   })
+
+  test("preserves decorated ctx and prior routes when composed via .use(auth)", async () => {
+    const { auth } = setup()
+    const app = new Hyper()
+      .decorate(() => ({ service: "auth-test" as const }))
+      .get("/health", "ok")
+      .use(auth)
+      .get("/whoami", async ({ ctx }) => ({
+        service: ctx.service,
+        id: (await ctx.auth.require()).user.id,
+      }))
+    // Route map keeps both `/health` and `/whoami`
+    type Routes = NonNullable<(typeof app)["__hyperRoutes"]>
+    const _routeKeys: keyof Routes = "/health"
+    const _routeKeys2: keyof Routes = "/whoami"
+    void [_routeKeys, _routeKeys2]
+
+    expect(await (await app.fetch(as("/whoami", "ada"))).json()).toEqual({
+      service: "auth-test",
+      id: "ada",
+    })
+  })
 })

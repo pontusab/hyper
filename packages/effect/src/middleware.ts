@@ -148,28 +148,46 @@ export function effectMiddleware<
 
   // Fallback wrapper when mounted directly onto a plain Hyper route.
   const mw: Middleware<C, I> = (args: MiddlewareArgs<C, I>) => {
-    let cachedUrl: URL | undefined
-    let cachedCookies: Bun.CookieMap | undefined
-    let cachedResponseHeaders: Headers | undefined
+    const hasNativeCtx = isInternalHandlerCtx(args.input)
+    let fallbackTasks: Array<() => void | Promise<unknown>> | null = null
+    let fallbackFinalized = false
+    let ictx: InternalHandlerCtx
+    let needsFallbackFlush = false
 
-    const ictx: InternalHandlerCtx = isInternalHandlerCtx(args.input)
-      ? args.input
-      : {
-          req: args.req,
-          get url() {
-            return (cachedUrl ??= new URL(args.req.url))
-          },
-          params: args.params,
-          query: undefined,
-          headers: undefined,
-          body: undefined,
-          ctx: args.ctx as unknown as AppContext,
-          cookies: () =>
-            (cachedCookies ??= new Bun.CookieMap(args.req.headers.get("cookie") ?? "")),
-          get responseHeaders() {
-            return (cachedResponseHeaders ??= new Headers())
-          },
-        }
+    if (hasNativeCtx) {
+      ictx = args.input
+    } else {
+      let cachedUrl: URL | undefined
+      let cachedCookies: Bun.CookieMap | undefined
+      let cachedResponseHeaders: Headers | undefined
+      const liveDefer = args.defer
+      needsFallbackFlush = liveDefer === undefined
+      ictx = {
+        req: args.req,
+        get url() {
+          return (cachedUrl ??= new URL(args.req.url))
+        },
+        params: args.params,
+        query: undefined,
+        headers: undefined,
+        body: undefined,
+        ctx: args.ctx as unknown as AppContext,
+        cookies: () => (cachedCookies ??= new Bun.CookieMap(args.req.headers.get("cookie") ?? "")),
+        get responseHeaders() {
+          return (cachedResponseHeaders ??= new Headers())
+        },
+        get defer() {
+          if (liveDefer !== undefined) return liveDefer
+          return (task: () => void | Promise<unknown>) => {
+            if (typeof task !== "function") throw new TypeError("defer() expects a function")
+            if (fallbackFinalized) throw new Error("defer() called after response finalized")
+            const list = (fallbackTasks ??= [])
+            if (list.length >= 64) throw new Error("defer() limit exceeded (64)")
+            list.push(task)
+          }
+        },
+      }
+    }
 
     const eff = Effect.suspend(() => {
       try {
@@ -204,10 +222,40 @@ export function effectMiddleware<
     }
     const opts = activeEnv !== undefined ? mergeRunOpts(activeEnv.opts, ownOpts) : ownOpts
     const activeFiberCtx = getActiveFiberContext(ictx)
-    if (activeFiberCtx !== undefined) {
-      return runEffectWithContext(eff, activeFiberCtx, ictx, { ...opts, trace: false })
+    if (!needsFallbackFlush) {
+      return activeFiberCtx !== undefined
+        ? runEffectWithContext(eff, activeFiberCtx, ictx, { ...opts, trace: false })
+        : runEffectFast(eff, activeEnv?.holder ?? getEmptyRuntimeHolder(), ictx, opts)
     }
-    return runEffectFast(eff, activeEnv?.holder ?? getEmptyRuntimeHolder(), ictx, opts)
+
+    const flushFallbackDeferred = (): void => {
+      fallbackFinalized = true
+      const tasks = fallbackTasks
+      if (tasks === null || tasks.length === 0) return
+      fallbackTasks = null
+      queueMicrotask(async () => {
+        for (let i = 0; i < tasks.length; i++) {
+          try {
+            await tasks[i]!()
+          } catch (err) {
+            console.error("hyper: deferred task failed", err)
+          }
+        }
+      })
+    }
+
+    try {
+      const out =
+        activeFiberCtx !== undefined
+          ? runEffectWithContext(eff, activeFiberCtx, ictx, { ...opts, trace: false })
+          : runEffectFast(eff, activeEnv?.holder ?? getEmptyRuntimeHolder(), ictx, opts)
+      if (out instanceof Promise) return out.finally(flushFallbackDeferred)
+      flushFallbackDeferred()
+      return out
+    } catch (e) {
+      flushFallbackDeferred()
+      throw e
+    }
   }
 
   ;(mw as unknown as Record<PropertyKey, unknown>)[EFFECT_MIDDLEWARE_BRAND] = normalizedFn

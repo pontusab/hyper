@@ -17,6 +17,39 @@ export interface FetchTransportConfig {
   readonly decode?: (res: Response) => Promise<unknown>
 }
 
+function isPlainObject(v: unknown): v is Record<string, unknown> {
+  if (typeof v !== "object" || v === null || Array.isArray(v)) return false
+  const proto = Object.getPrototypeOf(v)
+  return proto === Object.prototype || proto === null
+}
+
+function hasBinaryField(obj: Record<string, unknown>): boolean {
+  for (const v of Object.values(obj)) {
+    if (v instanceof Blob) return true
+    if (Array.isArray(v) && v.some((item) => item instanceof Blob)) return true
+  }
+  return false
+}
+
+function objectToFormData(obj: Record<string, unknown>): FormData {
+  const fd = new FormData()
+  const append = (key: string, val: unknown): void => {
+    if (val === undefined) return
+    if (val instanceof Blob) fd.append(key, val)
+    else if (val instanceof Date) fd.append(key, val.toISOString())
+    else if (typeof val === "object" && val !== null) fd.append(key, JSON.stringify(val))
+    else fd.append(key, String(val))
+  }
+  for (const [k, v] of Object.entries(obj)) {
+    if (Array.isArray(v)) {
+      for (const item of v) append(k, item)
+    } else {
+      append(k, v)
+    }
+  }
+  return fd
+}
+
 /** Strings are JSON too, unless the caller set a content type and so encoded the body already. */
 function encodeBody(body: unknown, headers: Headers): BodyInit | undefined {
   if (body === undefined || body === null) return undefined
@@ -32,6 +65,10 @@ function encodeBody(body: unknown, headers: Headers): BodyInit | undefined {
     return body as BodyInit
   }
   if (typeof body === "string" && headers.has("content-type")) return body
+  if (isPlainObject(body) && hasBinaryField(body)) {
+    headers.delete("content-type") // fetch adds multipart/form-data with the right boundary.
+    return objectToFormData(body)
+  }
   if (!headers.has("content-type")) headers.set("content-type", "application/json")
   return JSON.stringify(body)
 }

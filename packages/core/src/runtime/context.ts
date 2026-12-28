@@ -10,15 +10,23 @@ import { withMutableHeaders } from "../security/defaults.ts"
 import { type AppContext, type InternalHandlerCtx, toAppContext } from "../types.ts"
 import { EMPTY_APP_CTX } from "./plugins.ts"
 
+export type DeferredTask = () => void | Promise<unknown>
+
+/** Per-request upper bound on queued `defer()` callbacks to prevent unbounded memory growth. */
+export const MAX_DEFERRED_PER_REQUEST = 64
+
 interface LazyRequestExtras {
   url: URL | null
   headers: unknown
   hasHeaders: boolean
   responseHeaders: Headers | null
   cookies: CookieMap | null
+  deferred: DeferredTask[] | null
+  deferredFlushed: boolean
 }
 
 const QUERY_UNSET: unknown = {}
+const FINALIZED: unique symbol = Symbol()
 
 // Counter fast-path avoids any WeakMap lookup on normal production traffic.
 let activeContextOverrides = 0
@@ -74,9 +82,10 @@ export class RequestContext implements InternalHandlerCtx {
   readonly #staticCtx: AppContext
   #ctx: AppContext | null
   #query: unknown = QUERY_UNSET
-  // Stores `Headers` directly when only `responseHeaders` is touched (avoiding
-  // `LazyRequestExtras` allocation while keeping `RequestContext` within 7 fields).
-  #extra: Headers | LazyRequestExtras | null = null
+  // Stores `Headers` directly when only `responseHeaders` is touched, or `FINALIZED`
+  // once response finalization runs (avoiding `LazyRequestExtras` allocation while keeping
+  // `RequestContext` within 7 fields).
+  #extra: Headers | LazyRequestExtras | typeof FINALIZED | null = null
 
   constructor(
     req: Request,
@@ -94,13 +103,15 @@ export class RequestContext implements InternalHandlerCtx {
 
   #ensureExtra(): LazyRequestExtras {
     const e = this.#extra
-    if (e !== null && !(e instanceof Headers)) return e
+    if (e !== null && e !== FINALIZED && !(e instanceof Headers)) return e
     const box: LazyRequestExtras = {
       url: null,
       headers: undefined,
       hasHeaders: false,
-      responseHeaders: e,
+      responseHeaders: e instanceof Headers ? e : null,
       cookies: null,
+      deferred: null,
+      deferredFlushed: e === FINALIZED,
     }
     this.#extra = box
     return box
@@ -152,7 +163,7 @@ export class RequestContext implements InternalHandlerCtx {
       return h
     }
     if (e instanceof Headers) return e
-    return (e.responseHeaders ??= new Headers())
+    return (this.#ensureExtra().responseHeaders ??= new Headers())
   }
 
   get cookies(): () => CookieMap {
@@ -162,17 +173,70 @@ export class RequestContext implements InternalHandlerCtx {
     }
   }
 
+  get defer(): (fn: DeferredTask) => void {
+    return (fn: DeferredTask) => {
+      if (typeof fn !== "function") throw new TypeError("defer() expects a function")
+      const e = this.#ensureExtra()
+      if (e.deferredFlushed) throw new Error("defer() called after response finalized")
+      const list = (e.deferred ??= [])
+      if (list.length >= MAX_DEFERRED_PER_REQUEST) {
+        throw new Error(`defer() limit exceeded (${MAX_DEFERRED_PER_REQUEST})`)
+      }
+      list.push(fn)
+    }
+  }
+
   /** Fast check avoiding response header flushing when neither `responseHeaders` nor `cookies()` was touched. */
   get hasResponseSideEffects(): boolean {
     const e = this.#extra
-    if (e === null) return false
-    return e instanceof Headers || e.responseHeaders !== null || e.cookies !== null
+    return (
+      e !== null &&
+      e !== FINALIZED &&
+      (e instanceof Headers || e.responseHeaders !== null || e.cookies !== null)
+    )
+  }
+
+  /** Single-branch fast-path guard: true when headers, cookies, or deferred tasks need flushing. */
+  get hasPendingWork(): boolean {
+    const e = this.#extra
+    return (
+      e !== null &&
+      e !== FINALIZED &&
+      (e instanceof Headers ||
+        e.responseHeaders !== null ||
+        e.cookies !== null ||
+        e.deferred !== null)
+    )
+  }
+
+  /** Drain queued `defer()` tasks non-blockingly in FIFO order and mark the request finalized. */
+  flushDeferred(track?: (p: Promise<void>) => void): void {
+    const e = this.#extra
+    if (e === null || e instanceof Headers) {
+      this.#extra = FINALIZED
+      return
+    }
+    if (e === FINALIZED) return
+    e.deferredFlushed = true
+    const tasks = e.deferred
+    if (tasks === null) return
+    e.deferred = null
+    const run = Promise.resolve().then(async () => {
+      for (const task of tasks) {
+        try {
+          await task()
+        } catch (err) {
+          console.error("hyper: deferred task failed", err)
+        }
+      }
+    })
+    track?.(run)
   }
 
   /** Discard any staged `responseHeaders` and `cookies()` mutations (e.g., on error paths). */
   clearResponseSideEffects(): void {
     const e = this.#extra
-    if (e === null) return
+    if (e === null || e === FINALIZED) return
     if (e instanceof Headers) {
       this.#extra = null
       return
@@ -183,7 +247,7 @@ export class RequestContext implements InternalHandlerCtx {
 
   #drainSideEffects(): [Headers | null, readonly string[] | undefined] | null {
     const e = this.#extra
-    if (e === null) return null
+    if (e === null || e === FINALIZED) return null
     const extra = e instanceof Headers ? ((this.#extra = null), e) : e.responseHeaders
     const cookies = e instanceof Headers ? undefined : takeCookies(e)
     if (extra === null && cookies === undefined) return null

@@ -3,19 +3,19 @@
  */
 
 import type { CookieMap } from "bun"
-import { RequestContext } from "../runtime/context.ts"
 import {
   type Middleware,
   compileRouteChain,
+  createRouteDeriveMiddleware,
   explicitMiddlewareTag,
-  registerRouteDerive,
-  tagMiddleware,
 } from "../runtime/middleware.ts"
-import { type StandardSchemaV1, isThenable } from "../schema/standard.ts"
+import type { StandardSchemaV1 } from "../schema/standard.ts"
+import type { InferSchemaInput } from "./route-map.ts"
 import type {
   AppContext,
   HandlerReturn,
   HttpMethod,
+  InternalHandlerCtx,
   Route,
   RouteCapabilities,
   RouteExample,
@@ -55,6 +55,8 @@ export interface HandlerCtx<
   readonly responseHeaders: Headers
   /** Decorated and derived app context (`ctx.db`, `ctx.user`, etc.). */
   readonly ctx: Ctx
+  /** Schedule a non-blocking task to run in FIFO order after the response is finalized (drained on `dispose()` / shutdown). */
+  readonly defer: (fn: () => void | Promise<unknown>) => void
 }
 
 /** Compile-time typed route carrying inferred input/output shapes with zero runtime overhead. */
@@ -65,8 +67,11 @@ export interface TypedRoute<
   Body = unknown,
   HeadersT = unknown,
   Output = unknown,
+  Path extends string = string,
 > extends Route<M> {
   readonly __hyperRoute?: {
+    readonly method: M
+    readonly path: Path
     readonly params: Params
     readonly query: Query
     readonly body: Body
@@ -85,6 +90,27 @@ function assertNonNegative(name: string, n: number): void {
   }
 }
 
+export interface RouteInputs<
+  Params = unknown,
+  Query = unknown,
+  Body = unknown,
+  HeadersT = unknown,
+> {
+  readonly params: Params
+  readonly query: Query
+  readonly body: Body
+  readonly headers: HeadersT
+}
+
+type SchemaIn<S> = InferSchemaInput<S, InferIn<S>>
+
+type ReplaceIn<In extends RouteInputs, K extends keyof RouteInputs, V> = RouteInputs<
+  K extends "params" ? V : In["params"],
+  K extends "query" ? V : In["query"],
+  K extends "body" ? V : In["body"],
+  K extends "headers" ? V : In["headers"]
+>
+
 export class RouteBuilder<
   M extends HttpMethod = HttpMethod,
   Params = unknown,
@@ -92,15 +118,17 @@ export class RouteBuilder<
   Body = unknown,
   HeadersT = unknown,
   Ctx extends AppContext = AppContext,
+  Path extends string = string,
+  RouteIn extends RouteInputs = RouteInputs<Params, Query, Body, HeadersT>,
 > {
   readonly #method: M
-  readonly #path: string
+  readonly #path: Path
   readonly #state: BuilderState
   readonly #caps: RouteCapabilities | undefined
 
   constructor(
     method: M,
-    path: string,
+    path: Path,
     state: BuilderState = { meta: {}, middleware: [] },
     capabilities?: RouteCapabilities,
   ) {
@@ -110,46 +138,91 @@ export class RouteBuilder<
     this.#caps = capabilities
   }
 
-  #clone<P2 = Params, Q2 = Query, B2 = Body, H2 = HeadersT, C2 extends AppContext = Ctx>(
-    patch: Partial<BuilderState>,
-  ): RouteBuilder<M, P2, Q2, B2, H2, C2> {
+  #clone<
+    P2 = Params,
+    Q2 = Query,
+    B2 = Body,
+    H2 = HeadersT,
+    C2 extends AppContext = Ctx,
+    In2 extends RouteInputs = RouteIn,
+  >(patch: Partial<BuilderState>): RouteBuilder<M, P2, Q2, B2, H2, C2, Path, In2> {
     return new RouteBuilder(this.#method, this.#path, { ...this.#state, ...patch }, this.#caps)
   }
 
-  #meta(patch: Partial<RouteMeta>): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  #meta(
+    patch: Partial<RouteMeta>,
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#clone({ meta: { ...this.#state.meta, ...patch } })
   }
 
   params<S extends StandardSchemaV1>(
     s: S,
-  ): RouteBuilder<M, InferIn<S>, Query, Body, HeadersT, Ctx> {
-    return this.#clone<InferIn<S>, Query, Body, HeadersT, Ctx>({ params: s })
+  ): RouteBuilder<
+    M,
+    InferIn<S>,
+    Query,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    ReplaceIn<RouteIn, "params", SchemaIn<S>>
+  > {
+    return this.#clone({ params: s })
   }
 
   query<S extends StandardSchemaV1>(
     s: S,
-  ): RouteBuilder<M, Params, InferIn<S>, Body, HeadersT, Ctx> {
-    return this.#clone<Params, InferIn<S>, Body, HeadersT, Ctx>({ query: s })
+  ): RouteBuilder<
+    M,
+    Params,
+    InferIn<S>,
+    Body,
+    HeadersT,
+    Ctx,
+    Path,
+    ReplaceIn<RouteIn, "query", SchemaIn<S>>
+  > {
+    return this.#clone({ query: s })
   }
 
   body<S extends StandardSchemaV1>(
     s: S,
-  ): RouteBuilder<M, Params, Query, InferIn<S>, HeadersT, Ctx> {
-    return this.#clone<Params, Query, InferIn<S>, HeadersT, Ctx>({ body: s })
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    InferIn<S>,
+    HeadersT,
+    Ctx,
+    Path,
+    ReplaceIn<RouteIn, "body", SchemaIn<S>>
+  > {
+    return this.#clone({ body: s })
   }
 
-  headers<S extends StandardSchemaV1>(s: S): RouteBuilder<M, Params, Query, Body, InferIn<S>, Ctx> {
-    return this.#clone<Params, Query, Body, InferIn<S>, Ctx>({ headers: s })
+  headers<S extends StandardSchemaV1>(
+    s: S,
+  ): RouteBuilder<
+    M,
+    Params,
+    Query,
+    Body,
+    InferIn<S>,
+    Ctx,
+    Path,
+    ReplaceIn<RouteIn, "headers", SchemaIn<S>>
+  > {
+    return this.#clone({ headers: s })
   }
 
-  meta(meta: RouteMeta): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  meta(meta: RouteMeta): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#meta(meta)
   }
 
   /** Mark deprecated — emits `Deprecation` / `Sunset` headers and flags OpenAPI + client docs. */
   deprecated(
     opts: boolean | { readonly reason?: string; readonly sunset?: Date | string } = true,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     const sunset =
       typeof opts === "object" && opts.sunset !== undefined
         ? opts.sunset instanceof Date
@@ -166,28 +239,28 @@ export class RouteBuilder<
     return this.#meta({ deprecated: value, headers })
   }
 
-  version(v: string): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  version(v: string): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#meta({ version: v })
   }
 
-  example(ex: RouteExample): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  example(ex: RouteExample): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#meta({ examples: [...(this.#state.meta.examples ?? []), ex] })
   }
 
   /** Per-route timeout in ms (overrides `security.requestTimeoutMs`). */
-  timeout(ms: number): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  timeout(ms: number): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     assertNonNegative("timeout", ms)
     return this.#meta({ timeoutMs: ms })
   }
 
   /** Maximum body size in bytes (overrides `security.bodyLimitBytes`). */
-  bodyLimit(bytes: number): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  bodyLimit(bytes: number): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     assertNonNegative("bodyLimit", bytes)
     return this.#meta({ bodyLimitBytes: bytes })
   }
 
   /** Skip automatic body parsing so the handler can stream `req.body` directly. */
-  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  rawBody(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#meta({ rawBody: true })
   }
 
@@ -202,20 +275,39 @@ export class RouteBuilder<
    * Security headers are applied (or stripped) by the app's own `security` config, so
    * this stays neutral rather than baking in headers a headers-off app would have to undo.
    */
-  staticJson(body: unknown, status = 200): Route<M> {
+  staticJson<T = unknown>(
+    body: T,
+    status = 200,
+  ): TypedRoute<
+    M,
+    RouteIn["params"],
+    RouteIn["query"],
+    RouteIn["body"],
+    RouteIn["headers"],
+    T,
+    Path
+  > {
     return this.staticResponse(
       new Response(JSON.stringify(body), {
         status,
         headers: { "content-type": "application/json; charset=utf-8" },
       }),
-    )
+    ) as TypedRoute<
+      M,
+      RouteIn["params"],
+      RouteIn["query"],
+      RouteIn["body"],
+      RouteIn["headers"],
+      T,
+      Path
+    >
   }
 
-  actionable(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  actionable(): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#meta({ action: true })
   }
 
-  use(mw: Middleware): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  use(mw: Middleware): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#clone({ middleware: [...this.#state.middleware, mw] })
   }
 
@@ -230,53 +322,46 @@ export class RouteBuilder<
       readonly headers: HeadersT
       readonly cookies: () => CookieMap
       readonly responseHeaders: Headers
+      readonly defer: (fn: () => void | Promise<unknown>) => void
     }) => A | Promise<A>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx & Readonly<A>> {
-    const mw: Middleware = ({ req, ctx, params, input, next }) => {
-      const hctx =
-        input instanceof RequestContext
-          ? input
-          : new RequestContext(req, params, ctx, undefined, ctx)
-      const added = (fn as unknown as (arg: RequestContext) => A | Promise<A>)(hctx)
-      if (isThenable<A>(added)) {
-        return Promise.resolve(added).then((val) => {
-          if (val && typeof val === "object") Object.assign(ctx, val)
-          return next()
-        })
-      }
-      if (added && typeof added === "object") Object.assign(ctx, added)
-      return next()
-    }
-    registerRouteDerive(
-      mw,
-      fn as unknown as (ictx: import("../types.ts").InternalHandlerCtx) => unknown,
-    )
-    return this.#clone<Params, Query, Body, HeadersT, Ctx & Readonly<A>>({
-      middleware: [...this.#state.middleware, tagMiddleware(mw, "@hyper/core:derive")],
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx & Readonly<A>, Path, RouteIn> {
+    return this.#clone<Params, Query, Body, HeadersT, Ctx & Readonly<A>, RouteIn>({
+      middleware: [
+        ...this.#state.middleware,
+        createRouteDeriveMiddleware(fn as unknown as (ictx: InternalHandlerCtx) => unknown),
+      ],
     })
   }
 
   responses(
     map: Record<number, StandardSchemaV1>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#clone({ responses: { ...this.#state.responses, ...map } })
   }
 
   throws(
     map: Record<number, StandardSchemaV1>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#clone({ throws: { ...this.#state.throws, ...map } })
   }
 
   errors(
     map: Record<string, StandardSchemaV1>,
-  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx> {
+  ): RouteBuilder<M, Params, Query, Body, HeadersT, Ctx, Path, RouteIn> {
     return this.#clone({ errors: { ...this.#state.errors, ...map } })
   }
 
   handle<O extends HandlerReturn = HandlerReturn>(
     fn: TypedHandler<Params, Query, Body, HeadersT, Ctx, O>,
-  ): TypedRoute<M, Params, Query, Body, HeadersT, O> {
+  ): TypedRoute<
+    M,
+    RouteIn["params"],
+    RouteIn["query"],
+    RouteIn["body"],
+    RouteIn["headers"],
+    O,
+    Path
+  > {
     return this.#finish(fn as unknown as RouteHandler)
   }
 

@@ -10,7 +10,16 @@
  */
 
 export { applyPathParams, createClient, routerToClient } from "./client.ts"
-export type { ClientCallInput, ClientContract, ClientLeaf, ClientTree } from "./client.ts"
+export type {
+  ClientCallInput,
+  ClientContract,
+  ClientLeaf,
+  ClientOptions,
+  ClientTree,
+  TypedClientLeaf,
+} from "./client.ts"
+export { createRpcClient } from "./rpc.ts"
+export type { ExtractAppRoutes, RpcClient, RpcLeaf } from "./rpc.ts"
 export { generateClient } from "./codegen.ts"
 export type { CodegenOptions } from "./codegen.ts"
 export { subscribe } from "./sse.ts"

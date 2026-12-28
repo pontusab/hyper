@@ -53,9 +53,19 @@ export interface StartupController {
 }
 
 let startupControllers: WeakMap<HyperApp, StartupController> | null = null
+let disposeControllers: WeakMap<
+  HyperApp,
+  (drain: boolean, drainLimitMs?: number) => Promise<void>
+> | null = null
 
 export function getStartupController(target: HyperApp): StartupController | undefined {
   return startupControllers?.get(target)
+}
+
+/** Internal bounded disposal entry used by `Hyper.close(drain, drainLimitMs)` / `SIGTERM` drain. */
+export function disposeApp(target: HyperApp, drain = true, drainLimitMs?: number): Promise<void> {
+  const fn = disposeControllers?.get(target)
+  return fn ? fn(drain, drainLimitMs) : target.dispose()
 }
 
 /**
@@ -111,8 +121,47 @@ export function app(config: AppConfig = {}): HyperApp {
     return routerCache
   }
 
+  let pendingDeferred: Set<Promise<void>> | null = null
+  const trackDeferred = (p: Promise<void>): void => {
+    const set = (pendingDeferred ??= new Set())
+    set.add(p)
+    p.finally(() => {
+      set.delete(p)
+    })
+  }
+
+  const drainDeferred = async (limitMs?: number): Promise<void> => {
+    if (
+      pendingDeferred === null ||
+      pendingDeferred.size === 0 ||
+      (limitMs !== undefined && limitMs <= 0)
+    ) {
+      return
+    }
+    const wait = (async () => {
+      while (pendingDeferred !== null && pendingDeferred.size > 0) {
+        await Promise.allSettled([...pendingDeferred])
+      }
+    })()
+    if (limitMs === undefined) {
+      await wait
+      return
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined
+    try {
+      await Promise.race([
+        wait,
+        new Promise<void>((r) => {
+          timer = setTimeout(r, limitMs)
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
   const hooks = compileHooks(plugins)
-  const rt = createRuntimeConfig(security, hooks, config.formatError)
+  const rt = createRuntimeConfig(security, hooks, config.formatError, undefined, trackDeferred)
   const websocket = wsRuntime?.createHandler(config.websocket, security.bodyLimitBytes)
 
   let bootedPromise: Promise<BootedState> | null = null
@@ -191,11 +240,12 @@ export function app(config: AppConfig = {}): HyperApp {
   ): Response | Promise<Response> => {
     if (hasFastDispatch && !hasContextOverrides()) {
       if (!cr.hasInput) {
+        let ictx: RequestContext | undefined
         try {
-          const ictx = new RequestContext(req, params, booted.staticCtx)
+          ictx = new RequestContext(req, params, booted.staticCtx)
           return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx)
         } catch (e) {
-          return handleErrorSync(e, https, rt, false, req)
+          return handleErrorSync(e, https, rt, false, req, ictx)
         }
       }
       if (
@@ -303,21 +353,24 @@ export function app(config: AppConfig = {}): HyperApp {
     return cachedRoutes
   }
 
-  let disposed = false
-  const dispose =
-    hasDispose || needsBoot
-      ? async (): Promise<void> => {
-          if (disposed) return
-          disposed = true
-          onDisposeHook?.()
-          retryStatus = "idle"
-          const booted = (await bootedPromise?.catch(() => null)) ?? bootedCache
-          if (booted !== null) {
-            await disposePlugins(plugins)
-            await booted.disposeContext?.()
-          }
+  let disposePromise: Promise<void> | null = null
+  const disposeWithOptions = (drain = true, drainLimitMs?: number): Promise<void> => {
+    if (disposePromise !== null) return disposePromise
+    disposePromise = (async () => {
+      onDisposeHook?.()
+      retryStatus = "idle"
+      if (drain) await drainDeferred(drainLimitMs)
+      if (hasDispose || needsBoot) {
+        const booted = (await bootedPromise?.catch(() => null)) ?? bootedCache
+        if (booted !== null) {
+          await disposePlugins(plugins)
+          await booted.disposeContext?.()
         }
-      : noopAsync
+      }
+    })()
+    return disposePromise
+  }
+  const dispose = (): Promise<void> => disposeWithOptions(true)
 
   const instance: HyperApp = {
     fetch,
@@ -331,6 +384,7 @@ export function app(config: AppConfig = {}): HyperApp {
     dispose,
     [Symbol.asyncDispose]: dispose,
   }
+  ;(disposeControllers ??= new WeakMap()).set(instance, disposeWithOptions)
   if (needsBoot) {
     ;(startupControllers ??= new WeakMap()).set(instance, {
       isReady: () => bootedCache !== null,

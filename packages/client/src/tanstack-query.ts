@@ -32,6 +32,6 @@ export function queryOptions<I, T>(
 
 export function mutationOptions<I, T>(
   leaf: ClientMethod<I, T>,
-): { mutationFn: (input: I) => Promise<T> } {
-  return { mutationFn: (input) => leaf(input) }
+): { mutationFn: (...args: undefined extends I ? [input?: I] : [input: I]) => Promise<T> } {
+  return { mutationFn: (...args) => leaf(args[0] as I) }
 }

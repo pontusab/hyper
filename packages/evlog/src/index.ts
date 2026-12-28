@@ -33,8 +33,10 @@ import {
   type AppContext,
   HYPER_PLUGIN_EXTEND,
   type Hyper,
+  type HyperContextExtension,
   type HyperPlugin,
   type Route,
+  type RouteMap,
   errorWireStatus,
   generateRequestId,
   setRequestId,
@@ -124,10 +126,7 @@ export interface EvlogHyperOptions extends EvlogConfig {
 }
 
 /** Builder extension returned by `evlog()` that adds typed `ctx.log` to `Hyper`. */
-export interface EvlogExtension {
-  <C extends AppContext>(app: Hyper<C>): Hyper<C & { readonly log: ForkableLogger }>
-  readonly [HYPER_PLUGIN_EXTEND]: true
-}
+export interface EvlogExtension extends HyperContextExtension<{ readonly log: ForkableLogger }> {}
 
 interface RequestState {
   readonly handle: FrameworkRequestHandle
@@ -343,11 +342,11 @@ export function evlogPlugin(options: EvlogHyperOptions = {}): HyperPlugin {
  * ```
  */
 export function evlog(options: EvlogHyperOptions = {}): EvlogExtension {
-  const apply = <C extends AppContext>(
-    app: Hyper<C>,
-  ): Hyper<C & { readonly log: ForkableLogger }> => {
+  const apply = <C extends AppContext, R extends RouteMap = {}, P extends string = string>(
+    app: Hyper<C, R, P>,
+  ): Hyper<C & { readonly log: ForkableLogger }, R, P> => {
     app.plugin(evlogPlugin(options))
-    return app as unknown as Hyper<C & { readonly log: ForkableLogger }>
+    return app as unknown as Hyper<C & { readonly log: ForkableLogger }, R, P>
   }
   return Object.assign(apply, { [HYPER_PLUGIN_EXTEND]: true as const })
 }

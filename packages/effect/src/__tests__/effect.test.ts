@@ -1487,4 +1487,22 @@ describe("@hyper/effect — security & audit regressions", () => {
     const res = await server.fetch(req, fakeBunServer)
     expect(await res.json()).toEqual({ ip: "203.0.113.42" })
   })
+
+  test("Hyper.use(effectPlugin()) preserves EffectHyper typing even after route registration", async () => {
+    class PluginGreeting extends Context.Service<PluginGreeting, { readonly text: string }>()(
+      "PluginGreeting",
+    ) {}
+    const app = new Hyper()
+      .get("/health", "ok")
+      .use(effectPlugin())
+      .provideService(PluginGreeting, { text: "from-plugin" })
+      .get("/greet", function* () {
+        const g = yield* PluginGreeting
+        return { text: g.text }
+      })
+    expect(await (await app.fetch(new Request("http://local/health"))).text()).toBe("ok")
+    expect(await (await app.fetch(new Request("http://local/greet"))).json()).toEqual({
+      text: "from-plugin",
+    })
+  })
 })

@@ -41,12 +41,86 @@ type BunRequestWithParams = Request & { readonly params?: Record<string, string>
 let utf8Decoder: TextDecoder | null = null
 const decodeUtf8 = (b: Uint8Array): string => (utf8Decoder ??= new TextDecoder()).decode(b)
 
+/** Default upper bound on fields accepted from a single `FormData` or URL-encoded form body. */
+export const DEFAULT_MAX_FORM_FIELDS = 1_000
+
 export interface ReadBodyOptions {
   readonly maxBytes?: number
   readonly rejectProtoKeys?: boolean
   readonly maxJsonDepth?: number
   /** True only when `Content-Length` has already been enforced by `Bun.serve`'s HTTP parser. */
   readonly socketFramed?: boolean
+  /** Coerce `multipart/form-data` into a prototype-safe plain object for schema validation. */
+  readonly coerceFormData?: boolean
+  /** Maximum fields accepted from a form body. Default: `DEFAULT_MAX_FORM_FIELDS` (`1_000`). */
+  readonly maxFormFields?: number
+}
+
+export interface FormDataToObjectOptions {
+  /** Reject `__proto__`, `constructor`, and `prototype` keys with `400`. Default: `true`. */
+  readonly rejectProtoKeys?: boolean
+  /** Maximum entries accepted before returning `400`. Default: `DEFAULT_MAX_FORM_FIELDS` (`1_000`). */
+  readonly maxFields?: number
+}
+
+function formFieldsLimitError(maxFields: number): HyperError {
+  return new HyperError({
+    status: 400,
+    code: "too_many_form_fields",
+    message: `Form body exceeds the ${maxFields}-field limit.`,
+    why: "Hyper caps form fields by default to prevent memory and CPU exhaustion DoS.",
+    fix: "Send fewer fields per request.",
+  })
+}
+
+/** Collect `FormData` or `URLSearchParams` entries into a prototype-safe, field-capped object. */
+export function collectFormEntries<V>(
+  entries: { forEach(cb: (value: V, key: string) => void): void },
+  opts: FormDataToObjectOptions = {},
+): Record<string, V | V[]> {
+  const maxFields = opts.maxFields ?? DEFAULT_MAX_FORM_FIELDS
+  if (!Number.isInteger(maxFields) || maxFields < 0) {
+    throw new RangeError(`maxFields must be a non-negative integer (got ${maxFields}).`)
+  }
+  const rejectProtoKeys = opts.rejectProtoKeys !== false
+  const out: Record<string, V | V[]> = {}
+  let count = 0
+  entries.forEach((value, key) => {
+    count++
+    if (count > maxFields) throw formFieldsLimitError(maxFields)
+    if (isForbiddenJsonKey(key)) {
+      if (rejectProtoKeys) {
+        throw new HyperError({
+          status: 400,
+          code: "prototype_pollution_rejected",
+          message: `Forbidden key "${key}" in form body.`,
+          why: "Form body contained a forbidden prototype-chain key.",
+          fix: "Remove forbidden keys from the form payload.",
+        })
+      }
+      return
+    }
+    if (Object.hasOwn(out, key)) {
+      const prev = out[key]!
+      if (Array.isArray(prev)) prev.push(value)
+      else out[key] = [prev, value]
+    } else {
+      out[key] = value
+    }
+  })
+  return out
+}
+
+/**
+ * Coerce a `FormData` payload into a prototype-safe plain object suitable for Standard Schema
+ * validation. Single keys map to their scalar value (`string | File`); repeated keys collect into
+ * arrays in submission order. Rejects prototype-chain keys and excessive field counts by default.
+ */
+export function formDataToObject(
+  fd: FormData,
+  opts: FormDataToObjectOptions = {},
+): Record<string, FormDataEntryValue | FormDataEntryValue[]> {
+  return collectFormEntries(fd, opts)
 }
 
 async function readBytesCapped(
@@ -159,19 +233,25 @@ export function isJsonType(contentType: string): boolean {
 export async function parseBodyAuto(req: Request, opts: ReadBodyOptions = {}): Promise<unknown> {
   const rawCt = req.headers.get("content-type")
   if (!rawCt || isJsonType(rawCt)) return parseJsonBody(req, opts)
-  const ct = rawCt.toLowerCase()
-  if (ct.startsWith("text/")) return readTextBody(req, opts)
-  if (ct.startsWith("application/x-www-form-urlencoded")) {
-    const out: Record<string, string> = {}
-    new URLSearchParams(await readTextBody(req, opts)).forEach((v, k) => {
-      if (!isForbiddenJsonKey(k)) out[k] = v
+  const ct = rawCt.trim().toLowerCase()
+  const semi = ct.indexOf(";")
+  const media = (semi < 0 ? ct : ct.slice(0, semi)).trim()
+  if (media.startsWith("text/")) return readTextBody(req, opts)
+  if (media === "application/x-www-form-urlencoded") {
+    return collectFormEntries(new URLSearchParams(await readTextBody(req, opts)), {
+      ...(opts.rejectProtoKeys !== undefined && { rejectProtoKeys: opts.rejectProtoKeys }),
+      ...(opts.maxFormFields !== undefined && { maxFields: opts.maxFormFields }),
     })
-    return out
   }
-  if (ct.startsWith("multipart/form-data")) {
+  if (media === "multipart/form-data") {
+    const maxFields = opts.maxFormFields ?? DEFAULT_MAX_FORM_FIELDS
+    if (!Number.isInteger(maxFields) || maxFields < 0) {
+      throw new RangeError(`maxFields must be a non-negative integer (got ${maxFields}).`)
+    }
     const bytes = await readBytesBody(req, opts)
+    let fd: FormData
     try {
-      return await new Response(bytes, { headers: { "content-type": rawCt } }).formData()
+      fd = await new Response(bytes, { headers: { "content-type": rawCt } }).formData()
     } catch (e) {
       throw new HyperError({
         status: 400,
@@ -181,6 +261,17 @@ export async function parseBodyAuto(req: Request, opts: ReadBodyOptions = {}): P
         cause: e,
       })
     }
+    if (opts.coerceFormData) {
+      return collectFormEntries(fd, {
+        ...(opts.rejectProtoKeys !== undefined && { rejectProtoKeys: opts.rejectProtoKeys }),
+        maxFields,
+      })
+    }
+    let count = 0
+    fd.forEach(() => {
+      if (++count > maxFields) throw formFieldsLimitError(maxFields)
+    })
+    return fd
   }
   return (await readBytesBody(req, opts)).buffer
 }
@@ -323,15 +414,18 @@ function finishValidatedBody(
   https: boolean,
   rt: RuntimeConfig,
   staticCtx: AppContext,
+  onIctx?: (ictx: RequestContext) => void,
 ): Response | Promise<Response> {
+  let ictx: RequestContext | undefined
   try {
-    if (res.issues !== undefined && res.issues.length > 0) {
+    if (res.issues) {
       return handleErrorSync(new SchemaValidationError(res.issues), https, rt, false, req)
     }
-    const ictx = new RequestContext(req, params, staticCtx, (res as { value: unknown }).value)
+    ictx = new RequestContext(req, params, staticCtx, res.value)
+    onIctx?.(ictx)
     return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx, false)
   } catch (e) {
-    return handleErrorSync(e, https, rt, false, req)
+    return handleErrorSync(e, https, rt, false, req, ictx)
   }
 }
 
@@ -345,23 +439,26 @@ function handleParsedJsonPost(
   rt: RuntimeConfig,
   staticCtx: AppContext,
   bodyStandard: StandardSchemaV1Props<unknown, unknown> | null,
+  onIctx?: (ictx: RequestContext) => void,
 ): Response | Promise<Response> {
+  let ictx: RequestContext | undefined
   try {
     validateParsedJson(parsed, bodyBytes, rt.maxJsonDepth, rt.rejectProtoKeys)
     if (bodyStandard !== null) {
       const r = bodyStandard.validate(parsed)
       if (isThenable<StandardSchemaV1Result<unknown>>(r)) {
         return Promise.resolve(r).then(
-          (res) => finishValidatedBody(res, cr, params, req, https, rt, staticCtx),
+          (res) => finishValidatedBody(res, cr, params, req, https, rt, staticCtx, onIctx),
           (e) => handleErrorSync(e, https, rt, false, req),
         )
       }
-      return finishValidatedBody(r, cr, params, req, https, rt, staticCtx)
+      return finishValidatedBody(r, cr, params, req, https, rt, staticCtx, onIctx)
     }
-    const ictx = new RequestContext(req, params, staticCtx, parsed)
+    ictx = new RequestContext(req, params, staticCtx, parsed)
+    onIctx?.(ictx)
     return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx, false)
   } catch (e) {
-    return handleErrorSync(e, https, rt, false, req)
+    return handleErrorSync(e, https, rt, false, req, ictx)
   }
 }
 
@@ -386,16 +483,36 @@ function fastJsonPost(
   }
   const bodyStandard = cr.bodyStandard
   const timeoutMs = cr.timeoutMs
+  let activeIctx: RequestContext | undefined
+  const setActive =
+    timeoutMs > 0
+      ? (ictx: RequestContext): void => {
+          activeIctx = ictx
+        }
+      : undefined
 
   if (socketFramed) {
     if (ct === null || cl <= 0) return null
     const onParsed = (parsed: unknown): Response | Promise<Response> =>
-      handleParsedJsonPost(parsed, cl, cr, params, req, https, rt, staticCtx, bodyStandard)
+      handleParsedJsonPost(
+        parsed,
+        cl,
+        cr,
+        params,
+        req,
+        https,
+        rt,
+        staticCtx,
+        bodyStandard,
+        setActive,
+      )
     const onErr = (err: unknown): Response =>
       handleErrorSync(mapJsonReadError(err), https, rt, false, req)
     const p = req.json().then(onParsed, onErr)
     return timeoutMs > 0
-      ? settle(p, timeoutMs, identityResponse, (e) => handleErrorSync(e, https, rt, false, req))
+      ? settle(p, timeoutMs, identityResponse, (e) =>
+          handleErrorSync(e, https, rt, false, req, activeIctx),
+        )
       : p
   }
 
@@ -404,7 +521,18 @@ function fastJsonPost(
   const onBytes = (bytes: Uint8Array<ArrayBuffer>): Response | Promise<Response> => {
     const text = bytes.byteLength === 0 ? "" : decodeUtf8(bytes)
     if (text === "") {
-      return handleParsedJsonPost(undefined, 0, cr, params, req, https, rt, staticCtx, bodyStandard)
+      return handleParsedJsonPost(
+        undefined,
+        0,
+        cr,
+        params,
+        req,
+        https,
+        rt,
+        staticCtx,
+        bodyStandard,
+        setActive,
+      )
     }
     if (rt.maxJsonDepth > 0 && text.length > rt.maxJsonDepth * 2) {
       try {
@@ -420,13 +548,26 @@ function fastJsonPost(
       return handleErrorSync(invalidJsonError(e), https, rt, false, req)
     }
     // Depth was already validated on `text` above; pass `0` so only proto-key check runs.
-    return handleParsedJsonPost(parsed, 0, cr, params, req, https, rt, staticCtx, bodyStandard)
+    return handleParsedJsonPost(
+      parsed,
+      0,
+      cr,
+      params,
+      req,
+      https,
+      rt,
+      staticCtx,
+      bodyStandard,
+      setActive,
+    )
   }
   const onErr = (err: unknown): Response =>
     handleErrorSync(mapJsonReadError(err), https, rt, false, req)
   const p = readBytesCapped(req, limit, false).then(onBytes, onErr)
   return timeoutMs > 0
-    ? settle(p, timeoutMs, identityResponse, (e) => handleErrorSync(e, https, rt, false, req))
+    ? settle(p, timeoutMs, identityResponse, (e) =>
+        handleErrorSync(e, https, rt, false, req, activeIctx),
+      )
     : p
 }
 
@@ -468,22 +609,31 @@ function compileJsonPost(
     req: Request,
     https: boolean,
     staticCtx: AppContext,
+    onIctx?: (ictx: RequestContext) => void,
   ): Response | Promise<Response> => {
-    const ictx = new RequestContext(req, params, staticCtx, body)
-    const out = fn(ictx)
-    if (noRouteHeaders && !ictx.hasResponseSideEffects) {
-      if (typeof out === "string") {
-        return useHeaders
-          ? new Response(out, initSecureText200(https && emitHstsPossible))
-          : new Response(out)
+    let ictx: RequestContext | undefined
+    try {
+      ictx = new RequestContext(req, params, staticCtx, body)
+      onIctx?.(ictx)
+      const out = fn(ictx)
+      if (noRouteHeaders && !ictx.hasPendingWork) {
+        if (typeof out === "string") {
+          ictx.flushDeferred()
+          return useHeaders
+            ? new Response(out, initSecureText200(https && emitHstsPossible))
+            : new Response(out)
+        }
+        if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
+          ictx.flushDeferred()
+          return useHeaders
+            ? Response.json(out, initSecureJson200(https && emitHstsPossible))
+            : Response.json(out)
+        }
       }
-      if (out !== null && typeof out === "object" && isPlainJsonValue(out)) {
-        return useHeaders
-          ? Response.json(out, initSecureJson200(https && emitHstsPossible))
-          : Response.json(out)
-      }
+      return finishOutput(out, https, rt, cr, req, ictx, false)
+    } catch (e) {
+      return handleErrorSync(e, https, rt, false, req, ictx)
     }
-    return finishOutput(out, https, rt, cr, req, ictx, false)
   }
 
   const runParsed = (
@@ -493,6 +643,7 @@ function compileJsonPost(
     req: Request,
     https: boolean,
     staticCtx: AppContext,
+    onIctx?: (ictx: RequestContext) => void,
   ): Response | Promise<Response> => {
     try {
       validateParsedJson(parsed, cl, maxDepth, rejectProto)
@@ -502,7 +653,7 @@ function compileJsonPost(
           return Promise.resolve(r).then(
             (res) => {
               try {
-                if (res.issues !== undefined && res.issues.length > 0) {
+                if (res.issues) {
                   return handleErrorSync(
                     new SchemaValidationError(res.issues),
                     https,
@@ -511,13 +662,7 @@ function compileJsonPost(
                     req,
                   )
                 }
-                return invokeDirect(
-                  (res as { value: unknown }).value,
-                  params,
-                  req,
-                  https,
-                  staticCtx,
-                )
+                return invokeDirect(res.value, params, req, https, staticCtx, onIctx)
               } catch (e) {
                 return handleErrorSync(e, https, rt, false, req)
               }
@@ -525,12 +670,12 @@ function compileJsonPost(
             (e) => handleErrorSync(e, https, rt, false, req),
           )
         }
-        if (r.issues !== undefined && r.issues.length > 0) {
+        if (r.issues) {
           return handleErrorSync(new SchemaValidationError(r.issues), https, rt, false, req)
         }
-        return invokeDirect((r as { value: unknown }).value, params, req, https, staticCtx)
+        return invokeDirect(r.value, params, req, https, staticCtx, onIctx)
       }
-      return invokeDirect(parsed, params, req, https, staticCtx)
+      return invokeDirect(parsed, params, req, https, staticCtx, onIctx)
     } catch (e) {
       return handleErrorSync(e, https, rt, false, req)
     }
@@ -590,15 +735,27 @@ function compileJsonPost(
     if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt, false, req)
 
     const staticCtx = booted.staticCtx
+    if (timeoutMs <= 0) {
+      return req
+        .json()
+        .then(
+          (parsed: unknown) => runParsed(parsed, cl, params, req, https, staticCtx),
+          https ? badHttps : badHttp,
+        )
+    }
+    let activeIctx: RequestContext | undefined
+    const setActive = (ictx: RequestContext): void => {
+      activeIctx = ictx
+    }
     const p = req
       .json()
       .then(
-        (parsed: unknown) => runParsed(parsed, cl, params, req, https, staticCtx),
+        (parsed: unknown) => runParsed(parsed, cl, params, req, https, staticCtx, setActive),
         https ? badHttps : badHttp,
       )
-    return timeoutMs > 0
-      ? settle(p, timeoutMs, identityResponse, (e) => handleErrorSync(e, https, rt, false, req))
-      : p
+    return settle(p, timeoutMs, identityResponse, (e) =>
+      handleErrorSync(e, https, rt, false, req, activeIctx),
+    )
   }
 }
 
@@ -609,15 +766,23 @@ function invokeLifecycleBody(
   ctx: AppContext,
   body: unknown,
   onDone: (ictx: RequestContext, out: HandlerReturn) => Response | Promise<Response>,
-  onError: (err: unknown) => Response | Promise<Response>,
+  onError: (err: unknown, ictx?: RequestContext) => Response | Promise<Response>,
+  onIctx?: (ictx: RequestContext) => void,
+  ctxOwned = false,
 ): Response | Promise<Response> {
+  let ictx: RequestContext | undefined
   try {
-    const ictx = new RequestContext(req, params, ctx, body, ctx)
+    ictx = new RequestContext(req, params, ctx, body, ctxOwned ? ctx : undefined)
+    onIctx?.(ictx)
     const out = cr.handler(ictx)
     if (!isThenable<HandlerReturn>(out)) return onDone(ictx, out)
-    return Promise.resolve(out).then((v) => onDone(ictx, v), onError)
+    const captured = ictx
+    return Promise.resolve(out).then(
+      (v) => onDone(captured, v),
+      (e) => onError(e, captured),
+    )
   } catch (e) {
-    return onError(e)
+    return onError(e, ictx)
   }
 }
 
@@ -629,7 +794,8 @@ function lifecycleJsonPost(
   rt: RuntimeConfig,
   ctx: AppContext,
   onDone: (ictx: RequestContext, out: HandlerReturn) => Response | Promise<Response>,
-  onError: (err: unknown) => Response | Promise<Response>,
+  onError: (err: unknown, ictx?: RequestContext) => Response | Promise<Response>,
+  ctxOwned = false,
 ): Response | Promise<Response> | null {
   const h = req.headers
   const ct = h.get("content-type")
@@ -640,51 +806,63 @@ function lifecycleJsonPost(
   const limit = cr.bodyLimitBytes
   if (cl > limit) return onError(payloadTooLarge(cl, limit))
   const bodyStandard = cr.bodyStandard
+  const timeoutMs = cr.timeoutMs
+  let activeIctx: RequestContext | undefined
+  const setActive =
+    timeoutMs > 0
+      ? (ictx: RequestContext): void => {
+          activeIctx = ictx
+        }
+      : undefined
 
   const onParsed = (parsed: unknown): Response | Promise<Response> => {
     try {
       validateParsedJson(parsed, cl, rt.maxJsonDepth, rt.rejectProtoKeys)
       if (bodyStandard === null) {
-        return invokeLifecycleBody(cr, params, req, ctx, parsed, onDone, onError)
+        return invokeLifecycleBody(
+          cr,
+          params,
+          req,
+          ctx,
+          parsed,
+          onDone,
+          onError,
+          setActive,
+          ctxOwned,
+        )
       }
       const v = bodyStandard.validate(parsed)
       if (isThenable<StandardSchemaV1Result<unknown>>(v)) {
         return Promise.resolve(v).then((res) => {
           try {
-            return res.issues !== undefined && res.issues.length > 0
+            return res.issues
               ? onError(new SchemaValidationError(res.issues))
               : invokeLifecycleBody(
                   cr,
                   params,
                   req,
                   ctx,
-                  (res as { readonly value: unknown }).value,
+                  res.value,
                   onDone,
                   onError,
+                  setActive,
+                  ctxOwned,
                 )
           } catch (e) {
             return onError(e)
           }
         }, onError)
       }
-      return v.issues !== undefined && v.issues.length > 0
+      return v.issues
         ? onError(new SchemaValidationError(v.issues))
-        : invokeLifecycleBody(
-            cr,
-            params,
-            req,
-            ctx,
-            (v as { readonly value: unknown }).value,
-            onDone,
-            onError,
-          )
+        : invokeLifecycleBody(cr, params, req, ctx, v.value, onDone, onError, setActive, ctxOwned)
     } catch (e) {
       return onError(e)
     }
   }
   const onReadErr = (err: unknown): Response | Promise<Response> => onError(mapJsonReadError(err))
   const p = req.json().then(onParsed, onReadErr)
-  return cr.timeoutMs > 0 ? settle(p, cr.timeoutMs, identityResponse, onError) : p
+  return timeoutMs > 0 ? settle(p, timeoutMs, identityResponse, (e) => onError(e, activeIctx)) : p
 }
 
 /** Body-parsing capability attached by body-bearing verbs so GET-only apps tree-shake `request.ts`. */

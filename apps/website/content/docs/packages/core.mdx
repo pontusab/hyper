@@ -37,7 +37,8 @@ export default new Hyper()
 | `Hyper` / `hyper(opts?)`                                              | Chainable app builder with `.get()`, `.post()`, `.ws()`, `.use()`, `.decorate()`, `.derive()`, `.ready()`, `.listen()` (with `startup: "strict" \| "retry"`). |
 | `app(config)`                                                         | Low-level immutable app compiler returning `HyperApp` (`fetch`, `routes`, `websocket`, `routeList`, `config`, `ready`, `dispose`, `Symbol.asyncDispose`).     |
 | `route.<verb>(path)`                                                  | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.derive()`, `.responses()`, `.throws()`, `.meta()`, `.handle()`.             |
-| `group(prefix)` / `resource(...)`                                     | Modular route groups and REST resource builders.                                                                                                              |
+| `group(prefix)` / `resource(...)`                                     | Modular route groups with typed `.derive()`, fluent & callback `.guard()`, verb methods, and REST resource builders.                                          |
+| `formDataToObject(fd, opts?)`                                         | Prototype-safe, field-capped `FormData` coercion (also applied automatically on schema-validated `multipart/form-data` routes).                               |
 | `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                      | Composable plugins for validated boot-time env (`useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                       |
 | `validateResponses(opts?)`                                            | Composable scoped plugin that validates and strips undeclared fields against `.responses()` Standard Schemas (`mode: "throw" \| "log"`).                      |
 | `invoke(api, input)` / `testApp(api, overrides)`                      | Standalone in-process route invocation and isolated scoped test clones accepting either `HyperApp` or `Hyper`.                                                |
@@ -49,3 +50,29 @@ export default new Hyper()
 | `onStart`, `onSuccess`, `onError`, `onFinish`                         | Non-wrapping lifecycle middleware helpers.                                                                                                                    |
 | `DEFAULT_SECURITY` / `STRICT_SECURITY`                                | Security presets: body-boundary guards only (default) or full headers + HSTS + method-override + 30 s timeout.                                                |
 | `parseEnv` / `secret` / `useEnv`                                      | Boot-time environment validation, request-scoped env access, and log redaction markers.                                                                       |
+
+## Background tasks, form uploads, and guarded groups
+
+- **`ctx.defer(fn)`**: schedule non-blocking post-response tasks (audit logs, webhooks, metrics) in FIFO order with per-task error isolation, a 64-task cap per request, and automatic draining on `dispose()` / `close()` / `SIGTERM`.
+- **Schema-validated `multipart/form-data` & URL-encoded forms**: routes with a `{ body }` Standard Schema automatically coerce `multipart/form-data` (and collect repeated keys into arrays for both multipart and `application/x-www-form-urlencoded`), rejecting prototype-chain keys and payloads exceeding `DEFAULT_MAX_FORM_FIELDS` (`1_000`). Untyped routes still receive raw `FormData`.
+- **Typed `group().guard()` & `.derive()`**: attach shared `params`/`query`/`headers` schemas and middleware either fluently or inside a scoped `.guard(opts, (g) => ...)` callback; guard schemas compose fail-closed with per-route schemas.
+
+```ts title="src/uploads.ts"
+import { group, hyper } from "@hyper/core"
+import * as v from "valibot"
+
+const api = group("/v1").guard({ headers: v.object({ "x-api-key": v.string() }) }, (authed) =>
+  authed
+    .derive(({ headers }) => ({ apiKey: headers["x-api-key"] }))
+    .post(
+      "/avatars",
+      { body: v.object({ avatar: v.instance(File), title: v.string() }) },
+      ({ body, ctx, defer }) => {
+        defer(() => console.log("uploaded", body.title, ctx.apiKey.slice(0, 4)))
+        return { name: body.avatar.name, size: body.avatar.size }
+      },
+    ),
+)
+
+export default hyper().use(api)
+```

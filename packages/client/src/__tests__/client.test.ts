@@ -63,7 +63,8 @@ describe("client", () => {
       },
     }
     const api = routerToClient(tree, appAsTransport(a))
-    expect(await api.users.get<{ id: string }>({ params: { id: "9" } })).toEqual({ id: "9" })
+    const got: { id: string } = await api.users.get({ params: { id: "9" } })
+    expect(got).toEqual({ id: "9" })
   })
 
   test("createClient.call round-trips against an in-process app", async () => {

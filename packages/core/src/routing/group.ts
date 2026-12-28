@@ -1,87 +1,676 @@
 /**
  * Prefixed route groups (`group()`), lazy code-split groups (`lazy()`),
- * plain-object router trees (`fromPlainRouter()`), and shared path helpers.
+ * and plain-object router trees (`fromPlainRouter()`).
  */
 
+import type { CookieMap } from "bun"
+import { BODY_RUNTIME, collectFormEntries } from "../http/request.ts"
+import { parseQueryFromRawUrl } from "../http/url.ts"
 import { RequestContext } from "../runtime/context.ts"
-import { type Middleware, applyMiddleware } from "../runtime/middleware.ts"
+import { hasBody } from "../runtime/dispatch.ts"
 import {
-  type GroupConfigEntry,
+  type Middleware,
+  applyMiddleware,
+  createRouteDeriveMiddleware,
+} from "../runtime/middleware.ts"
+import { type StandardSchemaV1, parseQuerySync, parseStandardSync } from "../schema/standard.ts"
+import { isForbiddenJsonKey } from "../security/defaults.ts"
+import {
+  type AppContext,
+  type HandlerReturn,
+  type HttpMethod,
+  type InternalHandlerCtx,
   type PlainRouterConfig,
   type Route,
   type RouteGroup,
   type RouteMeta,
   toAppContext,
 } from "../types.ts"
+import {
+  type GroupGuardOptions,
+  type GroupGuardTypes,
+  type GuardState,
+  applyGuardToRoute,
+  composeGuardState,
+  safeMergeObjects,
+} from "./group-guard.ts"
+import type { RouteOpts } from "./hyper.ts"
+import type { PathParams } from "./path-params.ts"
+import {
+  type GroupBuilderLike,
+  flattenPlainRouter,
+  isGroupBuilderLike,
+  isRoute,
+  joinPaths,
+  normalizePrefix,
+} from "./paths.ts"
+import { type HandlerCtx, type InferIn, RouteBuilder } from "./route.ts"
+import type {
+  InferSchemaInput,
+  JoinPath,
+  MergeRoute,
+  MergeRouteMaps,
+  NormalizePrefix,
+  RouteDef,
+  RouteFieldInput,
+  RouteMap,
+  RoutesFromRouteArray,
+} from "./route-map.ts"
 
-export type LazyGroup = () => Promise<{ default: GroupBuilder } | GroupBuilder>
+export {
+  type GroupBuilderLike,
+  type GroupGuardOptions,
+  type GroupGuardTypes,
+  isGroupBuilderLike,
+  isRoute,
+  joinPaths,
+  normalizePrefix,
+}
+
+const BODY_CAPS = { body: BODY_RUNTIME } as const
+
+export type LazyGroup = () => Promise<{ default: GroupBuilderLike } | GroupBuilderLike>
 
 export type PlainRouter = PlainRouterConfig
 
-export class GroupBuilder implements GroupConfigEntry {
+type MergeGuardSchema<Prev, S> = S extends StandardSchemaV1
+  ? unknown extends Prev
+    ? InferIn<S>
+    : Prev & InferIn<S>
+  : Prev
+
+type MergeGuardSchemaIn<Prev, S> = S extends StandardSchemaV1
+  ? unknown extends Prev
+    ? InferSchemaInput<S, InferIn<S>>
+    : Prev & InferSchemaInput<S, InferIn<S>>
+  : Prev
+
+type NextGuard<G extends GroupGuardTypes, O extends GroupGuardOptions> = GroupGuardTypes<
+  MergeGuardSchema<G["params"], O["params"]>,
+  MergeGuardSchema<G["query"], O["query"]>,
+  MergeGuardSchema<G["headers"], O["headers"]>
+>
+
+type NextGuardIn<G extends GroupGuardTypes, O extends GroupGuardOptions> = GroupGuardTypes<
+  MergeGuardSchemaIn<G["params"], O["params"]>,
+  MergeGuardSchemaIn<G["query"], O["query"]>,
+  MergeGuardSchemaIn<G["headers"], O["headers"]>
+>
+
+type MergeParams<Base, Parsed> = unknown extends Parsed ? Base : Omit<Base, keyof Parsed> & Parsed
+
+type RouteGuardParams<FullPath extends string, GParams, O> = O extends {
+  readonly params: infer P
+}
+  ? P extends StandardSchemaV1
+    ? unknown extends GParams
+      ? InferIn<P>
+      : Omit<GParams, keyof InferIn<P>> & InferIn<P>
+    : MergeParams<PathParams<FullPath>, GParams>
+  : MergeParams<PathParams<FullPath>, GParams>
+
+type RouteGuardField<GField, O, K extends "query" | "headers"> = O extends {
+  readonly [P in K]: infer S
+}
+  ? S extends StandardSchemaV1
+    ? unknown extends GField
+      ? InferIn<S>
+      : GField & InferIn<S>
+    : GField
+  : GField
+
+type RouteGuardBody<O> = O extends { readonly body: infer B }
+  ? B extends StandardSchemaV1
+    ? InferIn<B>
+    : unknown
+  : unknown
+
+type RouteGuardFieldInput<GFieldIn, O, K extends "query" | "headers"> = O extends {
+  readonly [P in K]: infer S
+}
+  ? S extends StandardSchemaV1
+    ? unknown extends GFieldIn
+      ? InferSchemaInput<S, InferIn<S>>
+      : GFieldIn & InferSchemaInput<S, InferIn<S>>
+    : GFieldIn
+  : GFieldIn
+
+type RouteGuardParamsInput<FullPath extends string, GParamsIn, O> = O extends {
+  readonly params: infer P
+}
+  ? P extends StandardSchemaV1
+    ? unknown extends GParamsIn
+      ? InferSchemaInput<P, InferIn<P>>
+      : Omit<GParamsIn, keyof InferSchemaInput<P, InferIn<P>>> & InferSchemaInput<P, InferIn<P>>
+    : MergeParams<PathParams<FullPath>, GParamsIn>
+  : MergeParams<PathParams<FullPath>, GParamsIn>
+
+export type GroupVerbHandler<
+  FullPath extends string,
+  Opts extends RouteOpts | undefined,
+  Ctx extends AppContext,
+  Guard extends GroupGuardTypes,
+  Out extends HandlerReturn = HandlerReturn,
+> = (
+  ctx: HandlerCtx<
+    RouteGuardParams<FullPath, Guard["params"], Opts>,
+    RouteGuardField<Guard["query"], Opts, "query">,
+    RouteGuardBody<Opts>,
+    RouteGuardField<Guard["headers"], Opts, "headers">,
+    Ctx
+  >,
+) => Promise<Out> | Out
+
+type WithGroupVerb<
+  Ctx extends AppContext,
+  Guard extends GroupGuardTypes,
+  GuardIn extends GroupGuardTypes,
+  Routes extends RouteMap,
+  Prefix extends string,
+  M extends HttpMethod,
+  Path extends string,
+  Opts,
+  Out,
+> = GroupBuilder<
+  Ctx,
+  Guard,
+  GuardIn,
+  MergeRoute<
+    Routes,
+    JoinPath<Prefix, Path>,
+    M,
+    RouteDef<
+      RouteGuardParamsInput<JoinPath<Prefix, Path>, GuardIn["params"], Opts>,
+      RouteGuardFieldInput<GuardIn["query"], Opts, "query">,
+      RouteFieldInput<Opts, "body">,
+      RouteGuardFieldInput<GuardIn["headers"], Opts, "headers">,
+      Awaited<Out>
+    >
+  >,
+  Prefix
+>
+
+type WithGroupStaticVerb<
+  Ctx extends AppContext,
+  Guard extends GroupGuardTypes,
+  GuardIn extends GroupGuardTypes,
+  Routes extends RouteMap,
+  Prefix extends string,
+  M extends HttpMethod,
+  Path extends string,
+> = GroupBuilder<
+  Ctx,
+  Guard,
+  GuardIn,
+  MergeRoute<
+    Routes,
+    JoinPath<Prefix, Path>,
+    M,
+    RouteDef<
+      MergeParams<PathParams<JoinPath<Prefix, Path>>, GuardIn["params"]>,
+      GuardIn["query"],
+      unknown,
+      GuardIn["headers"],
+      string
+    >
+  >,
+  Prefix
+>
+
+type MergeRouteFieldIn<GuardIn, RouteIn> = unknown extends GuardIn
+  ? RouteIn
+  : unknown extends RouteIn
+    ? GuardIn
+    : GuardIn & RouteIn
+
+type MergeGuardParamIn<GParamIn, RParamIn> = unknown extends GParamIn
+  ? RParamIn
+  : unknown extends RParamIn
+    ? GParamIn
+    : {
+        readonly [K in keyof GParamIn | keyof RParamIn]: K extends keyof RParamIn
+          ? K extends keyof GParamIn
+            ? string extends RParamIn[K]
+              ? GParamIn[K]
+              : RParamIn[K]
+            : RParamIn[K]
+          : K extends keyof GParamIn
+            ? GParamIn[K]
+            : never
+      }
+
+type ApplyGuardToMethodMap<MM, GIn extends GroupGuardTypes> = {
+  readonly [M in keyof MM & HttpMethod]: NonNullable<MM[M]> extends RouteDef<
+    infer P,
+    infer Q,
+    infer B,
+    infer H,
+    infer O
+  >
+    ? RouteDef<
+        MergeGuardParamIn<GIn["params"], P>,
+        MergeRouteFieldIn<GIn["query"], Q>,
+        B,
+        MergeRouteFieldIn<GIn["headers"], H>,
+        O
+      >
+    : never
+}
+
+type ApplyGuardToRouteMap<M extends RouteMap, GIn extends GroupGuardTypes> = {
+  readonly [K in keyof M]: ApplyGuardToMethodMap<M[K], GIn>
+}
+
+interface LazyEntry {
+  readonly run: () => Promise<Route[]>
+  readonly middleware: Middleware[]
+}
+
+export class GroupBuilder<
+  Ctx extends AppContext = AppContext,
+  Guard extends GroupGuardTypes = GroupGuardTypes,
+  GuardIn extends GroupGuardTypes = GroupGuardTypes,
+  Routes extends RouteMap = {},
+  const Prefix extends string = "",
+> implements GroupBuilderLike<Routes> {
+  readonly __hyperGroupRoutes?: Routes
   readonly #prefix: string
   readonly #entries: { route: Route; middleware: Middleware[] }[] = []
   readonly #middleware: Middleware[] = []
   readonly #meta: RouteMeta = {}
-  readonly #lazyLoaders: LazyGroup[] = []
+  readonly #lazyEntries: LazyEntry[] = []
+  #guard: GuardState = {}
 
   constructor(prefix = "") {
     this.#prefix = normalizePrefix(prefix)
   }
 
-  add(...routes: Route[]): GroupBuilder {
+  add<const R extends readonly Route[]>(
+    ...routes: R
+  ): GroupBuilder<
+    Ctx,
+    Guard,
+    GuardIn,
+    MergeRouteMaps<Routes, ApplyGuardToRouteMap<RoutesFromRouteArray<R, Prefix>, GuardIn>>,
+    Prefix
+  > {
     for (const r of routes) {
-      this.#entries.push({
-        route: {
+      const guarded = applyGuardToRoute(
+        {
           ...r,
           path: joinPaths(this.#prefix, r.path),
           meta: { ...this.#meta, ...r.meta },
         },
+        this.#guard,
+      )
+      this.#entries.push({ route: guarded, middleware: [...this.#middleware] })
+    }
+    return this as unknown as GroupBuilder<
+      Ctx,
+      Guard,
+      GuardIn,
+      MergeRouteMaps<Routes, ApplyGuardToRouteMap<RoutesFromRouteArray<R, Prefix>, GuardIn>>,
+      Prefix
+    >
+  }
+
+  /** Attach middleware to every route in the group (existing and future) in registration order. */
+  use(mw: Middleware): this {
+    this.#middleware.push(mw)
+    for (const e of this.#entries) e.middleware.push(mw)
+    for (const l of this.#lazyEntries) l.middleware.push(mw)
+    return this
+  }
+
+  /** Derive per-request typed `ctx` properties for all subsequent routes in this group. */
+  derive<A extends Record<string, unknown>>(
+    fn: (args: {
+      readonly req: Request
+      readonly url: URL
+      readonly ctx: Ctx
+      readonly params: MergeParams<PathParams<Prefix>, Guard["params"]>
+      readonly query: Guard["query"]
+      readonly headers: Guard["headers"]
+      readonly cookies: () => CookieMap
+      readonly responseHeaders: Headers
+      readonly defer: (fn: () => void | Promise<unknown>) => void
+    }) => A | Promise<A>,
+  ): GroupBuilder<Ctx & Readonly<A>, Guard, GuardIn, Routes, Prefix> {
+    this.#middleware.push(
+      createRouteDeriveMiddleware(fn as unknown as (ictx: InternalHandlerCtx) => unknown),
+    )
+    return this as unknown as GroupBuilder<Ctx & Readonly<A>, Guard, GuardIn, Routes, Prefix>
+  }
+
+  /**
+   * Apply shared schema validation (`params`, `query`, `headers`) and/or middleware (`use`).
+   * - Fluent form `.guard(opts)` applies to all subsequent routes on this group.
+   * - Scoped form `.guard(opts, (g) => ...)` isolates schemas, middleware, and `.derive()` to routes registered inside the callback.
+   */
+  guard<const O extends GroupGuardOptions>(
+    opts: O,
+  ): GroupBuilder<Ctx, NextGuard<Guard, O>, NextGuardIn<GuardIn, O>, Routes, Prefix>
+  guard<const O extends GroupGuardOptions, Out extends GroupBuilderLike<RouteMap> | void = void>(
+    opts: O,
+    fn: (g: GroupBuilder<Ctx, NextGuard<Guard, O>, NextGuardIn<GuardIn, O>, {}, Prefix>) => Out,
+  ): GroupBuilder<
+    Ctx,
+    Guard,
+    GuardIn,
+    Out extends GroupBuilderLike<infer ChildRoutes>
+      ? MergeRouteMaps<Routes, ApplyGuardToRouteMap<ChildRoutes, NextGuardIn<GuardIn, O>>>
+      : Routes,
+    Prefix
+  >
+  guard(opts: GroupGuardOptions, fn?: (g: never) => unknown): unknown {
+    if (fn === undefined) {
+      this.#guard = composeGuardState(this.#guard, opts)
+      if (opts.use) this.#middleware.push(...opts.use)
+      return this
+    }
+
+    const scoped = new GroupBuilder(this.#prefix)
+    Object.assign(scoped.#meta, this.#meta)
+    scoped.#guard = composeGuardState(this.#guard, opts)
+    if (opts.use) scoped.#middleware.push(...opts.use)
+
+    const returned = (fn as (g: GroupBuilder) => unknown)(scoped)
+    const externalReturn = isGroupBuilderLike(returned) && returned !== scoped
+
+    for (const r of scoped.toRouteGroup().routes) {
+      this.#entries.push({ route: r, middleware: [...this.#middleware] })
+    }
+    for (const l of scoped.#lazyEntries) {
+      const innerMw = [...l.middleware]
+      this.#lazyEntries.push({
+        run: async () => (await l.run()).map((r) => applyMiddleware(r, innerMw, r.path)),
         middleware: [...this.#middleware],
       })
+    }
+
+    if (externalReturn) {
+      const extraGuard = { ...scoped.#guard }
+      const extraMw = [...scoped.#middleware]
+      const extraMeta = { ...scoped.#meta }
+      const wrapRoute = (r: Route): Route =>
+        applyMiddleware(
+          applyGuardToRoute({ ...r, meta: { ...extraMeta, ...r.meta } }, extraGuard),
+          extraMw,
+          r.path,
+        )
+      for (const r of returned.toRouteGroup().routes) {
+        this.#entries.push({ route: wrapRoute(r), middleware: [...this.#middleware] })
+      }
+      if (returned instanceof GroupBuilder) {
+        for (const l of returned.#lazyEntries) {
+          const innerMw = [...l.middleware]
+          this.#lazyEntries.push({
+            run: async () =>
+              (await l.run()).map((r) => wrapRoute(applyMiddleware(r, innerMw, r.path))),
+            middleware: [...this.#middleware],
+          })
+        }
+      }
     }
     return this
   }
 
-  /** Attach middleware to every route in the group (existing and future) in registration order. */
-  use(mw: Middleware): GroupBuilder {
-    this.#middleware.push(mw)
-    for (const e of this.#entries) e.middleware.push(mw)
+  get<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "GET", Path, undefined, Out>
+  get<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "GET", Path, O, Out>
+  get<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "GET", Path>
+  get(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("GET", path, a, b)
+  }
+
+  post<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "POST", Path, undefined, Out>
+  post<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "POST", Path, O, Out>
+  post<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "POST", Path>
+  post(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("POST", path, a, b)
+  }
+
+  put<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PUT", Path, undefined, Out>
+  put<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PUT", Path, O, Out>
+  put<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PUT", Path>
+  put(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("PUT", path, a, b)
+  }
+
+  patch<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PATCH", Path, undefined, Out>
+  patch<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PATCH", Path, O, Out>
+  patch<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "PATCH", Path>
+  patch(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("PATCH", path, a, b)
+  }
+
+  delete<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "DELETE", Path, undefined, Out>
+  delete<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "DELETE", Path, O, Out>
+  delete<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "DELETE", Path>
+  delete(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("DELETE", path, a, b)
+  }
+
+  head<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "HEAD", Path, undefined, Out>
+  head<Path extends string, const O extends RouteOpts, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "HEAD", Path, O, Out>
+  head<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "HEAD", Path>
+  head(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("HEAD", path, a, b)
+  }
+
+  options<Path extends string, Out extends HandlerReturn = HandlerReturn>(
+    path: Path,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, undefined, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "OPTIONS", Path, undefined, Out>
+  options<
+    Path extends string,
+    const O extends RouteOpts,
+    Out extends HandlerReturn = HandlerReturn,
+  >(
+    path: Path,
+    opts: O,
+    handler: GroupVerbHandler<JoinPath<Prefix, Path>, O, Ctx, Guard, Out>,
+  ): WithGroupVerb<Ctx, Guard, GuardIn, Routes, Prefix, "OPTIONS", Path, O, Out>
+  options<Path extends string>(
+    path: Path,
+    body: string,
+  ): WithGroupStaticVerb<Ctx, Guard, GuardIn, Routes, Prefix, "OPTIONS", Path>
+  options(path: string, a: unknown, b?: unknown): unknown {
+    return this.#addVerb("OPTIONS", path, a, b)
+  }
+
+  #addVerb(method: HttpMethod, path: string, optsOrHandler: unknown, maybeHandler?: unknown): this {
+    const fullPath = joinPaths(this.#prefix, path)
+    const caps = hasBody(method) ? BODY_CAPS : undefined
+
+    if (typeof optsOrHandler === "string" && maybeHandler === undefined) {
+      const staticRoute = new RouteBuilder(method, fullPath, undefined, caps).staticResponse(
+        new Response(optsOrHandler, {
+          status: 200,
+          headers: { "content-type": "text/plain; charset=utf-8" },
+        }),
+      )
+      const guarded = applyGuardToRoute(
+        { ...staticRoute, meta: { ...this.#meta, ...staticRoute.meta } },
+        this.#guard,
+      )
+      this.#entries.push({ route: guarded, middleware: [...this.#middleware] })
+      return this
+    }
+
+    const opts = maybeHandler !== undefined ? (optsOrHandler as RouteOpts) : undefined
+    const handler = (maybeHandler ?? optsOrHandler) as (
+      ctx: HandlerCtx,
+    ) => HandlerReturn | Promise<HandlerReturn>
+
+    let builder: RouteBuilder = new RouteBuilder(method, fullPath, undefined, caps)
+    if (opts) {
+      if (opts.params) builder = builder.params(opts.params)
+      if (opts.query) builder = builder.query(opts.query)
+      if (opts.body) builder = builder.body(opts.body)
+      if (opts.headers) builder = builder.headers(opts.headers)
+      if (opts.meta) builder = builder.meta(opts.meta)
+      if (opts.responses) builder = builder.responses(opts.responses)
+      if (opts.bodyLimitBytes !== undefined) builder = builder.bodyLimit(opts.bodyLimitBytes)
+      if (opts.rawBody) builder = builder.rawBody()
+      if (opts.throws) builder = builder.throws(opts.throws)
+      if (opts.errors) builder = builder.errors(opts.errors)
+      if (opts.use) for (const mw of opts.use) builder = builder.use(mw)
+    }
+
+    const builtRoute = builder.handle(handler)
+    const guarded = applyGuardToRoute(
+      { ...builtRoute, meta: { ...this.#meta, ...builtRoute.meta } },
+      this.#guard,
+    )
+    this.#entries.push({ route: guarded, middleware: [...this.#middleware] })
     return this
   }
 
-  meta(meta: RouteMeta): GroupBuilder {
+  meta(meta: RouteMeta): this {
     Object.assign(this.#meta, meta)
     for (const e of this.#entries) e.route = { ...e.route, meta: { ...meta, ...e.route.meta } }
     return this
   }
 
-  prefix(more: string): GroupBuilder {
-    return new GroupBuilder(joinPaths(this.#prefix, more))
+  prefix<const More extends string>(
+    more: More,
+  ): GroupBuilder<AppContext, GroupGuardTypes, GroupGuardTypes, {}, JoinPath<Prefix, More>> {
+    return new GroupBuilder<
+      AppContext,
+      GroupGuardTypes,
+      GroupGuardTypes,
+      {},
+      JoinPath<Prefix, More>
+    >(joinPaths(this.#prefix, more))
   }
 
-  merge(other: GroupBuilder): GroupBuilder {
-    // Merged routes already include their own prefix.
+  merge<ORoutes extends RouteMap>(
+    other: GroupBuilderLike<ORoutes>,
+  ): GroupBuilder<
+    Ctx,
+    Guard,
+    GuardIn,
+    MergeRouteMaps<Routes, ApplyGuardToRouteMap<ORoutes, GuardIn>>,
+    Prefix
+  > {
     for (const r of other.toRouteGroup().routes) {
       this.#entries.push({
-        route: { ...r, meta: { ...this.#meta, ...r.meta } },
+        route: applyGuardToRoute({ ...r, meta: { ...this.#meta, ...r.meta } }, this.#guard),
         middleware: [...this.#middleware],
       })
     }
-    return this
+    if (other instanceof GroupBuilder && other.#lazyEntries.length > 0) {
+      const capturedGuard = { ...this.#guard }
+      const capturedMeta = { ...this.#meta }
+      for (const l of other.#lazyEntries) {
+        const innerMw = [...l.middleware]
+        this.#lazyEntries.push({
+          run: async () =>
+            (await l.run()).map((r) => {
+              const inner = applyMiddleware(r, innerMw, r.path)
+              return applyGuardToRoute(
+                { ...inner, meta: { ...capturedMeta, ...inner.meta } },
+                capturedGuard,
+              )
+            }),
+          middleware: [...this.#middleware],
+        })
+      }
+    }
+    return this as unknown as GroupBuilder<
+      Ctx,
+      Guard,
+      GuardIn,
+      MergeRouteMaps<Routes, ApplyGuardToRouteMap<ORoutes, GuardIn>>,
+      Prefix
+    >
   }
 
-  lazy(loader: LazyGroup): GroupBuilder {
-    this.#lazyLoaders.push(loader)
+  lazy(loader: LazyGroup): this {
+    const capturedGuard = { ...this.#guard }
+    const capturedMeta = { ...this.#meta }
+    this.#lazyEntries.push({
+      run: async () => {
+        const mod = await loader()
+        const g = "default" in mod ? mod.default : mod
+        if (g instanceof GroupBuilder) await g.resolve()
+        return g
+          .toRouteGroup()
+          .routes.map((r) =>
+            applyGuardToRoute({ ...r, meta: { ...capturedMeta, ...r.meta } }, capturedGuard),
+          )
+      },
+      middleware: [...this.#middleware],
+    })
     return this
   }
 
   async resolve(): Promise<void> {
-    for (const loader of this.#lazyLoaders) {
-      const mod = await loader()
-      const g = mod instanceof GroupBuilder ? mod : mod.default
-      await g.resolve()
-      this.merge(g)
+    const pending = this.#lazyEntries.splice(0, this.#lazyEntries.length)
+    for (const entry of pending) {
+      for (const r of await entry.run()) {
+        this.#entries.push({ route: r, middleware: [...entry.middleware] })
+      }
     }
   }
 
@@ -97,7 +686,7 @@ export class GroupBuilder implements GroupConfigEntry {
     return this.toRouteGroup()
   }
 
-  /** Invoke a matched route in the group directly, including group middleware. */
+  /** Invoke a matched route in the group directly, including group middleware and schemas. */
   async call<T = unknown>(
     method: string,
     path: string,
@@ -119,64 +708,69 @@ export class GroupBuilder implements GroupConfigEntry {
         method,
         ...(input.headers !== undefined && { headers: input.headers }),
       })
-    const ictx = new RequestContext(
-      req,
-      (input.params ?? {}) as Record<string, string>,
-      toAppContext({}),
-      input.body,
-    )
-    if (input.query !== undefined) ictx.setParsedQuery(input.query)
-    if (input.headers !== undefined) ictx.setParsedHeaders(input.headers)
-    const result = await match.handler(ictx)
-    return (result instanceof Response ? ictx.applyResponseSideEffects(result) : result) as T
+    const rawParams = input.params ? safeMergeObjects({}, input.params) : {}
+    const resolvedParams = (
+      match.params ? await parseStandardSync(match.params, rawParams) : rawParams
+    ) as Record<string, string>
+    const resolvedQuery = match.query
+      ? input.query !== undefined
+        ? await parseStandardSync(match.query, safeMergeObjects({}, input.query))
+        : await parseQuerySync(match.query["~standard"], parseQueryFromRawUrl(req.url))
+      : input.query !== undefined
+        ? safeMergeObjects({}, input.query)
+        : undefined
+    let rawHeaders: Record<string, string> | undefined
+    if (match.headers || input.headers !== undefined) {
+      rawHeaders = {}
+      if (input.headers !== undefined) {
+        for (const [k, v] of Object.entries(input.headers)) {
+          const lk = k.toLowerCase()
+          if (!isForbiddenJsonKey(lk)) rawHeaders[lk] = v
+        }
+      } else {
+        req.headers.forEach((v, k) => {
+          if (!isForbiddenJsonKey(k)) rawHeaders![k] = v
+        })
+      }
+    }
+    const resolvedHeaders = match.headers
+      ? await parseStandardSync(match.headers, rawHeaders ?? {})
+      : rawHeaders
+    let rawBody: unknown = input.body
+    if (match.body && (rawBody instanceof FormData || rawBody instanceof URLSearchParams)) {
+      rawBody = collectFormEntries(rawBody)
+    }
+    const resolvedBody = match.body ? await parseStandardSync(match.body, rawBody) : rawBody
+    const ictx = new RequestContext(req, resolvedParams, toAppContext({}), resolvedBody)
+    if (resolvedQuery !== undefined) ictx.setParsedQuery(resolvedQuery)
+    if (resolvedHeaders !== undefined) ictx.setParsedHeaders(resolvedHeaders)
+    try {
+      const result = await match.handler(ictx)
+      return (result instanceof Response ? ictx.applyResponseSideEffects(result) : result) as T
+    } finally {
+      ictx.flushDeferred()
+    }
   }
 }
 
-export function group(prefix = ""): GroupBuilder {
-  return new GroupBuilder(prefix)
+export function group<const Prefix extends string = "">(
+  prefix?: Prefix,
+): GroupBuilder<AppContext, GroupGuardTypes, GroupGuardTypes, {}, NormalizePrefix<Prefix>> {
+  return new GroupBuilder<
+    AppContext,
+    GroupGuardTypes,
+    GroupGuardTypes,
+    {},
+    NormalizePrefix<Prefix>
+  >(prefix)
 }
 
 export function lazy(loader: LazyGroup): GroupBuilder {
   return new GroupBuilder().lazy(loader)
 }
 
-export function normalizePrefix(p: string): string {
-  if (p === "" || p === "/") return ""
-  let out = p.startsWith("/") ? p : `/${p}`
-  if (out.endsWith("/")) out = out.slice(0, -1)
-  return out
-}
-
-/** Combine a prefix and route path cleanly (`joinPaths("/users", "/") === "/users"`). */
-export function joinPaths(prefix: string, rest: string): string {
-  const p = prefix === "" || prefix === "/" ? "" : prefix
-  const r = rest === "" || rest === "/" ? "" : rest.startsWith("/") ? rest : `/${rest}`
-  if (p === "" && r === "") return "/"
-  if (p === "") return r
-  if (r === "") return p
-  return `${p}${r}`
-}
-
 export function fromPlainRouter(router: PlainRouterConfig, prefix = ""): GroupBuilder {
   const g = new GroupBuilder(prefix)
-  walk(router, g)
+  for (const r of flattenPlainRouter(router)) g.add(r)
   return g
-}
-
-function walk(router: PlainRouterConfig, g: GroupBuilder): void {
-  for (const v of Object.values(router)) {
-    if (isRoute(v)) g.add(v)
-    else walk(v, g)
-  }
-}
-
-export function isRoute(x: unknown): x is Route {
-  return (
-    typeof x === "object" &&
-    x !== null &&
-    typeof (x as Route).method === "string" &&
-    typeof (x as Route).path === "string" &&
-    typeof (x as Route).handler === "function" &&
-    typeof (x as Route).kind === "string"
-  )
 }

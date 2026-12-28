@@ -9,6 +9,7 @@ import {
   type InternalHandlerCtx,
   type Route,
   type RouteHandler,
+  type RouteMap,
 } from "@hyper/core"
 import { Effect, type Layer, type ManagedRuntime, type Scope } from "effect"
 import { EffectHyper } from "./hyper.ts"
@@ -304,7 +305,9 @@ export function effectPlugin<R = never, E = never, Scoped extends boolean = fals
   const corePlugin = buildCoreEffectPlugin(holder, cfg)
   const directPlugin = buildIsolatedDirectPlugin(holder, cfg)
 
-  const extend = <C extends AppContext>(instance: Hyper<C>): EffectHyper<C, ROut, never, never> => {
+  const extend = <C extends AppContext>(
+    instance: Hyper<C, RouteMap, string>,
+  ): EffectHyper<C, ROut, never, never> => {
     instance.plugin(corePlugin)
     return new EffectHyper<C, ROut, never, never>(instance, holder, cfg)
   }

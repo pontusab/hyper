@@ -4,7 +4,32 @@ seoTitle: Generate a Typed TypeScript API Client
 description: Generate zero-runtime-bloat typed TypeScript clients from your Hyper route graph, or use fetchTransport directly.
 ---
 
-Hyper turns your routes into a small typed client (`client.js` + `client.d.ts`) that runs in browsers, Node, Bun, and edge workers.
+Hyper offers two ways to consume your API with full TypeScript inference — both run in browsers, Node, Bun, and edge workers:
+
+- **Zero-codegen inferred RPC (`createRpcClient<typeof app>()`)** — import only your server's `type` in a monorepo and call routes directly with full param, query, header, body, and return-type inference.
+- **Static client codegen (`hyper client`)** — emit a standalone `client.js` + `client.d.ts` for separate repos or non-workspace frontends.
+
+## Zero-codegen typed RPC (`createRpcClient`)
+
+Install the client component and pass your server's `typeof` to `createRpcClient`:
+
+```ts title="src/rpc.ts"
+import { createRpcClient, fetchTransport } from "@hyper/client"
+import { hyper } from "@hyper/core"
+
+const server = hyper().get("/users/:id", ({ params }) => ({
+  id: params.id,
+  name: "Ada",
+}))
+
+type App = typeof server
+
+const api = createRpcClient<App>(fetchTransport({ baseUrl: "https://api.example.com" }))
+
+const user = await api.users({ id: "u_1" }).get()
+```
+
+Pass `{ resultTypes: true }` to receive `{ ok: true, data } | { ok: false, error }` discriminated unions instead of throwing, or pass any method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
 
 ## Generate a typed client
 

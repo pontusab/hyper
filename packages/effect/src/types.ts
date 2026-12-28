@@ -14,6 +14,7 @@ import type {
   Middleware,
   PathParams,
   RouteMeta,
+  RouteMap,
 } from "@hyper/core"
 import type { Server } from "bun"
 import type { Effect, Layer, ManagedRuntime } from "effect"
@@ -153,7 +154,7 @@ export interface EffectPluginOptions<R = never, E = unknown, Scoped extends bool
 
 /** Dual-mode plugin returned by `effectPlugin(...)` (works with `new Hyper().use(...)` and `app({ plugins })`). */
 export interface EffectPlugin<R = never> extends HyperPlugin {
-  <C extends AppContext>(app: Hyper<C>): EffectHyper<C, R, never, never>
+  <C extends AppContext>(app: Hyper<C, RouteMap, string>): EffectHyper<C, R, never, never>
   readonly [HYPER_PLUGIN_EXTEND]: true
 }
 

@@ -1403,4 +1403,24 @@ describe("@hyper/evlog pressure & security audit tests", () => {
     expect(events[0]!.CUSTOM_WIDGET_VAL).toBe("[REDACTED]")
     expect(events[1]!.CUSTOM_WIDGET_VAL).toBe("not-redacted-here")
   })
+
+  test("preserves decorated ctx and prior routes when composed via .use(evlog())", async () => {
+    const a = new Hyper()
+      .decorate(() => ({ service: "evlog-test" as const }))
+      .get("/health", "ok")
+      .use(evlog({ enabled: false }))
+      .get("/status", ({ ctx }) => {
+        ctx.log.set({ ok: true })
+        return { service: ctx.service, ok: true }
+      })
+    type Routes = NonNullable<(typeof a)["__hyperRoutes"]>
+    const _k1: keyof Routes = "/health"
+    const _k2: keyof Routes = "/status"
+    void [_k1, _k2]
+
+    expect(await (await a.fetch(new Request("http://localhost/status"))).json()).toEqual({
+      service: "evlog-test",
+      ok: true,
+    })
+  })
 })

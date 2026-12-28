@@ -101,7 +101,8 @@ export interface BodyRuntime {
     rt: RuntimeConfig,
     ctx: AppContext,
     onDone: (ictx: RequestContext, out: HandlerReturn) => Response | Promise<Response>,
-    onError: (err: unknown) => Response | Promise<Response>,
+    onError: (err: unknown, ictx?: RequestContext) => Response | Promise<Response>,
+    ctxOwned?: boolean,
   ) => Response | Promise<Response> | null
   readonly compileJsonPost: (
     cr: PreparedRoute,
@@ -163,7 +164,7 @@ export interface Route<M extends HttpMethod = HttpMethod> {
 /** Normalized internal handler invoked by the dispatch pipeline. */
 export type RouteHandler = (ctx: InternalHandlerCtx) => Promise<HandlerReturn> | HandlerReturn
 
-/** Per-request handler context (`url`, `query`, `headers`, and `responseHeaders` materialize lazily). */
+/** Per-request handler context (`url`, `query`, `headers`, `responseHeaders`, and `defer` materialize lazily). */
 export interface InternalHandlerCtx {
   readonly req: Request
   readonly url: URL
@@ -174,6 +175,7 @@ export interface InternalHandlerCtx {
   readonly ctx: AppContext
   readonly cookies: () => CookieMap
   readonly responseHeaders: Headers
+  readonly defer: (fn: () => void | Promise<unknown>) => void
 }
 
 /** Structural contract implemented by `GroupBuilder` for `AppConfig.groups`. */

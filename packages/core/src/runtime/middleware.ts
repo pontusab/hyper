@@ -11,6 +11,7 @@ import type {
   Route,
   RouteHandler,
 } from "../types.ts"
+import { RequestContext } from "./context.ts"
 
 export interface MiddlewareArgs<C = AppContext, I = unknown> {
   readonly ctx: C
@@ -19,6 +20,7 @@ export interface MiddlewareArgs<C = AppContext, I = unknown> {
   readonly path: string
   readonly next: (mapped?: I) => Promise<HandlerReturn> | HandlerReturn
   readonly params: Record<string, string>
+  readonly defer?: (fn: () => void | Promise<unknown>) => void
 }
 
 export type Middleware<C = AppContext, I = unknown> = (
@@ -135,26 +137,71 @@ type RouteDeriveFn = (ictx: InternalHandlerCtx) => unknown
 
 let routeDerives: WeakMap<Middleware, RouteDeriveFn> | null = null
 
-/** Register a route-scoped `.derive()` function so `compileRouteChain` can run it without `MiddlewareArgs` overhead. */
-export function registerRouteDerive(mw: Middleware, fn: RouteDeriveFn): Middleware {
+/** Build a tagged, fast-path-registered `.derive()` middleware shared by `RouteBuilder` and `GroupBuilder`. */
+export function createRouteDeriveMiddleware(fn: RouteDeriveFn): Middleware {
+  const mw: Middleware = ({ req, ctx, params, input, next }) => {
+    const hctx =
+      input instanceof RequestContext ? input : new RequestContext(req, params, ctx, undefined, ctx)
+    const added = fn(hctx)
+    if (isThenable<unknown>(added)) {
+      return Promise.resolve(added).then((val) => {
+        if (val && typeof val === "object") Object.assign(ctx, val)
+        return next()
+      })
+    }
+    if (added && typeof added === "object") Object.assign(ctx, added)
+    return next()
+  }
   ;(routeDerives ??= new WeakMap()).set(mw, fn)
-  return mw
+  return tagMiddleware(mw, "@hyper/core:derive")
 }
 
 function runDirectDerive(
   deriveFn: RouteDeriveFn,
   ictx: InternalHandlerCtx,
   nextStep: (ictx: InternalHandlerCtx, mapped: unknown) => Promise<HandlerReturn> | HandlerReturn,
+  mapped: unknown = undefined,
 ): Promise<HandlerReturn> | HandlerReturn {
   const added = deriveFn(ictx)
   if (isThenable<unknown>(added)) {
     return Promise.resolve(added).then((val) => {
       if (val && typeof val === "object") Object.assign(ictx.ctx, val)
-      return nextStep(ictx, undefined)
+      return nextStep(ictx, mapped)
     })
   }
   if (added && typeof added === "object") Object.assign(ictx.ctx, added)
-  return nextStep(ictx, undefined)
+  return nextStep(ictx, mapped)
+}
+
+const MW_ICTX: unique symbol = Symbol()
+
+class RouteMwArgs implements MiddlewareArgs {
+  readonly ctx: AppContext
+  readonly input: unknown
+  readonly req: Request
+  readonly path: string
+  readonly params: Record<string, string>
+  readonly next: (mapped?: unknown) => Promise<HandlerReturn> | HandlerReturn
+  readonly [MW_ICTX]: InternalHandlerCtx
+
+  constructor(
+    ictx: InternalHandlerCtx,
+    input: unknown,
+    path: string,
+    next: (mapped?: unknown) => Promise<HandlerReturn> | HandlerReturn,
+  ) {
+    this.ctx = ictx.ctx
+    this.input = input
+    this.req = ictx.req
+    this.path = path
+    this.params = ictx.params
+    this.next = next
+    this[MW_ICTX] = ictx
+  }
+
+  get defer(): (fn: () => void | Promise<unknown>) => void {
+    return this[MW_ICTX].defer
+  }
 }
 
 /** Compile a route's middleware stack directly onto its handler without mutable chain cursors. */
@@ -169,15 +216,7 @@ export function compileRouteChain(
     const mw0 = middleware[0]!
     const derive0 = routeDerives?.get(mw0)
     if (derive0 !== undefined) return (ictx) => runDirectDerive(derive0, ictx, fn)
-    return (ictx) =>
-      mw0({
-        ctx: ictx.ctx,
-        input: ictx,
-        req: ictx.req,
-        path,
-        params: ictx.params,
-        next: () => fn(ictx),
-      })
+    return (ictx) => mw0(new RouteMwArgs(ictx, ictx, path, () => fn(ictx)))
   }
 
   type RouteStep = (
@@ -193,26 +232,16 @@ export function compileRouteChain(
     const isLast = i === len - 1
     step =
       deriveFn !== undefined
-        ? (ictx, mapped) =>
-            mapped === undefined
-              ? runDirectDerive(deriveFn, ictx, nextStep)
-              : mw({
-                  ctx: ictx.ctx,
-                  input: mapped,
-                  req: ictx.req,
-                  path,
-                  params: ictx.params,
-                  next: isLast ? () => fn(ictx) : (m?: unknown) => nextStep(ictx, m),
-                })
+        ? (ictx, mapped) => runDirectDerive(deriveFn, ictx, nextStep, mapped)
         : (ictx, mapped) =>
-            mw({
-              ctx: ictx.ctx,
-              input: mapped !== undefined ? mapped : ictx,
-              req: ictx.req,
-              path,
-              params: ictx.params,
-              next: isLast ? () => fn(ictx) : (m?: unknown) => nextStep(ictx, m),
-            })
+            mw(
+              new RouteMwArgs(
+                ictx,
+                mapped !== undefined ? mapped : ictx,
+                path,
+                isLast ? () => fn(ictx) : (m?: unknown) => nextStep(ictx, m),
+              ),
+            )
   }
   return (ictx) => step(ictx, undefined)
 }

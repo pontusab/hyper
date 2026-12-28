@@ -59,6 +59,7 @@ export interface RuntimeConfig {
   readonly checkUrl: boolean
   readonly hooks: CompiledHooks
   readonly formatError: ErrorFormatter | undefined
+  readonly trackDeferred?: (p: Promise<void>) => void
 }
 
 export function createRuntimeConfig(
@@ -66,6 +67,7 @@ export function createRuntimeConfig(
   hooks: CompiledHooks,
   formatError: ErrorFormatter | undefined,
   nodeEnv: string | undefined = process.env.NODE_ENV,
+  trackDeferred?: (p: Promise<void>) => void,
 ): RuntimeConfig {
   const emitHsts = s.headers && s.hstsEnv !== false && (nodeEnv ?? "development") === s.hstsEnv
   return {
@@ -77,6 +79,7 @@ export function createRuntimeConfig(
     checkUrl: s.rejectMethodOverride || emitHsts,
     hooks,
     formatError,
+    ...(trackDeferred !== undefined && { trackDeferred }),
   }
 }
 
@@ -166,9 +169,14 @@ function finalizeOutput(
   socketFramed = false,
 ): Response {
   const fast = tryFastOutput(v, https, rt, cr, ictx, socketFramed)
-  if (fast !== null) return fast
-  const res = finalize(coerce(v), https, rt, cr.headers)
-  return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
+  const res =
+    fast !== null
+      ? fast
+      : ictx !== undefined
+        ? ictx.applyResponseSideEffects(finalize(coerce(v), https, rt, cr.headers))
+        : finalize(coerce(v), https, rt, cr.headers)
+  ictx?.flushDeferred(rt.trackDeferred)
+  return res
 }
 
 /** Finalize sync or async handler output on the zero-overhead fast path. */
@@ -183,14 +191,16 @@ export function finishOutput(
 ): Response | Promise<Response> {
   if (out instanceof Response) {
     const res = finalize(out, https, rt, cr.headers)
-    return ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
+    const final = ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
+    ictx?.flushDeferred(rt.trackDeferred)
+    return final
   }
   if (!isThenable<HandlerReturn>(out)) return finalizeOutput(out, https, rt, cr, ictx)
   return settle(
     out,
     applyTimeout ? cr.timeoutMs : 0,
     (v) => finalizeOutput(v, https, rt, cr, ictx),
-    (e) => handleErrorSync(e, https, rt, false, req),
+    (e) => handleErrorSync(e, https, rt, false, req, ictx),
   )
 }
 
@@ -218,9 +228,10 @@ function failLifecycle(
   booted: BootedState,
   ctx: AppContext | undefined,
   err: unknown,
+  ictx?: RequestContext,
 ): Response | Promise<Response> {
   const { hooks } = rt
-  if (hooks.onError.length === 0) return handleErrorSync(err, https, rt, false, req)
+  if (hooks.onError.length === 0) return handleErrorSync(err, https, rt, false, req, ictx)
   const resolved = ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
   const p = runHookChain(
     hooks.onError,
@@ -228,8 +239,8 @@ function failLifecycle(
     "hyper: onError hook failed",
   )
   return p
-    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req))
-    : handleErrorSync(err, https, rt, hooks.reportsErrors, req)
+    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx))
+    : handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx)
 }
 
 function finishLifecycleOut(
@@ -251,13 +262,19 @@ function finishLifecycleOut(
     const p = runHookChain(after, { req, ctx, res, route: cr.route })
     if (p) {
       return p.then(
-        () => finalize(res, https, rt, cr.headers),
-        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+        () => {
+          const final = finalize(res, https, rt, cr.headers)
+          ictx.flushDeferred(rt.trackDeferred)
+          return final
+        },
+        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e, ictx),
       )
     }
-    return finalize(res, https, rt, cr.headers)
+    const final = finalize(res, https, rt, cr.headers)
+    ictx.flushDeferred(rt.trackDeferred)
+    return final
   } catch (e) {
-    return failLifecycle(rt, cr, req, https, booted, ctx, e)
+    return failLifecycle(rt, cr, req, https, booted, ctx, e, ictx)
   }
 }
 
@@ -275,12 +292,12 @@ function settleHandlerInLifecycle(
   const result = isThenable<HandlerReturn>(out)
     ? Promise.resolve(out).then(
         (v) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, v, socketFramed),
-        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e, ictx),
       )
     : finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, socketFramed)
   if (cr.timeoutMs > 0 && isThenable<Response>(result)) {
     return withTimeout(result, cr.timeoutMs).catch((e) =>
-      failLifecycle(rt, cr, req, https, booted, ctx, e),
+      failLifecycle(rt, cr, req, https, booted, ctx, e, ictx),
     )
   }
   return result
@@ -323,6 +340,7 @@ async function runInputsAsync(
   preQuery: unknown = INPUT_UNSET,
   preHeaders: unknown = INPUT_UNSET,
 ): Promise<Response> {
+  let activeIctx: RequestContext | undefined
   const runBody = async (): Promise<Response> => {
     const r = cr.route
     const resolvedParams = (
@@ -345,6 +363,7 @@ async function runInputsAsync(
         rejectProtoKeys: rt.rejectProtoKeys,
         maxJsonDepth: rt.maxJsonDepth,
         socketFramed,
+        coerceFormData: !!r.body,
       })
       resolvedBody = r.body ? await parseStandardSync(r.body, raw) : raw
     }
@@ -364,6 +383,7 @@ async function runInputsAsync(
       resolvedQuery,
       resolvedHeaders,
     )
+    activeIctx = ictx
     return finishLifecycleOut(
       rt,
       cr,
@@ -380,7 +400,7 @@ async function runInputsAsync(
     const p = runBody()
     return await (cr.timeoutMs > 0 ? withTimeout(p, cr.timeoutMs) : p)
   } catch (e) {
-    return failLifecycle(rt, cr, req, https, booted, ctx, e)
+    return failLifecycle(rt, cr, req, https, booted, ctx, e, activeIctx)
   }
 }
 
@@ -394,6 +414,7 @@ function runBodyAndHandler(
   ctx: AppContext,
   socketFramed: boolean,
 ): Response | Promise<Response> {
+  let ictx: RequestContext | undefined
   try {
     const r = cr.route
     if (socketFramed && cr.body !== null && !cr.rawBody && !r.params && !r.query && !r.headers) {
@@ -403,13 +424,13 @@ function runBodyAndHandler(
         req,
         rt,
         ctx,
-        (ictx, out) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, true),
-        (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+        (doneIctx, out) => finishLifecycleOut(rt, cr, req, https, booted, ctx, doneIctx, out, true),
+        (e, errIctx) => failLifecycle(rt, cr, req, https, booted, ctx, e, errIctx),
+        ctx !== booted.staticCtx,
       )
       if (fast !== null) return fast
     }
 
-    let ictx: RequestContext
     if (cr.hasInput) {
       if (!cr.rawBody && cr.body !== null) {
         return runInputsAsync(rt, cr, params, req, https, booted, ctx, socketFramed)
@@ -470,7 +491,7 @@ function runBodyAndHandler(
       socketFramed,
     )
   } catch (e) {
-    return failLifecycle(rt, cr, req, https, booted, ctx, e)
+    return failLifecycle(rt, cr, req, https, booted, ctx, e, ictx)
   }
 }
 
@@ -587,6 +608,7 @@ export function handleErrorSync(
   rt: RuntimeConfig,
   alreadyReported = false,
   req?: Request,
+  ictx?: RequestContext,
 ): Response {
   let err: HyperError
   if (e instanceof HyperError) {
@@ -608,15 +630,17 @@ export function handleErrorSync(
     err = asHyperError(e)
     if (!alreadyReported) console.error("hyper: unhandled error", e)
   }
-  if (rt.formatError === undefined) {
-    return Response.json(
-      err.toJSON(),
-      rt.useHeaders
-        ? secureJsonInitForStatus(err.status, https && rt.emitHsts)
-        : jsonInitForStatus(err.status),
-    )
-  }
-  return finalize(formatHyperError(err, rt, req), https, rt)
+  const res =
+    rt.formatError === undefined
+      ? Response.json(
+          err.toJSON(),
+          rt.useHeaders
+            ? secureJsonInitForStatus(err.status, https && rt.emitHsts)
+            : jsonInitForStatus(err.status),
+        )
+      : finalize(formatHyperError(err, rt, req), https, rt)
+  ictx?.flushDeferred(rt.trackDeferred)
+  return res
 }
 
 /** Client-safe `503 Service Unavailable` response while startup/boot is pending or retrying. */
