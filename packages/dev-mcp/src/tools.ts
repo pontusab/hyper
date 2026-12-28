@@ -6,6 +6,11 @@
  */
 
 import { type HttpMethod, type HyperApp, HyperError, type Route, invoke } from "@hyper/core"
+import {
+  PERF_SECURITY_GUARDRAILS,
+  analyzeAppFindings,
+  inspectPerformance,
+} from "@hyper/core/inspect"
 import type { DevRecorder, RecordedRequest } from "./recorder.ts"
 
 export interface DevTool {
@@ -290,7 +295,125 @@ export function buildTools(
         })
       },
     },
+    {
+      name: "analyze_performance",
+      description:
+        "Inspect production Bun.serve route compilation tiers, actionable optimization findings, and live observed latency per route.",
+      input: {
+        type: "object",
+        properties: {
+          method: { type: "string" },
+          path: { type: "string" },
+          includeClean: { type: "boolean" },
+        },
+        additionalProperties: false,
+      },
+      call: (args) => {
+        const methodFilter = args.method !== undefined ? requireMethod(args.method) : undefined
+        const pathFilter =
+          args.path !== undefined ? requireString(args.path, "path").toLowerCase() : undefined
+        if (args.includeClean !== undefined && typeof args.includeClean !== "boolean") {
+          throw badParams("`includeClean` must be a boolean.")
+        }
+        const includeClean = args.includeClean ?? true
+
+        const profile = inspectPerformance(app, {
+          ignorePlugins: ["@hyper/dev-mcp"],
+          excludeInternal: true,
+        })
+        const allFindings = analyzeAppFindings(profile)
+
+        // Aggregate live recorded latencies per route (`METHOD /route`).
+        const latencyBuckets = new Map<string, number[]>()
+        for (const req of rec.requests(200)) {
+          const key = `${req.method.toUpperCase()} ${req.route ?? req.path}`
+          let arr = latencyBuckets.get(key)
+          if (!arr) {
+            arr = []
+            latencyBuckets.set(key, arr)
+          }
+          arr.push(req.durationMs)
+        }
+
+        const findings = allFindings.filter((f) => {
+          if (f.scope === "app") return true
+          if (methodFilter && f.route && !f.route.startsWith(`${methodFilter} `)) return false
+          if (pathFilter && f.route && !f.route.toLowerCase().includes(pathFilter)) return false
+          return true
+        })
+
+        const findingCountByRoute = new Map<string, number>()
+        for (const f of findings) {
+          if (f.route) findingCountByRoute.set(f.route, (findingCountByRoute.get(f.route) ?? 0) + 1)
+          if (f.routes) {
+            for (const r of f.routes) {
+              if (r !== f.route) {
+                findingCountByRoute.set(r, (findingCountByRoute.get(r) ?? 0) + 1)
+              }
+            }
+          }
+        }
+
+        const routes = profile.routes
+          .filter((r) => {
+            if (methodFilter && r.method !== methodFilter) return false
+            if (pathFilter && !r.path.toLowerCase().includes(pathFilter)) return false
+            const key = `${r.method} ${r.path}`
+            if (
+              !includeClean &&
+              r.blockers.length === 0 &&
+              (findingCountByRoute.get(key) ?? 0) === 0
+            ) {
+              return false
+            }
+            return true
+          })
+          .map((r) => {
+            const key = `${r.method} ${r.path}`
+            const samples = latencyBuckets.get(key)
+            return {
+              method: r.method,
+              path: r.path,
+              tier: r.tier,
+              nativeRoute: r.nativeRoute,
+              handlerShape: r.handlerShape,
+              middlewareTags: r.middlewareTags,
+              blockers: r.blockers,
+              hintCount: findingCountByRoute.get(key) ?? 0,
+              ...(samples !== undefined &&
+                samples.length > 0 && { observed: summarizeLatency(samples) }),
+            }
+          })
+
+        return {
+          summary: profile.summary,
+          appFlags: profile.appFlags,
+          routes,
+          findings,
+          guardrails: PERF_SECURITY_GUARDRAILS,
+        }
+      },
+    },
   ]
+}
+
+function summarizeLatency(samples: readonly number[]): {
+  readonly count: number
+  readonly p50Ms: number
+  readonly p95Ms: number
+  readonly maxMs: number
+} {
+  const sorted = [...samples].sort((a, b) => a - b)
+  const at = (p: number): number => {
+    const idx = Math.min(sorted.length - 1, Math.floor(p * sorted.length))
+    return Math.round((sorted[idx] ?? 0) * 100) / 100
+  }
+  return {
+    count: sorted.length,
+    p50Ms: at(0.5),
+    p95Ms: at(0.95),
+    maxMs: at(1),
+  }
 }
 
 const SECRET_NAME =

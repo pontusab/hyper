@@ -240,7 +240,10 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     const sp = ui.spinner()
     sp.start("Adding components…")
     try {
-      const client = createRegistryClient({ url: config.registryUrl })
+      const client = createRegistryClient({
+        url: config.registryUrl,
+        offline: boolFlag(args.flags, "offline"),
+      })
       const lock = await readLock(cwd)
       const outcome = await applyComponents(requested, {
         cwd,

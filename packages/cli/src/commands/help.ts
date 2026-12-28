@@ -177,6 +177,27 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
     ],
     examples: ["hyper security", "hyper security --check src/app.ts --json"],
   },
+  optimize: {
+    usage: "hyper optimize [entry] [options]",
+    summary: "Analyze route compilation tiers and code-level speedups.",
+    options: [
+      ["-f, --format <mode>", "Output format: human, agent, or json (auto-agent when run by AI)"],
+      ["--bench", "Also measure live per-route p50/p95 latency and throughput"],
+      ["--route <filter>", "Filter routes and findings by path substring"],
+      ["--min-impact <lvl>", "Only show findings at or above: high, medium, low"],
+      ["--fail-on <lvl>", "Exit 1 if findings exist at or above: high, medium, low"],
+      ["--no-source", "Skip static source & package.json scanning"],
+      ["-q, --quiet", "One-line-per-finding output"],
+      ["--json", "Emit schemaVersion: 1 JSON report"],
+    ],
+    examples: [
+      "hyper optimize",
+      "hyper optimize --bench",
+      "hyper optimize --format agent",
+      "hyper optimize --fail-on high --json",
+    ],
+    docs: "https://hyperjs.ai/docs/benchmarks",
+  },
   test: {
     usage: "hyper test [entry] [options]",
     summary: "Run route contracts and bun:test.",
@@ -304,6 +325,7 @@ Development & Build:
 
 Inspect & Generate:
   routes [entry]        Print the route graph
+  optimize [entry]      Analyze route tiers & speedups
   security [entry]      Audit security defaults
   openapi [out]         Emit an OpenAPI spec
   client <out> [entry]  Generate a typed client
@@ -409,6 +431,7 @@ export async function runHelp(args?: ParsedArgs, targetCommand?: string): Promis
   ])
   section("Inspect & Generate", [
     ["routes [entry]", "Print the route graph"],
+    ["optimize [entry]", "Analyze route tiers & speedups"],
     ["security [entry]", "Audit security defaults"],
     ["openapi [out]", "Emit an OpenAPI spec"],
     ["client <out> [entry]", "Generate a typed client"],

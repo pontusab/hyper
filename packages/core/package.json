@@ -25,6 +25,10 @@
     "./bun": {
       "types": "./src/adapters/bun.ts",
       "import": "./src/adapters/bun.ts"
+    },
+    "./inspect": {
+      "types": "./src/tooling/inspect.ts",
+      "import": "./src/tooling/inspect.ts"
     }
   },
   "scripts": {

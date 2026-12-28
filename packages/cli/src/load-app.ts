@@ -52,10 +52,17 @@ function isDuckHyperApp(x: unknown): x is HyperApp {
 }
 
 export async function loadApp(entry: string): Promise<HyperApp | null> {
+  const prevSkip = process.env.HYPER_SKIP_LISTEN
   process.env.HYPER_SKIP_LISTEN = "1"
-  const mod = (await import(entry)) as {
-    default?: unknown
-    app?: unknown
+  let mod: { default?: unknown; app?: unknown }
+  try {
+    mod = (await import(entry)) as {
+      default?: unknown
+      app?: unknown
+    }
+  } finally {
+    if (prevSkip === undefined) delete process.env.HYPER_SKIP_LISTEN
+    else process.env.HYPER_SKIP_LISTEN = prevSkip
   }
   const raw = mod.default ?? mod.app ?? null
   if (raw === null) return null

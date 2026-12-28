@@ -16,6 +16,7 @@ import { runInit } from "./commands/init.ts"
 import { runList } from "./commands/list.ts"
 import { runMcp } from "./commands/mcp.ts"
 import { runOpenapi } from "./commands/openapi.ts"
+import { runOptimize } from "./commands/optimize.ts"
 import { runRemove } from "./commands/remove.ts"
 import { runRoutes } from "./commands/routes.ts"
 import { runSecurity } from "./commands/security.ts"
@@ -97,6 +98,8 @@ async function main(): Promise<number> {
       return runDoctor(args)
     case "bench":
       return runBench(args)
+    case "optimize":
+      return runOptimize(args)
     case "security":
       return runSecurity(args)
     case "version":

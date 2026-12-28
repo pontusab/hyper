@@ -26,6 +26,7 @@ import {
   HANDLER_PARAMS,
   HANDLER_QUERY,
   HANDLER_ZERO_ARG,
+  type HandlerShapeMask,
   type PureHandlerInput,
   classifyHandler,
 } from "./handler-shape.ts"
@@ -174,6 +175,50 @@ function compileDirectHandler(
   }
 }
 
+/** Whether an app's hooks allow direct/JSON-POST fast paths (no lifecycle/derive/custom error formatter). */
+export function isFastPathEligible(rt: RuntimeConfig): boolean {
+  return rt.formatError === undefined && !rt.hooks.hasLifecycle && rt.hooks.derive.length === 0
+}
+
+/** Whether an app's hooks allow prebaked static `Response` entries on `Bun.serve({ routes })`. */
+export function isNativeStaticEligible(rt: RuntimeConfig): boolean {
+  return (
+    rt.hooks.preRoute.length === 0 &&
+    !rt.hooks.hasLifecycle &&
+    rt.hooks.derive.length === 0 &&
+    rt.hooks.onResponse.length === 0 &&
+    !rt.checkUrl
+  )
+}
+
+/** Whether a route qualifies for the specialized JSON-POST fast path (body-only, non-raw). */
+export function isJsonPostRoute(cr: PreparedRoute): boolean {
+  return cr.body !== null && !cr.rawBody && !cr.route.params && !cr.route.query && !cr.route.headers
+}
+
+/** Whether a direct route handler can execute on the zero-`RequestContext` pure fast path. */
+export function isDirectPureEligible(
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  shape: HandlerShapeMask,
+): boolean {
+  return !rt.checkUrl && cr.headers === null && shape >= 0 && (shape & HANDLER_BODY) === 0
+}
+
+/** Whether a JSON-POST route handler can execute on the zero-`RequestContext` pure fast path. */
+export function isJsonPostPureEligible(
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  shape: HandlerShapeMask,
+): boolean {
+  return (
+    !rt.checkUrl &&
+    cr.timeoutMs === 0 &&
+    cr.headers === null &&
+    (shape === HANDLER_BODY || shape === (HANDLER_PARAMS | HANDLER_BODY))
+  )
+}
+
 /** Compile Bun.serve-eligible routes directly into native route handlers. */
 export function buildBunRoutes(
   preparedRoutes: readonly PreparedRoute[],
@@ -195,8 +240,7 @@ export function buildBunRoutes(
 
   const warm = getBooted()
   const warmNoScope = warm !== null && warm.wrapScope === undefined ? warm : null
-  const fastEligible =
-    rt.formatError === undefined && !rt.hooks.hasLifecycle && rt.hooks.derive.length === 0
+  const fastEligible = isFastPathEligible(rt)
 
   const compileVerb = (cr: PreparedRoute, isParam: boolean): BunRouteHandler => {
     if (fastEligible && !cr.hasInput) {
@@ -210,15 +254,8 @@ export function buildBunRoutes(
         isParam,
       )
     }
-    if (
-      fastEligible &&
-      cr.body !== null &&
-      !cr.rawBody &&
-      !cr.route.params &&
-      !cr.route.query &&
-      !cr.route.headers
-    ) {
-      return cr.body.compileJsonPost(
+    if (fastEligible && isJsonPostRoute(cr)) {
+      return cr.body!.compileJsonPost(
         cr,
         rt,
         cr.bodyStandard,
@@ -250,12 +287,7 @@ export function buildBunRoutes(
     }
   }
 
-  const nativeStatic =
-    warm !== null &&
-    !rt.hooks.hasLifecycle &&
-    rt.hooks.derive.length === 0 &&
-    rt.hooks.onResponse.length === 0 &&
-    !rt.checkUrl
+  const nativeStatic = warm !== null && isNativeStaticEligible(rt)
   const shadowed = shadowedPaths(groups.keys())
 
   for (const [path, list] of groups) {

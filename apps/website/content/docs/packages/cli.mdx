@@ -21,6 +21,7 @@ hyper init api
 hyper dev src/app.ts
 hyper build src/app.ts --bundle --minify --strict
 hyper routes src/app.ts
+hyper optimize src/app.ts --bench
 hyper security --check
 hyper env --check
 hyper client ./src/client src/app.ts --result-types

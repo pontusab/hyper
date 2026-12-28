@@ -3,24 +3,12 @@
  */
 
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
+import { type BenchReport, benchOne, resolveBenchRequest } from "../bench-runner.ts"
 import { resolveEntry } from "../entry.ts"
 import { loadApp } from "../load-app.ts"
 import { createUI, formatNumber, resolveMode } from "../ui/index.ts"
 
-export interface BenchReport {
-  readonly path: string
-  readonly method: string
-  readonly iterations: number
-  readonly warmup: number
-  readonly p50_us: number
-  readonly p95_us: number
-  readonly p99_us: number
-  readonly rps: number
-  readonly heapUsedDeltaMb: number
-  readonly targetP50Us: number
-  readonly targetP95Us: number
-  readonly passed: boolean
-}
+export type { BenchReport }
 
 export async function runBench(args: ParsedArgs): Promise<number> {
   const mode = resolveMode(args.flags)
@@ -44,18 +32,24 @@ export async function runBench(args: ParsedArgs): Promise<number> {
   const targetP95 = readNumber(args.flags.p95, 800)
 
   if (boolFlag(args.flags, "tests")) {
+    const targets = app.routeList
+      .map((r) => resolveBenchRequest(r))
+      .filter((t): t is NonNullable<typeof t> => t !== null)
     const sp = ui.spinner()
     if (mode.format === "human" && !mode.quiet) {
-      sp.start(`Benchmarking ${app.routeList.length} route(s)…`)
+      sp.start(`Benchmarking ${targets.length} route(s)…`)
     }
     const reports: BenchReport[] = []
-    for (const r of app.routeList) {
-      if (r.path.includes(":")) continue
-      const report = await benchOne(app, r.path, r.method, {
-        iterations: Math.max(1_000, Math.floor(iterations / Math.max(1, app.routeList.length))),
+    for (const t of targets) {
+      const report = await benchOne(app, t.path, t.method, {
+        iterations: Math.max(1_000, Math.floor(iterations / Math.max(1, targets.length))),
         warmup: Math.max(100, Math.floor(warmup / 2)),
         targetP50,
         targetP95,
+        ...(t.headers !== undefined && { headers: t.headers }),
+        ...(t.bodyText !== undefined && { bodyText: t.bodyText }),
+        routePath: t.routePath,
+        source: t.source,
       })
       reports.push(report)
     }
@@ -118,63 +112,10 @@ export async function runBench(args: ParsedArgs): Promise<number> {
   return report.passed ? 0 : 1
 }
 
-function percentile(sorted: Float64Array, p: number): number {
-  if (sorted.length === 0) return 0
-  const idx = Math.min(sorted.length - 1, Math.floor(p * sorted.length))
-  return sorted[idx] ?? 0
-}
-function round(n: number): number {
-  return Math.round(n * 100) / 100
-}
 function readNumber(flag: string | boolean | undefined, fallback: number): number {
   if (typeof flag === "string") {
     const n = Number.parseInt(flag, 10)
     return Number.isFinite(n) && n > 0 ? n : fallback
   }
   return fallback
-}
-
-async function benchOne(
-  app: NonNullable<Awaited<ReturnType<typeof loadApp>>>,
-  path: string,
-  method: string,
-  opts: {
-    readonly iterations: number
-    readonly warmup: number
-    readonly targetP50: number
-    readonly targetP95: number
-  },
-): Promise<BenchReport> {
-  const url = `http://local${path}`
-  for (let i = 0; i < opts.warmup; i++) await app.fetch(new Request(url, { method }))
-  const samples = new Float64Array(opts.iterations)
-  const start = process.memoryUsage().heapUsed
-  const t0 = Bun.nanoseconds()
-  for (let i = 0; i < opts.iterations; i++) {
-    const s = Bun.nanoseconds()
-    await app.fetch(new Request(url, { method }))
-    samples[i] = (Bun.nanoseconds() - s) / 1000
-  }
-  const t1 = Bun.nanoseconds()
-  const heapUsedDelta = process.memoryUsage().heapUsed - start
-  const sorted = samples.slice().sort()
-  const p50 = percentile(sorted, 0.5)
-  const p95 = percentile(sorted, 0.95)
-  const p99 = percentile(sorted, 0.99)
-  const rps = opts.iterations / ((t1 - t0) / 1_000_000_000)
-  const passed = p50 <= opts.targetP50 * 1.05 && p95 <= opts.targetP95 * 1.05
-  return {
-    path,
-    method,
-    iterations: opts.iterations,
-    warmup: opts.warmup,
-    p50_us: round(p50),
-    p95_us: round(p95),
-    p99_us: round(p99),
-    rps: round(rps),
-    heapUsedDeltaMb: round(heapUsedDelta / 1024 / 1024),
-    targetP50Us: opts.targetP50,
-    targetP95Us: opts.targetP95,
-    passed,
-  }
 }

@@ -20,6 +20,7 @@ In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a 
 | `hyper typecheck`        | Run TypeScript typechecking across the project.                                                           |
 | `hyper env --check`      | Validate declared `env` schema and print variable names only (pass `--unsafe-print` for resolved values). |
 | `hyper security --check` | Audit security baseline settings and misconfigurations.                                                   |
+| `hyper optimize [entry]` | Analyze route compilation tiers, plugin overhead, and code-level speedups (`--bench`, `--format agent`).  |
 | `hyper bench [entry]`    | Run a local HTTP throughput benchmark against the app.                                                    |
 | `hyper compress <dir>`   | Write `.zst`, `.br`, and `.gz` files for `staticFiles({ precompressed: true })`.                          |
 | `hyper version`          | Print CLI and runtime version info.                                                                       |
@@ -65,3 +66,14 @@ hyper build src/app.ts --bundle --minify --strict --explain
 | `--explain` | Print the AOT compilation plan and emitted route graph summary.    |
 | `--no-trim` | Disable Bun 1.5 dead-code trimming of unused middleware/plugins.   |
 | `--smol`    | Use a smaller GC heap: less RSS, slower for allocation-heavy apps. |
+
+## Optimization analysis (`hyper optimize`)
+
+```bash title="Terminal"
+hyper optimize
+hyper optimize src/app.ts --bench
+hyper optimize --format agent        # dense Markdown checklist for coding agents
+hyper optimize --fail-on high --json # CI gate
+```
+
+`hyper optimize` inspects your booted app's exact `Bun.serve({ routes })` compilation tiers (`native-static`, `native-direct-pure`, `native-json-post-pure`, `native-direct-ctx`, `native-json-post`, `native-lifecycle`, `fetch-fallback`), calculates estimated plugin/middleware overhead from `package-perf.json`, and scans your own route handlers and `package.json` for implementation-layer bottlenecks (blocking `*Sync` I/O, `await` in loops, independent sequential `await`s, per-request `RegExp`/schema allocations, manual `req.json()`, `fs.readFile`, and slower userland dependencies with Bun-native replacements). When invoked by an AI coding agent (`CURSOR_AGENT`, `CLAUDECODE`, `CODEX`, etc.), it defaults automatically to the zero-ANSI `agent` format unless `--format human` or `--json` is specified.

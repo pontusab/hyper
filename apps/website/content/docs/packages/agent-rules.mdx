@@ -22,6 +22,7 @@ This writes one file, `AGENTS.md`, to your project root.
 - **Response helpers** — Return `ok()`, `created()`, `notFound()`, and `createError()` so responses project cleanly to OpenAPI, MCP, and typed clients.
 - **Registry workflow** — Use `hyper add`, `hyper diff`, and `hyper update` instead of hand-editing vendored components or importing `@usehyper/*` directly.
 - **Testing** — Test routes directly against `app.fetch(new Request(...))` or `@hyper/testing` without binding sockets.
+- **Performance & optimization** — Run `hyper optimize` (or `analyze_performance` via `@hyper/dev-mcp`) to inspect `Bun.serve` compilation tiers, fix implementation-layer bottlenecks (`*Sync` I/O, N+1 loops, hoistable allocations), and verify with `--bench` without weakening security defaults.
 
 ## Keep rules up to date
 

@@ -113,7 +113,7 @@ function renderTruecolorRow(line: string, rowIdx: number): string {
   return `${out}\x1b[39m`
 }
 
-function renderHairline(width: number, depth: ColorDepth, unicode: boolean): string {
+export function renderPulseHairline(width: number, depth: ColorDepth, unicode: boolean): string {
   const ch = unicode ? "─" : "-"
   if (depth === "none") return ch.repeat(width)
   if (depth === "16") return `\x1b[90m${ch.repeat(width)}\x1b[39m`
@@ -129,6 +129,26 @@ function renderHairline(width: number, depth: ColorDepth, unicode: boolean): str
     out += `\x1b[38;2;${r};${g};${b}m${ch}`
   }
   return `${out}\x1b[39m`
+}
+
+/** Style a single-line title in Hyper's signature chrome -> electric-cyan brand gradient. */
+export function renderBrandTitle(text: string, depth: ColorDepth): string {
+  if (depth === "none") return text
+  if (depth === "16") return `\x1b[1;36m${text}\x1b[0m`
+  if (depth === "256") return `\x1b[1;38;5;117m${text}\x1b[0m`
+  const left: RGB = [255, 255, 255]
+  const right: RGB = [140, 224, 255]
+  const len = Math.max(1, text.length - 1)
+  let out = "\x1b[1m"
+  for (let i = 0; i < text.length; i++) {
+    const [r, g, b] = lerpRgb(left, right, i / len)
+    out += `\x1b[38;2;${r};${g};${b}m${text[i]}`
+  }
+  return `${out}\x1b[39;22m`
+}
+
+function renderHairline(width: number, depth: ColorDepth, unicode: boolean): string {
+  return renderPulseHairline(width, depth, unicode)
 }
 
 export interface BannerOptions {

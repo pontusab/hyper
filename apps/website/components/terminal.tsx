@@ -15,7 +15,7 @@ import type { Recording, Span } from "@/lib/terminal-recording"
 /** Matches the recording, so the window keeps its size while the session loads. */
 const COLS = 84
 const ROWS = 26
-const CHAPTERS = ["Create", "Start", "Test", "Build"]
+const CHAPTERS = ["Create", "Start", "Test", "Optimize", "Build"]
 /** How long the finished session stays up before it starts over. */
 const HOLD_MS = 4000
 
@@ -65,21 +65,25 @@ const right = line("100% 50%", `${HALF} 1px`)
 
 const GLYPHS: Readonly<Record<string, string>> = {
   "█": INK,
+  "░": "repeating-linear-gradient(45deg, currentColor 0 1px, transparent 1px 3px)",
   "▌": half("to left"),
   "▐": half("to right"),
   "▀": half("to top"),
   "▄": half("to bottom"),
   "─": line("0 50%", "100% 1px"),
+  "━": line("0 50%", "100% 2px"),
   "│": vertical,
   "┌": `${right}, ${bottom}`,
   "└": `${right}, ${top}`,
   "├": `${right}, ${vertical}`,
+  "╭": `${right}, ${bottom}`,
+  "╰": `${right}, ${top}`,
   "╮": `${left}, ${bottom}`,
   "╯": `${left}, ${top}`,
 }
 
 function Text({ text }: { readonly text: string }) {
-  return (text.match(/[ -~]+|█+|─+|./gu) ?? []).map((run, i) => {
+  return (text.match(/[ -~]+|█+|─+|━+|./gu) ?? []).map((run, i) => {
     if (/^[ -~]/.test(run)) return run
     const background = GLYPHS[run[0]!]
     return (
@@ -250,7 +254,7 @@ export function Terminal() {
       <div
         ref={screen}
         role="region"
-        aria-label="Recorded terminal session: creating, starting, testing, and building a Hyper app"
+        aria-label="Recorded terminal session: creating, starting, testing, optimizing, and building a Hyper app"
         tabIndex={0}
         onScroll={({ currentTarget: el }) => {
           // Only scrolling up stops following; layout changes also fire this event.
@@ -279,7 +283,7 @@ export function Terminal() {
         </div>
       </div>
 
-      <div className="grid grid-cols-4 border-t border-white/6">
+      <div className="grid grid-cols-5 border-t border-white/6">
         {CHAPTERS.map((name, i) => (
           <button
             key={name}

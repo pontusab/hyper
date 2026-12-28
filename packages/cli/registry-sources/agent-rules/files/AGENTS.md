@@ -107,6 +107,14 @@ hyper update <component>     # pull upstream updates safely
 hyper add --info <component> # inspect files, deps, and docs before adding
 ```
 
+## Performance & optimization
+
+- Run `hyper optimize` (or `hyper optimize --json`) after adding routes, middleware, or plugins to inspect exact `Bun.serve` route compilation tiers and code-level speedups. When `@hyper/dev-mcp` is mounted in dev, call the `analyze_performance` tool to combine compilation tiers with live observed latency.
+- Apply `safety: "safe"` high-impact fixes first: eliminate synchronous blocking calls (`*Sync`), batch `await` inside loops (`Promise.all` / single query), overlap independent sequential `await`s, hoist `new RegExp` / `Intl.*` / schemas out of handlers, use `file()` / `Bun.file()`, move post-response side effects into `defer()`, use `.staticJson()` / static strings for constant responses, and keep probe routes outside rate-limit/auth middleware.
+- Use flat arrow destructuring (`({ params }) => ...`, `({ body }) => ...`) on pure routes to stay on the zero-`RequestContext` native fast path, and use `.decorate()` (boot-time) instead of `.derive()` (per-request) for shared singletons.
+- Never disable security defaults (`rejectProtoKeys`, `bodyLimitBytes`, `maxJsonDepth`, auth, CSRF, rate limits) or remove intentional `cors()`/`log()` plugins to chase synthetic speed.
+- Verify improvements with `hyper optimize --bench --json` (add `.example()` inputs on parameterized/POST routes so `--bench` exercises them).
+
 ## Verification commands
 
 Run these before finishing changes:
@@ -115,6 +123,7 @@ Run these before finishing changes:
 bun check        # TypeScript typecheck
 bun test         # in-process route tests via app.fetch(new Request(...))
 hyper routes     # inspect compiled route table
+hyper optimize   # inspect route tiers and code-level speedups
 ```
 
 ## External documentation & MCP

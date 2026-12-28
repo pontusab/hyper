@@ -54,6 +54,7 @@ describe("@hyper/dev-mcp", () => {
     const r = await call("tools/list")
     const names = (r.result as { tools: { name: string }[] }).tools.map((t) => t.name).sort()
     expect(names).toEqual([
+      "analyze_performance",
       "get_route",
       "invoke_route",
       "list_routes",
@@ -523,5 +524,76 @@ describe("@hyper/dev-mcp", () => {
       const body = (await r.json()) as { error?: { message: string } }
       expect(body.error?.message).toContain("internal route")
     }
+  })
+
+  test("analyze_performance simulates production tiers ignoring @hyper/dev-mcp and joins live latency", async () => {
+    const rec = new DevRecorder()
+    const ping = route.get("/ping").handle(() => "pong")
+    const constJson = route.get("/info").handle(() => ({ service: "demo", ok: true }))
+    const hidden = route
+      .get("/internal/debug")
+      .meta({ internal: true })
+      .handle(() => ({ secret: true }))
+
+    const a = app({
+      routes: [ping, constJson, hidden],
+      plugins: [devMcp({ enabled: true, recorder: rec })],
+    })
+
+    // Generate live traffic so DevRecorder has latency samples for GET /info
+    await fetchLocal(new Request("http://localhost/info"), a)
+    await fetchLocal(new Request("http://localhost/info"), a)
+
+    const res = await fetchLocal(
+      new Request("http://localhost/.hyper/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: {
+            name: "analyze_performance",
+            arguments: { includeClean: true },
+          },
+        }),
+      }),
+      a,
+    )
+    expect(res.status).toBe(200)
+    const rpc = (await res.json()) as {
+      result: { content: Array<{ text: string }> }
+    }
+    const data = JSON.parse(rpc.result.content[0]!.text) as {
+      summary: { total: number; nativeCount: number }
+      routes: Array<{
+        method: string
+        path: string
+        tier: string
+        observed?: { count: number; p50Ms: number; p95Ms: number; maxMs: number }
+      }>
+      findings: Array<{ id: string; route?: string }>
+      guardrails: string[]
+    }
+
+    // Internal routes (both /.hyper/mcp and /internal/debug) must be excluded
+    expect(data.routes.some((r) => r.path.includes("internal") || r.path.includes(".hyper"))).toBe(
+      false,
+    )
+    expect(data.summary.total).toBe(2)
+
+    // Production simulation ignores @hyper/dev-mcp middleware so routes stay on native fast paths
+    const infoRoute = data.routes.find((r) => r.path === "/info")
+    expect(infoRoute?.tier).toBe("native-direct-pure")
+    expect(infoRoute?.observed?.count).toBe(2)
+    expect(infoRoute?.observed?.p50Ms).toBeGreaterThanOrEqual(0)
+
+    // Must not nag about @hyper/dev-mcp being mounted while inside dev-mcp
+    expect(data.findings.some((f) => f.id === "perf-dev-mcp-enabled")).toBe(false)
+    // Should detect the constant JSON static candidate on /info
+    expect(
+      data.findings.some((f) => f.id === "perf-static-route-candidate" && f.route === "GET /info"),
+    ).toBe(true)
+    expect(data.guardrails.length).toBeGreaterThan(0)
   })
 })

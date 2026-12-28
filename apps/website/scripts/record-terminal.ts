@@ -43,16 +43,31 @@ if (await isListening()) throw new Error("port 3000 is in use; stop that server 
 const home = await realpath(await mkdtemp("/tmp/hyper-"))
 await mkdir(join(home, ".tmp"))
 
-// Puts a `bunx` first on the PATH that runs the CLI from this checkout.
+// Puts `bunx` and `bun` shims first on PATH when `--local` is passed so recording uses this checkout.
 const localBin = process.argv.includes("--local") ? join(home, ".bin") : undefined
 if (localBin) {
   const cli = resolve(import.meta.dir, "../../../packages/cli/bin/hyper.js")
+  const createHyper = resolve(import.meta.dir, "../../../packages/create-hyper/bin/create-hyper.js")
   await mkdir(localBin)
   await Bun.write(
     join(localBin, "bunx"),
-    `#!/bin/sh\ncase "$1" in\n  hyper|@usehyper/cli) shift; exec "${process.execPath}" "${cli}" "$@" ;;\nesac\nexec "${process.execPath}" x "$@"\n`,
+    `#!/bin/sh\ncase "$1" in\n  hyper|@usehyper/cli|@usehyper/cli@*) shift; exec "${process.execPath}" "${cli}" "$@" ;;\nesac\nexec "${process.execPath}" x "$@"\n`,
   )
   await chmod(join(localBin, "bunx"), 0o755)
+  await Bun.write(
+    join(localBin, "bun"),
+    `#!/bin/sh
+if [ "$1" = "create" ] && [ "$2" = "hyper" ]; then
+  shift 2
+  exec "${process.execPath}" "${createHyper}" "$@" --offline
+fi
+if [ "$1" = "install" ] && [ -f package.json ]; then
+  "${process.execPath}" -e 'const p = JSON.parse(await Bun.file("package.json").text()); if (p.devDependencies?.["@usehyper/cli"]) { p.devDependencies["@usehyper/cli"] = "latest"; await Bun.write("package.json", JSON.stringify(p, null, 2) + "\\n"); }'
+fi
+exec "${process.execPath}" "$@"
+`,
+  )
+  await chmod(join(localBin, "bun"), 0o755)
 }
 
 const term = new Terminal({ cols: COLS, rows: ROWS, scrollback: 5000, allowProposedApi: true })
@@ -146,6 +161,7 @@ const shell = Bun.spawn(["/bin/zsh", "-f", "-i"], {
     SHELL: "/bin/zsh",
     TERM: "xterm-256color",
     COLORTERM: "truecolor",
+    GIT_PAGER: "cat",
     LANG: "en_US.UTF-8",
     PS1: "%F{39}%~%f %B$%b ",
     PROMPT_EOL_MARK: "",
@@ -210,10 +226,44 @@ async function answer(question: string, from: number, thinkMs: number) {
 async function untilListening() {
   const deadline = performance.now() + 20_000
   while (!(await isListening())) {
-    if (performance.now() > deadline) throw new Error("server did not start")
+    if (performance.now() > deadline) {
+      throw new Error(`server did not start\n${Bun.stripANSI(transcript.slice(-2000))}`)
+    }
     await Bun.sleep(50)
   }
 }
+
+const APP_BEFORE_OPTIMIZE = `import { readFileSync } from "node:fs"
+import { Hyper, ok, route } from "@hyper/core"
+
+export default new Hyper()
+  .get("/health", () => ok({ ok: true }))
+  .use(
+    route
+      .get("/hello/:name")
+      .example({ name: "ada", input: { params: { name: "ada" } } })
+      .handle((c) => {
+        const raw = readFileSync("package.json", "utf8")
+        const pkg = JSON.parse(raw) as { name: string }
+        return ok({ hello: c.params.name, app: pkg.name })
+      }),
+  )
+`
+
+const APP_AFTER_OPTIMIZE = `import { Hyper, ok, route } from "@hyper/core"
+import pkg from "../package.json"
+
+const APP_NAME = pkg.name
+
+export default new Hyper()
+  .use(route.get("/health").staticJson({ ok: true }))
+  .use(
+    route
+      .get("/hello/:name")
+      .example({ name: "ada", input: { params: { name: "ada" } } })
+      .handle(({ params }) => ok({ hello: params.name, app: APP_NAME })),
+  )
+`
 
 try {
   await waitFor(prompt, 0)
@@ -248,6 +298,34 @@ try {
   await Bun.sleep(500)
   await run("bunx hyper test")
   await Bun.sleep(1000)
+
+  chapter("Optimize")
+  // Stage a route with common footguns (blocking readFileSync, full ctx, non-static /health).
+  const appDir = join(home, "app")
+  await Bun.write(join(appDir, "src/app.ts"), APP_BEFORE_OPTIMIZE)
+  Bun.spawnSync(["git", "add", "src/app.ts"], { cwd: appDir })
+  Bun.spawnSync(
+    [
+      "git",
+      "-c",
+      "user.name=dev",
+      "-c",
+      "user.email=dev@hyperjs.ai",
+      "commit",
+      "-qm",
+      "feat: return app name",
+    ],
+    { cwd: appDir },
+  )
+  await Bun.sleep(400)
+  await run("bunx hyper optimize")
+  await Bun.sleep(2400)
+  // Apply the exact safe hints in src/app.ts, show the real git diff, then re-verify.
+  await Bun.write(join(appDir, "src/app.ts"), APP_AFTER_OPTIMIZE)
+  await run("git diff -U0 src/app.ts")
+  await Bun.sleep(1600)
+  await run("bunx hyper optimize")
+  await Bun.sleep(2400)
 
   chapter("Build")
   await run("bunx hyper build")
