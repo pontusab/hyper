@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-28
+
+`hyper optimize` performance profiler & `@hyper/core/inspect`, end-to-end typed RPC client (`createRpcClient`, SSE/WebSocket RPC, per-status `Result` unions), WinterCG `Hyper.mount()`/`all()`, `ctx.defer()`, `GroupBuilder.guard()`, `startup: "strict" | "retry"` boot modes, Bun 1.5 AOT fast paths & `STRICT_SECURITY` preset, CLI obsolete-file reconciliation, and a 23-finding full-workspace security hardening pass.
+
 ### Added
 
 - **`@hyper/core`, `@usehyper/cli`, `@hyper/dev-mcp` & `agent-rules`:** added zero-bundle-delta `@hyper/core/inspect` (`inspectPerformance()` and `analyzeAppFindings()`), the hybrid `hyper optimize [entry]` CLI profiler (exact `Bun.serve` route compilation tiers, transparent `package-perf.json` runtime profile rail, lexer-aware static source & `package.json` implementation rules with `file:line` pointers, optional `--bench` with `meta.examples` support, on-brand human terminal UI, `schemaVersion: 1` `--json`, and auto-selected `--format agent` Markdown with security guardrails), the `analyze_performance` tool in `@hyper/dev-mcp` combining production route tiers with live `DevRecorder` latency stats, and optimization workflow guidance in `AGENTS.md`.
