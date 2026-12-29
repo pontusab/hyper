@@ -41,11 +41,11 @@ In an interactive terminal, `hyper init` and `hyper add` open a compact picker w
 | `hyper list`               | List registry components.                                                 |
 | `hyper search <query>`     | Search registry components by name or tag.                                |
 | `hyper diff <component>`   | Show local edits, missing files, and obsolete files against the registry. |
-| `hyper update <component>` | Update a local component, removing unmodified files no longer shipped.    |
+| `hyper update <component>` | Update local components, cleaning up unmodified obsolete files.           |
 | `hyper remove <component>` | Delete a component and prune empty component directories.                 |
 | `hyper doctor`             | Check toolchain, config, drift, and untracked files in component dirs.    |
 
-Every registry mutation checks `hyper.lock.json` before touching disk. Unmodified files that a newer version no longer ships are cleaned up automatically along with empty folders.
+Every registry mutation checks `hyper.lock.json` before touching disk. Unmodified files that a newer version no longer ships are cleaned up automatically along with empty folders. When an upgrade introduces a new dependency component, peer package, or environment variable, `hyper update` reports the additions, appends new keys to `.env.local` without touching existing values, and offers to install missing peer dependencies (or installs them automatically with `--install`).
 
 If a file you edited locally would be overwritten or removed, the command stops without touching anything, lists the conflicting paths, and tells you how to inspect them with `hyper diff` or proceed with a force flag. You can also preview planned writes, removals, and conflicts ahead of time with a dry run.
 

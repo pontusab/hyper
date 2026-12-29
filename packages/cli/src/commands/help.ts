@@ -115,6 +115,7 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
       ["--check", "Report outdated components"],
       ["-n, --dry-run", "Preview updates"],
       ["-f, --force", "Overwrite local edits"],
+      ["--install", "Install missing peer deps"],
       ["-y, --yes", "Skip confirmation"],
       ["--json", "JSON summary"],
     ],

@@ -6,6 +6,7 @@
  *   --check     Check for available updates without writing (exits 1 if updates exist)
  *   --dry-run   Preview updates without writing
  *   --force     Overwrite or remove locally edited files
+ *   --install   Auto-install any newly required peer dependencies via `bun add`
  *   --yes, -y   Apply updates without confirmation prompt
  *   --json      Machine-readable JSON output
  */
@@ -17,6 +18,10 @@ import {
   applyComponents,
   compareVersions,
   createRegistryClient,
+  handlePeerDepsInstall,
+  partitionPeerDeps,
+  printEnvVarChanges,
+  readInstalledPackageNames,
 } from "../registry/index.ts"
 import { createUI, isCancel, resolveMode, sanitizeTerminal, suggest } from "../ui/index.ts"
 
@@ -44,6 +49,7 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
 
   const targets = args.positional.length > 0 ? args.positional : installed
   const force = boolFlag(args.flags, "force", "overwrite", "f", "o")
+  const installFlag = boolFlag(args.flags, "install")
   const checkOnly = boolFlag(args.flags, "check")
   const dryRun = checkOnly || boolFlag(args.flags, "dry-run", "n")
 
@@ -102,12 +108,22 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   }
 
   if (candidates.length === 0) {
+    const allMissing = missingTargets.length > 0 && missingTargets.length === targets.length
+    const hasFetchFailures = fetchFailures.length > 0
     if (isJson(args.flags)) {
-      console.log(JSON.stringify({ updated: [], ...(older.length > 0 && { older }), dryRun }))
-    } else if (older.length === 0 && fetchFailures.length === 0) {
+      console.log(
+        JSON.stringify({
+          updated: [],
+          ...(older.length > 0 && { older }),
+          ...(missingTargets.length > 0 && { notInstalled: missingTargets }),
+          ...(hasFetchFailures && { failed: fetchFailures }),
+          dryRun,
+        }),
+      )
+    } else if (older.length === 0 && !hasFetchFailures && missingTargets.length === 0) {
       console.log(`${ui.out.green(ui.out.sym.ok)} Everything is up-to-date.`)
     }
-    return 0
+    return allMissing ? 2 : hasFetchFailures ? 1 : 0
   }
 
   if (checkOnly) {
@@ -180,8 +196,10 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       )
       return 1
     }
+    const firstConflict = outcome.conflicts[0]?.component
+    const diffCmd = firstConflict ? `hyper diff ${sanitizeTerminal(firstConflict)}` : "hyper diff"
     ui.error("Update blocked by local modifications", {
-      hint: `Inspect with ${ui.err.cmd("hyper diff")} or overwrite with ${ui.err.cmd("hyper update --force")}.`,
+      hint: `Inspect with ${ui.err.cmd(diffCmd)} or overwrite with ${ui.err.cmd("hyper update --force")}.`,
     })
     for (const c of outcome.conflicts) {
       const detail =
@@ -195,6 +213,25 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
     return 1
   }
 
+  const candidateNames = new Set(candidates.map((c) => c.name))
+  const transitiveUpdated: { name: string; from: string; to: string }[] = []
+  const addedDeps: { name: string; version: string }[] = []
+  for (const c of outcome.components) {
+    const prev = lock.components[c.name]
+    const next = outcome.lock.components[c.name]
+    if (!prev) {
+      addedDeps.push({ name: c.name, version: next?.version ?? c.version })
+    } else if (!candidateNames.has(c.name) && next && next.version !== prev.version) {
+      transitiveUpdated.push({ name: c.name, from: prev.version, to: next.version })
+    }
+  }
+  const allUpdated = [...candidates, ...transitiveUpdated]
+
+  const installedPkgs = await readInstalledPackageNames(process.cwd())
+  const missingPeers = partitionPeerDeps(outcome.peerDeps, installedPkgs)
+  const missingPeerMap: Record<string, string> = Object.create(null)
+  for (const [k, v] of missingPeers.valid) missingPeerMap[k] = v
+
   if (!dryRun) await writeLock(outcome.lock)
   if (!isJson(args.flags)) for (const w of outcome.warnings) ui.warn(sanitizeTerminal(w))
 
@@ -202,9 +239,12 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
     console.log(
       JSON.stringify(
         {
-          updated: candidates,
+          updated: allUpdated,
+          ...(addedDeps.length > 0 && { added: addedDeps }),
           written: outcome.written,
           removed: outcome.removed,
+          ...(Object.keys(missingPeerMap).length > 0 && { missingPeerDeps: missingPeerMap }),
+          ...(outcome.envVars.added.length > 0 && { envVars: outcome.envVars }),
           ...(older.length > 0 && { older }),
           dryRun,
         },
@@ -219,6 +259,16 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
   for (const c of candidates) {
     console.log(
       `  ${s.cyan(sanitizeTerminal(c.name))}  ${s.dim(sanitizeTerminal(c.from))} ${s.gray(s.sym.arrow)} ${s.green(sanitizeTerminal(c.to))}`,
+    )
+  }
+  for (const c of transitiveUpdated) {
+    console.log(
+      `  ${s.cyan(sanitizeTerminal(c.name))}  ${s.dim(sanitizeTerminal(c.from))} ${s.gray(s.sym.arrow)} ${s.green(sanitizeTerminal(c.to))} ${s.dim("(dependency)")}`,
+    )
+  }
+  for (const dep of addedDeps) {
+    console.log(
+      `  ${s.green("+")} ${s.cyan(sanitizeTerminal(dep.name))}  ${s.green(sanitizeTerminal(dep.version))} ${s.dim("(new dependency)")}`,
     )
   }
   if (dryRun) {
@@ -236,12 +286,54 @@ export async function runUpdate(args: ParsedArgs): Promise<number> {
       console.log(`  ${s.dim(`… (${previewItems.length - 30} more)`)}`)
     }
   }
+
+  const addedCount = outcome.written.filter((w) => w.reason === "new").length
+  const updatedCount = outcome.written.filter((w) => w.reason === "updated").length
+  const removedCount = outcome.removed.length
   const tag = dryRun ? s.yellow("(dry-run) ") : ""
   const verb = dryRun ? "would be " : ""
-  const removedSuffix =
-    outcome.removed.length > 0 ? `, ${outcome.removed.length} obsolete file(s) ${verb}removed` : ""
+  const writeBreakdown: string[] = []
+  if (addedCount > 0) writeBreakdown.push(`${addedCount} added`)
+  if (updatedCount > 0) writeBreakdown.push(`${updatedCount} updated`)
+  const writeSummary =
+    writeBreakdown.length > 0
+      ? `${outcome.written.length} file(s) ${verb}written (${writeBreakdown.join(", ")})`
+      : `${outcome.written.length} file(s) ${verb}written`
+  const removedSummary = removedCount > 0 ? `, ${removedCount} obsolete file(s) ${verb}removed` : ""
+  const addedDepsSummary =
+    addedDeps.length > 0
+      ? `, ${addedDeps.length} new ${addedDeps.length === 1 ? "dependency" : "dependencies"} added`
+      : ""
+
   console.log(
-    `\n${tag}${s.green(s.sym.ok)} ${candidates.length} component(s) updated, ${outcome.written.length} file(s) ${verb}written${removedSuffix}.`,
+    `\n${tag}${s.green(s.sym.ok)} ${allUpdated.length} component(s) updated${addedDepsSummary}, ${writeSummary}${removedSummary}.`,
   )
+
+  printEnvVarChanges(outcome.envVars, ui, { dryRun })
+
+  // Surface optional peers only for newly pulled dependency components so existing projects stay quiet.
+  if (addedDeps.length > 0 && !mode.quiet) {
+    const addedSet = new Set(addedDeps.map((d) => d.name))
+    const newOptional: Record<string, string> = Object.create(null)
+    for (const c of outcome.components) {
+      if (addedSet.has(c.name)) {
+        for (const [k, v] of Object.entries(c.optionalPeerDeps)) newOptional[k] = v
+      }
+    }
+    const missingOptional = partitionPeerDeps(newOptional, installedPkgs).valid
+    if (missingOptional.length > 0) {
+      console.log(
+        `  ${s.dim("optional peers:")} ${missingOptional.map(([k]) => sanitizeTerminal(k)).join(", ")}  ${s.dim("(install only if you use them)")}`,
+      )
+    }
+  }
+
+  await handlePeerDepsInstall(missingPeers, {
+    cwd: process.cwd(),
+    ui,
+    installFlag,
+    dryRun,
+  })
+
   return 0
 }
