@@ -2,7 +2,7 @@
  * WinterCG Fetch handler mounting (`app.mount(prefix, handler, opts?)`).
  */
 
-import { clientIp, setClientIp } from "../http/client-ip.ts"
+import { deriveRequest } from "../http/request.ts"
 import type { Middleware } from "../runtime/middleware.ts"
 import { decodeSeg } from "../runtime/router.ts"
 import type { RouteMeta } from "../types.ts"
@@ -83,15 +83,13 @@ function rawWildcardPath(pathname: string, decodedWildcard: string): string {
 
 /**
  * Clone `req` with a rewritten pathname while keeping origin, query, method, headers,
- * body stream, `AbortSignal`, and Hyper's verified `clientIp` intact.
+ * body stream, `AbortSignal`, adapter bindings (`ctx.env` / `executionCtx`), deferred
+ * trackers, and Hyper's verified `clientIp` intact across Bun, Node.js, and Workers.
  */
 export function rewriteMountedRequest(req: Request, pathname: string): Request {
   const nextUrl = new URL(req.url)
   nextUrl.pathname = pathname
-  const rewritten = new Request(nextUrl, req)
-  const ip = clientIp(req)
-  if (ip !== null) setClientIp(rewritten, ip)
-  return rewritten
+  return deriveRequest(req, { url: nextUrl })
 }
 
 /** Build the Hyper route handler forwarding exact (`prefix` / `prefix/`) or wildcard (`prefix/*`) matches. */

@@ -15,6 +15,7 @@ import {
   asHyperError,
   coerce,
   errorResponse,
+  platform,
   tagMiddleware,
 } from "@hyper/core"
 import { type WebhookHandlers, webhookEvents } from "@hyper/webhook"
@@ -149,7 +150,7 @@ export function workosAuth(
     async lookup(req) {
       const header = req.headers.get("cookie")
       if (!header) return null
-      const sessionData = new Bun.CookieMap(header).get(cookieName)
+      const sessionData = platform.createCookieMap(header).get(cookieName)
       if (!sessionData) return null
 
       const session = client.userManagement.loadSealedSession({ sessionData, cookiePassword })

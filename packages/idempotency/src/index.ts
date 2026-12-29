@@ -65,7 +65,7 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
     const caller = scopeOf({ req, ctx })
     if (caller === null) return next()
 
-    const cacheKey = hash([caller, key, req.method, req.url])
+    const cacheKey = await hash([caller, key, req.method, req.url])
     const fingerprint = await hashBody((input as { body?: unknown } | undefined)?.body)
 
     const replay = async (): Promise<Response | undefined> => {
@@ -77,7 +77,7 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
       const headers = new Headers(cached.headers)
       const isBase64 = cached.encoding === "base64"
       headers.set("idempotent-replayed", "true")
-      const body = isBase64 ? Buffer.from(cached.body, "base64") : cached.body
+      const body = isBase64 ? base64ToBytes(cached.body) : cached.body
       return new Response(cached.body === "" ? null : body, { status: cached.status, headers })
     }
 
@@ -143,7 +143,9 @@ function keepLocked(
   }
   // Timers can't wait longer than this, and fire at once when asked to.
   const timer = setInterval(renew, Math.min(Math.max(1, lockMs / 2), 2 ** 31 - 1))
-  timer.unref()
+  if (typeof timer === "object" && timer !== null && "unref" in timer) {
+    timer.unref()
+  }
   return () => clearInterval(timer)
 }
 
@@ -184,11 +186,27 @@ async function readBoundedBytes(res: Response, maxBytes: number): Promise<Uint8A
   return out
 }
 
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = ""
+  const chunkSize = 0x8000
+  for (let i = 0; i < bytes.byteLength; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize))
+  }
+  return btoa(binary)
+}
+
+function base64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
+  const binary = atob(encoded)
+  const out = new Uint8Array(binary.length)
+  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i)
+  return out
+}
+
 function encodeBody(bytes: Uint8Array): { body: string; encoding?: "base64" } {
   try {
     return { body: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) }
   } catch {
-    return { body: Buffer.from(bytes).toString("base64"), encoding: "base64" }
+    return { body: bytesToBase64(bytes), encoding: "base64" }
   }
 }
 
@@ -237,7 +255,7 @@ async function hashBody(body: unknown): Promise<string> {
     for (const [name, value] of body) {
       parts.push(
         name,
-        typeof value === "string" ? value : hash([new Uint8Array(await value.arrayBuffer())]),
+        typeof value === "string" ? value : await hash([new Uint8Array(await value.arrayBuffer())]),
       )
     }
     return hash(parts)
@@ -247,9 +265,34 @@ async function hashBody(body: unknown): Promise<string> {
   return hash([JSON.stringify(body) ?? ""])
 }
 
-/** Length-prefixed, so `["a", "bc"]` and `["ab", "c"]` differ. */
-function hash(parts: readonly (string | Uint8Array)[]): string {
-  const h = new Bun.CryptoHasher("sha256")
-  for (const part of parts) h.update(`${part.length}:`).update(part)
-  return h.digest("hex")
+let utf8Encoder: TextEncoder | null = null
+
+/** Length-prefixed SHA-256 hex, so `["a", "bc"]` and `["ab", "c"]` differ. */
+async function hash(parts: readonly (string | Uint8Array)[]): Promise<string> {
+  if (typeof Bun !== "undefined" && typeof Bun.CryptoHasher === "function") {
+    const h = new Bun.CryptoHasher("sha256")
+    for (const part of parts) h.update(`${part.length}:`).update(part)
+    return h.digest("hex")
+  }
+  const enc = (utf8Encoder ??= new TextEncoder())
+  const chunks: Uint8Array[] = []
+  let total = 0
+  for (const part of parts) {
+    const prefix = enc.encode(`${part.length}:`)
+    const bytes = typeof part === "string" ? enc.encode(part) : part
+    chunks.push(prefix, bytes)
+    total += prefix.byteLength + bytes.byteLength
+  }
+  const buf = new Uint8Array(total)
+  let offset = 0
+  for (const chunk of chunks) {
+    buf.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf))
+  let hex = ""
+  for (let i = 0; i < digest.length; i++) {
+    hex += digest[i]!.toString(16).padStart(2, "0")
+  }
+  return hex
 }

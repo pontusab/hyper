@@ -5,7 +5,12 @@ import { join } from "node:path"
 describe("@hyper/core/node (live Node.js runtime & adapter parity)", () => {
   test("runs end-to-end on real Node.js with zero Bun globals, sync response flushing, cookies, socket clientIp, defer drain, SSE, and defineEnv", async () => {
     const nodeBin = Bun.which("node")
-    if (!nodeBin) return
+    if (!nodeBin) {
+      if (process.env.CI || process.env.HYPER_REQUIRE_NODE) {
+        throw new Error("Node.js binary not found on PATH while CI / HYPER_REQUIRE_NODE is set.")
+      }
+      return
+    }
 
     const dir = await mkdtemp(join(process.cwd(), "packages/core/.tmp-node-test-"))
     try {

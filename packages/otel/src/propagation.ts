@@ -3,6 +3,8 @@
  * the handler calls.
  */
 
+import { originalRequest } from "@hyper/core"
+
 export interface SpanContextLike {
   readonly traceId: string
   readonly spanId: string
@@ -89,9 +91,12 @@ export function traceHeaders(
   c: { readonly req: Request },
   opts: TraceHeadersOptions = {},
 ): Record<string, string> {
-  const own = spans?.get(c.req)?.spanContext?.()
+  const root = originalRequest(c.req)
+  const own = (spans?.get(c.req) ?? spans?.get(root))?.spanContext?.()
   const trustInbound =
-    !disabled?.has(c.req) && (enabled?.has(c.req) === true || opts.trustIncoming === true)
+    !disabled?.has(c.req) &&
+    !disabled?.has(root) &&
+    (enabled?.has(c.req) === true || enabled?.has(root) === true || opts.trustIncoming === true)
   const span = own ?? (trustInbound ? parseTraceparent(c.req.headers.get("traceparent")) : null)
   if (span === null) return {}
   const flags = (span.traceFlags & 0xff).toString(16).padStart(2, "0")

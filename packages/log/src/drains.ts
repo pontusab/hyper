@@ -9,7 +9,7 @@
  * Drains are fire-and-forget. Errors are swallowed by the builder.
  */
 
-import { appendFile } from "node:fs/promises"
+import { platform } from "@hyper/core"
 import type { LogDrain, LogEvent } from "./types.ts"
 
 const DEFAULT_FILE_MAX_PENDING_BYTES = 4 * 1024 * 1024
@@ -22,12 +22,14 @@ export function stdoutDrain(): LogDrain {
   return {
     name: "stdout",
     write(event) {
-      const line = `${JSON.stringify(event)}\n`
+      const json = JSON.stringify(event)
       if (typeof Bun !== "undefined" && typeof Bun.write === "function") {
-        Bun.write(Bun.stdout, line).catch(() => {})
-      } else {
+        Bun.write(Bun.stdout, `${json}\n`).catch(() => {})
+      } else if (typeof process !== "undefined" && typeof process.stdout?.write === "function") {
         encoder ??= new TextEncoder()
-        process.stdout.write(encoder.encode(line))
+        process.stdout.write(encoder.encode(`${json}\n`))
+      } else {
+        console.log(json)
       }
     },
   }
@@ -61,6 +63,7 @@ export function fileDrain(path: string, config: FileDrainConfig = {}): LogDrain 
 
   const writeAll = async (): Promise<void> => {
     try {
+      const { appendFile } = await import("node:fs/promises")
       while (pending !== "") {
         const chunk = pending
         pending = ""
@@ -81,7 +84,7 @@ export function fileDrain(path: string, config: FileDrainConfig = {}): LogDrain 
     name: `file:${path}`,
     write(event) {
       const line = `${JSON.stringify(event)}\n`
-      const lineBytes = Buffer.byteLength(line, "utf8")
+      const lineBytes = platform.utf8ByteLength(line)
       if (pendingBytes + lineBytes > maxPendingBytes) {
         return writing ?? undefined
       }

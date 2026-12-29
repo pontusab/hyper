@@ -7,7 +7,7 @@
  */
 
 import { type AuthExtension, authContext, authExtension } from "@hyper/auth"
-import { type ClientIpOptions, clientIp } from "@hyper/core"
+import { type ClientIpOptions, clientIp, deriveRequest } from "@hyper/core"
 
 export { requireSession } from "@hyper/auth"
 
@@ -48,7 +48,7 @@ export function betterAuth<A extends BetterAuthInstance>(
     const ip = clientIp(req, config.clientIp)
     if (ip === null) headers.delete("x-forwarded-for")
     else headers.set("x-forwarded-for", ip)
-    return auth.handler(new Request(req, { headers }))
+    return auth.handler(deriveRequest(req, { headers }))
   }
 
   return authExtension((app) => {

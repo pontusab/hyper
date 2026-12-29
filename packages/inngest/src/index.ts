@@ -8,7 +8,7 @@
  * and security-header chain.
  */
 
-import { Hyper } from "@hyper/core"
+import { Hyper, deriveRequest } from "@hyper/core"
 import { serve } from "inngest/bun"
 
 type InngestServeOptions = Parameters<typeof serve>[0]
@@ -50,7 +50,7 @@ export function inngest(config: InngestConfig): Hyper {
     if (req.headers.has("host")) return handler(req)
     const headers = new Headers(req.headers)
     headers.set("host", new URL(req.url).host)
-    return handler(new Request(req, { headers }))
+    return handler(deriveRequest(req, { headers }))
   }
 
   return new Hyper()

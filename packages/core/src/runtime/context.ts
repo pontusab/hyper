@@ -42,6 +42,15 @@ export type DeferredTracker =
 let activeContextOverrides = 0
 let contextOverrides: WeakMap<Request, AppContext> | null = null
 let deferredTrackers: WeakMap<Request, DeferredTracker> | null = null
+let originalRequests: WeakMap<Request, Request> | null = null
+
+/**
+ * Return the root incoming `Request` for any request derived via `deriveRequest()`
+ * (`rawBody: true`, `app.mount()`, auth/webhook adapters), or `req` itself if unchanged.
+ */
+export function originalRequest(req: Request): Request {
+  return originalRequests?.get(req) ?? req
+}
 
 /**
  * Attach a per-request deferred-task tracker (such as Cloudflare Workers'
@@ -52,12 +61,18 @@ export function setDeferredTracker(req: Request, track: DeferredTracker): void {
   ;(deferredTrackers ??= new WeakMap()).set(req, track)
 }
 
-/** Keep the same invocation's bindings and deferred work on the size-limited request. */
+/** Keep the same invocation's bindings, deferred tracker, and `invoke()` context overrides on a derived request. */
 export function inheritBodyContext(source: Request, limited: Request): void {
+  const root = originalRequests?.get(source) ?? source
+  ;(originalRequests ??= new WeakMap()).set(limited, root)
   const extras = getRequestContextExtras(source)
   if (extras !== undefined) setRequestContextExtras(limited, extras)
   const tracker = deferredTrackers?.get(source)
   if (tracker !== undefined) setDeferredTracker(limited, tracker)
+  if (activeContextOverrides > 0) {
+    const override = contextOverrides?.get(source)
+    if (override !== undefined) contextOverrides!.set(limited, override)
+  }
 }
 
 export function hasContextOverrides(): boolean {

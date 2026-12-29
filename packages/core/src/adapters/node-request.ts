@@ -167,6 +167,15 @@ class NodeIncomingRequest {
   get referrerPolicy(): ReferrerPolicy {
     return ""
   }
+  get duplex(): "half" {
+    return "half"
+  }
+  get isHistoryNavigation(): boolean {
+    return false
+  }
+  get isReloadNavigation(): boolean {
+    return false
+  }
 
   #consumeRawBuffer(): Promise<Buffer> {
     const s = this.#ensureLazy()

@@ -96,8 +96,11 @@ const JSON_HEADERS_FAIL: ResponseInit = {
   },
 }
 
+const nowNs = (): number =>
+  typeof Bun !== "undefined" ? Bun.nanoseconds() : performance.now() * 1_000_000
+
 async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<HealthCheckResult> {
-  const startNs = Bun.nanoseconds()
+  const startNs = nowNs()
   let timer: ReturnType<typeof setTimeout> | null = null
   try {
     const work = Promise.resolve().then(() => fn())
@@ -116,7 +119,7 @@ async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<Hea
           ])
         : await work
 
-    const durationMs = Number(((Bun.nanoseconds() - startNs) / 1_000_000).toFixed(2))
+    const durationMs = Number(((nowNs() - startNs) / 1_000_000).toFixed(2))
     if (outcome === false) {
       return { status: "fail", durationMs }
     }
@@ -130,7 +133,7 @@ async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<Hea
     }
     return { status: "pass", durationMs }
   } catch (err) {
-    const durationMs = Number(((Bun.nanoseconds() - startNs) / 1_000_000).toFixed(2))
+    const durationMs = Number(((nowNs() - startNs) / 1_000_000).toFixed(2))
     const message = err instanceof Error ? err.message : String(err)
     return {
       status: "fail",

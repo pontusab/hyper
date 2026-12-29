@@ -70,6 +70,27 @@ jobs:
       - run: bun test --aot packages/core
       - run: bun check --aot apps/hello/src/app.ts
 
+  test-node:
+    name: Node.js ${{ matrix.node }} conformance (live runtime)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    env:
+      HYPER_REQUIRE_NODE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: bun install --frozen-lockfile
+      - run: node -v
+      - run: bun test packages/core/src/__tests__/node.test.ts packages/core/src/__tests__/runtime-conformance.test.ts packages/better-auth/src/__tests__/better-auth.test.ts tools/__tests__/runtime-packages.test.ts
+
   micro-bench:
     name: micro-benchmarks (budgets)
     runs-on: ubuntu-latest

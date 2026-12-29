@@ -190,4 +190,6 @@ const server = await node.serve(api, { port: 3000 })
 void server
 ```
 
+For signed webhooks, enable raw body access on the route and read the original bytes directly from the request. Both the live Node server adapter and direct fetch calls enforce the body size limit as you read, even when the client omits a content-length header. If middleware or an integration needs to rewrite a request's URL or headers, use `deriveRequest` from `@hyper/core` so lazy Node requests, streaming bodies, client IPs, and platform bindings stay intact.
+
 For Deno and other Fetch-based runtimes, pass the compiled fetch handler directly to the runtime's server entrypoint.
