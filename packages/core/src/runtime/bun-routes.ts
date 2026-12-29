@@ -123,7 +123,9 @@ function compileDirectHandler(
       if (booted === null) {
         return bootForRequest(req, https, (b) => dispatch(cr, params, req, https, b, true))
       }
-      if (booted.wrapScope !== undefined) return dispatch(cr, params, req, https, booted, true)
+      if (booted.wrapScope !== undefined || booted.wrapRequest !== undefined) {
+        return dispatch(cr, params, req, https, booted, true)
+      }
       cachedStaticCtx = staticCtx = booted.staticCtx
     }
     let ictx: RequestContext | undefined
@@ -200,7 +202,8 @@ export function buildBunRoutes(
   }
 
   const warm = getBooted()
-  const warmNoScope = warm !== null && warm.wrapScope === undefined ? warm : null
+  const warmNoScope =
+    warm !== null && warm.wrapScope === undefined && warm.wrapRequest === undefined ? warm : null
   const fastEligible = isFastPathEligible(rt)
 
   const compileVerb = (cr: PreparedRoute, isParam: boolean): BunRouteHandler => {
@@ -248,7 +251,7 @@ export function buildBunRoutes(
     }
   }
 
-  const nativeStatic = warm !== null && isNativeStaticEligible(rt)
+  const nativeStatic = warm !== null && warm.wrapRequest === undefined && isNativeStaticEligible(rt)
   const shadowed = shadowedPaths(groups.keys())
 
   for (const [path, list] of groups) {

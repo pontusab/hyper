@@ -179,13 +179,21 @@ export function compileHooks(plugins: readonly HyperPlugin[]): CompiledHooks {
   )
 }
 
+/** True when a plugin has no boot-time hooks (`loadEnv`, `context`, or `build`). */
+export function isBootlessPlugin(p: HyperPlugin): boolean {
+  return !p.loadEnv && !p.context && !p.build
+}
+
 export async function disposePlugins(
   plugins: readonly HyperPlugin[],
   count: number = plugins.length,
+  skipBootless = false,
 ): Promise<void> {
   for (let i = count - 1; i >= 0; i--) {
+    const p = plugins[i]
+    if (!p || (skipBootless && isBootlessPlugin(p))) continue
     try {
-      await plugins[i]?.dispose?.()
+      await p.dispose?.()
     } catch (err) {
       console.error("hyper: plugin dispose failed:", err)
     }
@@ -238,8 +246,16 @@ export function bootPlugins(
 
   const applyEnv = (loaded: EnvBootResult): void => {
     env = env === EMPTY_OBJ ? { ...loaded.env } : { ...env, ...loaded.env }
-    if (loaded.wrapScope) wrapScope = loaded.wrapScope
-    if (loaded.wrapRequest) wrapRequest = loaded.wrapRequest
+    if (loaded.wrapScope) {
+      const next = loaded.wrapScope
+      const prev = wrapScope
+      wrapScope = prev ? (fn) => prev(() => next(fn)) : next
+    }
+    if (loaded.wrapRequest) {
+      const next = loaded.wrapRequest
+      const prev = wrapRequest
+      wrapRequest = prev ? (r, fn) => prev(r, () => next(r, fn)) : next
+    }
   }
 
   const applyCtx = (added: object): void => {
@@ -261,9 +277,14 @@ export function bootPlugins(
     }
   }
 
+  let rolledBack = false
   const rollback = (err: unknown): Promise<never> | never => {
+    if (rolledBack) throw err
+    rolledBack = true
     if (built === 0 && disposers.length === 0) throw err
-    return disposePlugins(plugins, built)
+    // Only roll back plugins booted in this attempt; bootless plugins own external
+    // resources created outside `bootPlugins()` and are cleaned up once by `app.dispose()`.
+    return disposePlugins(plugins, built, true)
       .then(() => runDisposers(disposers))
       .then(() => {
         throw err
@@ -282,10 +303,10 @@ export function bootPlugins(
                 applyCtx(await added)
                 if (p.build) await p.build(instance)
                 built = i + 1
-                return await runPlugins(i + 1)
               } catch (e) {
                 return rollback(e)
               }
+              return runPlugins(i + 1)
             })()
           }
           applyCtx(added)

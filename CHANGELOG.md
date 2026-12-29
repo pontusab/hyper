@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- **`@hyper/core` (#83):**
+  - Prevented `app.dispose()` from double-disposing bootless plugins after a failed-boot rollback (`bootPlugins()` now rolls back only boot-owning plugins so external resources owned by bootless plugins stay intact across retries and are disposed exactly once by `app.dispose()`, regardless of plugin registration order or `loadEnv()` failures).
+  - Fixed multiplicative rollback in `bootPlugins()` when multiple async `context()`/`.decorate()` plugins precede a later boot failure, and guarded `startBoot()` against starting a new leaked boot after `app.dispose()` has begun.
+  - Updated `limitBody()` to trigger upstream `reader.cancel(err)` without awaiting it before `controller.error(err)` so slow, hanging, or throwing upstream `cancel()` callbacks cannot stall `413` responses (and guarded `readBytesCapped()`'s `releaseLock()` during `413` cancellation).
+  - Hardened server & request lifecycles: fixed a TDZ `ReferenceError` in `serveNode()` when given an already-aborted `AbortSignal` and unified its HTTP/app shutdown drain budget, caught `startServer()` bind errors in async strict `launchServer()` so booted plugins dispose cleanly instead of causing unhandled rejections, cleared `#built` in `Hyper.close()` + rejected double `Hyper.listen()` without `close()`, brought `Bun.serve({ routes })` into strict parity with `BootedState.wrapRequest`, and preserved earlier derived `ctx` fields for `request.onError` when a subsequent `derive()` throws.
+
 ## [1.8.0] - 2026-12-29
 
 Multi-runtime Web Standards, Cloudflare Workers, and Node.js adapters (`@hyper/core/cloudflare`, `@hyper/core/node`, `hyper init --runtime`, `deriveRequest()`, and cross-runtime conformance suite), compile-time `TypedMiddleware` context narrowing, `@hyper/neon` Managed Better Auth integration, configurable `validationErrorStatus` and `onValidationError`, seamless `hyper update` peer-dependency/env/transitive-dependency handling, and React 19 SSR benchmarks.
