@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1774.6,
-        "gzipKb": 468.8,
+        "minKb": 1781.8,
+        "gzipKb": 470.9,
         "externalDeps": 0
       },
       "runtime": {
@@ -333,8 +333,8 @@
       "tier": "zero",
       "scope": "boot",
       "bundle": {
-        "minKb": 18.4,
-        "gzipKb": 5.8,
+        "minKb": 18.9,
+        "gzipKb": 5.9,
         "externalDeps": 0
       },
       "runtime": {
@@ -499,6 +499,20 @@
         "rpsDeltaPct": -67.5
       },
       "tags": ["0 deps", "binary codec", "AOT"]
+    },
+    "neon": {
+      "tier": "io",
+      "scope": "io",
+      "bundle": {
+        "minKb": 9.6,
+        "gzipKb": 3.9,
+        "externalDeps": 0
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["0 deps", "EdDSA JWKS", "ctx.auth"]
     },
     "oauth": {
       "tier": "route",

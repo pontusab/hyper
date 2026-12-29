@@ -240,6 +240,33 @@ export function supabaseEnv(): EnvPreset<SupabaseEnvShape> {
   })
 }
 
+export type NeonAuthEnvShape = {
+  readonly NEON_AUTH_BASE_URL: EnvSchema<string>
+  readonly NEON_AUTH_JWKS_URL: EnvSchema<string | undefined>
+}
+
+/**
+ * First-party preset for `@hyper/neon`. `neon env pull` writes both variables for the
+ * branch. They're public URLs, so neither is a secret.
+ */
+export function neonAuthEnv(): EnvPreset<NeonAuthEnvShape> {
+  return defineEnvPreset("neonAuth", {
+    NEON_AUTH_BASE_URL: e.url({
+      protocols: ["https"],
+      description: "Neon Managed Better Auth base URL",
+      example: "https://ep-example-123456.neonauth.us-east-2.aws.neon.tech/neondb/auth",
+    }),
+    NEON_AUTH_JWKS_URL: e.url({
+      protocols: ["https"],
+      optional: true,
+      description:
+        "Neon Managed Better Auth JWKS URL (defaults to <base URL>/.well-known/jwks.json)",
+      example:
+        "https://ep-example-123456.neonauth.us-east-2.aws.neon.tech/neondb/auth/.well-known/jwks.json",
+    }),
+  })
+}
+
 export type ClerkEnvShape = {
   readonly CLERK_SECRET_KEY: EnvSchema<string>
   readonly CLERK_PUBLISHABLE_KEY: EnvSchema<string | undefined>
