@@ -14,6 +14,10 @@ import type { AsyncStoreLike, CookieMapLike, PlatformDriver } from "./types.ts"
 
 export { PAGE_RUNTIME, assertValidHtmlBundle, buildBunRoutes, launchServer, stopServer }
 
+export function makeBodyRequest(req: Request, body: ReadableStream<Uint8Array>): Request {
+  return new Request(req, { body })
+}
+
 export function makeTextResponse(
   body: string,
   init: ResponseInit,

@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1792,
-        "gzipKb": 473.4,
+        "minKb": 1792.8,
+        "gzipKb": 473.7,
         "externalDeps": 0
       },
       "runtime": {

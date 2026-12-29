@@ -24,6 +24,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`@hyper/core`** fixes a `500` before the handler runs on Node.js when `rawBody: true` wraps a request body through `node.serve()` or `app.fetch()`.
 - **`@hyper/core`** preserves Cloudflare bindings, `executionCtx.waitUntil()` and custom deferred trackers when `rawBody` wraps a request to enforce its size limit.
 - **`@hyper/core` (#72, #73, #74, #78):**
   - Explicit route `headers` (e.g. `cache-control: no-store`) are now preserved on error responses across `app.fetch()`, `Bun.serve` native routes, validation errors, and custom `formatError`, and take precedence over staged `ctx.responseHeaders`.

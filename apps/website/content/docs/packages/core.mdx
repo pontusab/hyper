@@ -179,4 +179,6 @@ const server = await node.serve(api, { port: 3000 })
 void server
 ```
 
+For signed webhooks, set `rawBody: true` and read the original bytes with `await req.arrayBuffer()`. Both `node.serve()` and `app.fetch()` enforce the body size limit as you read, even without a `Content-Length` header.
+
 For Deno and other Fetch-based runtimes, pass `app.fetch` directly (for example `Deno.serve(api.fetch)`).

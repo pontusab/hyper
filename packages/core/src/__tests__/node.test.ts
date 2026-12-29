@@ -55,6 +55,13 @@ const api = new Hyper({ security: { headers: true, bodyLimitBytes: 256 } })
     }
   })
   .post("/echo", ({ body }) => ({ echoed: body }))
+  .post("/raw", { rawBody: true }, async ({ req }) => ({
+    bytes: Array.from(await req.bytes()),
+    method: req.method,
+    signature: req.headers.get("x-signature"),
+    ip: clientIp(req),
+    redirect: req.redirect,
+  }))
   .post("/form", ({ body }) => ({ form: body }))
   .get("/sse", ({ req }) =>
     sse(
@@ -111,6 +118,21 @@ try {
     body: JSON.stringify({ hello: "node" }),
   })
   const echoJson = await rEcho.json()
+
+  const rawInit = {
+    method: "POST",
+    headers: { "x-signature": "test" },
+    body: new Uint8Array([0, 255, 42]),
+  }
+  const rRaw = await fetch(base + "/raw", rawInit)
+  const rawJson = await rRaw.json()
+  const rNative = await api.fetch(new Request(base + "/raw", { ...rawInit, redirect: "manual" }))
+  const nativeJson = await rNative.json()
+  const rRawTooBig = await fetch(base + "/raw", {
+    method: "POST",
+    body: new Blob([new Uint8Array(257)]).stream(),
+    duplex: "half",
+  })
 
   const rProto = await fetch(base + "/echo", {
     method: "POST",
@@ -219,6 +241,9 @@ try {
     search: [rSearch.status, searchJson],
     meta: [rMeta.status, metaJson, metaCookies],
     echo: [rEcho.status, echoJson],
+    raw: [rRaw.status, rawJson],
+    native: [rNative.status, nativeJson],
+    rawTooBig: rRawTooBig.status,
     proto: rProto.status,
     tooBig: rTooBig.status,
     form: [rForm.status, formJson],
@@ -297,6 +322,10 @@ try {
         ["a=1; Path=/; HttpOnly; SameSite=Lax", "b=2; Path=/meta; SameSite=Strict"],
       ])
       expect(res.echo).toEqual([200, { echoed: { hello: "node" } }])
+      const raw = { bytes: [0, 255, 42], method: "POST", signature: "test" }
+      expect(res.raw).toEqual([200, { ...raw, ip: "127.0.0.1", redirect: "follow" }])
+      expect(res.native).toEqual([200, { ...raw, ip: null, redirect: "manual" }])
+      expect(res.rawTooBig).toBe(413)
       expect(res.proto).toBe(400)
       expect(res.tooBig).toBe(413)
       expect(res.form).toEqual([200, { form: { a: "1", b: "two" } }])

@@ -8,6 +8,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { timingSafeEqual } from "node:crypto"
+import { REQUEST_SOCKET } from "../http/client-ip.ts"
 import {
   NodeFastResponse,
   copyNodeResponseTags,
@@ -35,6 +36,18 @@ export {
   launchServer,
   stopServer,
   xxh3,
+}
+
+export function makeBodyRequest(req: Request, body: ReadableStream<Uint8Array>): Request {
+  const init: RequestInit & { duplex: "half" } = { body, duplex: "half" }
+  // The adapter's lazy request passes instanceof Request but lacks Undici's internal state.
+  if (REQUEST_SOCKET in req) {
+    init.method = req.method
+    init.headers = req.headers
+    init.signal = req.signal
+    return new Request(req.url, init)
+  }
+  return new Request(req, init)
 }
 
 export function makeTextResponse(

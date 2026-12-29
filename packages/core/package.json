@@ -1,6 +1,6 @@
 {
   "name": "@hyper/core",
-  "version": "1.7.4",
+  "version": "1.7.5",
   "type": "module",
   "description": "Hyper core — Web Standards API framework with native speed on Bun, Node.js, and Cloudflare Workers.",
   "hyper": {

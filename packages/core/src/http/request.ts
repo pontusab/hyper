@@ -3,7 +3,7 @@
  * capability attached to body-bearing verbs (`post`/`put`/`patch`/`delete`).
  */
 
-import { utf8ByteLength } from "@hyper/core/platform"
+import { makeBodyRequest, utf8ByteLength } from "@hyper/core/platform"
 import { inheritBodyContext, RequestContext } from "../runtime/context.ts"
 import {
   BUN_BODY_LIMIT,
@@ -412,7 +412,7 @@ function limitRawRequest(req: Request, maxBytes: number): Request {
     if (parsed > maxBytes) throw payloadTooLarge(parsed, maxBytes)
   }
   if (req.body === null) return req
-  const limited = new Request(req, { body: limitBody(req.body, maxBytes) })
+  const limited = makeBodyRequest(req, limitBody(req.body, maxBytes))
   inheritBodyContext(req, limited)
   const ip = clientIp(req)
   if (ip !== null) setClientIp(limited, ip)

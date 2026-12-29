@@ -16,6 +16,10 @@ import type {
   PlatformRouteBuilder,
 } from "./types.ts"
 
+export function makeBodyRequest(req: Request, body: ReadableStream<Uint8Array>): Request {
+  return new Request(req, { body })
+}
+
 export function makeTextResponse(
   body: string,
   init: ResponseInit,
