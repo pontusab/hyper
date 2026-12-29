@@ -74,6 +74,8 @@ What `cloudflare.serve(app)` wires automatically:
 - **Background tasks**: `ctx.defer(fn)` schedules promises directly on `executionCtx.waitUntil(...)` with FIFO ordering and error isolation.
 - **Fail-closed `clientIp(req)`**: Trusts `CF-Connecting-IP` only on requests entering through `cloudflare.serve(app)` and still ignores spoofable `X-Forwarded-For` headers.
 
+Routes with `rawBody: true` keep the same `ctx.env`, `ctx.executionCtx` and `defer()` behavior, even without middleware.
+
 <Callout title="Ambient useEnv() on bare Workers">
   Because bare Workers without `nodejs_compat` do not expose `AsyncLocalStorage`, read validated
   config from `ctx.env` inside handlers rather than calling ambient `useEnv()`.
