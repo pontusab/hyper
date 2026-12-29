@@ -1,0 +1,106 @@
+---
+title: "@hyper/react"
+seoTitle: React 19 Integration Package
+description: Isomorphic SSR client, React 19 Suspense streaming SSR, React Email markup rendering, and XSS-safe hydration scripts for Hyper.
+---
+
+`@hyper/react` provides pure React 19 primitives for Hyper with zero TanStack Query dependency:
+
+- `@hyper/react` (browser-safe) — `createIsomorphicClient<App>()` and `unwrapResult()` for React 19 `use()` and `<ErrorBoundary>`
+- `@hyper/react/server` — `renderStream()`, `renderHtml()`, `renderMarkup()` (React Email), `serializeState()`, and `hydrationScript()`
+
+For TanStack Query v5 (`createHyperQuery`, `<HyperQueryProvider>`, `useHyper`), install [`@hyper/tanstack-query`](/docs/packages/tanstack-query).
+
+## Install
+
+```bash title="Terminal"
+hyper add react
+```
+
+## Streaming SSR (`renderStream`)
+
+`renderStream()` wraps React 19's `renderToReadableStream`, binds `req.signal` to cancel rendering on client disconnect, sets `content-type: text/html; charset=utf-8`, and redacts internal shell errors so stack traces never leak to clients:
+
+```tsx title="src/ssr.tsx"
+import { Hyper } from "@hyper/core"
+import { hydrationScript, renderStream } from "@hyper/react/server"
+import { Suspense } from "react"
+
+export default new Hyper({ security: { headers: true } }).get("/", ({ req }) =>
+  renderStream(
+    <html lang="en">
+      <body>
+        <Suspense fallback={<p>Loading...</p>}>
+          <main>Hello from Hyper</main>
+        </Suspense>
+        <div
+          dangerouslySetInnerHTML={{
+            __html: hydrationScript("__HYPER_STATE__", { user: "Ada" }),
+          }}
+        />
+      </body>
+    </html>,
+    { signal: req.signal },
+  ),
+)
+```
+
+## React Email & static HTML (`renderMarkup`, `renderHtml`)
+
+```tsx title="src/emails.tsx"
+import { renderHtml, renderMarkup } from "@hyper/react/server"
+
+export function welcomeEmailHtml(name: string): string {
+  return renderMarkup(
+    <table>
+      <tbody>
+        <tr>
+          <td>Welcome, {name}!</td>
+        </tr>
+      </tbody>
+    </table>,
+  )
+}
+
+export function staticPageResponse(): Response {
+  return renderHtml(
+    <html lang="en">
+      <body>
+        <h1>Status: Operational</h1>
+      </body>
+    </html>,
+  )
+}
+```
+
+## Isomorphic SSR client (`createIsomorphicClient`)
+
+Call your Hyper app in-process via `app.fetch` on the server (Next.js Server Components, TanStack Start loaders, Bun SSR) and over HTTP `fetch` in the browser — zero network hop on SSR:
+
+```ts title="src/lib/client.ts"
+import { Hyper, ok } from "@hyper/core"
+import { createIsomorphicClient } from "@hyper/react"
+
+const serverApp = new Hyper().get("/api/me", () => ok({ id: "u1", name: "Ada" }))
+
+export const api = createIsomorphicClient<typeof serverApp>({
+  app: serverApp,
+  baseUrl: "https://api.example.com",
+})
+
+export async function loadMe() {
+  return api.api.me.get()
+}
+```
+
+## Exports
+
+| Export                   | Entrypoint            | Purpose                                                                                            |
+| ------------------------ | --------------------- | -------------------------------------------------------------------------------------------------- |
+| `createIsomorphicClient` | `@hyper/react`        | Dispatches to `app.fetch` in-process on the server and HTTP `fetch` in the browser.                |
+| `unwrapResult`           | `@hyper/react`        | Unwraps `Promise<Result<T, E>>` for React 19 `use()` and `<ErrorBoundary>`.                        |
+| `renderStream`           | `@hyper/react/server` | React 19 Suspense streaming `Response` with `AbortSignal` cleanup and error redaction.             |
+| `renderHtml`             | `@hyper/react/server` | Full-document `<!doctype html>` static `Response`.                                                 |
+| `renderMarkup`           | `@hyper/react/server` | Synchronous static HTML string for React Email / Resend / transactional templates.                 |
+| `serializeState`         | `@hyper/react/server` | XSS-safe JSON serialization escaping `<`, `>`, `&`, `\u2028`, and `\u2029`.                        |
+| `hydrationScript`        | `@hyper/react/server` | `<script type="application/json">` tag with strict HTML `id` and CSP `nonce` attribute validation. |

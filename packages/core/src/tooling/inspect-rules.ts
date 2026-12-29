@@ -382,5 +382,43 @@ export function analyzeAppFindings(profile: AppPerfProfile): readonly AppPerfFin
     }
   }
 
+  // 7. Wildcard `.page("/*", ...)` coexisting with `/api/*` routes without an explicit `/api/*` 404 boundary
+  if (
+    appFlags.pagePaths.includes("/*") &&
+    routes.some((r) => r.path.startsWith("/api/")) &&
+    !routes.some((r) => r.path === "/api/*")
+  ) {
+    out.push({
+      id: "page-api-not-found-boundary",
+      impact: "low",
+      safety: "safe",
+      scope: "app",
+      title: 'Wildcard `.page("/*", ...)` has no `/api/*` JSON 404 boundary',
+      estimatedGain:
+        "Prevents unknown `/api/*` requests from receiving SPA HTML instead of JSON 404",
+      why: 'With `.page("/*", index)`, unmatched paths fall through to the SPA HTML bundle. Unknown API calls like `GET /api/typo` will return `200 text/html` unless `/api/*` is explicitly terminated.',
+      fix: 'Register `.all("/api/*", () => notFound())` alongside your API routes.',
+      after: '.all("/api/*", () => notFound())\n.page("/*", index)',
+      verify: "hyper routes",
+    })
+  }
+
+  // 8. `@hyper/csp` paired with `.page()` in development
+  if (appFlags.pageCount > 0 && appFlags.plugins.some((p) => p.name === "@hyper/csp")) {
+    out.push({
+      id: "page-csp-hmr-dev",
+      impact: "low",
+      safety: "architecture",
+      scope: "app",
+      title: "`@hyper/csp` is active alongside `.page()` HTML bundles",
+      estimatedGain:
+        "Avoids broken React Fast Refresh HMR in development while keeping strict CSP in production",
+      why: "Bun's development HMR client injects an inline script and WebSocket connection that a strict `script-src 'self'` CSP blocks in dev mode.",
+      fix: 'Gate strict CSP to production (`NODE_ENV === "production"`) or relax `connect-src` / `script-src` only in development.',
+      verify: "hyper optimize --json",
+      securityNote: "Keep strict CSP enabled in production builds.",
+    })
+  }
+
   return out
 }

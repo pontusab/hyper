@@ -1,5 +1,5 @@
 {
-  "date": "2026-12-28",
+  "date": "2026-12-29",
   "bunVersion": "1.5.0",
   "platform": "darwin/arm64",
   "cpuModel": "Apple M4",
@@ -8,8 +8,8 @@
   "coreBaseline": {
     "p50Us": 0.3,
     "rps": 3315842,
-    "minKb": 100.3,
-    "gzipKb": 33.6
+    "minKb": 103.2,
+    "gzipKb": 34.6
   },
   "packages": {
     "agent-rules": {
@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1565.4,
-        "gzipKb": 415.3,
+        "minKb": 1671.1,
+        "gzipKb": 443.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -233,8 +233,8 @@
       "scope": "hot-path",
       "standalone": true,
       "bundle": {
-        "minKb": 100.3,
-        "gzipKb": 33.6,
+        "minKb": 103.2,
+        "gzipKb": 34.6,
         "externalDeps": 0
       },
       "runtime": {
@@ -642,6 +642,21 @@
       },
       "tags": ["0 deps", "bounded LRU", "IPv6 /64"]
     },
+    "react": {
+      "tier": "route",
+      "scope": "route",
+      "bundle": {
+        "minKb": 14.4,
+        "gzipKb": 5.2,
+        "externalDeps": 1,
+        "peerSdks": ["react"]
+      },
+      "runtime": {
+        "overheadUs": null,
+        "rpsDeltaPct": null
+      },
+      "tags": ["peer: react", "SSR stream", "React Email"]
+    },
     "sentry": {
       "tier": "io",
       "scope": "io",
@@ -728,6 +743,22 @@
         "rpsDeltaPct": null
       },
       "tags": ["0 deps", "JWKS/HMAC", "webhook"]
+    },
+    "tanstack-query": {
+      "tier": "zero",
+      "scope": "dev",
+      "standalone": true,
+      "bundle": {
+        "minKb": 17.8,
+        "gzipKb": 6.2,
+        "externalDeps": 1,
+        "peerSdks": ["@tanstack/query-core"]
+      },
+      "runtime": {
+        "overheadUs": 0,
+        "rpsDeltaPct": 0
+      },
+      "tags": ["peer: @tanstack/query-core", "DataTag", "client SDK"]
     },
     "testing": {
       "tier": "zero",

@@ -206,6 +206,263 @@ bunx hyper doctor          # verify project health
 \`\`\`
 `
 
+const REACT_APP = `import { Hyper, created, notFound, ok } from "@hyper/core"
+import * as v from "valibot"
+import index from "./web/index.html"
+
+interface Todo {
+  id: string
+  title: string
+  done: boolean
+}
+
+const todos: Todo[] = [
+  { id: "1", title: "Try Bun 1.5 HMR with .page()", done: true },
+  { id: "2", title: "Build your first typed Hyper endpoint", done: false },
+]
+
+const CreateTodo = v.object({ title: v.pipe(v.string(), v.trim(), v.minLength(1), v.maxLength(200)) })
+const UpdateTodo = v.object({ done: v.boolean() })
+const TodoNotFound = v.object({ code: v.literal("TODO_NOT_FOUND"), id: v.string() })
+
+const app = new Hyper()
+  .get("/health", () => ok({ ok: true as const }))
+  .get("/api/todos", () => ok(todos.map((t) => ({ ...t }))))
+  .post("/api/todos", { body: CreateTodo }, ({ body }) => {
+    const todo: Todo = { id: crypto.randomUUID(), title: body.title, done: false }
+    todos.push(todo)
+    return created(todo)
+  })
+  .patch(
+    "/api/todos/:id",
+    { body: UpdateTodo, throws: { 404: TodoNotFound } },
+    ({ params, body }) => {
+      const todo = todos.find((t) => t.id === params.id)
+      if (!todo) return notFound({ code: "TODO_NOT_FOUND" as const, id: params.id })
+      todo.done = body.done
+      return ok({ ...todo })
+    },
+  )
+  .delete("/api/todos/:id", ({ params }) => {
+    const idx = todos.findIndex((t) => t.id === params.id)
+    if (idx >= 0) todos.splice(idx, 1)
+    return ok({ deleted: params.id })
+  })
+  // Keep unmatched /api/* requests returning JSON 404 instead of falling through to the SPA shell.
+  .all("/api/*", () => notFound())
+  .page("/*", index)
+
+export type App = typeof app
+export default app
+`
+
+const REACT_HYPER_CLIENT = `import { createHyperQueryContext } from "@hyper/tanstack-query/react"
+import type { App } from "../app.ts"
+
+export const { HyperQueryProvider, useHyper, useHyperClient } = createHyperQueryContext<App>()
+`
+
+const REACT_INDEX_HTML = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>my-hyper-app</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body class="min-h-screen bg-zinc-950 text-zinc-100 antialiased">
+    <div id="root"></div>
+    <script type="module" src="./main.tsx"></script>
+  </body>
+</html>
+`
+
+const REACT_STYLES_CSS = `@import "tailwindcss";
+`
+
+const REACT_MAIN_TSX = `import { StrictMode } from "react"
+import { createRoot } from "react-dom/client"
+import { App } from "./App.tsx"
+import { HyperQueryProvider } from "./hyper.ts"
+
+const root = document.getElementById("root")
+if (!root) throw new Error("Missing #root element")
+
+createRoot(root).render(
+  <StrictMode>
+    <HyperQueryProvider>
+      <App />
+    </HyperQueryProvider>
+  </StrictMode>,
+)
+`
+
+const REACT_APP_TSX = `import { useMutation, useQuery } from "@tanstack/react-query"
+import { type FormEvent, useState } from "react"
+import { useHyper } from "./hyper.ts"
+
+export function App() {
+  const hyper = useHyper()
+  const [title, setTitle] = useState("")
+
+  const { data: todos = [], isPending } = useQuery(hyper.query("/api/todos"))
+
+  const createTodo = useMutation(
+    hyper.mutation("POST", "/api/todos", {
+      invalidate: ["/api/todos"],
+      onSuccess: () => setTitle(""),
+    }),
+  )
+
+  const toggleTodo = useMutation(
+    hyper.mutation("PATCH", "/api/todos/:id", {
+      invalidate: ["/api/todos"],
+    }),
+  )
+
+  const deleteTodo = useMutation(
+    hyper.mutation("DELETE", "/api/todos/:id", {
+      invalidate: ["/api/todos"],
+    }),
+  )
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault()
+    const trimmed = title.trim()
+    if (!trimmed) return
+    createTodo.mutate({ body: { title: trimmed } })
+  }
+
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16">
+      <h1 className="text-3xl font-semibold tracking-tight">Hyper + React</h1>
+      <p className="mt-2 text-sm text-zinc-400">
+        End-to-end typed API with Bun 1.5 HMR and TanStack Query v5.
+      </p>
+
+      <form onSubmit={onSubmit} className="mt-8 flex gap-2">
+        <input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          placeholder="Add a task..."
+          className="flex-1 rounded-lg border border-zinc-800 bg-zinc-900 px-3 py-2 text-sm outline-none focus:border-zinc-500"
+        />
+        <button
+          type="submit"
+          disabled={createTodo.isPending}
+          className="rounded-lg bg-zinc-100 px-4 py-2 text-sm font-medium text-zinc-950 hover:bg-white disabled:opacity-50"
+        >
+          Add
+        </button>
+      </form>
+
+      <ul className="mt-6 divide-y divide-zinc-800 rounded-lg border border-zinc-800 bg-zinc-900/50">
+        {isPending ? (
+          <li className="px-4 py-3 text-sm text-zinc-400">Loading...</li>
+        ) : (
+          todos.map((todo) => (
+            <li key={todo.id} className="flex items-center justify-between gap-3 px-4 py-3">
+              <label className="flex cursor-pointer items-center gap-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={todo.done}
+                  onChange={() =>
+                    toggleTodo.mutate({ params: { id: todo.id }, body: { done: !todo.done } })
+                  }
+                />
+                <span className={todo.done ? "text-zinc-500 line-through" : ""}>{todo.title}</span>
+              </label>
+              <button
+                type="button"
+                onClick={() => deleteTodo.mutate({ params: { id: todo.id } })}
+                className="text-xs text-zinc-500 hover:text-red-400"
+              >
+                Delete
+              </button>
+            </li>
+          ))
+        )}
+      </ul>
+    </main>
+  )
+}
+`
+
+const REACT_BUNFIG = `[serve.static]
+plugins = ["bun-plugin-tailwind"]
+`
+
+const REACT_TSCONFIG = `{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "jsx": "react-jsx",
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "types": ["@types/bun"],
+    "paths": {
+      "@hyper/*": ["./src/hyper/*", "./src/hyper/*/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "test/**/*.ts"]
+}
+`
+
+const REACT_PKG = `{
+  "name": "my-hyper-app",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun --hot --check src/app.ts",
+    "start": "bun src/app.ts",
+    "build": "hyper build src/app.ts",
+    "test": "bun test",
+    "typecheck": "bun check",
+    "lint": "bun lint --no-script"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.109.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "valibot": "^1.1.0"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@usehyper/cli": "^__HYPER_CLI_VERSION__",
+    "bun-plugin-tailwind": "^0.1.2",
+    "tailwindcss": "^4.1.0"
+  }
+}
+`
+
+const REACT_TEST = `import { describe, expect, test } from "bun:test"
+import { invoke } from "@hyper/core"
+import app from "../src/app.ts"
+
+describe("app", () => {
+  test("GET /health returns ok", async () => {
+    const res = await invoke(app, { method: "GET", path: "/health" })
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ ok: true })
+  })
+
+  test("GET /api/todos lists initial items", async () => {
+    const res = await invoke(app, { method: "GET", path: "/api/todos" })
+    expect(res.status).toBe(200)
+    expect(Array.isArray(res.data)).toBe(true)
+  })
+})
+`
+
 export const TEMPLATES: Record<string, Template> = {
   minimal: {
     name: "minimal",
@@ -262,5 +519,25 @@ export const TEMPLATES: Record<string, Template> = {
       "README.md": README,
     },
     components: ["core", "log", "cors", "rate-limit", "health", "openapi"],
+  },
+  react: {
+    name: "react",
+    label: "React Fullstack",
+    description: "React 19, TanStack Query v5, Tailwind v4, Bun HMR",
+    files: {
+      "src/app.ts": REACT_APP,
+      "src/web/hyper.ts": REACT_HYPER_CLIENT,
+      "src/web/index.html": REACT_INDEX_HTML,
+      "src/web/styles.css": REACT_STYLES_CSS,
+      "src/web/main.tsx": REACT_MAIN_TSX,
+      "src/web/App.tsx": REACT_APP_TSX,
+      "bunfig.toml": REACT_BUNFIG,
+      "tsconfig.json": REACT_TSCONFIG,
+      "package.json": REACT_PKG,
+      "test/app.test.ts": REACT_TEST,
+      ".gitignore": GITIGNORE,
+      "README.md": README,
+    },
+    components: ["core", "client", "tanstack-query"],
   },
 }

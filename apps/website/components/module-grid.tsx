@@ -327,6 +327,18 @@ const modules = [
     summary: "Wide-event observability with typed ctx.log, useLogger(), and drains.",
     path: "M4 5H24V19H4ZM8 9H16M8 12H20M8 15H13M4 23H18M22 23H24",
   },
+  {
+    name: "react",
+    category: "Integrations",
+    summary: "React 19 streaming SSR, React Email, XSS-safe hydration, and isomorphic client.",
+    path: "M14 12L16 14L14 16L12 14ZM4 14L10 8H18L24 14L18 20H10ZM14 4L20 10V18L14 24L8 18V10Z",
+  },
+  {
+    name: "tanstack-query",
+    category: "Integrations",
+    summary: "Route-typed TanStack Query v5 options, DataTag keys, and <HyperQueryProvider>.",
+    path: "M4 10L14 4L24 10L14 16ZM4 16L14 22L24 16M14 10V12M20 19L24 23M24 19L20 23",
+  },
   ...["ArkType", "Valibot", "Zod"].map((library) => ({
     name: `openapi-${library.toLowerCase()}`,
     category: "API",

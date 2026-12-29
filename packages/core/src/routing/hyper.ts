@@ -16,6 +16,7 @@ import {
   negotiateSubprotocol,
 } from "../http/ws.ts"
 import { app, disposeApp } from "../runtime/app.ts"
+import { PAGE_RUNTIME, assertValidHtmlBundle } from "../runtime/pages.ts"
 import { hasBody } from "../runtime/dispatch.ts"
 import { type Middleware, applyMiddleware } from "../runtime/middleware.ts"
 import type { HyperPlugin } from "../runtime/plugins.ts"
@@ -36,10 +37,13 @@ import type { ErrorFormatter } from "../security/problem.ts"
 import type {
   AppConfig,
   AppContext,
+  BunDevelopmentOptions,
   BunRoutes,
   HandlerReturn,
+  HtmlBundleLike,
   HttpMethod,
   HyperApp,
+  PageEntry,
   PlainRouterConfig,
   Route,
   RouteGroup,
@@ -105,8 +109,8 @@ export interface HyperOptions<Prefix extends string = string> {
   readonly hostname?: string
   /** `Bun.serve` idle timeout in seconds. Default: `10`. */
   readonly idleTimeout?: number
-  /** `Bun.serve` development flag. */
-  readonly development?: boolean
+  /** `Bun.serve` development mode (`true`, `false`, or `{ hmr, console }`). Defaults to `{ hmr: true, console: true }` outside production when `.page()` entries exist. */
+  readonly development?: BunDevelopmentOptions
   /** Enable HTTP/2 in `Bun.serve` (typically paired with `tls`). */
   readonly http2?: boolean
   /** Also listen for HTTP/3 on the same port (experimental in Bun 1.5; requires `tls`). */
@@ -316,6 +320,7 @@ export class Hyper<
   readonly #prefix: string
   readonly #options: HyperOptions
   readonly #routes: Route[] = []
+  readonly #pages: PageEntry[] = []
   readonly #plugins: HyperPlugin[] = []
   readonly #middleware: Middleware[] = []
   #securityOverrides: Partial<SecurityDefaults>
@@ -346,6 +351,10 @@ export class Hyper<
 
   get routeList(): readonly Route[] {
     return this.build().routeList
+  }
+
+  get pageList(): readonly PageEntry[] {
+    return this.build().pageList
   }
 
   get routes(): BunRoutes {
@@ -395,8 +404,33 @@ export class Hyper<
     return this.#options.tls
   }
 
-  get development(): boolean | undefined {
-    return this.#options.development
+  get development(): BunDevelopmentOptions | undefined {
+    if (this.#options.development !== undefined) return this.#options.development
+    if (this.#pages.length > 0 && process.env.NODE_ENV !== "production") {
+      return { hmr: true, console: true }
+    }
+    return undefined
+  }
+
+  /**
+   * Mount a statically-imported Bun `HTMLBundle` (`import index from "./web/index.html"`)
+   * directly onto `Bun.serve({ routes })` for zero-config React/TSX bundling, HMR, and
+   * single-binary (`$bunfs`) compilation.
+   *
+   * API routes always take precedence over wildcard page fallbacks like `"/*"`.
+   */
+  page(path: string, bundle: HtmlBundleLike): this {
+    this.#invalidate()
+    if (this.#middleware.length > 0) {
+      throw new Error(
+        `Hyper.page("${path}"): cannot register \`.page()\` after instance middleware. ` +
+          "Why: Bun `HTMLBundle` pages execute natively in `Bun.serve` and cannot run Hyper request middleware. " +
+          "Fix: register `.page()` before `.use(middleware)`, or mount API routes with middleware under `/api/*`.",
+      )
+    }
+    assertValidHtmlBundle(path, bundle)
+    this.#pages.push({ path: joinPaths(this.#prefix, path), bundle, runtime: PAGE_RUNTIME })
+    return this
   }
 
   get<Path extends string, Out extends HandlerReturn = HandlerReturn>(
@@ -865,6 +899,7 @@ export class Hyper<
     if (this.#built) return this.#built
     const config: AppConfig = {
       routes: this.#routes,
+      ...(this.#pages.length > 0 && { pages: this.#pages }),
       plugins: this.#plugins,
       ...(this.#options.formatError && { formatError: this.#options.formatError }),
       ...(this.#options.websocket && { websocket: this.#options.websocket }),
@@ -1032,6 +1067,7 @@ export class Hyper<
     )
     if (mounted.rootPlugins.length > 0) this.#plugins.push(...mounted.rootPlugins)
     this.#routes.push(...mounted.routes)
+    if (mounted.pages.length > 0) this.#pages.push(...mounted.pages)
     return this
   }
 

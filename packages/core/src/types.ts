@@ -5,7 +5,7 @@
  * `http/`, `schema/`, `tooling/`) and are re-exported from `index.ts`.
  */
 
-import type { CookieMap, WebSocketHandler } from "bun"
+import type { CookieMap, HTMLBundle, WebSocketHandler } from "bun"
 import type { ReadBodyOptions } from "./http/request.ts"
 import type { WsServerOptions, WsSocketData } from "./http/ws.ts"
 import type { RequestContext } from "./runtime/context.ts"
@@ -194,11 +194,48 @@ export interface PlainRouterConfig {
   readonly [key: string]: Route | PlainRouterConfig
 }
 
+/** Bun HTML bundle produced by `import index from "./index.html"`. */
+export type HtmlBundleLike = HTMLBundle
+
+/** Optional runtime capability attached by `Hyper.page()` / `page()` so API-only `app()` tree-shakes page code. */
+export interface PageRuntime {
+  readonly validatePages: (
+    pages: readonly PageEntry[],
+    routes: readonly Route[],
+  ) => readonly PageEntry[]
+  readonly matchPage: (pages: readonly PageEntry[], pathname: string) => PageEntry | null
+  readonly pageFetchResponse: (page: PageEntry, isHead: boolean) => Response
+  readonly mountPagesOnBunRoutes: (
+    map: BunRoutes,
+    pages: readonly PageEntry[],
+    routePaths: readonly string[],
+    fetchFallback: BunRouteHandler,
+  ) => void
+}
+
+/** A mounted Bun `HTMLBundle` page entry registered via `Hyper.page()` or `page()`. */
+export interface PageEntry {
+  readonly path: string
+  readonly bundle: HtmlBundleLike
+  readonly runtime?: PageRuntime
+}
+
+/** `Bun.serve` development mode options (enables HMR / React Fast Refresh and browser console streaming). */
+export type BunDevelopmentOptions =
+  | boolean
+  | {
+      readonly hmr?: boolean
+      readonly console?: boolean
+      readonly chromeDevToolsAutomaticWorkspaceFolders?: boolean
+    }
+
 /** Configuration passed to `app()`. */
 export interface AppConfig {
   readonly routes?: readonly Route[]
   readonly groups?: readonly (GroupConfigEntry | RouteGroup)[]
   readonly router?: PlainRouterConfig
+  /** Mounted Bun `HTMLBundle` frontend entrypoints served natively by `Bun.serve({ routes })`. */
+  readonly pages?: readonly PageEntry[]
   /** Overrides merged onto `DEFAULT_SECURITY` (body/JSON/server guards always on; pass `STRICT_SECURITY` for headers, HSTS, method-override, and 30 s timeout). */
   readonly security?: Partial<SecurityDefaults>
   /** Plugins installed in registration order (including `defineEnv()`, `decorate()`, `derive()`). */
@@ -214,7 +251,10 @@ export type BunRouteHandler = (req: Request, server?: unknown) => Response | Pro
 
 /** One mounted-route value in `Bun.serve({ routes })`. */
 export type BunRouteValue =
-  Response | Partial<Record<HttpMethod, Response | BunRouteHandler>> | BunRouteHandler
+  | Response
+  | HtmlBundleLike
+  | Partial<Record<HttpMethod, Response | BunRouteHandler>>
+  | BunRouteHandler
 
 /** `Bun.serve({ routes })` compatible route map. */
 export type BunRoutes = Record<string, BunRouteValue>
@@ -225,6 +265,8 @@ export interface HyperApp {
   readonly routes: BunRoutes
   readonly websocket?: WebSocketHandler<WsSocketData>
   readonly routeList: readonly Route[]
+  /** Mounted Bun `HTMLBundle` pages in registration order. */
+  readonly pageList: readonly PageEntry[]
   /** Original config used by `sub-app` mounting, `testApp()`, and server adapters. */
   readonly config: AppConfig
   /** Boot env and plugins eagerly; rejects with the original error on failure. */

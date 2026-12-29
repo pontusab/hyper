@@ -10,7 +10,7 @@
 import { coerce } from "../http/response.ts"
 import { currentEnv } from "../schema/env.ts"
 import { isThenable } from "../schema/standard.ts"
-import type { AppContext, HandlerReturn, HyperApp, Route } from "../types.ts"
+import type { AppContext, HandlerReturn, HyperApp, PageEntry, Route } from "../types.ts"
 import { type Middleware, applyMiddleware, tagMiddleware } from "./middleware.ts"
 import {
   type HyperPlugin,
@@ -21,6 +21,7 @@ import {
 
 export interface MountedSubApp {
   readonly routes: Route[]
+  readonly pages: PageEntry[]
   readonly rootPlugins: HyperPlugin[]
 }
 
@@ -160,7 +161,25 @@ export function mountSubApp(
     }
   }
 
-  return { routes, rootPlugins }
+  const pages: PageEntry[] = []
+  if (built.pageList.length > 0) {
+    if (parentMiddleware.length > 0 || scopedPlugins.length > 0 || subDerives.length > 0) {
+      throw new Error(
+        "Hyper.use: mounted sub-app contains `.page()` entries under active middleware, scoped hooks, or `derive()`. " +
+          "Why: Bun `HTMLBundle` pages execute natively in `Bun.serve` and cannot run Hyper request middleware. " +
+          "Fix: mount `.page()` entries outside auth/middleware scopes and authenticate API calls under `/api/*`.",
+      )
+    }
+    for (const p of built.pageList) {
+      pages.push({
+        path: joinPaths(parentPrefix, p.path),
+        bundle: p.bundle,
+        ...(p.runtime !== undefined && { runtime: p.runtime }),
+      })
+    }
+  }
+
+  return { routes, pages, rootPlugins }
 }
 
 function wrapSubDecorate(subStaticCtx: Record<string, unknown>): Middleware {

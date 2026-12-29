@@ -109,12 +109,12 @@ const user = await client.call({
 
 ## Exports
 
-| Export                             | Entrypoint                     | Purpose                                                                                                           |
-| ---------------------------------- | ------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client (HTTP, SSE, WebSocket `.subscribe()`, per-status `Result` unions). |
-| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).                         |
-| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport with `request()`, `stream()`, `wsUrl()`, headers, and automatic multipart files.           |
-| `RpcWebSocket`                     | `@hyper/client`                | Typed WebSocket wrapper with `.send()`, `.on()`, `.close()`, and bounded `[Symbol.asyncIterator]()`.              |
-| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`.                            |
-| `subscribe` / `parseSseStream`     | `@hyper/client`                | Bounded SSE client subscription and stream-parsing helpers with `AbortSignal` and `maxEventBytes`.                |
-| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Type-safe TanStack Query bindings (compatible with `createRpcClient`, `routerToClient`, & codegen).               |
+| Export                             | Entrypoint                     | Purpose                                                                                                                                                                                                              |
+| ---------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client (HTTP, SSE, WebSocket `.subscribe()`, per-status `Result` unions).                                                                                                    |
+| `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).                                                                                                                            |
+| `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport with `request()`, `stream()`, `wsUrl()`, headers, and automatic multipart files.                                                                                                              |
+| `RpcWebSocket`                     | `@hyper/client`                | Typed WebSocket wrapper with `.send()`, `.on()`, `.close()`, and bounded `[Symbol.asyncIterator]()`.                                                                                                                 |
+| `generateClient`                   | `@hyper/client/codegen`        | Code generator behind `hyper client`. Results are typed from each route's `responses`.                                                                                                                               |
+| `subscribe` / `parseSseStream`     | `@hyper/client`                | Bounded SSE client subscription and stream-parsing helpers with `AbortSignal` and `maxEventBytes`.                                                                                                                   |
+| `queryOptions` / `mutationOptions` | `@hyper/client/tanstack-query` | Minimal low-level TanStack Query wrappers. For full route-typed `query`, `infiniteQuery`, `stream`, `mutation`, `DataTag`, and `<HyperQueryProvider>`, use [`@hyper/tanstack-query`](/docs/packages/tanstack-query). |

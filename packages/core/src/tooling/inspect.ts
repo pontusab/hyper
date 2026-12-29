@@ -93,6 +93,10 @@ export interface AppPerfFlags {
   readonly plugins: readonly PluginHookSummary[]
   /** Maps each shadowed `:param` path to the wildcard or mixed-segment path shadowing it. */
   readonly shadowedBy: Readonly<Record<string, string>>
+  /** Number of mounted Bun `HTMLBundle` `.page()` entries. */
+  readonly pageCount: number
+  /** Mounted `.page()` paths in registration order. */
+  readonly pagePaths: readonly string[]
 }
 
 export interface RouteHandlerSignals {
@@ -417,6 +421,8 @@ export function inspectPerformance(
       nativeStaticEligible,
       plugins: pluginSummaries,
       shadowedBy,
+      pageCount: app.pageList.length,
+      pagePaths: app.pageList.map((p) => p.path),
     },
     routes,
     summary: {

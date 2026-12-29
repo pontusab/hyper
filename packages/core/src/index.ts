@@ -9,6 +9,7 @@ export type {
   AppConfig,
   AppContext,
   AppLike,
+  BunDevelopmentOptions,
   BunFileLike,
   BunRouteHandler,
   BunRouteValue,
@@ -16,10 +17,13 @@ export type {
   ErrorRegistry,
   GroupConfigEntry,
   HandlerReturn,
+  HtmlBundleLike,
   HttpMethod,
   HyperApp,
   Infer,
   InternalHandlerCtx,
+  PageEntry,
+  PageRuntime,
   PlainRouterConfig,
   RequestArgs,
   Route,
@@ -32,6 +36,7 @@ export type {
 
 // Runtime
 export { app } from "./runtime/app.ts"
+export { page } from "./runtime/pages.ts"
 export {
   AUTH_MIDDLEWARE_TAGS,
   type ChainRunner,

@@ -42,28 +42,54 @@ export async function runRoutes(args: ParsedArgs): Promise<number> {
   const textFilter = stringFlag(args.flags, "filter")?.toLowerCase()
   const onlyMcp = boolFlag(args.flags, "mcp")
 
-  const list = app.routeList
-    .map((r) => ({
-      method: r.method,
-      path: r.path,
-      name: r.meta.name,
-      summary: r.meta.summary,
-      tags: r.meta.tags ?? [],
-      mcp: Boolean(r.meta.mcp),
-      auth: Boolean(r.meta.authEndpoint),
-    }))
-    .filter((r) => {
-      if (methodFilter && r.method.toUpperCase() !== methodFilter) return false
-      if (onlyMcp && !r.mcp) return false
-      if (textFilter) {
-        return (
-          r.path.toLowerCase().includes(textFilter) ||
-          (r.name?.toLowerCase().includes(textFilter) ?? false) ||
-          r.tags.some((t) => t.toLowerCase().includes(textFilter))
-        )
-      }
-      return true
-    })
+  const pageRows = onlyMcp
+    ? []
+    : app.pageList
+        .map((p) => ({
+          method: "PAGE",
+          path: p.path,
+          name: undefined as string | undefined,
+          summary: p.bundle.index,
+          tags: [] as readonly string[],
+          mcp: false,
+          auth: false,
+        }))
+        .filter((r) => {
+          if (methodFilter && methodFilter !== "PAGE") return false
+          if (textFilter) {
+            return (
+              r.path.toLowerCase().includes(textFilter) ||
+              r.summary.toLowerCase().includes(textFilter)
+            )
+          }
+          return true
+        })
+
+  const list = [
+    ...app.routeList
+      .map((r) => ({
+        method: r.method as string,
+        path: r.path,
+        name: r.meta.name,
+        summary: r.meta.summary,
+        tags: r.meta.tags ?? [],
+        mcp: Boolean(r.meta.mcp),
+        auth: Boolean(r.meta.authEndpoint),
+      }))
+      .filter((r) => {
+        if (methodFilter && r.method.toUpperCase() !== methodFilter) return false
+        if (onlyMcp && !r.mcp) return false
+        if (textFilter) {
+          return (
+            r.path.toLowerCase().includes(textFilter) ||
+            (r.name?.toLowerCase().includes(textFilter) ?? false) ||
+            r.tags.some((t) => t.toLowerCase().includes(textFilter))
+          )
+        }
+        return true
+      }),
+    ...pageRows,
+  ]
 
   if (isJson(args.flags)) {
     console.log(JSON.stringify(list, null, 2))
@@ -91,9 +117,10 @@ export async function runRoutes(args: ParsedArgs): Promise<number> {
     return [s.method(r.method), s.path(r.path), meta]
   })
 
+  const totalEntries = app.routeList.length + app.pageList.length
   ui.table(["method", "path", "name / meta"], rows)
   console.log(
-    `\n${s.bold(String(list.length))} route(s)${list.length !== app.routeList.length ? s.dim(` (of ${app.routeList.length} total)`) : ""}`,
+    `\n${s.bold(String(list.length))} route(s)${list.length !== totalEntries ? s.dim(` (of ${totalEntries} total)`) : ""}`,
   )
   return 0
 }

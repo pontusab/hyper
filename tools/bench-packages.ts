@@ -78,6 +78,17 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
     standalone: true,
     tags: ["0 deps", "client SDK", "typed RPC"],
   },
+  react: {
+    scope: "route",
+    tier: "route",
+    tags: ["peer: react", "SSR stream", "React Email"],
+  },
+  "tanstack-query": {
+    scope: "dev",
+    tier: "zero",
+    standalone: true,
+    tags: ["peer: @tanstack/query-core", "DataTag", "client SDK"],
+  },
   "create-hyper": {
     scope: "dev",
     tier: "zero",

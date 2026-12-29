@@ -63,6 +63,8 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   "dev-mcp": "Protocols & API",
   "llms-txt": "Protocols & API",
   client: "Protocols & API",
+  react: "Integrations",
+  "tanstack-query": "Integrations",
   trpc: "Protocols & API",
   subscribe: "Protocols & API",
   msgpack: "Protocols & API",
@@ -108,6 +110,12 @@ export const INIT_ADDON_PICKS: ReadonlyArray<{
   { name: "cache", hint: "SWR + ETag response caching", group: "Data & Caching" },
   { name: "compress", hint: "Content-negotiated gzip/brotli", group: "Resilience & Traffic" },
   { name: "client", hint: "Typed RPC client & codegen", group: "Protocols & API" },
+  {
+    name: "tanstack-query",
+    hint: "TanStack Query v5 + <HyperQueryProvider>",
+    group: "Integrations",
+  },
+  { name: "react", hint: "React 19 SSR, React Email & isomorphic client", group: "Integrations" },
   { name: "testing", hint: "fakeRequest, matchers, fuzz & memory stores", group: "DX & Tooling" },
   { name: "session", hint: "Signed-cookie sessions + CSRF guard", group: "Auth & Security" },
 ]

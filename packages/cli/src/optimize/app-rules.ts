@@ -103,6 +103,8 @@ function emptyProfile(): AppPerfProfile {
       nativeStaticEligible: false,
       plugins: [],
       shadowedBy: {},
+      pageCount: 0,
+      pagePaths: [],
     },
     routes: [],
     summary: {

@@ -1,0 +1,174 @@
+---
+title: "@hyper/tanstack-query"
+seoTitle: TanStack Query Integration Package
+description: Route-typed TanStack Query v5 options, DataTag cache keys, streamedQuery SSE, declarative mutation invalidation, and <HyperQueryProvider> for React.
+---
+
+`@hyper/tanstack-query` connects your Hyper `App` type directly to **TanStack Query v5** (`@tanstack/query-core` & `@tanstack/react-query`) — zero custom wrapper hooks, zero codegen, and zero server code bundled into the browser.
+
+- `@hyper/tanstack-query` — framework-agnostic `createHyperQuery<App>()` (React, Vue, Solid, Svelte, Angular, React Native, and vanilla `QueryClient`)
+- `@hyper/tanstack-query/react` — official `<HyperQueryProvider>`, `useHyper()`, and `useHyperClient()` via `createHyperQueryContext<App>()`
+
+## Install
+
+```bash title="Terminal"
+hyper add tanstack-query
+```
+
+Install `@tanstack/react-query` (or `@tanstack/query-core` for non-React frameworks):
+
+```bash title="Terminal"
+bun add @tanstack/react-query
+```
+
+## Setup (React)
+
+Create a typed `<HyperQueryProvider>` and `useHyper()` hook once from your server's `type App`:
+
+```ts title="src/web/hyper.ts"
+import { Hyper, created, notFound, ok } from "@hyper/core"
+import { createHyperQueryContext } from "@hyper/tanstack-query/react"
+import * as v from "valibot"
+
+const app = new Hyper()
+  .get("/api/todos", () => ok([{ id: "1", title: "Ship Hyper", done: false }]))
+  .post("/api/todos", { body: v.object({ title: v.string() }) }, ({ body }) =>
+    created({ id: "2", title: body.title, done: false }),
+  )
+  .patch("/api/todos/:id", { body: v.object({ done: v.boolean() }) }, ({ params, body }) =>
+    ok({ id: params.id, title: "Ship Hyper", done: body.done }),
+  )
+  .delete("/api/todos/:id", ({ params }) => ok({ deleted: params.id }))
+  .get("/api/users/:id", ({ params }) =>
+    params.id === "1"
+      ? ok({ id: "1", name: "Ada" })
+      : notFound({ code: "USER_NOT_FOUND" as const, id: params.id }),
+  )
+
+type App = typeof app
+
+export const { HyperQueryProvider, useHyper, useHyperClient } = createHyperQueryContext<App>()
+```
+
+Wrap your app root in `<HyperQueryProvider>`. If no ancestor `<QueryClientProvider>` exists, `<HyperQueryProvider>` creates and provides a per-mount `QueryClient` automatically; if one is already mounted or passed via `queryClient={qc}`, it reuses it:
+
+```tsx title="src/web/main.tsx"
+import { HyperQueryProvider } from "./hyper.ts"
+
+export function Root() {
+  return (
+    <HyperQueryProvider>
+      <div />
+    </HyperQueryProvider>
+  )
+}
+```
+
+## Queries, mutations, and declarative invalidation
+
+Use native `@tanstack/react-query` hooks (`useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation`) directly:
+
+```tsx title="src/web/Todos.tsx"
+import { Hyper, created, ok } from "@hyper/core"
+import { createHyperQueryContext } from "@hyper/tanstack-query/react"
+import { skipToken, useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
+import * as v from "valibot"
+
+const app = new Hyper()
+  .get("/api/todos", () => ok([{ id: "1", title: "Ship Hyper", done: false }]))
+  .get("/api/todos/:id", ({ params }) => ok({ id: params.id, title: "Ship Hyper", done: false }))
+  .post("/api/todos", { body: v.object({ title: v.string() }) }, ({ body }) =>
+    created({ id: "2", title: body.title, done: false }),
+  )
+  .delete("/api/todos/:id", ({ params }) => ok({ deleted: params.id }))
+
+const { useHyper } = createHyperQueryContext<typeof app>()
+
+export function Todos({ selectedId }: { readonly selectedId?: string }) {
+  const hyper = useHyper()
+  const qc = useQueryClient()
+
+  // Single merged options object (route inputs + TanStack options, no `undefined` placeholder)
+  const todos = useQuery(hyper.query("/api/todos", { staleTime: 30_000 }))
+
+  // Conditional query with TanStack's native `skipToken`
+  const detail = useQuery(
+    hyper.query("/api/todos/:id", selectedId ? { params: { id: selectedId } } : skipToken),
+  )
+
+  // Dynamic `:id` mutations + declarative typed `invalidate` shorthand
+  const createTodo = useMutation(
+    hyper.mutation("POST", "/api/todos", {
+      invalidate: ["/api/todos"],
+    }),
+  )
+  const deleteTodo = useMutation(
+    hyper.mutation("DELETE", "/api/todos/:id", {
+      invalidate: (_data, { params }) => [
+        "/api/todos",
+        hyper.queryKey("/api/todos/:id", { params }),
+      ],
+    }),
+  )
+
+  // DataTag-typed QueryClient access
+  const cached = qc.getQueryData(hyper.queryKey("/api/todos"))
+
+  return (
+    <div>
+      <span>{todos.data?.length ?? cached?.length ?? 0}</span>
+      <span>{detail.data?.title}</span>
+      <button type="button" onClick={() => createTodo.mutate({ body: { title: "New" } })}>
+        Add
+      </button>
+      <button type="button" onClick={() => deleteTodo.mutate({ params: { id: "1" } })}>
+        Delete
+      </button>
+    </div>
+  )
+}
+```
+
+## Infinite queries & bounded SSE streams
+
+```ts title="src/web/streams.ts"
+import { Hyper, ok, sseJson } from "@hyper/core"
+import { createHyperQuery } from "@hyper/tanstack-query"
+import * as v from "valibot"
+
+const app = new Hyper()
+  .get("/api/feed", { query: v.object({ cursor: v.optional(v.string()) }) }, ({ query }) =>
+    ok({
+      items: [{ id: query.cursor ?? "1" }],
+      nextCursor: undefined as string | undefined,
+    }),
+  )
+  .get("/api/events", () =>
+    sseJson(
+      (async function* () {
+        yield { event: "tick" as const, data: { n: 1 } }
+      })(),
+    ),
+  )
+
+const hyper = createHyperQuery<typeof app>({ baseUrl: "https://api.example.com" })
+
+// Infinite scroll
+export const feedOptions = hyper.infiniteQuery("/api/feed", {
+  input: (cursor) => ({ query: { cursor } }),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last) => last.nextCursor,
+})
+
+// Memory-bounded SSE (`experimental_streamedQuery`, default maxChunks: 100)
+export const eventsOptions = hyper.stream("/api/events", { maxChunks: 50 })
+```
+
+## Exports
+
+| Export                    | Entrypoint                    | Purpose                                                                                                                                    |
+| ------------------------- | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `createHyperQuery`        | `@hyper/tanstack-query`       | Framework-agnostic client exposing `query`, `infiniteQuery`, `stream`, `mutation`, `queryKey`, `queryFilter`, `mutationKey`, and `client`. |
+| `createHyperQueryContext` | `@hyper/tanstack-query/react` | Typed `{ HyperQueryProvider, useHyper, useHyperClient }` context factory with smart `QueryClientProvider` handling.                        |
+| `InferQueryData`          | `@hyper/tanstack-query`       | Extract resolved data type from a `hyper.query()` / `hyper.mutation()` / `DataTag` descriptor.                                             |
+| `InferQueryError`         | `@hyper/tanstack-query`       | Extract typed error union (including `.throws()` statuses) from a descriptor.                                                              |

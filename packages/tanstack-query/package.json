@@ -1,0 +1,66 @@
+{
+  "name": "@hyper/tanstack-query",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Official TanStack Query v5 integration for Hyper — route-typed queryOptions, infiniteQueryOptions, streamedQuery SSE, declarative mutation invalidation, DataTag cache keys, and <HyperQueryProvider> for React.",
+  "hyper": {
+    "title": "TanStack Query"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/pontusab/hyper.git"
+  },
+  "sideEffects": false,
+  "files": [
+    "src",
+    "LICENSE",
+    "README.md"
+  ],
+  "exports": {
+    ".": {
+      "types": "./src/index.ts",
+      "import": "./src/index.ts"
+    },
+    "./react": {
+      "types": "./src/react.ts",
+      "import": "./src/react.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "bun check",
+    "test": "bun test"
+  },
+  "peerDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/client": "workspace:*",
+    "@tanstack/query-core": ">=5.90.0",
+    "@tanstack/react-query": ">=5.90.0",
+    "react": ">=18.3.0"
+  },
+  "peerDependenciesMeta": {
+    "@tanstack/react-query": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@hyper/core": "workspace:*",
+    "@hyper/client": "workspace:*",
+    "@tanstack/query-core": "5.109.0",
+    "@tanstack/react-query": "5.109.0",
+    "@types/bun": "1.5.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "expect-type": "1.2.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "4.6.7"
+  },
+  "engines": {
+    "bun": ">=1.5.0"
+  },
+  "private": true
+}

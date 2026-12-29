@@ -206,10 +206,15 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     if (!force && (await pathExists(abs))) continue // never clobber existing files without --force
     await mkdir(dirname(abs), { recursive: true })
     let final = contents.replaceAll("__HYPER_CLI_VERSION__", cliVersion)
-    if (rel === "package.json" || rel === "README.md" || rel === "src/app.ts") {
+    if (
+      rel === "package.json" ||
+      rel === "README.md" ||
+      rel === "src/app.ts" ||
+      rel === "src/web/index.html"
+    ) {
       final = final.replaceAll("my-hyper-app", appName)
     }
-    if (rel.endsWith(".ts") && alias !== "@hyper") {
+    if ((rel.endsWith(".ts") || rel.endsWith(".tsx")) && alias !== "@hyper") {
       final = rewriteFile(final, {
         alias,
         targetPath: rel,

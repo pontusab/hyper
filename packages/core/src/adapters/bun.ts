@@ -5,7 +5,7 @@
 
 import type { TLSOptions } from "bun"
 import { DEFAULT_BODY_LIMIT_BYTES } from "../security/defaults.ts"
-import { type AppLike, resolveApp } from "../types.ts"
+import { type AppLike, type BunDevelopmentOptions, resolveApp } from "../types.ts"
 
 export interface ServeOptions {
   readonly port?: number
@@ -20,8 +20,8 @@ export interface ServeOptions {
   readonly reusePort?: boolean
   /** Native `maxRequestBodySize` in bytes. Defaults to the largest route limit. */
   readonly maxRequestBodySize?: number
-  /** `Bun.serve` development flag. */
-  readonly development?: boolean
+  /** `Bun.serve` development mode (`true`, `false`, or `{ hmr, console }`). */
+  readonly development?: BunDevelopmentOptions
 }
 
 /** Largest body limit across the app's security default and every registered route. */
@@ -35,6 +35,11 @@ export function largestBodyLimit(api: AppLike): number {
 /** Convenience wrapper around `Bun.serve`. Callers may always call `Bun.serve` directly. */
 export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof Bun.serve> {
   const resolved = resolveApp(api)
+  const development =
+    opts.development ??
+    (resolved.pageList.length > 0 && process.env.NODE_ENV !== "production"
+      ? { hmr: true, console: true }
+      : undefined)
   return Bun.serve({
     routes: resolved.routes,
     fetch: resolved.fetch,
@@ -47,6 +52,6 @@ export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof 
     ...(opts.http2 !== undefined && { http2: opts.http2 }),
     ...(opts.http3 !== undefined && { http3: opts.http3 }),
     ...(opts.reusePort !== undefined && { reusePort: opts.reusePort }),
-    ...(opts.development !== undefined && { development: opts.development }),
+    ...(development !== undefined && { development }),
   })
 }

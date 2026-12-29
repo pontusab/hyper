@@ -72,6 +72,7 @@ describe("bun compile --trim", () => {
         "tooling/projection.ts",
         "runtime/sub-app.ts",
         "runtime/server.ts",
+        "runtime/pages.ts",
         "routing/hyper.ts",
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)

@@ -12,6 +12,8 @@ import type {
   BunRoutes,
   HttpMethod,
   HyperApp,
+  PageEntry,
+  PageRuntime,
   PlainRouterConfig,
   Route,
   WebSocketRuntime,
@@ -68,6 +70,8 @@ export function disposeApp(target: HyperApp, drain = true, drainLimitMs?: number
   return fn ? fn(drain, drainLimitMs) : target.dispose()
 }
 
+const EMPTY_PAGES: readonly PageEntry[] = /* @__PURE__ */ Object.freeze([])
+
 /**
  * Build an immutable `HyperApp` from routes, groups, routers, and plugins.
  *
@@ -110,6 +114,15 @@ export function app(config: AppConfig = {}): HyperApp {
     wsRuntime ??= r.capabilities?.ws
     return prepareRoute(r, security)
   })
+
+  const rawPages = config.pages
+  const pageRuntime: PageRuntime | undefined = rawPages?.find((p) => p.runtime)?.runtime
+  const allPages: readonly PageEntry[] =
+    rawPages && rawPages.length > 0
+      ? pageRuntime
+        ? pageRuntime.validatePages(rawPages, allRoutes)
+        : Object.freeze([...rawPages])
+      : EMPTY_PAGES
 
   let routerCache: Router<PreparedRoute> | null = null
   const getRouter = (): Router<PreparedRoute> => {
@@ -306,6 +319,12 @@ export function app(config: AppConfig = {}): HyperApp {
       const match = router.findDynamic(method as HttpMethod, pathname)
       if (match !== null)
         return dispatch(match.route, match.params, req, https, booted, socketFramed)
+      if (pageRuntime && (method === "GET" || method === "HEAD")) {
+        const hit = pageRuntime.matchPage(allPages, pathname)
+        if (hit !== null) {
+          return finalize(pageRuntime.pageFetchResponse(hit, method === "HEAD"), https, rt)
+        }
+      }
       const allow =
         router.hasStatic(pathname) || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
       if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
@@ -348,7 +367,20 @@ export function app(config: AppConfig = {}): HyperApp {
     const isBooted = bootedCache !== null
     if (cachedRoutes === null || (isBooted && !cachedRoutesBooted)) {
       cachedRoutesBooted = isBooted
-      cachedRoutes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
+      const routes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
+      if (allPages.length > 0) {
+        if (pageRuntime) {
+          pageRuntime.mountPagesOnBunRoutes(
+            routes,
+            allPages,
+            preparedRoutes.map((cr) => cr.path),
+            fetch,
+          )
+        } else {
+          for (const p of allPages) routes[p.path] = p.bundle
+        }
+      }
+      cachedRoutes = routes
     }
     return cachedRoutes
   }
@@ -379,6 +411,7 @@ export function app(config: AppConfig = {}): HyperApp {
     },
     ...(websocket !== undefined && { websocket }),
     routeList: Object.freeze(allRoutes),
+    pageList: allPages,
     config,
     ready,
     dispose,

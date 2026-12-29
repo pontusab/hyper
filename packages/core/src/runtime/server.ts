@@ -8,7 +8,7 @@ import { largestBodyLimit } from "../adapters/bun.ts"
 import { type WsServerOptions, createBunWebSocketHandler } from "../http/ws.ts"
 import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY } from "../security/defaults.ts"
-import type { HyperApp } from "../types.ts"
+import type { BunDevelopmentOptions, HyperApp } from "../types.ts"
 import { type StartupController, getStartupController } from "./app.ts"
 
 /**
@@ -23,8 +23,8 @@ export interface ListenOptions {
   readonly hostname?: string
   /** `Bun.serve` idle timeout in seconds. Default: `10`. */
   readonly idleTimeout?: number
-  /** `Bun.serve` development mode. Omitted defers to Bun's default. */
-  readonly development?: boolean
+  /** `Bun.serve` development mode (`true`, `false`, or `{ hmr, console }`). Defaults to `{ hmr: true, console: true }` outside production when `.page()` entries exist. */
+  readonly development?: BunDevelopmentOptions
   /** Enable HTTP/2 in `Bun.serve` (typically paired with `tls`). */
   readonly http2?: boolean
   /** Also listen for HTTP/3 on the same port (experimental in Bun 1.5; requires `tls`). */
@@ -53,7 +53,7 @@ export interface ServerDefaults {
   readonly port?: number
   readonly hostname?: string
   readonly idleTimeout?: number
-  readonly development?: boolean
+  readonly development?: BunDevelopmentOptions
   readonly http2?: boolean
   readonly http3?: boolean
   readonly tls?: TLSOptions
@@ -96,7 +96,10 @@ export function startServer(
   const idleTimeout = opts.idleTimeout ?? defaults.idleTimeout ?? 10
   const maxRequestBodySize =
     opts.maxRequestBodySize ?? defaults.maxRequestBodySize ?? largestBodyLimit(built)
-  const development = opts.development ?? defaults.development
+  const development =
+    opts.development ??
+    defaults.development ??
+    (built.pageList.length > 0 && !isProd ? { hmr: true, console: true } : undefined)
   const http2 = opts.http2 ?? defaults.http2
   const http3 = opts.http3 ?? defaults.http3
   const tls = opts.tls ?? defaults.tls
@@ -130,10 +133,12 @@ export function startServer(
 
   if (bannerOn) {
     const n = built.routeList.length
+    const p = built.pageList.length
     const scheme = tls ? "https" : "http"
     const proto = `${http2 ? " [h2]" : ""}${http3 ? " [h3]" : ""}`
+    const pagePart = p > 0 ? `, ${p} ${p === 1 ? "page" : "pages"}` : ""
     console.log(
-      `${defaults.name} ${defaults.version} listening on ${scheme}://${server.hostname}:${server.port}${proto} (${n} ${n === 1 ? "route" : "routes"})`,
+      `${defaults.name} ${defaults.version} listening on ${scheme}://${server.hostname}:${server.port}${proto} (${n} ${n === 1 ? "route" : "routes"}${pagePart})`,
     )
   }
 

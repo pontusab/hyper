@@ -3,6 +3,7 @@
 import {
   type AppContext,
   BODY_RUNTIME,
+  type BunDevelopmentOptions,
   type BunRoutes,
   type EnvConfigLike,
   GroupBuilder,
@@ -213,7 +214,7 @@ export class EffectHyper<
     return this.#inner.tls
   }
 
-  get development(): boolean | undefined {
+  get development(): BunDevelopmentOptions | undefined {
     return this.#inner.development
   }
 
