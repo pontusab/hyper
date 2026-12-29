@@ -96,7 +96,7 @@ import type {
 
 export type { MountHandler, MountOptions, PathParams, RouteDef, RouteMap, WsRouteDef }
 
-export const VERSION: string = "1.7.1"
+export const VERSION: string = "1.7.2"
 
 export interface HyperOptions<Prefix extends string = string> {
   /** Mount all routes registered on this instance under this prefix. */

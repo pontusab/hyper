@@ -131,7 +131,7 @@ function compileDirectHandler(
       ictx = new RequestContext(req, params, staticCtx)
       return finishOutput(fn(ictx), https, rt, cr, req, ictx)
     } catch (e) {
-      return handleErrorSync(e, https, rt, false, req, ictx)
+      return handleErrorSync(e, https, rt, false, req, ictx, cr.headers)
     }
   }
 }

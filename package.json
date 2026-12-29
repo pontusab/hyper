@@ -29,6 +29,7 @@
     "bench:pkg": "bun run --filter='packages/*' bench 2>/dev/null || true",
     "native-only": "bun run ./tools/native-only-check.ts",
     "registry:check": "bun run ./tools/build-registry.ts",
+    "registry:versions": "bun run ./tools/check-registry-versions.ts",
     "build:snapshots": "bun run ./tools/build-snapshots.ts",
     "release:smoke": "bun run ./tools/smoke-release.ts",
     "bootstrap:examples": "bun run ./tools/bootstrap-examples.ts",

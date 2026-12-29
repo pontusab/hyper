@@ -166,6 +166,20 @@ function tryFastOutput(
   return null
 }
 
+function applyAndFinalize(
+  res: Response,
+  https: boolean,
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  ictx: RequestContext | undefined,
+): Response {
+  const staged =
+    ictx !== undefined && ictx.hasResponseSideEffects ? ictx.applyResponseSideEffects(res) : res
+  const out = finalize(staged, https, rt, cr.headers)
+  ictx?.flushDeferred(rt.trackDeferred)
+  return out
+}
+
 function finalizeOutput(
   v: HandlerReturn,
   https: boolean,
@@ -174,14 +188,11 @@ function finalizeOutput(
   ictx: RequestContext | undefined,
 ): Response {
   const fast = tryFastOutput(v, https, rt, cr, ictx)
-  const res =
-    fast !== null
-      ? fast
-      : ictx !== undefined
-        ? ictx.applyResponseSideEffects(finalize(coerce(v), https, rt, cr.headers))
-        : finalize(coerce(v), https, rt, cr.headers)
-  ictx?.flushDeferred(rt.trackDeferred)
-  return res
+  if (fast !== null) {
+    ictx?.flushDeferred(rt.trackDeferred)
+    return fast
+  }
+  return applyAndFinalize(coerce(v), https, rt, cr, ictx)
 }
 
 /** Finalize sync or async handler output on the zero-overhead fast path. */
@@ -194,18 +205,13 @@ export function finishOutput(
   ictx?: RequestContext,
   applyTimeout = true,
 ): Response | Promise<Response> {
-  if (out instanceof Response) {
-    const res = finalize(out, https, rt, cr.headers)
-    const final = ictx !== undefined ? ictx.applyResponseSideEffects(res) : res
-    ictx?.flushDeferred(rt.trackDeferred)
-    return final
-  }
+  if (out instanceof Response) return applyAndFinalize(out, https, rt, cr, ictx)
   if (!isThenable<HandlerReturn>(out)) return finalizeOutput(out, https, rt, cr, ictx)
   return settle(
     out,
     applyTimeout ? cr.timeoutMs : 0,
     (v) => finalizeOutput(v, https, rt, cr, ictx),
-    (e) => handleErrorSync(e, https, rt, false, req, ictx),
+    (e) => handleErrorSync(e, https, rt, false, req, ictx, cr.headers),
   )
 }
 
@@ -236,7 +242,8 @@ function failLifecycle(
   ictx?: RequestContext,
 ): Response | Promise<Response> {
   const { hooks } = rt
-  if (hooks.onError.length === 0) return handleErrorSync(err, https, rt, false, req, ictx)
+  if (hooks.onError.length === 0)
+    return handleErrorSync(err, https, rt, false, req, ictx, cr.headers)
   const resolved = ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
   const p = runHookChain(
     hooks.onError,
@@ -244,8 +251,8 @@ function failLifecycle(
     "hyper: onError hook failed",
   )
   return p
-    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx))
-    : handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx)
+    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx, cr.headers))
+    : handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx, cr.headers)
 }
 
 function finishLifecycleOut(
@@ -487,15 +494,24 @@ function runBeforeAndBody(
   booted: BootedState,
   ctx: AppContext,
   socketFramed: boolean,
+  startIdx = 0,
 ): Response | Promise<Response> {
-  if (rt.hooks.before.length > 0) {
+  const hooks = rt.hooks.before
+  if (startIdx < hooks.length) {
+    const arg = { req, ctx, route: cr.route, params }
     try {
-      const p = runHookChain(rt.hooks.before, { req, ctx, route: cr.route })
-      if (p) {
-        return p.then(
-          () => runBodyAndHandler(rt, cr, params, req, https, booted, ctx, socketFramed),
-          (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
-        )
+      for (let i = startIdx; i < hooks.length; i++) {
+        const r = hooks[i]!(arg)
+        if (r instanceof Response) return finalize(r, https, rt, cr.headers)
+        if (isThenable<void | Response | undefined>(r)) {
+          return Promise.resolve(r).then(
+            (short) =>
+              short instanceof Response
+                ? finalize(short, https, rt, cr.headers)
+                : runBeforeAndBody(rt, cr, params, req, https, booted, ctx, socketFramed, i + 1),
+            (e) => failLifecycle(rt, cr, req, https, booted, ctx, e),
+          )
+        }
       }
     } catch (e) {
       return failLifecycle(rt, cr, req, https, booted, ctx, e)
@@ -578,11 +594,8 @@ export function finalize(
 export const BUN_BODY_LIMIT = "Request body exceeded maxRequestBodySize"
 
 function formatHyperError(err: HyperError, rt: RuntimeConfig, req: Request | undefined): Response {
-  if (rt.formatError === undefined) {
-    return errorResponse(err)
-  }
   try {
-    return rt.formatError(err, req)
+    return rt.formatError!(err, req)
   } catch (fmtErr) {
     console.error("hyper: formatError failed", fmtErr)
     return errorResponse(asHyperError(fmtErr))
@@ -596,6 +609,7 @@ export function handleErrorSync(
   alreadyReported = false,
   req?: Request,
   ictx?: RequestContext,
+  extraHeaders: Record<string, string> | null = null,
 ): Response {
   let err: HyperError
   if (e instanceof HyperError) {
@@ -627,7 +641,7 @@ export function handleErrorSync(
         )
       : finalize(formatHyperError(err, rt, req), https, rt)
   ictx?.flushDeferred(rt.trackDeferred)
-  return res
+  return extraHeaders !== null ? applyHeaderOverrides(res, extraHeaders) : res
 }
 
 /** Client-safe `503 Service Unavailable` response while startup/boot is pending or retrying. */
@@ -637,15 +651,16 @@ export function bootUnavailableResponse(
   req: Request | undefined,
   retryUntilMs: number,
 ): Response {
-  const res = handleErrorSync(
+  const retryAfter = String(Math.max(1, Math.ceil((retryUntilMs - Date.now()) / 1000)))
+  return handleErrorSync(
     new HyperError({ status: 503, code: "service_unavailable", message: "Service unavailable." }),
     https,
     rt,
     true,
     req,
+    undefined,
+    { "retry-after": retryAfter },
   )
-  const retryAfter = String(Math.max(1, Math.ceil((retryUntilMs - Date.now()) / 1000)))
-  return withMutableHeaders(res, (h) => h.set("retry-after", retryAfter))
 }
 
 export function rejectOverrideIfNeeded(

@@ -36,12 +36,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
       - run: bun install --frozen-lockfile
       - name: registry sanity check
         run: bun run registry:check
+      - name: registry version bump check
+        if: github.event_name == 'pull_request'
+        run: bun run registry:versions
       - name: website registry tests
         run: bun test --cwd apps/website
       - name: next build (production)

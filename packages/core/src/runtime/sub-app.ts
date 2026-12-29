@@ -268,7 +268,7 @@ function wrapSubPluginHooks(plugin: HyperPlugin, baseRoute: Route): Middleware {
     return isThenable(r) ? Promise.resolve(r).then(() => res) : res
   }
 
-  const mw: Middleware = ({ req, ctx, path, next }) => {
+  const mw: Middleware = ({ req, ctx, params, path, next }) => {
     const route = path === baseRoute.path ? baseRoute : { ...baseRoute, path }
     const invokeNext = (): HandlerReturn | Promise<HandlerReturn> => {
       let out: HandlerReturn | Promise<HandlerReturn>
@@ -295,10 +295,11 @@ function wrapSubPluginHooks(plugin: HyperPlugin, baseRoute: Route): Middleware {
 
     if (!before) return invokeNext()
     try {
-      const b = before({ req, ctx, route })
+      const b = before({ req, ctx, route, params })
+      if (b instanceof Response) return b
       if (isThenable(b)) {
         return Promise.resolve(b).then(
-          () => invokeNext(),
+          (short) => (short instanceof Response ? short : invokeNext()),
           (error) => runError(req, ctx, error, route),
         )
       }

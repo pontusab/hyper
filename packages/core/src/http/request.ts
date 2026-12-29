@@ -286,20 +286,40 @@ export async function parseBodyAuto(req: Request, opts: ReadBodyOptions = {}): P
   return (await readBytesBody(req, opts)).buffer
 }
 
-/** Wrap a body stream so it errors with 413 as soon as cumulative bytes exceed `maxBytes`. */
+/** Wrap a body stream lazily so it errors with 413 once cumulative bytes exceed `maxBytes`, without pulling chunks until read. */
 export function limitBody(
   body: ReadableStream<Uint8Array>,
   maxBytes: number,
 ): ReadableStream<Uint8Array> {
+  let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   let total = 0
-  return body.pipeThrough(
-    new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) {
-        total += chunk.byteLength
-        if (total > maxBytes) controller.error(payloadTooLarge(total, maxBytes))
-        else controller.enqueue(chunk)
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        reader ??= body.getReader()
+        const { done, value } = await reader.read()
+        if (done) {
+          controller.close()
+          return
+        }
+        total += value.byteLength
+        if (total > maxBytes) {
+          const err = payloadTooLarge(total, maxBytes)
+          await reader.cancel(err).catch(() => {})
+          controller.error(err)
+          return
+        }
+        controller.enqueue(value)
       },
-    }),
+      async cancel(reason) {
+        if (reader !== null) {
+          await reader.cancel(reason).catch(() => {})
+        } else {
+          await body.cancel(reason).catch(() => {})
+        }
+      },
+    },
+    { highWaterMark: 0 },
   )
 }
 
@@ -429,13 +449,21 @@ function finishValidatedBody(
   let ictx: RequestContext | undefined
   try {
     if (res.issues) {
-      return handleErrorSync(new SchemaValidationError(res.issues), https, rt, false, req)
+      return handleErrorSync(
+        new SchemaValidationError(res.issues),
+        https,
+        rt,
+        false,
+        req,
+        undefined,
+        cr.headers,
+      )
     }
     ictx = new RequestContext(req, params, staticCtx, res.value)
     onIctx?.(ictx)
     return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx, false)
   } catch (e) {
-    return handleErrorSync(e, https, rt, false, req, ictx)
+    return handleErrorSync(e, https, rt, false, req, ictx, cr.headers)
   }
 }
 
@@ -459,7 +487,7 @@ function handleParsedJsonPost(
       if (isThenable<StandardSchemaV1Result<unknown>>(r)) {
         return Promise.resolve(r).then(
           (res) => finishValidatedBody(res, cr, params, req, https, rt, staticCtx, onIctx),
-          (e) => handleErrorSync(e, https, rt, false, req),
+          (e) => handleErrorSync(e, https, rt, false, req, undefined, cr.headers),
         )
       }
       return finishValidatedBody(r, cr, params, req, https, rt, staticCtx, onIctx)
@@ -468,7 +496,7 @@ function handleParsedJsonPost(
     onIctx?.(ictx)
     return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx, false)
   } catch (e) {
-    return handleErrorSync(e, https, rt, false, req, ictx)
+    return handleErrorSync(e, https, rt, false, req, ictx, cr.headers)
   }
 }
 
@@ -489,7 +517,17 @@ function fastJsonPost(
   let cl = -1
   if (clHeader !== null) {
     cl = parseStrictContentLength(clHeader)
-    if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt, false, req)
+    if (cl > limit) {
+      return handleErrorSync(
+        payloadTooLarge(cl, limit),
+        https,
+        rt,
+        false,
+        req,
+        undefined,
+        cr.headers,
+      )
+    }
   }
   const bodyStandard = cr.bodyStandard
   const timeoutMs = cr.timeoutMs
@@ -517,11 +555,11 @@ function fastJsonPost(
         setActive,
       )
     const onErr = (err: unknown): Response =>
-      handleErrorSync(mapJsonReadError(err), https, rt, false, req)
+      handleErrorSync(mapJsonReadError(err), https, rt, false, req, undefined, cr.headers)
     const p = req.json().then(onParsed, onErr)
     return timeoutMs > 0
       ? settle(p, timeoutMs, identityResponse, (e) =>
-          handleErrorSync(e, https, rt, false, req, activeIctx),
+          handleErrorSync(e, https, rt, false, req, activeIctx, cr.headers),
         )
       : p
   }
@@ -548,14 +586,14 @@ function fastJsonPost(
       try {
         assertJsonDepthText(text, rt.maxJsonDepth)
       } catch (e) {
-        return handleErrorSync(e, https, rt, false, req)
+        return handleErrorSync(e, https, rt, false, req, undefined, cr.headers)
       }
     }
     let parsed: unknown
     try {
       parsed = JSON.parse(text)
     } catch (e) {
-      return handleErrorSync(invalidJsonError(e), https, rt, false, req)
+      return handleErrorSync(invalidJsonError(e), https, rt, false, req, undefined, cr.headers)
     }
     // Depth was already validated on `text` above; pass `0` so only proto-key check runs.
     return handleParsedJsonPost(
@@ -572,11 +610,11 @@ function fastJsonPost(
     )
   }
   const onErr = (err: unknown): Response =>
-    handleErrorSync(mapJsonReadError(err), https, rt, false, req)
+    handleErrorSync(mapJsonReadError(err), https, rt, false, req, undefined, cr.headers)
   const p = readBytesCapped(req, limit, false).then(onBytes, onErr)
   return timeoutMs > 0
     ? settle(p, timeoutMs, identityResponse, (e) =>
-        handleErrorSync(e, https, rt, false, req, activeIctx),
+        handleErrorSync(e, https, rt, false, req, activeIctx, cr.headers),
       )
     : p
 }
@@ -805,6 +843,16 @@ function compileJsonPost(
     }
   }
 
+  const routeHeaders = cr.headers
+  const routeBadHttp = noRouteHeaders
+    ? badHttp
+    : (err: unknown): Response =>
+        handleErrorSync(mapJsonReadError(err), false, rt, false, undefined, undefined, routeHeaders)
+  const routeBadHttps = noRouteHeaders
+    ? badHttps
+    : (err: unknown): Response =>
+        handleErrorSync(mapJsonReadError(err), true, rt, false, undefined, undefined, routeHeaders)
+
   const invokeDirect = (
     body: unknown,
     params: Record<string, string>,
@@ -834,7 +882,7 @@ function compileJsonPost(
       }
       return finishOutput(out, https, rt, cr, req, ictx, false)
     } catch (e) {
-      return handleErrorSync(e, https, rt, false, req, ictx)
+      return handleErrorSync(e, https, rt, false, req, ictx, routeHeaders)
     }
   }
 
@@ -862,24 +910,34 @@ function compileJsonPost(
                     rt,
                     false,
                     req,
+                    undefined,
+                    routeHeaders,
                   )
                 }
                 return invokeDirect(res.value, params, req, https, staticCtx, onIctx)
               } catch (e) {
-                return handleErrorSync(e, https, rt, false, req)
+                return handleErrorSync(e, https, rt, false, req, undefined, routeHeaders)
               }
             },
-            (e) => handleErrorSync(e, https, rt, false, req),
+            (e) => handleErrorSync(e, https, rt, false, req, undefined, routeHeaders),
           )
         }
         if (r.issues) {
-          return handleErrorSync(new SchemaValidationError(r.issues), https, rt, false, req)
+          return handleErrorSync(
+            new SchemaValidationError(r.issues),
+            https,
+            rt,
+            false,
+            req,
+            undefined,
+            routeHeaders,
+          )
         }
         return invokeDirect(r.value, params, req, https, staticCtx, onIctx)
       }
       return invokeDirect(parsed, params, req, https, staticCtx, onIctx)
     } catch (e) {
-      return handleErrorSync(e, https, rt, false, req)
+      return handleErrorSync(e, https, rt, false, req, undefined, routeHeaders)
     }
   }
 
@@ -894,10 +952,23 @@ function compileJsonPost(
       if (clHeader === null) return dispatchWithScope(cr, params, req, false, warmBooted, true)
       const cl = parseStrictContentLength(clHeader)
       if (cl <= 0) return dispatchWithScope(cr, params, req, false, warmBooted, true)
-      if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), false, rt, false, req)
+      if (cl > limit) {
+        return handleErrorSync(
+          payloadTooLarge(cl, limit),
+          false,
+          rt,
+          false,
+          req,
+          undefined,
+          routeHeaders,
+        )
+      }
       return req
         .json()
-        .then((parsed: unknown) => runParsed(parsed, cl, params, req, false, staticCtx), badHttp)
+        .then(
+          (parsed: unknown) => runParsed(parsed, cl, params, req, false, staticCtx),
+          routeBadHttp,
+        )
     }
   }
 
@@ -931,7 +1002,17 @@ function compileJsonPost(
     if (clHeader === null) return dispatchWithScope(cr, params, req, https, booted, true)
     const cl = parseStrictContentLength(clHeader)
     if (cl <= 0) return dispatchWithScope(cr, params, req, https, booted, true)
-    if (cl > limit) return handleErrorSync(payloadTooLarge(cl, limit), https, rt, false, req)
+    if (cl > limit) {
+      return handleErrorSync(
+        payloadTooLarge(cl, limit),
+        https,
+        rt,
+        false,
+        req,
+        undefined,
+        routeHeaders,
+      )
+    }
 
     const staticCtx = booted.staticCtx
     if (timeoutMs <= 0) {
@@ -939,7 +1020,7 @@ function compileJsonPost(
         .json()
         .then(
           (parsed: unknown) => runParsed(parsed, cl, params, req, https, staticCtx),
-          https ? badHttps : badHttp,
+          https ? routeBadHttps : routeBadHttp,
         )
     }
     let activeIctx: RequestContext | undefined
@@ -950,10 +1031,10 @@ function compileJsonPost(
       .json()
       .then(
         (parsed: unknown) => runParsed(parsed, cl, params, req, https, staticCtx, setActive),
-        https ? badHttps : badHttp,
+        https ? routeBadHttps : routeBadHttp,
       )
     return settle(p, timeoutMs, identityResponse, (e) =>
-      handleErrorSync(e, https, rt, false, req, activeIctx),
+      handleErrorSync(e, https, rt, false, req, activeIctx, routeHeaders),
     )
   }
 }

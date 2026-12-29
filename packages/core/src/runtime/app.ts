@@ -283,7 +283,7 @@ export function app(config: AppConfig = {}): HyperApp {
             ictx = new RequestContext(req, params, booted.staticCtx)
             return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx)
           } catch (e) {
-            return handleErrorSync(e, https, rt, false, req, ictx)
+            return handleErrorSync(e, https, rt, false, req, ictx, cr.headers)
           }
         }
         if (
@@ -455,6 +455,8 @@ export function app(config: AppConfig = {}): HyperApp {
         if (booted !== null) {
           await disposePlugins(plugins)
           await booted.disposeContext?.()
+        } else if (bootedPromise === null && hasDispose) {
+          await disposePlugins(plugins.filter((p) => !p.loadEnv && !p.context && !p.build))
         }
       }
     })()

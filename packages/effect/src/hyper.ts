@@ -7,12 +7,14 @@ import {
   type BunRoutes,
   type EnvConfigLike,
   GroupBuilder,
+  HYPER_PLUGIN_EXTEND,
   type HandlerCtx,
   type HandlerReturn,
   type HttpMethod,
   Hyper,
   type HyperApp,
   type HyperBuilderLike,
+  type HyperContextExtension,
   type HyperPlugin,
   type InternalHandlerCtx,
   type InvokeInput,
@@ -496,11 +498,18 @@ export class EffectHyper<
     sub: EffectSubApp<SubMissing, SubE>,
   ): EffectHyper<Ctx, RProvided, RMissing | Exclude<SubMissing, RProvided>, MergeError<E, SubE>>
   use(prefix: string, sub: HyperBuilderLike): this
+  use<Added extends object>(
+    ext: HyperContextExtension<Added>,
+  ): EffectHyper<MergeCtx<Ctx, Added>, RProvided, RMissing, E>
   use<Mw extends Middleware>(
     mw: Mw,
   ): EffectHyper<MergeCtx<Ctx, MiddlewareCtx<Mw>>, RProvided, RMissing, E>
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
+    if (arg2 === undefined && isPluginExtension(arg1)) {
+      arg1(this.#inner)
+      return this
+    }
     if (arg2 === undefined && (isEffectMiddleware(arg1) || typeof arg1 === "function")) {
       this.#middleware.push(arg1 as Middleware | EffectMiddleware)
       return this
@@ -847,6 +856,14 @@ export class EffectHyper<
     this.#inner.use(finalRoute)
     return this
   }
+}
+
+function isPluginExtension(x: unknown): x is (app: Hyper) => unknown {
+  return (
+    typeof x === "function" &&
+    HYPER_PLUGIN_EXTEND in x &&
+    (x as unknown as Record<PropertyKey, unknown>)[HYPER_PLUGIN_EXTEND] === true
+  )
 }
 
 export { convertEffectRouteOpts }

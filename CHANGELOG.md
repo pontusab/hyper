@@ -21,6 +21,16 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **`@hyper/core` (#72, #73, #74, #78):**
+  - Explicit route `headers` (e.g. `cache-control: no-store`) are now preserved on error responses across `app.fetch()`, `Bun.serve` native routes, validation errors, and custom `formatError`, and take precedence over staged `ctx.responseHeaders`.
+  - `limitBody()` now wraps `rawBody: true` streams lazily (`ReadableStream` with `highWaterMark: 0`), leaving incoming chunked streams unread until the handler consumes `req.body` and cancelling upstream on `413`.
+  - `app.dispose()` now runs plugin `dispose()` hooks even when called before `ready()` or the first request while another plugin requires boot (`needsBoot`).
+  - `HyperPlugin.request.before` now receives matched route `params` and can return a `Response` (sync or async) to short-circuit before body parsing, schema validation, and the route handler while preserving security headers, route headers, and `onResponse` hooks.
+- **`@hyper/effect`, `@hyper/evlog` (#75):**
+  - `EffectHyper.use()` now recognizes `HYPER_PLUGIN_EXTEND` builder extensions (including `evlog()` and `cloudflare<Bindings>()`) at runtime and widens `Ctx` types accordingly.
+  - `@hyper/evlog` now preserves `EvlogError` metadata (`status`, `why`, `fix`, `links`) when wrapped as `cause` on unmapped 500 `HyperError`s from Effect handlers, while explicit `catchTag`/`onError`/`onDefect` mappers keep precedence.
+  - Guarded `causeToOutcome` inside async `fiber.addObserver` so throwing error mappers reject cleanly instead of hanging.
+- **Registry CI (#77):** added `bun run registry:versions` (`tools/check-registry-versions.ts`) and wired it into `.github/workflows/registry.yml` on PRs so published component file changes cannot ship without a version bump.
 - **`@hyper/core`:** Cloudflare Worker `ctx.env` now reaches `.derive()`, `.decorate()`, and plugin `request.before` hooks; request env is frozen so a handler cannot poison later requests that share the same Worker env object.
 - **`@hyper/core`:** invalid Cloudflare Worker `env` on the first request now returns `500` instead of `503`, matching later requests and keeping schema details out of the client body.
 - **`@hyper/core/node`:** `HEAD` responses now include the same `Content-Length` as the corresponding `GET`, and invalid `Host` headers (e.g. containing `/`, `?`, `#`, or whitespace) fail closed with `400 Bad Request` before URL construction.

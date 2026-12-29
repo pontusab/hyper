@@ -52,7 +52,8 @@ export interface HyperPlugin {
       readonly req: Request
       readonly ctx: AppContext
       readonly route?: Route
-    }) => void | Promise<void>
+      readonly params?: Readonly<Record<string, string>>
+    }) => void | Response | undefined | Promise<void | Response | undefined>
     readonly after?: (args: {
       readonly req: Request
       readonly ctx: AppContext

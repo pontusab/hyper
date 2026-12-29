@@ -34,6 +34,7 @@ import {
   HYPER_PLUGIN_EXTEND,
   type Hyper,
   type HyperContextExtension,
+  HyperError,
   type HyperPlugin,
   type Route,
   type RouteMap,
@@ -253,9 +254,19 @@ export function evlogPlugin(options: EvlogHyperOptions = {}): HyperPlugin {
             }
             return out
           } catch (err) {
-            if (bridgeEvlogErrors && EvlogError.isEvlogError(err)) {
-              state.originalError = err
-              throw evlogErrorToHyperError(err)
+            if (bridgeEvlogErrors) {
+              const evlogErr = EvlogError.isEvlogError(err)
+                ? err
+                : err instanceof HyperError &&
+                    err.status === 500 &&
+                    err.code === "internal_error" &&
+                    EvlogError.isEvlogError(err.cause)
+                  ? err.cause
+                  : null
+              if (evlogErr !== null) {
+                state.originalError = evlogErr
+                throw evlogErrorToHyperError(evlogErr)
+              }
             }
             throw err
           }
