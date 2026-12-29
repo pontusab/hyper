@@ -292,7 +292,7 @@
     },
     "packages/create-hyper": {
       "name": "create-hyper",
-      "version": "1.6.0",
+      "version": "1.7.0",
       "bin": {
         "create-hyper": "bin/create-hyper.js",
       },
@@ -335,7 +335,7 @@
     },
     "packages/effect": {
       "name": "@hyper/effect",
-      "version": "1.1.3",
+      "version": "1.1.4",
       "devDependencies": {
         "@hyper/core": "workspace:*",
         "@hyper/openapi": "workspace:*",
