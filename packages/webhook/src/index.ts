@@ -17,6 +17,8 @@ import { createHmac, timingSafeEqual } from "node:crypto"
 import {
   type HyperPlugin,
   type Middleware,
+  type TypedMiddleware,
+  type TypedResponse,
   readBytesBody,
   requestPathname,
   tagMiddleware,
@@ -347,8 +349,30 @@ function decodePath(pathname: string): string {
  * re-serialized copy, which can reject a valid signature.
  */
 export function webhook(config: WebhookPluginConfig): HyperPlugin
-export function webhook(config: WebhookConfig): Middleware
-export function webhook(config: WebhookConfig | WebhookPluginConfig): HyperPlugin | Middleware {
+export function webhook(config: WebhookConfig): TypedMiddleware<
+  TypedResponse<
+    401,
+    {
+      readonly error: "invalid_webhook"
+      readonly code:
+        "missing_signature" | "invalid_signature" | "invalid_timestamp" | "timestamp_expired"
+    }
+  >,
+  { readonly webhook: VerifiedWebhook }
+>
+export function webhook(config: WebhookConfig | WebhookPluginConfig):
+  | HyperPlugin
+  | TypedMiddleware<
+      TypedResponse<
+        401,
+        {
+          readonly error: "invalid_webhook"
+          readonly code:
+            "missing_signature" | "invalid_signature" | "invalid_timestamp" | "timestamp_expired"
+        }
+      >,
+      { readonly webhook: VerifiedWebhook }
+    > {
   return "path" in config ? webhookAtPath(config) : webhookMiddleware(config)
 }
 

@@ -71,7 +71,10 @@ function parseBasicHeader(
 
 export function basicAuth(
   config: BasicAuthConfig,
-): TypedMiddleware<TypedResponse<401, HyperErrorPayload<401, "unauthorized">>> {
+): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, "unauthorized">>,
+  { readonly basicUser: string }
+> {
   const hasSingle = config.username !== undefined && config.password !== undefined
   const hasUsers = config.users !== undefined && Object.keys(config.users).length > 0
   const hasVerify = config.verify !== undefined

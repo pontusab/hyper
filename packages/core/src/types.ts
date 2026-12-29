@@ -5,9 +5,10 @@
  * `http/`, `schema/`, `tooling/`) and are re-exported from `index.ts`.
  */
 
-import type { CookieMap, HTMLBundle, WebSocketHandler } from "bun"
+import type { HTMLBundle, WebSocketHandler } from "bun"
 import type { ReadBodyOptions } from "./http/request.ts"
 import type { WsServerOptions, WsSocketData } from "./http/ws.ts"
+import type { CookieMapLike } from "./platform/types.ts"
 import type { RequestContext } from "./runtime/context.ts"
 import type { PreparedRoute, RuntimeConfig } from "./runtime/dispatch.ts"
 import type { BootedState, HyperPlugin } from "./runtime/plugins.ts"
@@ -173,7 +174,7 @@ export interface InternalHandlerCtx {
   readonly headers: unknown
   readonly body: unknown
   readonly ctx: AppContext
-  readonly cookies: () => CookieMap
+  readonly cookies: () => CookieMapLike
   readonly responseHeaders: Headers
   readonly defer: (fn: () => void | Promise<unknown>) => void
 }

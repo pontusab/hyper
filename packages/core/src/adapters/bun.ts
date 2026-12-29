@@ -4,8 +4,11 @@
  */
 
 import type { TLSOptions } from "bun"
-import { DEFAULT_BODY_LIMIT_BYTES } from "../security/defaults.ts"
+import { readEnv } from "@hyper/core/platform"
+import { largestBodyLimit } from "../runtime/app.ts"
 import { type AppLike, type BunDevelopmentOptions, resolveApp } from "../types.ts"
+
+export { largestBodyLimit }
 
 export interface ServeOptions {
   readonly port?: number
@@ -24,20 +27,12 @@ export interface ServeOptions {
   readonly development?: BunDevelopmentOptions
 }
 
-/** Largest body limit across the app's security default and every registered route. */
-export function largestBodyLimit(api: AppLike): number {
-  const resolved = resolveApp(api)
-  let max = resolved.config.security?.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES
-  for (const r of resolved.routeList) max = Math.max(max, r.meta.bodyLimitBytes ?? 0)
-  return max
-}
-
 /** Convenience wrapper around `Bun.serve`. Callers may always call `Bun.serve` directly. */
 export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof Bun.serve> {
   const resolved = resolveApp(api)
   const development =
     opts.development ??
-    (resolved.pageList.length > 0 && process.env.NODE_ENV !== "production"
+    (resolved.pageList.length > 0 && readEnv("NODE_ENV") !== "production"
       ? { hmr: true, console: true }
       : undefined)
   return Bun.serve({

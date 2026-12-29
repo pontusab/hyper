@@ -2,7 +2,7 @@
  * Immutable fluent route builder (`route.get(...).params(...).handle(...)`).
  */
 
-import type { CookieMap } from "bun"
+import type { CookieMapLike } from "../platform/types.ts"
 import {
   type Middleware,
   compileRouteChain,
@@ -12,7 +12,9 @@ import {
 import type { StandardSchemaV1 } from "../schema/standard.ts"
 import type {
   InferSchemaInput,
+  MergeCtx,
   MergeRespMaps,
+  MiddlewareCtx,
   MiddlewareErrors,
   ResolveRouteOutput,
   ResponsesOutput,
@@ -48,7 +50,7 @@ export interface HandlerCtx<
   Query = unknown,
   Body = unknown,
   HeadersT = unknown,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > {
   readonly req: Request
   readonly url: URL
@@ -56,7 +58,7 @@ export interface HandlerCtx<
   readonly query: Query
   readonly body: Body
   readonly headers: HeadersT
-  readonly cookies: () => CookieMap
+  readonly cookies: () => CookieMapLike
   /** Outgoing response headers flushed automatically onto the returned `Response`. */
   readonly responseHeaders: Headers
   /** Decorated and derived app context (`ctx.db`, `ctx.user`, etc.). */
@@ -86,7 +88,7 @@ export interface TypedRoute<
   }
 }
 
-type TypedHandler<P, Q, B, H, Ctx extends AppContext, O extends HandlerReturn> = (
+type TypedHandler<P, Q, B, H, Ctx extends object, O extends HandlerReturn> = (
   ctx: HandlerCtx<P, Q, B, H, Ctx>,
 ) => Promise<O> | O
 
@@ -154,7 +156,7 @@ export class RouteBuilder<
   Query = unknown,
   Body = unknown,
   HeadersT = unknown,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
   Path extends string = string,
   RouteIn extends RouteInputs = RouteInputs<Params, Query, Body, HeadersT>,
   RespMap = unknown,
@@ -182,7 +184,7 @@ export class RouteBuilder<
     Q2 = Query,
     B2 = Body,
     H2 = HeadersT,
-    C2 extends AppContext = Ctx,
+    C2 extends object = Ctx,
     In2 extends RouteInputs = RouteIn,
     R2 = RespMap,
     E2 = ErrOut,
@@ -385,7 +387,7 @@ export class RouteBuilder<
     Query,
     Body,
     HeadersT,
-    Ctx,
+    MergeCtx<Ctx, MiddlewareCtx<Mw>>,
     Path,
     RouteIn,
     RespMap,
@@ -396,7 +398,7 @@ export class RouteBuilder<
       Query,
       Body,
       HeadersT,
-      Ctx,
+      MergeCtx<Ctx, MiddlewareCtx<Mw>>,
       RouteIn,
       RespMap,
       ErrOut | MiddlewareErrors<Mw>
@@ -412,7 +414,7 @@ export class RouteBuilder<
       readonly params: Params
       readonly query: Query
       readonly headers: HeadersT
-      readonly cookies: () => CookieMap
+      readonly cookies: () => CookieMapLike
       readonly responseHeaders: Headers
       readonly defer: (fn: () => void | Promise<unknown>) => void
     }) => A | Promise<A>,

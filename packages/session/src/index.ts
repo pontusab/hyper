@@ -9,7 +9,14 @@
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from "node:crypto"
-import { type HandlerReturn, type Middleware, coerce, isThenable, tagMiddleware } from "@hyper/core"
+import {
+  type HandlerReturn,
+  type Middleware,
+  type TypedMiddleware,
+  coerce,
+  isThenable,
+  tagMiddleware,
+} from "@hyper/core"
 import { CSRF_TOKEN, readCookieValue } from "./csrf.ts"
 
 export { csrfGuard, type CsrfConfig } from "./csrf.ts"
@@ -269,7 +276,9 @@ class SessionHandleImpl implements SessionHandle {
   }
 }
 
-export function session(config: SessionConfig): Middleware {
+export function session(
+  config: SessionConfig,
+): TypedMiddleware<never, { readonly session: SessionHandle }> {
   validateSessionSecret(config.secret, { allowShort: config.allowShortSecret ?? false })
   const store = config.store ?? memorySessions()
   const name = config.cookieName ?? "hyper.sid"

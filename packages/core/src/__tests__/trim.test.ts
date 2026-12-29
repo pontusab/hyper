@@ -74,10 +74,58 @@ describe("bun compile --trim", () => {
         "runtime/server.ts",
         "runtime/pages.ts",
         "routing/hyper.ts",
+        "platform/web.ts",
+        "platform/cookies.ts",
+        "platform/node.ts",
+        "adapters/cloudflare.ts",
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
       }
-      expect(out.bytes).toBeLessThan(38_000)
+      expect(out.bytes).toBeLessThan(39_500)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  test("workerd bundle resolves @hyper/core/platform to web.ts with zero Bun runtime or node:* imports", async () => {
+    const dir = await mkdtemp(join(import.meta.dir, "../../.tmp-workerd-"))
+    try {
+      const entry = join(dir, "worker.ts")
+      await writeFile(
+        entry,
+        `import { Hyper } from "@hyper/core"\nimport { cloudflare } from "@hyper/core/cloudflare"\nconst api = new Hyper().use(cloudflare.bindings<{ KEY: string }>()).get("/", () => "hi")\nexport default cloudflare.serve(api)\n`,
+      )
+      const built = await Bun.build({
+        entrypoints: [entry],
+        minify: true,
+        target: "browser",
+        conditions: ["workerd", "worker"],
+        metafile: true,
+      })
+      expect(built.success).toBe(true)
+      const code = await built.outputs[0]!.text()
+      const out = Object.values(built.metafile.outputs)[0]!
+      const kept = Object.entries(out.inputs)
+        .filter(([, info]) => info.bytesInOutput > 0)
+        .map(([path]) => path)
+
+      for (const dropped of [
+        "platform/bun.ts",
+        "platform/node.ts",
+        "platform/raw-body.ts",
+        "runtime/bun-routes.ts",
+        "runtime/server.ts",
+        "runtime/pages.ts",
+        "adapters/bun.ts",
+        "adapters/node.ts",
+      ]) {
+        expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
+      }
+      expect(kept.some((p) => p.endsWith("platform/web.ts"))).toBe(true)
+      expect(/from\s*["']node:/.test(code)).toBe(false)
+      expect(/\bBuffer\b/.test(code)).toBe(false)
+      expect(code).not.toContain("Bun.CookieMap")
+      expect(code).not.toContain("Bun.hash")
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

@@ -3,22 +3,28 @@
  * with both `fetch()` and native `Bun.serve({ routes })` compilation.
  */
 
+import { buildBunRoutes } from "@hyper/core/platform"
 import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { extractPathname, isHttpsUrl } from "../http/url.ts"
 import { isThenable } from "../schema/standard.ts"
-import { DEFAULT_SECURITY, type SecurityDefaults } from "../security/defaults.ts"
-import type {
-  AppConfig,
-  BunRoutes,
-  HttpMethod,
-  HyperApp,
-  PageEntry,
-  PageRuntime,
-  PlainRouterConfig,
-  Route,
-  WebSocketRuntime,
+import {
+  DEFAULT_BODY_LIMIT_BYTES,
+  DEFAULT_SECURITY,
+  type SecurityDefaults,
+} from "../security/defaults.ts"
+import {
+  type AppConfig,
+  type AppLike,
+  type BunRoutes,
+  type HttpMethod,
+  type HyperApp,
+  type PageEntry,
+  type PageRuntime,
+  type PlainRouterConfig,
+  type Route,
+  type WebSocketRuntime,
+  resolveApp,
 } from "../types.ts"
-import { buildBunRoutes } from "./bun-routes.ts"
 import { RequestContext, hasContextOverrides } from "./context.ts"
 import {
   type PreparedRoute,
@@ -33,6 +39,7 @@ import {
   prepareRoute,
   rejectOverrideIfNeeded,
 } from "./dispatch.ts"
+import { compileFastFetch } from "./fetch-compiler.ts"
 import {
   type BootedState,
   type HyperPlugin,
@@ -68,6 +75,14 @@ export function getStartupController(target: HyperApp): StartupController | unde
 export function disposeApp(target: HyperApp, drain = true, drainLimitMs?: number): Promise<void> {
   const fn = disposeControllers?.get(target)
   return fn ? fn(drain, drainLimitMs) : target.dispose()
+}
+
+/** Largest body limit across the app's security default and every registered route. */
+export function largestBodyLimit(api: AppLike): number {
+  const resolved = resolveApp(api)
+  let max = resolved.config.security?.bodyLimitBytes ?? DEFAULT_BODY_LIMIT_BYTES
+  for (const r of resolved.routeList) max = Math.max(max, r.meta.bodyLimitBytes ?? 0)
+  return max
 }
 
 const EMPTY_PAGES: readonly PageEntry[] = /* @__PURE__ */ Object.freeze([])
@@ -128,7 +143,12 @@ export function app(config: AppConfig = {}): HyperApp {
   const getRouter = (): Router<PreparedRoute> => {
     if (routerCache === null) {
       const r = new Router<PreparedRoute>()
-      for (const pr of preparedRoutes) r.add(pr)
+      for (const pr of preparedRoutes) {
+        r.add(pr)
+        if (hasFastDispatch && !pr.hasInput && pr.fastFetch === undefined) {
+          pr.fastFetch = compileFastFetch(pr, rt)
+        }
+      }
       routerCache = r
     }
     return routerCache
@@ -253,6 +273,8 @@ export function app(config: AppConfig = {}): HyperApp {
   ): Response | Promise<Response> => {
     if (hasFastDispatch && !hasContextOverrides()) {
       if (!cr.hasInput) {
+        const fast = cr.fastFetch
+        if (fast !== null && fast !== undefined) return fast(req, params, https)
         let ictx: RequestContext | undefined
         try {
           ictx = new RequestContext(req, params, booted.staticCtx)
@@ -296,6 +318,39 @@ export function app(config: AppConfig = {}): HyperApp {
       ? booted.wrapScope(() => dispatchCore(cr, params, req, https, booted, socketFramed))
       : dispatchCore(cr, params, req, https, booted, socketFramed)
 
+  const matchAndDispatch = (
+    req: Request,
+    rawUrl: string,
+    qIdx: number,
+    https: boolean,
+    booted: BootedState,
+    socketFramed: boolean,
+  ): Response | Promise<Response> => {
+    const pathname = extractPathname(rawUrl, qIdx)
+    const method = req.method
+    const router = routerCache ?? getRouter()
+    const staticHit = router.matchStatic(method, pathname)
+    if (staticHit !== undefined) {
+      return dispatch(staticHit, EMPTY_PARAMS, req, https, booted, socketFramed)
+    }
+    const match = router.findDynamic(method as HttpMethod, pathname)
+    if (match !== null) {
+      return dispatch(match.route, match.params, req, https, booted, socketFramed)
+    }
+    if (pageRuntime && (method === "GET" || method === "HEAD")) {
+      const hit = pageRuntime.matchPage(allPages, pathname)
+      if (hit !== null) {
+        return finalize(pageRuntime.pageFetchResponse(hit, method === "HEAD"), https, rt)
+      }
+    }
+    const allow =
+      router.hasStatic(pathname) || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
+    if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
+    return runShortCircuit(hooks.onNotFound, req, https, rt, () =>
+      noRouteResponse(method, pathname, allow, https, rt, req),
+    )
+  }
+
   const routeRequest = (
     req: Request,
     rawUrl: string,
@@ -308,33 +363,11 @@ export function app(config: AppConfig = {}): HyperApp {
       const rej = rejectOverrideIfNeeded(req, rawUrl, qIdx, https, rt)
       if (rej !== null) return rej
     }
-    const matchAndDispatch = (): Response | Promise<Response> => {
-      const pathname = extractPathname(rawUrl, qIdx)
-      const method = req.method
-      const router = getRouter()
-      const staticHit = router.matchStatic(method, pathname)
-      if (staticHit !== undefined) {
-        return dispatch(staticHit, EMPTY_PARAMS, req, https, booted, socketFramed)
-      }
-      const match = router.findDynamic(method as HttpMethod, pathname)
-      if (match !== null)
-        return dispatch(match.route, match.params, req, https, booted, socketFramed)
-      if (pageRuntime && (method === "GET" || method === "HEAD")) {
-        const hit = pageRuntime.matchPage(allPages, pathname)
-        if (hit !== null) {
-          return finalize(pageRuntime.pageFetchResponse(hit, method === "HEAD"), https, rt)
-        }
-      }
-      const allow =
-        router.hasStatic(pathname) || lastRouterMissSawOtherMethod() ? router.allow(pathname) : null
-      if (!hasOnNotFound) return noRouteResponse(method, pathname, allow, https, rt, req)
-      return runShortCircuit(hooks.onNotFound, req, https, rt, () =>
-        noRouteResponse(method, pathname, allow, https, rt, req),
-      )
-    }
     return hasPreRoute
-      ? runShortCircuit(hooks.preRoute, req, https, rt, matchAndDispatch)
-      : matchAndDispatch()
+      ? runShortCircuit(hooks.preRoute, req, https, rt, () =>
+          matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed),
+        )
+      : matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed)
   }
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {

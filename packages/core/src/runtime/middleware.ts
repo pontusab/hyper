@@ -38,14 +38,18 @@ export interface HyperErrorPayload<S extends number = number, C extends string =
 }
 
 /**
- * Middleware carrying a compile-time union of `TypedResponse<S, B>` errors it may emit.
+ * Middleware carrying compile-time `TypedResponse<S, B>` errors it may emit and/or
+ * `AddedCtx` context properties it guarantees on `ctx` for downstream handlers.
  * Zero runtime cost; structurally assignable to `Middleware<C, I>` everywhere.
  */
-export interface TypedMiddleware<Errs = never, C = AppContext, I = unknown> extends Middleware<
-  C,
-  I
-> {
+export interface TypedMiddleware<
+  Errs = never,
+  AddedCtx = never,
+  C = AppContext,
+  I = unknown,
+> extends Middleware<C, I> {
   readonly __hyperErrors?: Errs
+  readonly __hyperCtx?: AddedCtx
 }
 
 /** Canonical tags for built-in authentication middleware (shared by OpenAPI, MCP, and audits). */

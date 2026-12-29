@@ -305,7 +305,7 @@ export function effectPlugin<R = never, E = never, Scoped extends boolean = fals
   const corePlugin = buildCoreEffectPlugin(holder, cfg)
   const directPlugin = buildIsolatedDirectPlugin(holder, cfg)
 
-  const extend = <C extends AppContext>(
+  const extend = <C extends object>(
     instance: Hyper<C, RouteMap, string>,
   ): EffectHyper<C, ROut, never, never> => {
     instance.plugin(corePlugin)

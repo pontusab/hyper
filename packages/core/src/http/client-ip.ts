@@ -14,9 +14,15 @@ export interface ClientIpOptions {
   readonly trustedHeader?: string
 }
 
+export interface SocketIpSource {
+  readonly remoteAddress?: string | undefined
+}
+
 // `requestIP` resolves requests from any server in the process, so tracking the active one suffices.
 export let currentIpServer: RequestIpServer | null = null
 let assigned: WeakMap<Request, string> | null = null
+let trustedHeaders: WeakMap<Request, string> | null = null
+let socketSources: WeakMap<Request, SocketIpSource> | null = null
 
 /** Record the active `Bun.Server` instance; ignores non-Bun runtime arguments. */
 export function trackServer(server: unknown): void {
@@ -30,6 +36,22 @@ export function trackServer(server: unknown): void {
 export function setClientIp(req: Request, ip: string): void {
   if (assigned === null) assigned = new WeakMap()
   assigned.set(req, ip)
+}
+
+/**
+ * Lazily bind a platform-overwritten IP header (such as Cloudflare's `cf-connecting-ip`)
+ * strictly to `req`'s object identity so `Headers.get` is only called if `clientIp(req)` runs.
+ */
+export function setTrustedIpHeader(req: Request, headerName: string): void {
+  ;(trustedHeaders ??= new WeakMap()).set(req, headerName)
+}
+
+/**
+ * Lazily bind a TCP socket source (such as Node's `incoming.socket`) strictly to `req`
+ * so `remoteAddress` is only read if `clientIp(req)` is called.
+ */
+export function setClientIpSocket(req: Request, socket: SocketIpSource): void {
+  ;(socketSources ??= new WeakMap()).set(req, socket)
 }
 
 /** Return the normalized caller IP address, or `null` when unavailable. */
@@ -48,7 +70,22 @@ export function clientIp(req: Request, opts: ClientIpOptions = {}): string | nul
 }
 
 function socketIp(req: Request): string | null {
-  const ip = assigned?.get(req) ?? currentIpServer?.requestIP(req)?.address
+  if (assigned !== null) {
+    const ip = assigned.get(req)
+    if (ip !== undefined) return normalizeIp(ip)
+  }
+  if (trustedHeaders !== null) {
+    const hdr = trustedHeaders.get(req)
+    if (hdr !== undefined) {
+      const value = req.headers.get(hdr)?.trim()
+      if (value) return normalizeIp(value)
+    }
+  }
+  if (socketSources !== null) {
+    const addr = socketSources.get(req)?.remoteAddress
+    if (addr) return normalizeIp(addr)
+  }
+  const ip = currentIpServer?.requestIP(req)?.address
   return ip ? normalizeIp(ip) : null
 }
 

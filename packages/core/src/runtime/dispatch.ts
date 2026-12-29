@@ -6,6 +6,7 @@
 import {
   coerce,
   errorResponse,
+  initJson200,
   initSecureJson200,
   initSecureText200,
   initText200,
@@ -18,6 +19,7 @@ import {
   secureJsonInitForStatus,
 } from "../http/response.ts"
 import { parseQueryFromRawUrl, urlHasQueryKey } from "../http/url.ts"
+import { makeJsonResponse, makeTextResponse, readEnv } from "@hyper/core/platform"
 import {
   SchemaValidationError,
   type StandardSchemaV1Props,
@@ -47,6 +49,7 @@ import {
   toAppContext,
 } from "../types.ts"
 import { RequestContext, getRequestContextOverride, hasContextOverrides } from "./context.ts"
+import type { FastFetchFn } from "./fetch-compiler.ts"
 import { type BootedState, type CompiledHooks, runHookChain } from "./plugins.ts"
 
 export interface RuntimeConfig {
@@ -66,7 +69,7 @@ export function createRuntimeConfig(
   s: SecurityDefaults,
   hooks: CompiledHooks,
   formatError: ErrorFormatter | undefined,
-  nodeEnv: string | undefined = process.env.NODE_ENV,
+  nodeEnv: string | undefined = readEnv("NODE_ENV"),
   trackDeferred?: (p: Promise<void>) => void,
 ): RuntimeConfig {
   const emitHsts = s.headers && s.hstsEnv !== false && (nodeEnv ?? "development") === s.hstsEnv
@@ -99,6 +102,8 @@ export interface PreparedRoute {
   readonly headers: Record<string, string> | null
   readonly queryStandard: StandardSchemaV1Props<unknown, unknown> | null
   readonly bodyStandard: StandardSchemaV1Props<unknown, unknown> | null
+  /** Lazily pre-compiled monomorphic zero-`RequestContext` dispatcher for `app.fetch()`. */
+  fastFetch: FastFetchFn | null | undefined
 }
 
 export function prepareRoute(route: Route, security: SecurityDefaults): PreparedRoute {
@@ -123,6 +128,7 @@ export function prepareRoute(route: Route, security: SecurityDefaults): Prepared
     headers: route.meta.headers ?? null,
     queryStandard: route.query ? route.query["~standard"] : null,
     bodyStandard: route.body ? route.body["~standard"] : null,
+    fastFetch: undefined,
   }
 }
 
@@ -141,21 +147,23 @@ function tryFastOutput(
     if (hasSideEffects) {
       const base = rt.useHeaders ? prebakedSecureTextHeaders(emitHsts) : prebakedTextHeaders()
       const headers = ictx.takeHeadersForResponse(base)
-      if (headers !== null) return new Response(v, { headers })
+      if (headers !== null) return makeTextResponse(v, { headers })
     }
     return rt.useHeaders
-      ? new Response(v, initSecureText200(emitHsts))
+      ? makeTextResponse(v, initSecureText200(emitHsts))
       : socketFramed
-        ? new Response(v)
-        : new Response(v, initText200())
+        ? makeTextResponse(v, {})
+        : makeTextResponse(v, initText200())
   }
   if (v !== null && typeof v === "object" && isPlainJsonValue(v)) {
     if (hasSideEffects) {
       const base = rt.useHeaders ? prebakedSecureJsonHeaders(emitHsts) : prebakedJsonHeaders()
       const headers = ictx.takeHeadersForResponse(base)
-      if (headers !== null) return Response.json(v, { headers })
+      if (headers !== null) return makeJsonResponse(v, { headers })
     }
-    return rt.useHeaders ? Response.json(v, initSecureJson200(emitHsts)) : Response.json(v)
+    return rt.useHeaders
+      ? makeJsonResponse(v, initSecureJson200(emitHsts))
+      : makeJsonResponse(v, initJson200(), true)
   }
   return null
 }

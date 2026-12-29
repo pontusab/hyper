@@ -3,7 +3,8 @@
  * `AsyncLocalStorage` scoping (`defineEnv`, `useEnv`, `withEnv`).
  */
 
-import { AsyncLocalStorage } from "node:async_hooks"
+import { createAsyncStore, readAllEnv } from "@hyper/core/platform"
+import type { AsyncStoreLike } from "../platform/types.ts"
 import type { EnvBootResult, HyperPlugin } from "../runtime/plugins.ts"
 import { HyperError } from "../security/error.ts"
 import {
@@ -30,7 +31,21 @@ export interface EnvConfigLike {
 /** Internal plugin name reserved for `defineEnv()` so `testApp()` can override env sources. */
 export const ENV_PLUGIN_NAME = "@hyper/core:env" as const
 
-let envStorage: AsyncLocalStorage<Record<string, unknown>> | null = null
+let envStorage: AsyncStoreLike<Record<string, unknown>> | null = null
+
+function getEnvStorage(): AsyncStoreLike<Record<string, unknown>> {
+  if (envStorage !== null) return envStorage
+  const store = createAsyncStore<Record<string, unknown>>()
+  if (store === null) {
+    throw new HyperError({
+      status: 500,
+      message: "AsyncLocalStorage is not available in this runtime.",
+      why: "`defineEnv()` / `useEnv()` require `AsyncLocalStorage` (node:async_hooks), which is unavailable on bare Web Standards runtimes.",
+      fix: "On Cloudflare Workers, either enable `nodejs_compat` in wrangler.toml or use `cloudflare.env(schema)` / `ctx.cf.env` from `@hyper/core/cloudflare`.",
+    })
+  }
+  return (envStorage = store)
+}
 
 /** Retrieve the parsed environment for the active request scope. */
 export function useEnv<T = Record<string, unknown>>(): T {
@@ -52,7 +67,7 @@ export function currentEnv(): Record<string, unknown> {
 }
 
 export function withEnv<T>(env: Record<string, unknown>, fn: () => T): T {
-  return (envStorage ??= new AsyncLocalStorage()).run(env, fn)
+  return getEnvStorage().run(env, fn)
 }
 
 /**
@@ -98,7 +113,7 @@ function redactValue(message: string, value: string | undefined): string {
 
 function parseEnvSyncOrAsync(
   layers: readonly StandardSchemaV1[],
-  source: Record<string, string | undefined> = process.env,
+  source: Record<string, string | undefined> = readAllEnv(),
 ): Record<string, unknown> | Promise<Record<string, unknown>> {
   if (layers.length === 0) return { ...source }
   const out: Record<string, unknown> = {}
@@ -142,7 +157,7 @@ function parseEnvSyncOrAsync(
 /** Parse layered env schemas against `source` once at boot; throws `EnvParseError` on failure. */
 export async function parseEnv(
   layers: readonly StandardSchemaV1[],
-  source: Record<string, string | undefined> = process.env,
+  source: Record<string, string | undefined> = readAllEnv(),
 ): Promise<Record<string, unknown>> {
   return parseEnvSyncOrAsync(layers, source)
 }

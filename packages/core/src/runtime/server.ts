@@ -4,7 +4,7 @@
  */
 
 import type { Server, TLSOptions } from "bun"
-import { largestBodyLimit } from "../adapters/bun.ts"
+import { largestBodyLimit } from "./app.ts"
 import { type WsServerOptions, createBunWebSocketHandler } from "../http/ws.ts"
 import { isThenable } from "../schema/standard.ts"
 import { DEFAULT_SECURITY } from "../security/defaults.ts"

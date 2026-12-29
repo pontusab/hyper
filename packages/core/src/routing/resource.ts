@@ -2,7 +2,7 @@
  * `resource()` — generate a standard CRUD route bundle (`list`, `get`, `create`, `update`, `remove`).
  */
 
-import type { CookieMap } from "bun"
+import type { CookieMapLike } from "../platform/types.ts"
 import type { AppContext, HandlerReturn, HttpMethod } from "../types.ts"
 import { joinPaths, normalizePrefix } from "./paths.ts"
 import { type RouteBuilder, type TypedRoute, route } from "./route.ts"
@@ -12,7 +12,7 @@ type ResourceHandlerFn<P, B> = (args: {
   readonly body: B
   readonly req: Request
   readonly url: URL
-  readonly cookies: () => CookieMap
+  readonly cookies: () => CookieMapLike
   readonly responseHeaders: Headers
   readonly defer: (fn: () => void | Promise<unknown>) => void
   readonly ctx: AppContext & Record<string, any>

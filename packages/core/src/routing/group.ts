@@ -3,7 +3,7 @@
  * and plain-object router trees (`fromPlainRouter()`).
  */
 
-import type { CookieMap } from "bun"
+import type { CookieMapLike } from "../platform/types.ts"
 import { BODY_RUNTIME, collectFormEntries } from "../http/request.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
 import { RequestContext } from "../runtime/context.ts"
@@ -51,8 +51,10 @@ import type {
   InferSchemaInput,
   JoinPath,
   MergeAllRoutes,
+  MergeCtx,
   MergeRoute,
   MergeRouteMaps,
+  MiddlewareCtx,
   MiddlewareErrors,
   MiddlewareListErrors,
   NormalizePrefix,
@@ -61,6 +63,7 @@ import type {
   RouteDef,
   RouteFieldInput,
   RouteMap,
+  RouteOptsCtx,
   RouteOptsErrors,
   RoutesFromRouteArray,
 } from "./route-map.ts"
@@ -167,7 +170,7 @@ type RouteGuardParamsInput<FullPath extends string, GParamsIn, O> = O extends {
 export type GroupVerbHandler<
   FullPath extends string,
   Opts extends RouteOpts | undefined,
-  Ctx extends AppContext,
+  Ctx extends object,
   Guard extends GroupGuardTypes,
   Out extends HandlerReturn = HandlerReturn,
 > = (
@@ -176,12 +179,12 @@ export type GroupVerbHandler<
     RouteGuardField<Guard["query"], Opts, "query">,
     RouteGuardBody<Opts>,
     RouteGuardField<Guard["headers"], Opts, "headers">,
-    Ctx
+    MergeCtx<Ctx, RouteOptsCtx<Opts>>
   >,
 ) => Promise<Out> | Out
 
 type WithGroupVerb<
-  Ctx extends AppContext,
+  Ctx extends object,
   Guard extends GroupGuardTypes,
   GuardIn extends GroupGuardTypes,
   Routes extends RouteMap,
@@ -214,7 +217,7 @@ type WithGroupVerb<
 >
 
 type WithGroupStaticVerb<
-  Ctx extends AppContext,
+  Ctx extends object,
   Guard extends GroupGuardTypes,
   GuardIn extends GroupGuardTypes,
   Routes extends RouteMap,
@@ -241,7 +244,7 @@ type WithGroupStaticVerb<
 >
 
 type WithGroupAllVerbs<
-  Ctx extends AppContext,
+  Ctx extends object,
   Guard extends GroupGuardTypes,
   GuardIn extends GroupGuardTypes,
   Routes extends RouteMap,
@@ -272,7 +275,7 @@ type WithGroupAllVerbs<
 >
 
 type WithGroupAllStaticVerbs<
-  Ctx extends AppContext,
+  Ctx extends object,
   Guard extends GroupGuardTypes,
   GuardIn extends GroupGuardTypes,
   Routes extends RouteMap,
@@ -346,7 +349,7 @@ interface LazyEntry {
 }
 
 export class GroupBuilder<
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
   Guard extends GroupGuardTypes = GroupGuardTypes,
   GuardIn extends GroupGuardTypes = GroupGuardTypes,
   Routes extends RouteMap = {},
@@ -397,7 +400,7 @@ export class GroupBuilder<
   use<Mw extends Middleware>(
     mw: Mw,
   ): GroupBuilder<
-    Ctx,
+    MergeCtx<Ctx, MiddlewareCtx<Mw>>,
     AddGuardError<Guard, MiddlewareErrors<Mw>>,
     AddGuardError<GuardIn, MiddlewareErrors<Mw>>,
     AttachErrorsToRouteMap<Routes, MiddlewareErrors<Mw>>,
@@ -407,7 +410,7 @@ export class GroupBuilder<
     for (const e of this.#entries) e.middleware.push(mw)
     for (const l of this.#lazyEntries) l.middleware.push(mw)
     return this as unknown as GroupBuilder<
-      Ctx,
+      MergeCtx<Ctx, MiddlewareCtx<Mw>>,
       AddGuardError<Guard, MiddlewareErrors<Mw>>,
       AddGuardError<GuardIn, MiddlewareErrors<Mw>>,
       AttachErrorsToRouteMap<Routes, MiddlewareErrors<Mw>>,
@@ -424,7 +427,7 @@ export class GroupBuilder<
       readonly params: MergeParams<PathParams<Prefix>, Guard["params"]>
       readonly query: Guard["query"]
       readonly headers: Guard["headers"]
-      readonly cookies: () => CookieMap
+      readonly cookies: () => CookieMapLike
       readonly responseHeaders: Headers
       readonly defer: (fn: () => void | Promise<unknown>) => void
     }) => A | Promise<A>,
@@ -442,10 +445,24 @@ export class GroupBuilder<
    */
   guard<const O extends GroupGuardOptions>(
     opts: O,
-  ): GroupBuilder<Ctx, NextGuard<Guard, O>, NextGuardIn<GuardIn, O>, Routes, Prefix>
+  ): GroupBuilder<
+    MergeCtx<Ctx, RouteOptsCtx<O>>,
+    NextGuard<Guard, O>,
+    NextGuardIn<GuardIn, O>,
+    Routes,
+    Prefix
+  >
   guard<const O extends GroupGuardOptions, Out extends GroupBuilderLike<RouteMap> | void = void>(
     opts: O,
-    fn: (g: GroupBuilder<Ctx, NextGuard<Guard, O>, NextGuardIn<GuardIn, O>, {}, Prefix>) => Out,
+    fn: (
+      g: GroupBuilder<
+        MergeCtx<Ctx, RouteOptsCtx<O>>,
+        NextGuard<Guard, O>,
+        NextGuardIn<GuardIn, O>,
+        {},
+        Prefix
+      >,
+    ) => Out,
   ): GroupBuilder<
     Ctx,
     Guard,

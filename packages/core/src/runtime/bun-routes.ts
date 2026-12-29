@@ -5,13 +5,9 @@
 
 import { currentIpServer, trackServer } from "../http/client-ip.ts"
 import { initSecureJson200, initSecureText200, isPlainJsonValue } from "../http/response.ts"
-import { isHttpsUrl, parseQueryFromRawUrl } from "../http/url.ts"
-import {
-  applyDefaultHeadersDirect,
-  applyHeaderOverrides,
-  stripServerHeader,
-} from "../security/defaults.ts"
-import type { AppContext, BunRouteHandler, BunRoutes, HandlerReturn, HttpMethod } from "../types.ts"
+import { isHttpsUrl } from "../http/url.ts"
+import { stripServerHeader } from "../security/defaults.ts"
+import type { AppContext, BunRouteHandler, BunRoutes, HttpMethod } from "../types.ts"
 import { RequestContext } from "./context.ts"
 import {
   type PreparedRoute,
@@ -21,13 +17,11 @@ import {
   handleErrorSync,
   rejectOverrideIfNeeded,
 } from "./dispatch.ts"
+import { compilePureRunner, prepareStaticResponse } from "./fetch-compiler.ts"
 import {
   HANDLER_BODY,
   HANDLER_PARAMS,
-  HANDLER_QUERY,
-  HANDLER_ZERO_ARG,
   type HandlerShapeMask,
-  type PureHandlerInput,
   classifyHandler,
 } from "./handler-shape.ts"
 import { type BootedState, applyOnResponse } from "./plugins.ts"
@@ -79,38 +73,9 @@ function compileDirectHandler(
     const shape = classifyHandler(fn)
     if (isDirectPureEligible(rt, cr, shape)) {
       const needParams = isParam && (shape & HANDLER_PARAMS) !== 0
-      const needQuery = (shape & HANDLER_QUERY) !== 0
-      const call0 = fn as () => HandlerReturn | Promise<HandlerReturn>
-      const callPure = fn as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
-      const fastAsync = cr.timeoutMs === 0 && rt.formatError === undefined
-      const finishSync = (v: HandlerReturn): Response | Promise<Response> => {
-        if (typeof v === "string") return useHeaders ? new Response(v, textInit) : new Response(v)
-        if (v !== null && typeof v === "object") {
-          if (isPlainJsonValue(v)) return useHeaders ? Response.json(v, jsonInit) : Response.json(v)
-          if (v instanceof Response && !useHeaders) return stripServerHeader(v)
-        }
-        return finishOutput(v, false, rt, cr)
-      }
-      const onAsyncErr = (e: unknown): Response => handleErrorSync(e, false, rt, false)
-      return (req) => {
-        try {
-          let out: HandlerReturn | Promise<HandlerReturn>
-          if (shape === HANDLER_ZERO_ARG) {
-            out = call0()
-          } else {
-            const params = needParams ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
-            out = callPure(
-              needQuery ? { params, query: parseQueryFromRawUrl(req.url), req } : { params, req },
-            )
-          }
-          if (fastAsync) {
-            return out instanceof Promise ? out.then(finishSync, onAsyncErr) : finishSync(out)
-          }
-          return finishOutput(out, false, rt, cr, req)
-        } catch (e) {
-          return handleErrorSync(e, false, rt, false, req)
-        }
-      }
+      const runPure = compilePureRunner(cr, rt, shape, needParams)
+      return (req) =>
+        runPure(req, needParams ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS, false)
     }
     return (req, server) => {
       if (server !== currentIpServer && server !== undefined) trackServer(server)
@@ -316,17 +281,4 @@ export function buildBunRoutes(
     map[path] = methodMap
   }
   return map
-}
-
-function prepareStaticResponse(
-  res: Response,
-  useHeaders: boolean,
-  overrides: Readonly<Record<string, string>> | null,
-): Response {
-  if (!useHeaders) {
-    // Never mutate the caller's Response: clone only when there is work to do.
-    if (overrides === null) return res.headers.has("server") ? stripServerHeader(res.clone()) : res
-    return applyHeaderOverrides(res.clone(), overrides)
-  }
-  return applyDefaultHeadersDirect(res.clone(), false, false, overrides ?? undefined)
 }

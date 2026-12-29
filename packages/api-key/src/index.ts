@@ -122,18 +122,21 @@ export function apiKey(
   config: ApiKeyConfig & { readonly scopes: readonly string[] },
 ): TypedMiddleware<
   | TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
-  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>
+  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>,
+  { readonly apiKey: ApiKeyInfo }
 >
 export function apiKey(
   config: ApiKeyConfig,
 ): TypedMiddleware<
-  TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
+  TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>,
+  { readonly apiKey: ApiKeyInfo }
 >
 export function apiKey(
   config: ApiKeyConfig,
 ): TypedMiddleware<
   | TypedResponse<401, HyperErrorPayload<401, "missing_api_key" | "invalid_api_key">>
-  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>
+  | TypedResponse<403, HyperErrorPayload<403, "insufficient_scope">>,
+  { readonly apiKey: ApiKeyInfo }
 > {
   if (config.keys === undefined && config.verify === undefined) {
     throw new Error(

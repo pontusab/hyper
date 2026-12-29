@@ -56,6 +56,34 @@ export default new Hyper()
 - **`ctx.defer(fn)`**: schedule non-blocking post-response tasks (audit logs, webhooks, metrics) in FIFO order with per-task error isolation, a 64-task cap per request, and automatic draining on `dispose()` / `close()` / `SIGTERM`.
 - **Schema-validated `multipart/form-data` & URL-encoded forms**: routes with a `{ body }` Standard Schema automatically coerce `multipart/form-data` (and collect repeated keys into arrays for both multipart and `application/x-www-form-urlencoded`), rejecting prototype-chain keys and payloads exceeding `DEFAULT_MAX_FORM_FIELDS` (`1_000`). Untyped routes still receive raw `FormData`.
 - **Typed `group().guard()` & `.derive()`**: attach shared `params`/`query`/`headers` schemas and middleware either fluently or inside a scoped `.guard(opts, (g) => ...)` callback; guard schemas compose fail-closed with per-route schemas.
+- **Typed middleware context narrowing (`TypedMiddleware<Errs, AddedCtx>`)**: middleware that populates `ctx` (built-ins like `authJwt()`, `apiKey()`, `basicAuth()`, `session()`, `webhook()`, or custom `TypedMiddleware<Errs, AddedCtx>` factories) automatically narrows `ctx` inside downstream handlers across per-route `{ use: [...] }`, `app.use(mw)`, `group().guard({ use: [...] })`, `route.<verb>().use(mw)`, `.ws({ use: [...] })`, and `@hyper/effect` — with zero runtime overhead and without leaking past scoped `.guard()` callbacks or falsely widening `.derive()`.
+
+```ts title="src/typed-middleware.ts"
+import { Hyper, type TypedMiddleware, type TypedResponse, group } from "@hyper/core"
+
+interface Tenant {
+  readonly id: string
+  readonly plan: "free" | "pro"
+}
+
+function requireTenant(): TypedMiddleware<
+  TypedResponse<401, { readonly error: "missing_tenant" }>,
+  { readonly tenant: Tenant }
+> {
+  return async ({ ctx, next }) => {
+    ;(ctx as { tenant?: Tenant }).tenant = { id: "t_1", plan: "pro" }
+    return next()
+  }
+}
+
+const billing = group("/billing").guard({ use: [requireTenant()] }, (scoped) =>
+  scoped.get("/plan", ({ ctx }) => ({ tenantId: ctx.tenant.id, plan: ctx.tenant.plan })),
+)
+
+export default new Hyper()
+  .use(billing)
+  .get("/tenant", { use: [requireTenant()] }, ({ ctx }) => ({ plan: ctx.tenant.plan }))
+```
 
 ```ts title="src/uploads.ts"
 import { group, hyper } from "@hyper/core"
@@ -96,3 +124,57 @@ export default new Hyper({ security: STRICT_SECURITY })
 ```
 
 Mounted handlers run through Hyper's middleware, `rawBody` size limits, error sanitization, `STRICT_SECURITY` headers, `server` header stripping, and verified `clientIp()` propagation across both `app.fetch()` and `.listen()`. Prefix stripping is on by default (`stripPrefix: false` keeps the original path).
+
+## Cloudflare Workers (`@hyper/core/cloudflare`)
+
+`@hyper/core` runs on Cloudflare Workers without `nodejs_compat`. Use `@hyper/core/cloudflare` for typed per-request Worker bindings (`D1`, `KV`, `R2`, `Queues`, secrets), validated `env` bindings, `defer()` wired to `executionCtx.waitUntil()`, and `CF-Connecting-IP` support in `clientIp()`:
+
+```ts title="src/worker.ts"
+import { Hyper, clientIp } from "@hyper/core"
+import { cloudflare } from "@hyper/core/cloudflare"
+import * as v from "valibot"
+
+interface WorkerBindings {
+  readonly STAGE: string
+  readonly API_SECRET: string
+}
+
+const envSchema = v.object({
+  STAGE: v.string(),
+  API_SECRET: v.string(),
+})
+
+const api = new Hyper()
+  .use(cloudflare.bindings<WorkerBindings>())
+  .use(cloudflare.env(envSchema, { secrets: ["API_SECRET"] }))
+  .get("/users/:id", ({ params, req, ctx, defer }) => {
+    defer(() => console.log("served", params.id, ctx.cfEnv.STAGE))
+    return {
+      id: params.id,
+      stage: ctx.cfEnv.STAGE,
+      ip: clientIp(req),
+    }
+  })
+
+export default cloudflare.serve(api)
+```
+
+## Node.js (`@hyper/core/node`)
+
+Use `@hyper/core/node` to serve a Hyper app on Node.js (v22+) with socket-level `clientIp()`, streaming and SSE support, graceful `SIGTERM`/`SIGINT` draining, and `await using` disposal:
+
+```ts title="src/server.ts"
+import { Hyper, clientIp } from "@hyper/core"
+import { node } from "@hyper/core/node"
+
+const api = new Hyper()
+  .get("/ping", () => "pong")
+  .get("/whoami", ({ req }) => ({ ip: clientIp(req) }))
+
+const server = await node.serve(api, { port: 3000 })
+// Or attach to an existing node:http / node:https server:
+// const listener = node.createListener(api)
+void server
+```
+
+For Deno and other Fetch-based runtimes, pass `app.fetch` directly (for example `Deno.serve(api.fetch)`).

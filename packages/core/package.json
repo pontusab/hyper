@@ -22,9 +22,25 @@
       "types": "./src/index.ts",
       "import": "./src/index.ts"
     },
+    "./platform": {
+      "types": "./src/platform/web.ts",
+      "bun": "./src/platform/bun.ts",
+      "workerd": "./src/platform/web.ts",
+      "worker": "./src/platform/web.ts",
+      "node": "./src/platform/node.ts",
+      "default": "./src/platform/web.ts"
+    },
     "./bun": {
       "types": "./src/adapters/bun.ts",
       "import": "./src/adapters/bun.ts"
+    },
+    "./cloudflare": {
+      "types": "./src/adapters/cloudflare.ts",
+      "import": "./src/adapters/cloudflare.ts"
+    },
+    "./node": {
+      "types": "./src/adapters/node.ts",
+      "import": "./src/adapters/node.ts"
     },
     "./inspect": {
       "types": "./src/tooling/inspect.ts",

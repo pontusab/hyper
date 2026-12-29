@@ -3,9 +3,10 @@
  * and counter-gated per-request `ctx` overrides for in-process `invoke()`.
  */
 
-import type { CookieMap } from "bun"
 import { copyHeadersSafe } from "../http/response.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
+import { createCookieMap } from "@hyper/core/platform"
+import type { CookieMapLike } from "../platform/types.ts"
 import { withMutableHeaders } from "../security/defaults.ts"
 import { type AppContext, type InternalHandlerCtx, toAppContext } from "../types.ts"
 import { EMPTY_APP_CTX } from "./plugins.ts"
@@ -20,7 +21,7 @@ interface LazyRequestExtras {
   headers: unknown
   hasHeaders: boolean
   responseHeaders: Headers | null
-  cookies: CookieMap | null
+  cookies: CookieMapLike | null
   deferred: DeferredTask[] | null
   deferredFlushed: boolean
   deferFn: ((fn: DeferredTask) => void) | null
@@ -29,9 +30,22 @@ interface LazyRequestExtras {
 const QUERY_UNSET: unknown = {}
 const FINALIZED: unique symbol = Symbol()
 
+export type DeferredTracker =
+  ((p: Promise<void>) => void) | { waitUntil(p: Promise<unknown>): void }
+
 // Counter fast-path avoids any WeakMap lookup on normal production traffic.
 let activeContextOverrides = 0
 let contextOverrides: WeakMap<Request, AppContext> | null = null
+let deferredTrackers: WeakMap<Request, DeferredTracker> | null = null
+
+/**
+ * Attach a per-request deferred-task tracker (such as Cloudflare Workers'
+ * `executionCtx`, passed directly with zero closure allocation).
+ * Remains `null` with zero hot-path overhead when unused.
+ */
+export function setDeferredTracker(req: Request, track: DeferredTracker): void {
+  ;(deferredTrackers ??= new WeakMap()).set(req, track)
+}
 
 export function hasContextOverrides(): boolean {
   return activeContextOverrides > 0
@@ -168,10 +182,10 @@ export class RequestContext implements InternalHandlerCtx {
     return (this.#ensureExtra().responseHeaders ??= new Headers())
   }
 
-  get cookies(): () => CookieMap {
+  get cookies(): () => CookieMapLike {
     return () => {
       const e = this.#ensureExtra()
-      return (e.cookies ??= new Bun.CookieMap(this.req.headers.get("cookie") ?? ""))
+      return (e.cookies ??= createCookieMap(this.req.headers.get("cookie") ?? ""))
     }
   }
 
@@ -232,6 +246,11 @@ export class RequestContext implements InternalHandlerCtx {
         }
       }
     })
+    const reqTracker = deferredTrackers !== null ? deferredTrackers.get(this.req) : undefined
+    if (reqTracker !== undefined) {
+      if (typeof reqTracker === "function") reqTracker(run)
+      else reqTracker.waitUntil(run)
+    }
     track?.(run)
   }
 

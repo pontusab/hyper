@@ -33,6 +33,8 @@ Middleware protects the routes registered **after** it, so put public routes suc
 
 Pass `loadUser(payload)` to look up the user behind the token. Returning `null` or `undefined` rejects the request with `401 unknown_user`, so tokens of deleted users stop working.
 
+`authJwt()` returns a `TypedMiddleware` that automatically narrows `ctx.user` and `ctx.jwt` on protected routes (per-route `{ use: [...] }`, `app.use(...)`, `group().guard({ use: [...] })`, `route.<verb>().use(...)`, and `.ws({ use: [...] })`). When `loadUser` is supplied, `ctx.user` is inferred directly from its non-falsy return type with no `declare module` boilerplate required.
+
 ## Public keys and JWKS
 
 Use one of these instead of `secret` when someone else signs the tokens:

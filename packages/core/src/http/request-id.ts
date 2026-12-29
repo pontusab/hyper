@@ -6,6 +6,8 @@
  * `@hyper/context-storage`) share one ID cleanly.
  */
 
+import { generateRequestId as platformGenerateRequestId } from "@hyper/core/platform"
+
 let requestIds: WeakMap<object, string> | null = null
 
 const MAX_REQUEST_ID_LENGTH = 128
@@ -20,11 +22,9 @@ export function isSafeRequestId(value: string): boolean {
   return true
 }
 
-/** Generate a sortable UUIDv7 (falling back to `crypto.randomUUID()`). */
+/** Generate a sortable UUIDv7 on Bun or RFC 4122 UUIDv4 on Web Standards runtimes. */
 export function generateRequestId(): string {
-  return typeof Bun !== "undefined" && typeof Bun.randomUUIDv7 === "function"
-    ? Bun.randomUUIDv7()
-    : crypto.randomUUID()
+  return platformGenerateRequestId()
 }
 
 /** Return the validated incoming `X-Request-Id` header or generate a fresh ID. */

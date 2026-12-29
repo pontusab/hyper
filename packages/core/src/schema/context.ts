@@ -10,7 +10,7 @@ export type DecorateFactory<Env = unknown, Added = unknown> = (env: Env) => Adde
 
 export type DeriveFactory<
   Env = unknown,
-  CtxIn extends AppContext = AppContext,
+  CtxIn extends object = AppContext,
   Added = unknown,
 > = (args: {
   readonly ctx: CtxIn
@@ -41,7 +41,7 @@ export function decorate<Env = unknown, Added extends object = object>(
  */
 export function derive<
   Env = unknown,
-  CtxIn extends AppContext = AppContext,
+  CtxIn extends object = AppContext,
   Added extends object = object,
 >(factory: DeriveFactory<Env, CtxIn, Added>): HyperPlugin {
   return {

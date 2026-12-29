@@ -6,6 +6,7 @@
  * neutral and a headers-off app never allocates or strips them.
  */
 
+import { makeJsonResponse, makeTextResponse } from "@hyper/core/platform"
 import { DEFAULT_RESPONSE_HEADERS, HSTS_HEADER_VALUE } from "../security/defaults.ts"
 import { HyperError } from "../security/error.ts"
 import type { BunFileLike, HandlerReturn } from "../types.ts"
@@ -82,7 +83,7 @@ export interface TypedResponse<S extends number, B> extends Response {
 
 export function ok<B>(body: B, init?: ResponseInit): TypedResponse<200, B> {
   if (!init && body !== null && body !== undefined) {
-    return Response.json(body)
+    return makeJsonResponse(body, initJson200(), true) as TypedResponse<200, B>
   }
   return jsonResponse<200, B>(200, body, init)
 }
@@ -168,26 +169,26 @@ export function tooManyRequests<B extends { code?: string } | undefined = undefi
 }
 
 export function text(body: string, init?: ResponseInit): Response {
-  if (!init) return new Response(body, initText200())
+  if (!init) return makeTextResponse(body, initText200())
   if (init.headers === undefined) {
-    return new Response(body, {
+    return makeTextResponse(body, {
       ...init,
       status: init.status ?? 200,
       headers: prebakedTextHeaders(),
     })
   }
   const headers = mergeHeadersFromPrebaked(prebakedTextHeaders(), init.headers)
-  return new Response(body, { ...init, status: init.status ?? 200, headers })
+  return makeTextResponse(body, { ...init, status: init.status ?? 200, headers })
 }
 
 export function html(body: string, init?: ResponseInit): Response {
   htmlHeaders ??= new Headers({ "content-type": "text/html; charset=utf-8" })
-  if (!init) return new Response(body, (html200 ??= { headers: htmlHeaders }))
+  if (!init) return makeTextResponse(body, (html200 ??= { headers: htmlHeaders }))
   if (init.headers === undefined) {
-    return new Response(body, { ...init, status: init.status ?? 200, headers: htmlHeaders })
+    return makeTextResponse(body, { ...init, status: init.status ?? 200, headers: htmlHeaders })
   }
   const headers = mergeHeadersFromPrebaked(htmlHeaders, init.headers)
-  return new Response(body, { ...init, status: init.status ?? 200, headers })
+  return makeTextResponse(body, { ...init, status: init.status ?? 200, headers })
 }
 
 export interface SseEvent<T = string> {
@@ -356,13 +357,20 @@ export function jsonResponse<S extends number = number, B = unknown>(
     const headers = mergeHeadersFromPrebaked(new Headers(), init.headers)
     return new Response(null, { ...init, status, headers })
   }
-  if (!init)
-    return status === 200 ? Response.json(body) : Response.json(body, jsonInitForStatus(status))
+  if (!init) {
+    return status === 200
+      ? (makeJsonResponse(body, initJson200(), true) as TypedResponse<S, B>)
+      : (makeJsonResponse(body, jsonInitForStatus(status)) as TypedResponse<S, B>)
+  }
   if (init.headers === undefined) {
-    return Response.json(body, { ...init, status, headers: prebakedJsonHeaders() })
+    return makeJsonResponse(body, {
+      ...init,
+      status,
+      headers: prebakedJsonHeaders(),
+    }) as TypedResponse<S, B>
   }
   const headers = mergeHeadersFromPrebaked(prebakedJsonHeaders(), init.headers)
-  return Response.json(body, { ...init, status, headers })
+  return makeJsonResponse(body, { ...init, status, headers }) as TypedResponse<S, B>
 }
 
 /** Copy headers from `from` into `to`, stripping `server` and preserving multi-value `Set-Cookie`. */
@@ -420,7 +428,7 @@ export function isPlainJsonValue(out: object): boolean {
 /** Coerce a handler return value into an HTTP `Response`. */
 export function coerce(value: HandlerReturn): Response {
   if (typeof value === "string") {
-    return new Response(value, initText200())
+    return makeTextResponse(value, initText200())
   }
   if (value === undefined || value === null) {
     return new Response(null, INIT_NO_CONTENT_204_MINIMAL)
@@ -439,9 +447,9 @@ export function coerce(value: HandlerReturn): Response {
       }
     }
   }
-  return Response.json(value)
+  return makeJsonResponse(value, initJson200(), true)
 }
 
 export function errorResponse(err: HyperError): Response {
-  return Response.json(err.toJSON(), jsonInitForStatus(err.status))
+  return makeJsonResponse(err.toJSON(), jsonInitForStatus(err.status))
 }

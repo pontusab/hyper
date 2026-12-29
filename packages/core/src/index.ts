@@ -79,10 +79,15 @@ export {
 } from "./routing/hyper.ts"
 export type {
   AttachErrorsToRouteMap,
+  MergeCtx,
+  MergeMwCtx,
   MergeRespMaps,
+  MiddlewareCtx,
   MiddlewareErrors,
+  MiddlewareListCtx,
   MiddlewareListErrors,
   ResolveRouteOutput,
+  RouteOptsCtx,
   RouteOptsErrors,
 } from "./routing/route-map.ts"
 export { unwrapComposedSchemas } from "./routing/group-guard.ts"
@@ -113,6 +118,23 @@ export {
   type ResourceMethod,
   type ResourceOptions,
 } from "./routing/resource.ts"
+
+export { platform } from "@hyper/core/platform"
+export { WebCookieMap } from "./platform/cookies.ts"
+export type {
+  AsyncStoreLike,
+  CookieDeleteOptions,
+  CookieInit,
+  CookieMapLike,
+  CookieSameSite,
+  CookieSetOptions,
+  PlatformDriver,
+} from "./platform/types.ts"
+export {
+  type DeferredTask,
+  MAX_DEFERRED_PER_REQUEST,
+  setDeferredTracker,
+} from "./runtime/context.ts"
 
 // HTTP Primitives
 export {
