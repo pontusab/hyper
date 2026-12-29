@@ -180,7 +180,7 @@ export function buildConformanceApp(): ConformanceAppHandle {
       return {
         clonedBytes,
         directBytes,
-        sameRoot: originalRequest(req) === seenRootReq,
+        sameRoot: seenRootReq !== null && originalRequest(req) === seenRootReq,
       }
     })
     .post("/raw-formdata", { rawBody: true, bodyLimitBytes: 2048 }, async ({ req }) => {

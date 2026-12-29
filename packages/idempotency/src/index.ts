@@ -202,9 +202,16 @@ function base64ToBytes(encoded: string): Uint8Array<ArrayBuffer> {
   return out
 }
 
+let utf8FatalDecoder: TextDecoder | null = null
+
 function encodeBody(bytes: Uint8Array): { body: string; encoding?: "base64" } {
   try {
-    return { body: new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes) }
+    return {
+      body: (utf8FatalDecoder ??= new TextDecoder("utf-8", {
+        fatal: true,
+        ignoreBOM: true,
+      })).decode(bytes),
+    }
   } catch {
     return { body: bytesToBase64(bytes), encoding: "base64" }
   }

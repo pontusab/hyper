@@ -62,16 +62,17 @@ export function setDeferredTracker(req: Request, track: DeferredTracker): void {
 }
 
 /** Keep the same invocation's bindings, deferred tracker, and `invoke()` context overrides on a derived request. */
-export function inheritBodyContext(source: Request, limited: Request): void {
+export function inheritBodyContext(source: Request, derived: Request): void {
+  if (source === derived) return
   const root = originalRequests?.get(source) ?? source
-  ;(originalRequests ??= new WeakMap()).set(limited, root)
+  ;(originalRequests ??= new WeakMap()).set(derived, root)
   const extras = getRequestContextExtras(source)
-  if (extras !== undefined) setRequestContextExtras(limited, extras)
+  if (extras !== undefined) setRequestContextExtras(derived, extras)
   const tracker = deferredTrackers?.get(source)
-  if (tracker !== undefined) setDeferredTracker(limited, tracker)
+  if (tracker !== undefined) setDeferredTracker(derived, tracker)
   if (activeContextOverrides > 0) {
     const override = contextOverrides?.get(source)
-    if (override !== undefined) contextOverrides!.set(limited, override)
+    if (override !== undefined) contextOverrides!.set(derived, override)
   }
 }
 

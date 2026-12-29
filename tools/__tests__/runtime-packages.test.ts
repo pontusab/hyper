@@ -162,7 +162,7 @@ export async function runStack(): Promise<Record<string, unknown>> {
   const logged: string[] = []
   console.log = (s: string) => { logged.push(s) }
   try {
-    stdoutDrain().write({ ts: "t", level: "info", msg: "cf-ok" } as never)
+    stdoutDrain().write({ ts: "t", level: "info", msg: "cf-ok" })
   } finally {
     console.log = origLog
   }
@@ -271,27 +271,36 @@ import { rateLimit } from ${pkgEntry("rate-limit")}
 import { session } from ${pkgEntry("session")}
 import { timingPlugin } from ${pkgEntry("timing")}
 import { webhook } from ${pkgEntry("webhook")}
-import { workosAuth } from ${pkgEntry("workos")}
+import { workosAuth, type WorkOSAuthenticator } from ${pkgEntry("workos")}
 
 const WEBHOOK_SECRET = "whsec_node_live_test_secret_123456"
 const SESSION_SECRET = "s".repeat(48)
 const mem = memoryDrain()
 let orders = 0
 
-const stubWorkos = {
+type SealedSession = ReturnType<WorkOSAuthenticator["userManagement"]["loadSealedSession"]>
+
+const stubWorkos: WorkOSAuthenticator = {
   userManagement: {
-    loadSealedSession({ sessionData }: { sessionData: string }) {
-      return {
+    loadSealedSession({ sessionData }) {
+      const session: Pick<SealedSession, "authenticate" | "refresh"> = {
         async authenticate() {
           if (sessionData === "valid-cookie") {
-            return { authenticated: true as const, user: { id: "usr_wos" }, sessionId: "sess_wos" }
+            return {
+              authenticated: true,
+              user: { id: "usr_wos" },
+              sessionId: "sess_wos",
+            } as Awaited<ReturnType<SealedSession["authenticate"]>>
           }
-          return { authenticated: false as const, reason: "invalid_jwt" as const }
+          return { authenticated: false, reason: "invalid_jwt" } as Awaited<
+            ReturnType<SealedSession["authenticate"]>
+          >
         },
         async refresh() {
-          return { authenticated: false as const }
+          return { authenticated: false } as Awaited<ReturnType<SealedSession["refresh"]>>
         },
       }
+      return session as SealedSession
     },
   },
 }
@@ -303,7 +312,7 @@ const api = new Hyper({ security: { headers: true } })
   .use(health({ checks: { ok: async () => true } }))
   .use(timingPlugin())
   .use(log({ drains: [mem] }))
-  .use(workosAuth(stubWorkos as never, { cookiePassword: "a".repeat(32) }))
+  .use(workosAuth(stubWorkos, { cookiePassword: "a".repeat(32) }))
   .use(webhook({ path: "/hooks/github", provider: "github", secret: WEBHOOK_SECRET }))
   .post(
     "/hooks/github",

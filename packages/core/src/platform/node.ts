@@ -15,6 +15,7 @@ import {
   createNodeJsonResponse,
   createNodeTextResponse,
 } from "./node-response.ts"
+import { deriveWebRequest } from "./request.ts"
 import type { AsyncStoreLike, DeriveRequestOptions, PlatformDriver } from "./types.ts"
 import {
   PAGE_RUNTIME,
@@ -54,32 +55,7 @@ export function makeDerivedRequest(req: Request, opts: DeriveRequestOptions = {}
     }
     return new Request(opts.url ?? req.url, init)
   }
-
-  if (opts.url !== undefined) {
-    if (opts.headers === undefined && opts.body === undefined) {
-      return new Request(opts.url, req)
-    }
-    const init: RequestInit & { duplex?: "half" } = {
-      method: req.method,
-      headers: opts.headers ?? req.headers,
-      signal: req.signal,
-      redirect: req.redirect,
-    }
-    const body = opts.body !== undefined ? opts.body : req.body
-    if (body !== null) {
-      init.body = body
-      init.duplex = "half"
-    }
-    return new Request(opts.url, init)
-  }
-
-  const init: RequestInit & { duplex?: "half" } = {}
-  if (opts.headers !== undefined) init.headers = opts.headers
-  if (opts.body !== undefined) {
-    init.body = opts.body
-    if (opts.body !== null) init.duplex = "half"
-  }
-  return new Request(req, init)
+  return deriveWebRequest(req, opts)
 }
 
 export function makeTextResponse(
