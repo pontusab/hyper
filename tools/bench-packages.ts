@@ -108,6 +108,11 @@ const PACKAGE_META: Readonly<Record<string, PackageMeta>> = {
   // Route-scoped handlers & adapters (zero overhead on unrelated routes)
   auth: { scope: "route", tier: "route", tags: ["0 deps", "route-scoped", "ctx.auth"] },
   billing: { scope: "route", tier: "route", tags: ["0 deps", "checkout/portal", "route-scoped"] },
+  connect: {
+    scope: "route",
+    tier: "route",
+    tags: ["peer: @connectrpc/connect", "Connect + gRPC-Web", "route-scoped"],
+  },
   effect: { scope: "route", tier: "route", tags: ["peer: effect", "route-scoped", "Layers"] },
   health: { scope: "route", tier: "route", tags: ["0 deps", "probe routes", "drain mode"] },
   mcp: { scope: "route", tier: "route", tags: ["route-scoped", "JSON-RPC 2.0", "AOT"] },

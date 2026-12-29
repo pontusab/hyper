@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **`@hyper/connect` (1.0.0, #20):** new component for serving Connect (JSON & Protobuf, unary, GET idempotent queries, and server streaming) and gRPC-Web services alongside REST routes on the same Hyper port — running inside Hyper's full middleware, auth, rate-limit, security-header, and `ctx` pipeline across Bun, Node.js, and Cloudflare Workers, with `getHyperContext()` / `contextValues` bridging, default unary + mid-stream error redaction (`HyperError` → Connect code mapping), bounded `maxBytes` (`413` / `resource_exhausted`), isolated per-shutdown stream aborting, CORS header helpers, and fail-fast HTTP `415` on native `application/grpc` (which requires HTTP/2 trailers unavailable on Fetch `Response`).
+
 ### Fixed
 
 - **`@hyper/core` (#83):**

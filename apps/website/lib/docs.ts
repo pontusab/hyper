@@ -42,6 +42,7 @@ const PACKAGES = [
   "cli",
   "client",
   "compress",
+  "connect",
   "context-storage",
   "cors",
   "create-hyper",
