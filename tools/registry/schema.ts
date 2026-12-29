@@ -36,6 +36,12 @@ export const HYPER_CONFIG_SCHEMA = {
       type: "string",
       description: "Import alias for installed components, or 'relative' for relative imports.",
     },
+    runtime: {
+      type: "string",
+      enum: ["bun", "node", "cloudflare"],
+      description:
+        "Target runtime for copy-in `@hyper/core/platform` resolution. Defaults to 'bun'.",
+    },
     tsx: {
       type: "boolean",
       description: "Whether the project uses TSX/JSX. Reserved for future use.",

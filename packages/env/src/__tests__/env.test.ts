@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test"
 import { Hyper, getSecretPaths, ok, testApp, useEnv } from "@hyper/core"
+import { cloudflare } from "@hyper/core/cloudflare"
 import { log } from "@hyper/log"
 import * as v from "valibot"
 import {
@@ -8,6 +9,7 @@ import {
   createEnv,
   createEnvAsync,
   defineEnvPreset,
+  defineEnvSchema,
   e,
   fly,
   getEnvSecrets,
@@ -587,5 +589,55 @@ describe("@hyper/env audit regressions", () => {
         client: { PUBLIC_TOKEN: e.string() },
       }),
     ).toThrow(/must not start with clientPrefix|cannot be declared in both/)
+  })
+})
+
+describe("defineEnvSchema + e.binding()", () => {
+  test("defineEnvSchema stays lazy, reports secrets, and omits bindings from toEnvExample()", async () => {
+    const appEnv = defineEnvSchema({
+      server: {
+        STAGE: e.enum(["dev", "prod"] as const),
+        API_SECRET: secret(e.string({ minLength: 8 })),
+        KV: e.binding<{ get(key: string): string }>(),
+      },
+    })
+
+    expect(getEnvSecrets(appEnv)).toEqual(["API_SECRET"])
+    const example = await toEnvExample(appEnv)
+    expect(example).toContain("STAGE=")
+    expect(example).toContain("API_SECRET=")
+    expect(example).not.toContain("KV=")
+
+    const parsed = appEnv.parse({
+      STAGE: "prod",
+      API_SECRET: "super-secret",
+      KV: { get: () => "ok" },
+    })
+    expect(parsed.STAGE).toBe("prod")
+    expect(parsed.KV.get("k")).toBe("ok")
+  })
+
+  test("Hyper.env(appEnv) validates Cloudflare Worker env and exposes bindings on ctx.env", async () => {
+    const appEnv = defineEnvSchema({
+      server: {
+        STAGE: e.string(),
+        API_SECRET: secret(e.string({ minLength: 4 })),
+        KV: e.binding<{ get(key: string): string }>(),
+      },
+    })
+
+    const api = new Hyper().env(appEnv).get("/stage", ({ ctx }) => ({
+      stage: ctx.env.STAGE,
+      cached: ctx.env.KV.get("k"),
+    }))
+    const worker = cloudflare.serve(api)
+    const env = {
+      STAGE: "prod",
+      API_SECRET: "s3cr",
+      KV: { get: (key: string) => `val:${key}` },
+    }
+    const res = await worker.fetch(new Request("https://api.example.com/stage"), env)
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ stage: "prod", cached: "val:k" })
   })
 })

@@ -49,7 +49,7 @@ export interface WsEventCtx<
   Params = Record<string, string>,
   Query = unknown,
   Headers = unknown,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > {
   readonly ws: WsSocket
   readonly req: Request
@@ -64,7 +64,7 @@ export interface WsMessageCtx<
   Query = unknown,
   Headers = unknown,
   Msg = string | Buffer,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > extends WsEventCtx<Params, Query, Headers, Ctx> {
   readonly message: Msg
   readonly raw: string | Buffer
@@ -74,7 +74,7 @@ export interface WsCloseCtx<
   Params = Record<string, string>,
   Query = unknown,
   Headers = unknown,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > extends WsEventCtx<Params, Query, Headers, Ctx> {
   readonly code: number
   readonly reason: string
@@ -84,7 +84,7 @@ export interface WsErrorCtx<
   Params = Record<string, string>,
   Query = unknown,
   Headers = unknown,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > extends WsEventCtx<Params, Query, Headers, Ctx> {
   readonly error: unknown
 }
@@ -98,9 +98,10 @@ export interface WsRouteOpts<
   Query = unknown,
   Headers = unknown,
   Msg = string | Buffer,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
   R extends StandardSchemaV1 | undefined = undefined,
   Out = unknown,
+  Use extends readonly Middleware[] | undefined = readonly Middleware[] | undefined,
 > {
   readonly params?: P
   readonly query?: Q
@@ -108,7 +109,7 @@ export interface WsRouteOpts<
   readonly message?: M
   /** Optional server-to-client message schema for typed RPC WebSocket clients (`.subscribe()`). */
   readonly response?: R
-  readonly use?: readonly Middleware[]
+  readonly use?: Use
   readonly meta?: RouteMeta
   /** Trusted browser origins allowed in addition to same-origin, loopback, and non-browser clients. */
   readonly allowedOrigins?: readonly string[]

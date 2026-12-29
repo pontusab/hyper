@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises"
 import { join } from "node:path"
 import robots from "../app/robots"
 import sitemap from "../app/sitemap"
+import { RUNTIME_MARKS, type RuntimeId } from "../lib/runtime-marks"
 import { DESCRIPTION, HOME_TITLE, OG_HERO_VIDEO, pageMetadata } from "../lib/site"
 
 const ROOT = join(import.meta.dir, "..")
@@ -29,9 +30,17 @@ describe("crawling", () => {
 
 describe("metadata", () => {
   test("the homepage metadata uses the hero copy", async () => {
-    const hero = (await readFile(join(ROOT, "components/hero.tsx"), "utf8")).replace(/\s+/g, " ")
-    expect(hero).toContain(`${HOME_TITLE.replace("Hyper — ", "")}.`)
-    expect(hero).toContain(DESCRIPTION)
+    const heroRaw = await readFile(join(ROOT, "components/hero.tsx"), "utf8")
+    const heroText = heroRaw
+      .replace(
+        /<RuntimeMention\s+id="(bun|node|cloudflare)"(?:\s+suffix="([^"]*)")?\s*\/>/g,
+        (_, id: RuntimeId, suffix = "") => `${RUNTIME_MARKS[id].name}${suffix}`,
+      )
+      .replace(/<br[^>]*\/>/g, " ")
+      .replace(/\{" "\}/g, " ")
+      .replace(/\s+/g, " ")
+    expect(heroText).toContain(`${HOME_TITLE.replace("Hyper — ", "")}.`)
+    expect(heroText).toContain(DESCRIPTION)
   })
 
   test("a page's social URL matches its canonical", () => {

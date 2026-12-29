@@ -18,7 +18,9 @@ import {
   type InvokeInput,
   type InvokeResult,
   type ListenOptions,
+  type MergeCtx,
   type Middleware,
+  type MiddlewareCtx,
   type PlainRouter,
   type Route,
   RouteBuilder,
@@ -82,21 +84,21 @@ import type {
 
 type MergeError<E, NewE> = unknown extends NewE ? E : E | NewE
 
-type AfterHandler<Ctx extends AppContext, RProvided, RMissing, E, Ret> = EffectHyper<
+type AfterHandler<Ctx extends object, RProvided, RMissing, E, Ret> = EffectHyper<
   Ctx,
   RProvided,
   RMissing | Exclude<ExtractHandlerRequirements<Ret>, RProvided>,
   E | ExtractHandlerError<Ret>
 >
 
-type AfterEffect<Ctx extends AppContext, RProvided, RMissing, E, EDirect, RDirect> = EffectHyper<
+type AfterEffect<Ctx extends object, RProvided, RMissing, E, EDirect, RDirect> = EffectHyper<
   Ctx,
   RProvided,
   RMissing | Exclude<RDirect, RProvided | HyperRequestServices>,
   E | EDirect
 >
 
-type AfterOptsHandler<Ctx extends AppContext, RProvided, RMissing, E, O, Ret> = EffectHyper<
+type AfterOptsHandler<Ctx extends object, RProvided, RMissing, E, O, Ret> = EffectHyper<
   Ctx,
   RProvided,
   | RMissing
@@ -107,15 +109,7 @@ type AfterOptsHandler<Ctx extends AppContext, RProvided, RMissing, E, O, Ret> = 
   E | ExtractHandlerError<Ret> | RouteMiddlewareErrors<O>
 >
 
-type AfterOptsEffect<
-  Ctx extends AppContext,
-  RProvided,
-  RMissing,
-  E,
-  O,
-  EDirect,
-  RDirect,
-> = EffectHyper<
+type AfterOptsEffect<Ctx extends object, RProvided, RMissing, E, O, EDirect, RDirect> = EffectHyper<
   Ctx,
   RProvided,
   | RMissing
@@ -131,7 +125,7 @@ type AfterOptsEffect<
  * `.build()`, `.listen()`, `.fetch`, `serveEffect()`, and `serverLayer()` enforce `RMissing = never`.
  */
 export class EffectHyper<
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
   RProvided = never,
   RMissing = never,
   E = never,
@@ -502,6 +496,9 @@ export class EffectHyper<
     sub: EffectSubApp<SubMissing, SubE>,
   ): EffectHyper<Ctx, RProvided, RMissing | Exclude<SubMissing, RProvided>, MergeError<E, SubE>>
   use(prefix: string, sub: HyperBuilderLike): this
+  use<Mw extends Middleware>(
+    mw: Mw,
+  ): EffectHyper<MergeCtx<Ctx, MiddlewareCtx<Mw>>, RProvided, RMissing, E>
   use(arg: UseArg): this
   use(arg1: unknown, arg2?: unknown): unknown {
     if (arg2 === undefined && (isEffectMiddleware(arg1) || typeof arg1 === "function")) {

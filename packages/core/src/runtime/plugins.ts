@@ -10,6 +10,11 @@ import { type AppContext, type HyperApp, type Route, toAppContext } from "../typ
 export interface EnvBootResult {
   readonly env: Record<string, unknown>
   readonly wrapScope?: <T>(fn: () => T) => T
+  /** Bind per-request Worker/runtime env onto `ctx.env` before the handler runs. */
+  readonly wrapRequest?: (
+    req: Request,
+    next: () => Response | Promise<Response>,
+  ) => Response | Promise<Response>
 }
 
 export type PluginDeriveFn = (args: {
@@ -28,7 +33,7 @@ export interface HyperPlugin {
   /** Env config metadata retained by `defineEnv()` so `testApp()` can override env sources. */
   readonly envConfig?: EnvConfigLike
   /** Optional boot-time env loader (used by `defineEnv()`). */
-  readonly loadEnv?: () => EnvBootResult | Promise<EnvBootResult>
+  readonly loadEnv?: (req?: Request) => EnvBootResult | Promise<EnvBootResult>
   /** Optional per-request context derivation run before `request.before`. */
   readonly derive?: PluginDeriveFn
   /** Build-time route transform run once before `Bun.serve` handler compilation. */
@@ -109,6 +114,10 @@ export interface BootedState {
   readonly staticCtx: AppContext
   readonly hasStaticCtx: boolean
   readonly wrapScope?: <T>(fn: () => T) => T
+  readonly wrapRequest?: (
+    req: Request,
+    next: () => Response | Promise<Response>,
+  ) => Response | Promise<Response>
   readonly disposeContext?: () => Promise<void>
 }
 
@@ -215,9 +224,13 @@ export async function runDisposers(
 export function bootPlugins(
   plugins: readonly HyperPlugin[],
   instance: HyperApp,
+  req?: Request,
 ): BootedState | Promise<BootedState> {
   let env: Record<string, unknown> = EMPTY_OBJ
   let wrapScope: (<T>(fn: () => T) => T) | undefined
+  let wrapRequest:
+    | ((req: Request, next: () => Response | Promise<Response>) => Response | Promise<Response>)
+    | undefined
   const staticCtx: Record<string, unknown> = {}
   const disposers: Array<() => PromiseLike<void> | void> = []
   let built = 0
@@ -225,6 +238,7 @@ export function bootPlugins(
   const applyEnv = (loaded: EnvBootResult): void => {
     env = env === EMPTY_OBJ ? { ...loaded.env } : { ...env, ...loaded.env }
     if (loaded.wrapScope) wrapScope = loaded.wrapScope
+    if (loaded.wrapRequest) wrapRequest = loaded.wrapRequest
   }
 
   const applyCtx = (added: object): void => {
@@ -241,6 +255,7 @@ export function bootPlugins(
       staticCtx: hasStaticCtx ? toAppContext(staticCtx) : EMPTY_APP_CTX,
       hasStaticCtx,
       ...(wrapScope !== undefined && { wrapScope }),
+      ...(wrapRequest !== undefined && { wrapRequest }),
       ...(disposers.length > 0 && { disposeContext: () => runDisposers(disposers) }),
     }
   }
@@ -294,12 +309,12 @@ export function bootPlugins(
   for (let i = 0; i < plugins.length; i++) {
     const p = plugins[i]!
     if (!p.loadEnv) continue
-    const loaded = p.loadEnv()
+    const loaded = p.loadEnv(req)
     if (isThenable<EnvBootResult>(loaded)) {
       return (async () => {
         applyEnv(await loaded)
         for (let j = i + 1; j < plugins.length; j++) {
-          if (plugins[j]!.loadEnv) applyEnv(await plugins[j]!.loadEnv!())
+          if (plugins[j]!.loadEnv) applyEnv(await plugins[j]!.loadEnv!(req))
         }
         return runPlugins(0)
       })()

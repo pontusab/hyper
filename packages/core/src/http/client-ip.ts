@@ -3,6 +3,8 @@
  * trusting `X-Forwarded-For` unless `trustedProxies` or `trustedHeader` is configured.
  */
 
+import { getRequestContextExtras } from "../runtime/request-extras.ts"
+
 export interface RequestIpServer {
   requestIP(req: Request): { readonly address: string } | null
 }
@@ -14,9 +16,19 @@ export interface ClientIpOptions {
   readonly trustedHeader?: string
 }
 
+export interface SocketIpSource {
+  readonly remoteAddress?: string | undefined
+}
+
 // `requestIP` resolves requests from any server in the process, so tracking the active one suffices.
 export let currentIpServer: RequestIpServer | null = null
 let assigned: WeakMap<Request, string> | null = null
+
+export const REQUEST_SOCKET: unique symbol = Symbol("hyper.request.socket")
+
+interface RequestWithSocket extends Request {
+  [REQUEST_SOCKET]?: SocketIpSource | null
+}
 
 /** Record the active `Bun.Server` instance; ignores non-Bun runtime arguments. */
 export function trackServer(server: unknown): void {
@@ -28,8 +40,7 @@ export function trackServer(server: unknown): void {
 
 /** Attach an explicit client IP to a synthetic `Request` (tests or in-process `invoke()`). */
 export function setClientIp(req: Request, ip: string): void {
-  if (assigned === null) assigned = new WeakMap()
-  assigned.set(req, ip)
+  ;(assigned ??= new WeakMap()).set(req, ip)
 }
 
 /** Return the normalized caller IP address, or `null` when unavailable. */
@@ -48,7 +59,20 @@ export function clientIp(req: Request, opts: ClientIpOptions = {}): string | nul
 }
 
 function socketIp(req: Request): string | null {
-  const ip = assigned?.get(req) ?? currentIpServer?.requestIP(req)?.address
+  if (assigned !== null) {
+    const ip = assigned.get(req)
+    if (ip !== undefined) return normalizeIp(ip)
+  }
+  const trustedHeader = getRequestContextExtras(req)?.trustedIpHeader
+  if (trustedHeader !== undefined) {
+    const value = req.headers.get(trustedHeader)?.trim()
+    if (value) return normalizeIp(value)
+  }
+  const boundSocket = (req as RequestWithSocket)[REQUEST_SOCKET]
+  if (boundSocket != null && boundSocket.remoteAddress) {
+    return normalizeIp(boundSocket.remoteAddress)
+  }
+  const ip = currentIpServer?.requestIP(req)?.address
   return ip ? normalizeIp(ip) : null
 }
 

@@ -18,9 +18,22 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises"
 import { basename, dirname, relative, resolve } from "node:path"
 import { type ParsedArgs, boolFlag, isJson, stringFlag } from "../args.ts"
 import { printBanner } from "../banner.ts"
-import { defaultConfig, patchTsConfig, readLock, writeConfig, writeLock } from "../config/index.ts"
+import {
+  HYPER_RUNTIMES,
+  type HyperRuntime,
+  defaultConfig,
+  patchTsConfig,
+  readLock,
+  writeConfig,
+  writeLock,
+} from "../config/index.ts"
 import { applyComponents, createRegistryClient, rewriteFile } from "../registry/index.ts"
-import { TEMPLATES } from "../templates.ts"
+import {
+  RUNTIME_CHOICES,
+  TEMPLATES,
+  renderTemplateFiles,
+  templateSupportsRuntime,
+} from "../templates.ts"
 import { INIT_ADDON_PICKS, createUI, isCancel, resolveMode, suggest } from "../ui/index.ts"
 import { isValidPeerDep } from "./add.ts"
 import { readCliVersion } from "./version.ts"
@@ -48,6 +61,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   const cliVersion = await readCliVersion()
 
   const explicitTemplate = stringFlag(args.flags, "template", "t") ?? args.positional[0]
+  const explicitRuntime = stringFlag(args.flags, "runtime", "r")
   const explicitDir = stringFlag(args.flags, "dir", "d")
   const explicitAlias = stringFlag(args.flags, "alias")
   const explicitBaseDir = stringFlag(args.flags, "base-dir", "baseDir")
@@ -56,7 +70,24 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   const skipInstall = boolFlag(args.flags, "no-install")
   const force = boolFlag(args.flags, "force", "overwrite")
 
-  // Validate explicit template early (policy before presentation).
+  // Validate explicit runtime and template early (policy before presentation).
+  if (explicitRuntime && !HYPER_RUNTIMES.includes(explicitRuntime as HyperRuntime)) {
+    if (isJson(args.flags)) {
+      console.log(
+        JSON.stringify({
+          error: `unknown runtime "${explicitRuntime}"`,
+          available: HYPER_RUNTIMES,
+        }),
+      )
+    } else {
+      ui.error(`Unknown runtime "${explicitRuntime}"`, {
+        suggestions: suggest(explicitRuntime, HYPER_RUNTIMES),
+        hint: `Available runtimes: ${HYPER_RUNTIMES.join(", ")}`,
+      })
+    }
+    return 2
+  }
+
   if (explicitTemplate && !TEMPLATES[explicitTemplate]) {
     const available = Object.keys(TEMPLATES)
     if (isJson(args.flags)) {
@@ -71,6 +102,20 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         suggestions: suggest(explicitTemplate, available),
         hint: `Available templates: ${available.join(", ")}`,
       })
+    }
+    return 2
+  }
+
+  if (
+    explicitTemplate &&
+    explicitRuntime &&
+    !templateSupportsRuntime(TEMPLATES[explicitTemplate]!, explicitRuntime as HyperRuntime)
+  ) {
+    const msg = `Template "${explicitTemplate}" only supports: ${TEMPLATES[explicitTemplate]!.runtimes!.join(", ")}`
+    if (isJson(args.flags)) {
+      console.log(JSON.stringify({ error: msg }))
+    } else {
+      ui.error(msg)
     }
     return 2
   }
@@ -105,13 +150,33 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     targetDir = answer.trim()
   }
 
-  // 2. Template selection
+  // 2. Runtime selection
+  let runtime: HyperRuntime = (explicitRuntime as HyperRuntime | undefined) ?? "bun"
+  if (!explicitRuntime && !explicitTemplate && canPrompt) {
+    const choice = await ui.select({
+      message: "Pick a runtime",
+      initialValue: "bun",
+      options: RUNTIME_CHOICES.map((r) => ({
+        value: r.value,
+        label: r.label,
+        hint: r.hint,
+      })),
+    })
+    if (isCancel(choice)) {
+      ui.cancel("Setup cancelled.")
+      return 130
+    }
+    runtime = choice as HyperRuntime
+  }
+
+  // 3. Template selection
   let templateName = explicitTemplate ?? "minimal"
   if (!explicitTemplate && canPrompt) {
+    const compatible = Object.values(TEMPLATES).filter((t) => templateSupportsRuntime(t, runtime))
     const choice = await ui.select({
       message: "Pick a template",
       initialValue: "api",
-      options: Object.values(TEMPLATES).map((t) => ({
+      options: compatible.map((t) => ({
         value: t.name,
         label: t.label,
         hint: t.description,
@@ -200,14 +265,16 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   const baseDir = explicitBaseDir ?? "src/hyper"
 
   // Write template files
+  const filesToWrite = renderTemplateFiles(template, runtime)
   const writtenFiles: string[] = []
-  for (const [rel, contents] of Object.entries(template.files)) {
+  for (const [rel, contents] of Object.entries(filesToWrite)) {
     const abs = resolve(cwd, rel)
     if (!force && (await pathExists(abs))) continue // never clobber existing files without --force
     await mkdir(dirname(abs), { recursive: true })
     let final = contents.replaceAll("__HYPER_CLI_VERSION__", cliVersion)
     if (
       rel === "package.json" ||
+      rel === "wrangler.jsonc" ||
       rel === "README.md" ||
       rel === "src/app.ts" ||
       rel === "src/web/index.html"
@@ -219,6 +286,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         alias,
         targetPath: rel,
         baseDir,
+        runtime,
         subpathsByComponent: new Map(),
       })
     }
@@ -226,12 +294,17 @@ export async function runInit(args: ParsedArgs): Promise<number> {
     writtenFiles.push(abs)
   }
 
-  const config = defaultConfig({ alias, baseDir })
+  const config = defaultConfig({
+    alias,
+    baseDir,
+    ...(runtime !== "bun" && { runtime }),
+  })
   await writeConfig(config, cwd)
   await patchTsConfig(config.alias, config.baseDir, cwd)
 
   if (mode.format === "human" && !mode.quiet) {
-    ui.step(`Created ${ui.err.cyan(formatDisplayDir(cwd))} ${ui.err.dim(`(${template.name})`)}`)
+    const tag = runtime === "bun" ? template.name : `${template.name}, ${runtime}`
+    ui.step(`Created ${ui.err.cyan(formatDisplayDir(cwd))} ${ui.err.dim(`(${tag})`)}`)
   }
 
   // Auto-install template + selected components
@@ -307,6 +380,7 @@ export async function runInit(args: ParsedArgs): Promise<number> {
         {
           name: appName,
           template: template.name,
+          runtime,
           cwd,
           alias,
           baseDir,
@@ -337,7 +411,19 @@ export async function runInit(args: ParsedArgs): Promise<number> {
   if (!installRan) {
     nextLines.push(`${ui.err.cyan("bun install")}`)
   }
-  nextLines.push(`${ui.err.cyan("bun run dev")}     ${ui.err.dim("# start with hot reload")}`)
+  if (runtime === "cloudflare") {
+    nextLines.push(
+      `${ui.err.cyan("bun run dev")}     ${ui.err.dim("# local Workers dev via wrangler")}`,
+    )
+    nextLines.push(
+      `${ui.err.cyan("bun run deploy")}  ${ui.err.dim("# deploy to Cloudflare Workers")}`,
+    )
+  } else if (runtime === "node") {
+    nextLines.push(`${ui.err.cyan("bun run dev")}     ${ui.err.dim("# start Node.js dev server")}`)
+    nextLines.push(`${ui.err.cyan("bun run build")}   ${ui.err.dim("# bundle for Node.js")}`)
+  } else {
+    nextLines.push(`${ui.err.cyan("bun run dev")}     ${ui.err.dim("# start with hot reload")}`)
+  }
   nextLines.push(`${ui.err.cyan("bunx hyper add")}  ${ui.err.dim("# browse components")}`)
   if (template.name === "ai" || template.name === "production") {
     nextLines.push("")

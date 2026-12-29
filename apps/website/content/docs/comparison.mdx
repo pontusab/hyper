@@ -4,13 +4,13 @@ seoTitle: Hyper vs Hono vs Elysia vs Fastify vs Express
 description: How Hyper compares with Hono, Elysia, Fastify, and Express on runtimes, validation, typed clients, OpenAPI, and code ownership, and when to pick each.
 ---
 
-Choose Hyper if you deploy on Bun, want the framework's source code in your repository, and want one route definition to generate a typed client, an OpenAPI spec, and MCP tools. Choose Hono or Elysia if you need to deploy beyond Bun. Choose Fastify or Express if you are staying on Node.js.
+Choose Hyper if you want Web Standards with native speed on Bun, Node.js, and Cloudflare Workers, framework source code you own in your repository, and one route definition projecting to a typed client, an OpenAPI spec, and MCP tools.
 
 ## At a glance
 
 |              | Hyper                                                     | Hono                                                                   | Elysia                                                        | Fastify                                                          | Express              |
 | ------------ | --------------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------- | ---------------------------------------------------------------- | -------------------- |
-| Runtime      | Bun                                                       | Bun, Node.js, Deno, Cloudflare Workers, and others                     | Optimized for Bun; also Node.js, Deno, and Workers            | Node.js                                                          | Node.js              |
+| Runtime      | Bun, Node.js, Cloudflare Workers, and any Fetch runtime   | Bun, Node.js, Deno, Cloudflare Workers, and others                     | Optimized for Bun; also Node.js, Deno, and Workers            | Node.js                                                          | Node.js              |
 | Validation   | Any [Standard Schema](https://standardschema.dev) library | Small built-in validator, or Standard Schema middleware                | Built-in TypeBox schemas, or Standard Schema                  | JSON Schema                                                      | Bring your own       |
 | Typed client | [Inferred (`createRpcClient`) or generated](/docs/client) | [Inferred from the app type](https://hono.dev/docs/guides/rpc)         | [Inferred with Eden](https://elysiajs.com/eden/overview.html) | Not in core                                                      | Not in core          |
 | OpenAPI      | [`@hyper/openapi`](/docs/packages/openapi)                | [Zod OpenAPI](https://hono.dev/examples/zod-openapi) and other add-ons | [OpenAPI plugin](https://elysiajs.com/patterns/openapi.html)  | [`@fastify/swagger`](https://github.com/fastify/fastify-swagger) | Third-party packages |
@@ -18,28 +18,27 @@ Choose Hyper if you deploy on Bun, want the framework's source code in your repo
 
 ## Hyper vs Hono
 
-[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code on Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper runs on Bun only, uses Bun's native router directly, and can mount any WinterCG Fetch app (including Hono, Better Auth, or GraphQL Yoga) via `.mount()`.
+[Hono](https://hono.dev/docs/) is built on Web Standards and runs the same code across Cloudflare Workers, Deno, Bun, Node.js, and AWS Lambda. Hyper also runs on Web Standards with dedicated native drivers per platform (`Bun.serve({ routes })`, lazy `node:http`, zero-`nodejs_compat` `workerd`), and can mount any WinterCG Fetch app (including Hono, Better Auth, or GraphQL Yoga) via `.mount()`.
 
-- **Pick Hono** if you deploy to the edge, or may change runtime later.
-- **Pick Hyper** if you are committed to Bun and want validation, OpenAPI, a typed client, and MCP to come from the same route definition.
+- **Pick Hono** if you want a classic npm dependency with a broad third-party middleware ecosystem.
+- **Pick Hyper** if you want native speed per platform, framework source code you own, and validation, OpenAPI, a typed client, and MCP from the same route definition.
 
 ## Hyper vs Elysia
 
-[Elysia](https://elysiajs.com/at-glance.html) is the closest alternative: both are TypeScript frameworks designed around Bun with end-to-end inferred typed clients. Hyper supports both a zero-codegen inferred client (`createRpcClient<typeof app>()`, including typed SSE, typed WebSockets, and per-status `Result` unions) and [generated clients](/docs/client) from the same route graph.
+[Elysia](https://elysiajs.com/at-glance.html) is the closest alternative: both are high-performance TypeScript frameworks with end-to-end inferred typed clients. Hyper supports both a zero-codegen inferred client (`createRpcClient<typeof app>()`, including typed SSE, typed WebSockets, and per-status `Result` unions) and [generated clients](/docs/client) from the same route graph.
 
-- **Pick Elysia** if you want built-in TypeBox schemas or multi-runtime adapters beyond Bun.
+- **Pick Elysia** if you prefer built-in TypeBox schemas and an npm-installed plugin model.
 - **Pick Hyper** if you want to own and edit the framework code, use any Standard Schema library, or expose selected routes to agents as [MCP tools](/docs/mcp).
 
 ## Hyper vs Fastify and Express
 
 [Fastify](https://fastify.dev/) and [Express](https://expressjs.com/) are established Node.js frameworks with far larger plugin ecosystems than Hyper.
 
-- **Pick Fastify or Express** if you run on Node.js or depend on their existing plugins.
-- **Pick Hyper** for a new API on Bun, where [routing](/docs/routing), [validation](/docs/validation), and [security defaults](/docs/security) come from one framework.
+- **Pick Fastify or Express** if you depend on their existing Node.js plugin ecosystems.
+- **Pick Hyper** for a modern TypeScript API on Bun, Node.js, or Cloudflare Workers where [routing](/docs/routing), [validation](/docs/validation), and [security defaults](/docs/security) come from one framework.
 
 ## When Hyper is the wrong choice
 
-- You need to run on Node.js, Deno, or Cloudflare Workers today. Hyper is focused on Bun for now; a standard runtime adapter interface is planned later once the core settles.
 - You want framework updates to arrive only through npm. Hyper components are source files that you update with [`hyper update`](/docs/registry).
 - You need a large catalog of third-party plugins today.
 

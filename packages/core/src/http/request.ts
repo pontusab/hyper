@@ -3,6 +3,7 @@
  * capability attached to body-bearing verbs (`post`/`put`/`patch`/`delete`).
  */
 
+import { utf8ByteLength } from "@hyper/core/platform"
 import { RequestContext } from "../runtime/context.ts"
 import {
   BUN_BODY_LIMIT,
@@ -153,7 +154,10 @@ async function readBytesCapped(
       if (done) break
       if (!value) continue
       total += value.byteLength
-      if (total > max) throw payloadTooLarge(total, max)
+      if (total > max) {
+        void reader.cancel().catch(() => {})
+        throw payloadTooLarge(total, max)
+      }
       if (first === null) {
         first = value
       } else if (chunks === null) {
@@ -197,7 +201,7 @@ export async function readTextBody(req: Request, opts: ReadBodyOptions = {}): Pr
       if (declared > 0) {
         const text = await req.text()
         if (text.length * 3 > max) {
-          const actual = Buffer.byteLength(text)
+          const actual = utf8ByteLength(text)
           if (actual > max) throw payloadTooLarge(actual, max)
         }
         return text

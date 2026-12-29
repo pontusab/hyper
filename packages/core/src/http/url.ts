@@ -6,7 +6,7 @@ import { isForbiddenJsonKey } from "../security/defaults.ts"
 
 export const isHttpsUrl = (u: string): boolean => u.charCodeAt(4) === 115 && u.startsWith("https:")
 
-export function extractPathname(url: string, qIdx: number): string {
+export function extractPathname(url: string): string {
   // Fast-path standard http:// (colon at 4) and https:// (colon at 5).
   let after = url.charCodeAt(4) === 58 ? 7 : url.charCodeAt(5) === 58 ? 8 : -1
   if (after < 0) {
@@ -16,14 +16,16 @@ export function extractPathname(url: string, qIdx: number): string {
   }
   const start = url.indexOf("/", after)
   if (start < 0) return "/"
-  const hIdx = url.indexOf("#", start)
-  const end = qIdx < 0 ? hIdx : hIdx < 0 || qIdx < hIdx ? qIdx : hIdx
-  return end < 0 ? url.slice(start) : url.slice(start, end)
+  for (let i = start + 1, len = url.length; i < len; i++) {
+    const c = url.charCodeAt(i)
+    if (c === 63 || c === 35) return url.slice(start, i)
+  }
+  return url.slice(start)
 }
 
 /** Pathname a request is routed by, without query or fragment. */
 export function requestPathname(req: Request): string {
-  return extractPathname(req.url, req.url.indexOf("?"))
+  return extractPathname(req.url)
 }
 
 /**

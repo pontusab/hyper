@@ -23,6 +23,7 @@
 
 import { lstat, realpath } from "node:fs/promises"
 import { isAbsolute, posix, resolve, sep } from "node:path"
+import type { HyperRuntime } from "../config/types.ts"
 import type { RegistryFile } from "./types.ts"
 
 const MANIFEST_ALIAS = "@hyper"
@@ -37,6 +38,8 @@ export interface RewriteContext {
   readonly targetPath: string
   /** Where components are installed, relative to the project root. */
   readonly baseDir: string
+  /** Target runtime for copy-in `@hyper/core/platform` driver binding. Default: `"bun"`. */
+  readonly runtime?: HyperRuntime
   /**
    * Subpath maps for every component being processed in this batch. Lets
    * `@hyper/core/bun` resolve to `core/adapters/bun` (since that's where
@@ -58,15 +61,29 @@ const REWRITE_PATTERN = new RegExp(
   "g",
 )
 
+function rewritePlatformDriver(contents: string, ctx: RewriteContext): string {
+  const driver =
+    ctx.runtime === "cloudflare"
+      ? "./platform/web.ts"
+      : ctx.runtime === "node"
+        ? "./platform/node.ts"
+        : null
+  if (!driver) return contents
+  const barrel = posix.join(toPosix(ctx.baseDir).replace(/\/+$/, ""), "core/platform.ts")
+  if (toPosix(ctx.targetPath) !== barrel) return contents
+  return contents.replace(`export * from "./platform/bun.ts"`, `export * from "${driver}"`)
+}
+
 /**
- * Rewrite the contents of one file according to the user's alias choice.
+ * Rewrite the contents of one file according to the user's runtime and alias choices.
  *
  * Pure function — no I/O.
  */
 export function rewriteFile(contents: string, ctx: RewriteContext): string {
-  if (ctx.alias === MANIFEST_ALIAS) return contents
+  const withRuntime = rewritePlatformDriver(contents, ctx)
+  if (ctx.alias === MANIFEST_ALIAS) return withRuntime
 
-  return contents.replace(REWRITE_PATTERN, (_full, prefix: string, pkg: string, sub: string) => {
+  return withRuntime.replace(REWRITE_PATTERN, (_full, prefix: string, pkg: string, sub: string) => {
     const trailingQuote = prefix.slice(-1) // " ' or `
     const subPath = sub ? sub.slice(1) : ""
 

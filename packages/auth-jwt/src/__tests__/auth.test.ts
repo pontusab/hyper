@@ -312,4 +312,39 @@ describe("@hyper/auth-jwt rejects", () => {
       expect(okRes.status).toBe(200)
     }
   })
+
+  test("narrows ctx.user and ctx.jwt at compile time for default and custom loadUser", async () => {
+    const defaultGuard = authJwt({ secret: SECRET })
+    const customGuard = authJwt({
+      secret: SECRET,
+      loadUser: (payload) =>
+        payload.sub === "alice" ? { id: payload.sub, tier: "pro" as const } : null,
+    })
+
+    const typedApp = new Hyper()
+      .get("/default", { use: [defaultGuard] }, ({ ctx }) => {
+        const sub: string | undefined = ctx.user.sub
+        const jwtSub: string | undefined = ctx.jwt.sub
+        return { sub, jwtSub }
+      })
+      .get("/custom", { use: [customGuard] }, ({ ctx }) => {
+        const id: string = ctx.user.id
+        const tier: "pro" = ctx.user.tier
+        return { id, tier }
+      })
+      .build()
+
+    const tok = await signJwt({ sub: "alice" })
+    const r1 = await typedApp.fetch(
+      new Request("http://local/default", { headers: { authorization: `Bearer ${tok}` } }),
+    )
+    expect(r1.status).toBe(200)
+    expect(await r1.json()).toEqual({ sub: "alice", jwtSub: "alice" })
+
+    const r2 = await typedApp.fetch(
+      new Request("http://local/custom", { headers: { authorization: `Bearer ${tok}` } }),
+    )
+    expect(r2.status).toBe(200)
+    expect(await r2.json()).toEqual({ id: "alice", tier: "pro" })
+  })
 })

@@ -6,6 +6,7 @@
 import {
   coerce,
   errorResponse,
+  initJson200,
   initSecureJson200,
   initSecureText200,
   initText200,
@@ -18,6 +19,8 @@ import {
   secureJsonInitForStatus,
 } from "../http/response.ts"
 import { parseQueryFromRawUrl, urlHasQueryKey } from "../http/url.ts"
+import { makeJsonResponse, makeTextResponse, readEnv } from "@hyper/core/platform"
+import { overlayRequestContext } from "./request-extras.ts"
 import {
   SchemaValidationError,
   type StandardSchemaV1Props,
@@ -47,6 +50,7 @@ import {
   toAppContext,
 } from "../types.ts"
 import { RequestContext, getRequestContextOverride, hasContextOverrides } from "./context.ts"
+import type { FastFetchFn } from "./fetch-compiler.ts"
 import { type BootedState, type CompiledHooks, runHookChain } from "./plugins.ts"
 
 export interface RuntimeConfig {
@@ -66,7 +70,7 @@ export function createRuntimeConfig(
   s: SecurityDefaults,
   hooks: CompiledHooks,
   formatError: ErrorFormatter | undefined,
-  nodeEnv: string | undefined = process.env.NODE_ENV,
+  nodeEnv: string | undefined = readEnv("NODE_ENV"),
   trackDeferred?: (p: Promise<void>) => void,
 ): RuntimeConfig {
   const emitHsts = s.headers && s.hstsEnv !== false && (nodeEnv ?? "development") === s.hstsEnv
@@ -99,6 +103,8 @@ export interface PreparedRoute {
   readonly headers: Record<string, string> | null
   readonly queryStandard: StandardSchemaV1Props<unknown, unknown> | null
   readonly bodyStandard: StandardSchemaV1Props<unknown, unknown> | null
+  /** Lazily pre-compiled monomorphic zero-`RequestContext` dispatcher for `app.fetch()`. */
+  fastFetch: FastFetchFn | null | undefined
 }
 
 export function prepareRoute(route: Route, security: SecurityDefaults): PreparedRoute {
@@ -123,6 +129,7 @@ export function prepareRoute(route: Route, security: SecurityDefaults): Prepared
     headers: route.meta.headers ?? null,
     queryStandard: route.query ? route.query["~standard"] : null,
     bodyStandard: route.body ? route.body["~standard"] : null,
+    fastFetch: undefined,
   }
 }
 
@@ -132,7 +139,6 @@ function tryFastOutput(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   ictx: RequestContext | undefined,
-  socketFramed = false,
 ): Response | null {
   if (cr.headers !== null) return null
   const emitHsts = https && rt.emitHsts
@@ -141,21 +147,21 @@ function tryFastOutput(
     if (hasSideEffects) {
       const base = rt.useHeaders ? prebakedSecureTextHeaders(emitHsts) : prebakedTextHeaders()
       const headers = ictx.takeHeadersForResponse(base)
-      if (headers !== null) return new Response(v, { headers })
+      if (headers !== null) return makeTextResponse(v, { headers })
     }
     return rt.useHeaders
-      ? new Response(v, initSecureText200(emitHsts))
-      : socketFramed
-        ? new Response(v)
-        : new Response(v, initText200())
+      ? makeTextResponse(v, initSecureText200(emitHsts))
+      : makeTextResponse(v, initText200(), true)
   }
   if (v !== null && typeof v === "object" && isPlainJsonValue(v)) {
     if (hasSideEffects) {
       const base = rt.useHeaders ? prebakedSecureJsonHeaders(emitHsts) : prebakedJsonHeaders()
       const headers = ictx.takeHeadersForResponse(base)
-      if (headers !== null) return Response.json(v, { headers })
+      if (headers !== null) return makeJsonResponse(v, { headers })
     }
-    return rt.useHeaders ? Response.json(v, initSecureJson200(emitHsts)) : Response.json(v)
+    return rt.useHeaders
+      ? makeJsonResponse(v, initSecureJson200(emitHsts))
+      : makeJsonResponse(v, initJson200(), true)
   }
   return null
 }
@@ -166,9 +172,8 @@ function finalizeOutput(
   rt: RuntimeConfig,
   cr: PreparedRoute,
   ictx: RequestContext | undefined,
-  socketFramed = false,
 ): Response {
-  const fast = tryFastOutput(v, https, rt, cr, ictx, socketFramed)
+  const fast = tryFastOutput(v, https, rt, cr, ictx)
   const res =
     fast !== null
       ? fast
@@ -207,7 +212,7 @@ export function finishOutput(
 function applyCtxOverride(rec: Record<string, unknown>, req: Request): AppContext {
   const override = getRequestContextOverride(req)
   if (override !== undefined) Object.assign(rec, override)
-  return toAppContext(rec)
+  return overlayRequestContext(toAppContext(rec), req)
 }
 
 function readHeadersMap(req: Request): Record<string, string> {
@@ -252,11 +257,10 @@ function finishLifecycleOut(
   ctx: AppContext,
   ictx: RequestContext,
   out: HandlerReturn,
-  socketFramed: boolean,
 ): Response | Promise<Response> {
   try {
     const after = rt.hooks.after
-    if (after.length === 0) return finalizeOutput(out, https, rt, cr, ictx, socketFramed)
+    if (after.length === 0) return finalizeOutput(out, https, rt, cr, ictx)
     let res = coerce(out)
     if (ictx.hasResponseSideEffects) res = ictx.applyResponseSideEffects(res)
     const p = runHookChain(after, { req, ctx, res, route: cr.route })
@@ -287,14 +291,13 @@ function settleHandlerInLifecycle(
   ctx: AppContext,
   ictx: RequestContext,
   out: HandlerReturn | Promise<HandlerReturn>,
-  socketFramed: boolean,
 ): Response | Promise<Response> {
   const result = isThenable<HandlerReturn>(out)
     ? Promise.resolve(out).then(
-        (v) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, v, socketFramed),
+        (v) => finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, v),
         (e) => failLifecycle(rt, cr, req, https, booted, ctx, e, ictx),
       )
-    : finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out, socketFramed)
+    : finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, out)
   if (cr.timeoutMs > 0 && isThenable<Response>(result)) {
     return withTimeout(result, cr.timeoutMs).catch((e) =>
       failLifecycle(rt, cr, req, https, booted, ctx, e, ictx),
@@ -384,17 +387,7 @@ async function runInputsAsync(
       resolvedHeaders,
     )
     activeIctx = ictx
-    return finishLifecycleOut(
-      rt,
-      cr,
-      req,
-      https,
-      booted,
-      ctx,
-      ictx,
-      await cr.handler(ictx),
-      socketFramed,
-    )
+    return finishLifecycleOut(rt, cr, req, https, booted, ctx, ictx, await cr.handler(ictx))
   }
   try {
     const p = runBody()
@@ -424,7 +417,7 @@ function runBodyAndHandler(
         req,
         rt,
         ctx,
-        (doneIctx, out) => finishLifecycleOut(rt, cr, req, https, booted, ctx, doneIctx, out, true),
+        (doneIctx, out) => finishLifecycleOut(rt, cr, req, https, booted, ctx, doneIctx, out),
         (e, errIctx) => failLifecycle(rt, cr, req, https, booted, ctx, e, errIctx),
         ctx !== booted.staticCtx,
       )
@@ -479,17 +472,7 @@ function runBodyAndHandler(
       )
     }
 
-    return settleHandlerInLifecycle(
-      rt,
-      cr,
-      req,
-      https,
-      booted,
-      ctx,
-      ictx,
-      cr.handler(ictx),
-      socketFramed,
-    )
+    return settleHandlerInLifecycle(rt, cr, req, https, booted, ctx, ictx, cr.handler(ictx))
   } catch (e) {
     return failLifecycle(rt, cr, req, https, booted, ctx, e, ictx)
   }
@@ -540,9 +523,13 @@ export function dispatchLifecycle(
   try {
     if (derives.length > 0 || hooks.hasLifecycle || hasContextOverrides()) {
       const rec: Record<string, unknown> = booted.hasStaticCtx ? { ...booted.staticCtx } : {}
-      const dCtx = toAppContext(rec)
+      const dCtx = overlayRequestContext(toAppContext(rec), req)
       if (derives.length > 0) {
-        const deriveArgs = { ctx: dCtx, env: booted.env, req }
+        const deriveArgs = {
+          ctx: dCtx,
+          env: (dCtx as AppContext & { env?: unknown }).env ?? booted.env,
+          req,
+        }
         for (let i = 0; i < derives.length; i++) {
           const added = derives[i]!(deriveArgs)
           if (isThenable<object>(added)) {

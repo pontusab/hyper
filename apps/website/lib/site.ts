@@ -8,7 +8,7 @@ export const REPO_URL = "https://github.com/pontusab/hyper"
 export const HOME_HEADLINE = "Build high-performance APIs with code you own"
 export const HOME_TITLE = `${SITE_NAME} — ${HOME_HEADLINE}`
 export const DESCRIPTION =
-  "A Bun-native TypeScript framework. Add only the components you need, customize the source, and compile your API to a native binary."
+  "Built on Web Standards, tuned for native speed on Bun, Node.js, and Cloudflare Workers. Add only what you need, copied straight into your repo."
 
 export const OG_IMAGE = {
   url: "/opengraph-image.png",

@@ -53,10 +53,14 @@ export interface AuthUser {
   readonly scope?: string | readonly string[]
 }
 
+type Truthy<T> = Exclude<T, null | undefined | false | 0 | "">
+
 /** Set one of `secret`, `publicKey`, or `jwksUrl`. */
-export interface AuthJwtConfig extends VerifyOptions, Partial<JwksOptions> {
+export interface AuthJwtConfig<U = AuthUser> extends VerifyOptions, Partial<JwksOptions> {
   /** Optional: map verified payload → ctx.user. Returning any falsy value rejects the request. */
-  readonly loadUser?: (payload: JwtPayload) => unknown | Promise<unknown>
+  readonly loadUser?: (
+    payload: JwtPayload,
+  ) => U | null | undefined | false | Promise<U | null | undefined | false>
   /** Optional: where to look for the token. Default: Authorization: Bearer … */
   readonly extract?: (req: Request) => string | null
 }
@@ -89,9 +93,28 @@ function getUnauthInit(): ResponseInit {
   })
 }
 
+export function authJwt<U>(
+  config: Omit<AuthJwtConfig<U>, "loadUser"> & {
+    readonly loadUser: (
+      payload: JwtPayload,
+    ) => U | null | undefined | false | Promise<U | null | undefined | false>
+  },
+): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, string>>,
+  { readonly user: Truthy<U>; readonly jwt: JwtPayload }
+>
 export function authJwt(
-  config: AuthJwtConfig,
-): TypedMiddleware<TypedResponse<401, HyperErrorPayload<401, string>>> {
+  config: AuthJwtConfig<AuthUser>,
+): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, string>>,
+  { readonly user: AuthUser; readonly jwt: JwtPayload }
+>
+export function authJwt(
+  config: AuthJwtConfig<unknown>,
+): TypedMiddleware<
+  TypedResponse<401, HyperErrorPayload<401, string>>,
+  { readonly user: unknown; readonly jwt: JwtPayload }
+> {
   const extract = config.extract ?? defaultExtract
   const verifier = compileVerifier(config)
   const loadUser = config.loadUser
@@ -135,7 +158,7 @@ export function authJwt(
   return tagMiddleware(mw, "@hyper/auth-jwt")
 }
 
-function compileVerifier(config: AuthJwtConfig) {
+function compileVerifier(config: AuthJwtConfig<unknown>) {
   if (config.jwksUrl !== undefined) {
     if (config.secret !== undefined || config.publicKey !== undefined) {
       throw new Error("@hyper/auth-jwt: set only one of `secret`, `publicKey`, and `jwksUrl`.")

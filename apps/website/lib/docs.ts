@@ -134,6 +134,7 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
     title: "Hosting",
     items: [
       { slug: "hosting", title: "Overview", href: "/docs/hosting" },
+      { slug: "hosting/cloudflare", title: "Cloudflare Workers", href: "/docs/hosting/cloudflare" },
       { slug: "hosting/fly", title: "Fly.io", href: "/docs/hosting/fly" },
       { slug: "hosting/railway", title: "Railway", href: "/docs/hosting/railway" },
       { slug: "hosting/render", title: "Render", href: "/docs/hosting/render" },

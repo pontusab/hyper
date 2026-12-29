@@ -1,6 +1,6 @@
 # @hyper/core
 
-Hyper core — the only hard dependency across the Hyper ecosystem. Zero runtime dependencies. Bun-native.
+Hyper core — the only hard dependency across the Hyper ecosystem. Zero runtime dependencies. Built on Web Standards with native speed on Bun, Node.js, and Cloudflare Workers.
 
 ## Install
 

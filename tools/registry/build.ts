@@ -38,6 +38,7 @@ const TEST_SUFFIXES = [".test.ts", ".test-d.ts", ".bench.ts", ".fuzz.test.ts", "
 
 interface PackageJsonExport {
   readonly types?: string
+  readonly bun?: string
   readonly import?: string
   readonly default?: string
 }
@@ -109,7 +110,12 @@ function buildSubpathMap(pkg: PackageJson): Record<string, string> {
   for (const [key, value] of Object.entries(pkg.exports)) {
     if (key === ".") continue
     const sub = key.startsWith("./") ? key.slice(2) : key
-    const target = typeof value === "string" ? value : (value.import ?? value.default)
+    // Keep conditional multi-runtime subpaths (e.g. `./platform`) unrewritten so
+    // copy-in installs resolve `<subpath>/index.ts` per `hyper.config.json#runtime`.
+    if (typeof value !== "string" && value.bun && value.default && value.bun !== value.default) {
+      continue
+    }
+    const target = typeof value === "string" ? value : (value.bun ?? value.import ?? value.default)
     if (!target) continue
     const stripped = target
       .replace(/^\.\//, "")

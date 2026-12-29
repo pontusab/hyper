@@ -1,12 +1,16 @@
 ---
 title: Hosting
-seoTitle: Bun-Native Hosting for Hyper APIs
-description: Deploy Hyper on Bun-native platforms — Fly.io, Railway, Render, Unkey, Vercel Functions, or Docker and VPS — with zero runtime adapters.
+seoTitle: Hosting Hyper APIs on Bun, Node.js, and Cloudflare Workers
+description: Deploy Hyper with native speed on Bun, Node.js, and Cloudflare Workers — plus Fly.io, Railway, Render, Unkey, Vercel, and Docker.
 ---
 
-Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.password`, and AOT builds). Deploy anywhere that runs Bun directly — no Node compatibility layers or runtime adapters required.
+Hyper runs on Web Standards (`app.fetch`) with dedicated native platform drivers so every host uses its fastest path.
 
-## Bun-native platforms
+## Runtimes
+
+### Bun
+
+Default-export a `Hyper` instance (or call `.listen()`) to mount directly onto native `Bun.serve({ routes })`, WebSockets, and standalone AOT binaries via `hyper build`.
 
 | Platform                             | Runtime model           | Bun 1.5+                                        | `reusePort` / WebSockets / Cron | `@hyper/env` preset |
 | ------------------------------------ | ----------------------- | ----------------------------------------------- | ------------------------------- | ------------------- |
@@ -19,9 +23,31 @@ Hyper targets **Bun natively** (`Bun.serve()`, `bun:sqlite`, `Bun.file()`, `Bun.
 
 \*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
 
-## Other runtimes
+### Node.js
 
-Hyper is focused exclusively on Bun right now and does not ship runtime adapters for Cloudflare Workers, Node.js, or Deno. Once the Bun-native core and component contracts settle, we plan to introduce a single standard runtime adapter interface so other hosts can plug in cleanly without runtime-specific branches in core or packages.
+Import `@hyper/core/node` to serve any Hyper app on Node.js 22+ over `node:http` or `node:https` with lazy `Request` wrapping, synchronous fast-path response flushing, streaming/SSE backpressure, and graceful draining:
+
+```ts title="src/server.node.ts"
+import { Hyper, ok } from "@hyper/core"
+import { node } from "@hyper/core/node"
+
+const app = new Hyper().get("/health", () => ok({ ok: true }))
+
+await node.serve(app, { port: 3000, hostname: "0.0.0.0" })
+```
+
+### Cloudflare Workers
+
+Scaffold directly with `bun create hyper my-worker --runtime cloudflare` or import `@hyper/core/cloudflare` to export a zero-`nodejs_compat` Worker module with typed `ctx.env`, `ctx.defer()` wired to `executionCtx.waitUntil()`, and fail-closed `CF-Connecting-IP` support. See the full [Cloudflare Workers guide](/docs/hosting/cloudflare).
+
+```ts title="src/worker.ts"
+import { Hyper, ok } from "@hyper/core"
+import { cloudflare } from "@hyper/core/cloudflare"
+
+const app = new Hyper().get("/health", () => ok({ ok: true }))
+
+export default cloudflare.serve(app)
+```
 
 ## Production checklist (every host)
 

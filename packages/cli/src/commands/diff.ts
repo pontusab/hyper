@@ -124,6 +124,7 @@ export async function runDiff(args: ParsedArgs): Promise<number> {
             alias: config.alias,
             targetPath: relPath,
             baseDir: config.baseDir,
+            ...(config.runtime !== undefined && { runtime: config.runtime }),
             subpathsByComponent,
           })
         : f.contents

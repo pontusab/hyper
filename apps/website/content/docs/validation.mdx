@@ -125,7 +125,7 @@ export default new Hyper()
     }),
     secrets: ["DATABASE_URL", "JWT_SECRET"],
   })
-  .get("/health", "ok")
+  .get("/health", ({ ctx }) => ({ port: ctx.env.PORT }))
 ```
 
-Run `hyper env --check` in CI or container startup to verify required env vars before booting.
+Handlers read the parsed values from `ctx.env`. On Cloudflare Workers, `.env()` validates the Worker `env` object and still exposes it as `ctx.env`. Run `hyper env --check` in CI or container startup to verify required env vars before booting.

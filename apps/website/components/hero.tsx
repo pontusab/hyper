@@ -1,11 +1,38 @@
 "use client"
 
+import Link from "next/link"
 import { useState } from "react"
+import { RUNTIME_MARKS, type RuntimeId } from "@/lib/runtime-marks"
 import { CreateCommand } from "./create-command"
 import { HeroHeadlineElectric } from "./hero-headline-electric"
 import { MARK_HEIGHT, MARK_PATH, MARK_WIDTH } from "./hero-mark"
 import { HyperHeroGpu } from "./hyper-hero-gpu"
 import { MetallicButton } from "./metallic-button"
+
+function RuntimeMention({ id, suffix }: { readonly id: RuntimeId; readonly suffix?: string }) {
+  const mark = RUNTIME_MARKS[id]
+  return (
+    <span className="whitespace-nowrap">
+      <Link href={mark.href} data-runtime={id} className="hero-runtime-link">
+        <svg
+          viewBox={mark.viewBox}
+          aria-hidden="true"
+          style={{ height: `${mark.heightEm}em` }}
+          className="hero-runtime-icon inline-block w-auto shrink-0"
+        >
+          {mark.paths.map((p, idx) => (
+            <path key={idx} d={p.d} fill={p.fill} fillRule={p.fillRule} />
+          ))}
+          {mark.ellipses?.map((e, idx) => (
+            <ellipse key={idx} cx={e.cx} cy={e.cy} rx={e.rx} ry={e.ry} fill={e.fill} />
+          ))}
+        </svg>
+        <span className="hero-runtime-label">{mark.name}</span>
+      </Link>
+      {suffix}
+    </span>
+  )
+}
 
 /**
  * Server-rendered wordmark, visible from first paint. The WebGPU particle version is drawn
@@ -56,9 +83,11 @@ export function Hero() {
           Build high-performance APIs with code you own.
         </h1>
 
-        <p className="mt-5 max-w-xl text-balance text-sm leading-relaxed text-zinc-400 sm:text-base">
-          A Bun-native TypeScript framework. Add only the components you need, customize the source,
-          and compile your API to a native binary.
+        <p className="mt-5 max-w-lg text-balance text-sm leading-relaxed text-zinc-400 sm:text-base sm:leading-relaxed">
+          Built on Web Standards, tuned for native speed on <RuntimeMention id="bun" suffix="," />{" "}
+          <RuntimeMention id="node" suffix="," /> and <RuntimeMention id="cloudflare" suffix="." />
+          <br className="hidden sm:inline" /> Add only what you need, copied straight into your
+          repo.
         </p>
 
         <CreateCommand

@@ -287,6 +287,7 @@ export async function applyComponents(
             alias: opts.config.alias,
             targetPath: relPath,
             baseDir: opts.config.baseDir,
+            ...(opts.config.runtime !== undefined && { runtime: opts.config.runtime }),
             subpathsByComponent,
           })
         : f.contents

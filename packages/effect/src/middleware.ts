@@ -2,12 +2,14 @@
 
 import {
   type AppContext,
+  type CookieMapLike,
   type HandlerReturn,
   type HttpMethod,
   type InternalHandlerCtx,
   type Middleware,
   type MiddlewareArgs,
   type Route,
+  platform,
   type RouteHandler,
   applyMiddleware,
   isThenable,
@@ -69,7 +71,7 @@ export interface EffectMiddlewareArgs<C = AppContext, I = unknown> {
   readonly url: URL
   readonly path: string
   readonly params: Record<string, string>
-  readonly cookies: () => Bun.CookieMap
+  readonly cookies: () => CookieMapLike
   /** Invoke the rest of the pipeline as an `Effect` inside the same fiber. */
   readonly next: (mapped?: I) => Effect.Effect<HandlerReturn, unknown, never>
 }
@@ -82,7 +84,7 @@ export interface EffectProvideArgs<C = AppContext, I = unknown> {
   readonly url: URL
   readonly path: string
   readonly params: Record<string, string>
-  readonly cookies: () => Bun.CookieMap
+  readonly cookies: () => CookieMapLike
 }
 
 /** Function signature accepted by `effectMiddleware` (`Effect`-returning or `function*`). */
@@ -158,7 +160,7 @@ export function effectMiddleware<
       ictx = args.input
     } else {
       let cachedUrl: URL | undefined
-      let cachedCookies: Bun.CookieMap | undefined
+      let cachedCookies: CookieMapLike | undefined
       let cachedResponseHeaders: Headers | undefined
       const liveDefer = args.defer
       needsFallbackFlush = liveDefer === undefined
@@ -172,7 +174,8 @@ export function effectMiddleware<
         headers: undefined,
         body: undefined,
         ctx: args.ctx as unknown as AppContext,
-        cookies: () => (cachedCookies ??= new Bun.CookieMap(args.req.headers.get("cookie") ?? "")),
+        cookies: () =>
+          (cachedCookies ??= platform.createCookieMap(args.req.headers.get("cookie") ?? "")),
         get responseHeaders() {
           return (cachedResponseHeaders ??= new Headers())
         },

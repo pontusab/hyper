@@ -28,6 +28,8 @@ interface Argv {
 const VALUE_FLAGS: Readonly<Record<string, true>> = {
   "--template": true,
   "-t": true,
+  "--runtime": true,
+  "-r": true,
   "--add": true,
   "--components": true,
   "--alias": true,
@@ -115,7 +117,8 @@ Templates:
   production   Logging, strict CORS, rate limit, /healthz probes, Scalar /docs
 
 Options:
-  -t, --template <name>   Template to use (minimal, api, ai, production)
+  -r, --runtime <name>    Target runtime (bun, cloudflare, node; default: bun)
+  -t, --template <name>   Template to use (minimal, api, ai, production, react)
   --add <a,b,...>         Extra registry components to install
   --agent-rules           Include AI agent rules (AGENTS.md)
   --git / --no-git        Initialize a git repository
@@ -130,6 +133,8 @@ Options:
 Examples:
   bun create hyper
   bun create hyper my-api --template api
+  bun create hyper my-worker --runtime cloudflare
+  bun create hyper my-node-api --runtime node
   bun create hyper my-api --template production --agent-rules -y`)
 }
 

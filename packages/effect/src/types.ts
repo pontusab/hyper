@@ -11,10 +11,12 @@ import type {
   HyperPlugin,
   InternalHandlerCtx,
   ListenOptions,
+  MergeCtx,
   Middleware,
   PathParams,
   RouteMeta,
   RouteMap,
+  RouteOptsCtx,
 } from "@hyper/core"
 import type { Server } from "bun"
 import type { Effect, Layer, ManagedRuntime } from "effect"
@@ -100,20 +102,20 @@ export type ExtractHandlerRequirements<Ret> = Exclude<
 export type EffectVerbCtx<
   Path extends string = string,
   Opts extends EffectRouteOpts | undefined = undefined,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
 > = HandlerCtx<
   Opts extends { params: infer P } ? InferEffectOrStandard<P, PathParams<Path>> : PathParams<Path>,
   Opts extends { query: infer Q } ? InferEffectOrStandard<Q, unknown> : unknown,
   Opts extends { body: infer B } ? InferEffectOrStandard<B, unknown> : unknown,
   Opts extends { headers: infer H } ? InferEffectOrStandard<H, unknown> : unknown,
-  Ctx
+  MergeCtx<Ctx, RouteOptsCtx<Opts>>
 >
 
 /** Typed handler (or direct `Effect` value) accepted by `EffectHyper.<verb>()`. */
 export type EffectVerbHandler<
   Path extends string = string,
   Opts extends EffectRouteOpts | undefined = undefined,
-  Ctx extends AppContext = AppContext,
+  Ctx extends object = AppContext,
   Ret extends EffectAnyHandlerReturn = EffectAnyHandlerReturn,
 > = ((ctx: EffectVerbCtx<Path, Opts, Ctx>) => Ret) | Effect.Effect<HandlerReturn, any, any>
 
@@ -154,7 +156,7 @@ export interface EffectPluginOptions<R = never, E = unknown, Scoped extends bool
 
 /** Dual-mode plugin returned by `effectPlugin(...)` (works with `new Hyper().use(...)` and `app({ plugins })`). */
 export interface EffectPlugin<R = never> extends HyperPlugin {
-  <C extends AppContext>(app: Hyper<C, RouteMap, string>): EffectHyper<C, R, never, never>
+  <C extends object>(app: Hyper<C, RouteMap, string>): EffectHyper<C, R, never, never>
   readonly [HYPER_PLUGIN_EXTEND]: true
 }
 

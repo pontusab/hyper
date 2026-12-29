@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test"
-import { resolveProjectPath, resolveTarget } from "../rewrite.ts"
+import { resolveProjectPath, resolveTarget, rewriteFile } from "../rewrite.ts"
 
 const file = (path: string, target?: string) => ({
   path,
@@ -57,5 +57,38 @@ describe("resolveProjectPath", () => {
     expect(resolveProjectPath(cwd, "src/a\0b.ts")).toBeNull()
     expect(resolveProjectPath(cwd, "")).toBeNull()
     expect(resolveProjectPath(cwd, ".")).toBeNull()
+  })
+})
+
+describe("rewriteFile runtime platform binding", () => {
+  const barrel = `/** Default barrel */\nexport * from "./platform/bun.ts"\n`
+
+  test("binds core/platform.ts to web.ts on cloudflare and node.ts on node", () => {
+    const cf = rewriteFile(barrel, {
+      alias: "@hyper",
+      targetPath: "src/hyper/core/platform.ts",
+      baseDir: "src/hyper",
+      runtime: "cloudflare",
+      subpathsByComponent: new Map(),
+    })
+    expect(cf).toContain(`export * from "./platform/web.ts"`)
+
+    const nd = rewriteFile(barrel, {
+      alias: "@hyper",
+      targetPath: "src/hyper/core/platform.ts",
+      baseDir: "src/hyper",
+      runtime: "node",
+      subpathsByComponent: new Map(),
+    })
+    expect(nd).toContain(`export * from "./platform/node.ts"`)
+
+    const bun = rewriteFile(barrel, {
+      alias: "@hyper",
+      targetPath: "src/hyper/core/platform.ts",
+      baseDir: "src/hyper",
+      runtime: "bun",
+      subpathsByComponent: new Map(),
+    })
+    expect(bun).toContain(`export * from "./platform/bun.ts"`)
   })
 })

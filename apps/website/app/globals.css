@@ -1149,6 +1149,62 @@ body {
   }
 }
 
+/* Inline living-description runtime mentions in the homepage hero */
+.hero-runtime-link {
+  display: inline;
+  font-weight: 500;
+  color: #f4f4f5;
+  text-decoration: none;
+  transition: color 160ms ease-out;
+}
+
+.hero-runtime-label {
+  text-decoration: underline;
+  text-decoration-color: transparent;
+  text-underline-offset: 4px;
+  text-decoration-thickness: 0.5px;
+  transition: text-decoration-color 160ms ease-out;
+}
+
+.hero-runtime-link:is(:hover, :focus-visible) {
+  color: #ffffff;
+  outline: none;
+}
+
+.hero-runtime-link:is(:hover, :focus-visible) .hero-runtime-label {
+  text-decoration-color: rgba(255, 255, 255, 0.45);
+}
+
+.hero-runtime-link:focus-visible {
+  outline: 1.5px solid #ffffff;
+  outline-offset: 3px;
+}
+
+.hero-runtime-icon {
+  margin-right: 0.34em;
+  vertical-align: -0.16em;
+  transition:
+    transform 180ms ease-out,
+    filter 180ms ease-out;
+}
+
+.hero-runtime-link:is(:hover, :focus-visible) .hero-runtime-icon {
+  transform: translateY(-0.5px);
+  filter: drop-shadow(0 0 6px var(--runtime-glow, rgba(255, 255, 255, 0.3)));
+}
+
+.hero-runtime-link[data-runtime="bun"] {
+  --runtime-glow: rgba(251, 240, 223, 0.45);
+}
+
+.hero-runtime-link[data-runtime="node"] {
+  --runtime-glow: rgba(104, 184, 83, 0.45);
+}
+
+.hero-runtime-link[data-runtime="cloudflare"] {
+  --runtime-glow: rgba(243, 128, 32, 0.45);
+}
+
 /* Full-width official integration logo marquee under the homepage hero */
 .integration-marquee {
   mask-image: linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%);
@@ -1722,4 +1778,16 @@ html[data-theme="light"] .perf-popover dt {
 }
 html[data-theme="light"] .perf-popover dd {
   color: #181715;
+}
+
+html[data-theme="light"] .hero-runtime-link {
+  color: #181715;
+}
+
+html[data-theme="light"] .hero-runtime-link:is(:hover, :focus-visible) .hero-runtime-label {
+  text-decoration-color: rgba(24, 23, 21, 0.6);
+}
+
+html[data-theme="light"] .hero-runtime-link:focus-visible {
+  outline-color: #181715;
 }

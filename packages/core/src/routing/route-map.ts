@@ -351,6 +351,54 @@ export type RouteOptsErrors<Opts> =
   | (Opts extends { readonly throws: infer T } ? ResponsesOutput<T> : never)
   | (Opts extends { readonly use: infer U } ? MiddlewareListErrors<U> : never)
 
+/** Extract compile-time `ctx` additions attached to a `TypedMiddleware` (or `never`). */
+export type MiddlewareCtx<M> = M extends { readonly __hyperCtx?: infer A }
+  ? unknown extends A
+    ? never
+    : Exclude<A, undefined>
+  : never
+
+type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (
+  k: infer I,
+) => void
+  ? I
+  : never
+
+/** Combine compile-time `ctx` additions from a tuple/array of middleware into an intersection. */
+export type MiddlewareListCtx<U> = U extends readonly (infer M)[]
+  ? [MiddlewareCtx<M>] extends [never]
+    ? never
+    : UnionToIntersection<MiddlewareCtx<M>>
+  : never
+
+/** Extract compile-time `ctx` additions declared via `opts.use` on a route or guard. */
+export type RouteOptsCtx<Opts> = Opts extends { readonly use: infer U }
+  ? MiddlewareListCtx<U>
+  : never
+
+/**
+ * Merge guaranteed middleware `ctx` additions onto `Base`, narrowing any previously
+ * optional augmented keys (`O(1)` no-op when `Added` is `never`).
+ */
+export type MergeCtx<Base extends object, Added> = [Added] extends [never]
+  ? Base
+  : unknown extends Added
+    ? Base
+    : Omit<Base, keyof Added> & Added
+
+/**
+ * Accumulate middleware-provided `ctx` across chained `.use(mw)` calls starting from `never`.
+ */
+export type MergeMwCtx<Base, Added> = [Added] extends [never]
+  ? Base
+  : [Base] extends [never]
+    ? Added
+    : Base extends object
+      ? Added extends object
+        ? Omit<Base, keyof Added> & Added
+        : Base
+      : Added
+
 /** Merge two numeric status-to-schema response maps, preserving literal status keys. */
 export type MergeRespMaps<
   Prev,

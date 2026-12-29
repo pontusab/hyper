@@ -5,6 +5,10 @@
  * Both files live at the project root next to `package.json`.
  */
 
+export type HyperRuntime = "bun" | "node" | "cloudflare"
+
+export const HYPER_RUNTIMES: readonly HyperRuntime[] = ["bun", "cloudflare", "node"] as const
+
 export interface HyperConfig {
   /** JSON Schema URL — auto-injected, makes editor tooling work. */
   readonly $schema?: string
@@ -18,6 +22,8 @@ export interface HyperConfig {
    * Default: `@hyper`.
    */
   readonly alias: string
+  /** Target runtime for copy-in `@hyper/core/platform` selection. Default: `"bun"`. */
+  readonly runtime?: HyperRuntime
   /** Reserved for future TSX/JSX-aware components. */
   readonly tsx?: boolean
   /** Optional: pin every install to this exact registry version (CI use case). */
