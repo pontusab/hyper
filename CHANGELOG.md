@@ -6,6 +6,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-29
+
+Multi-runtime Web Standards, Cloudflare Workers, and Node.js adapters (`@hyper/core/cloudflare`, `@hyper/core/node`, `hyper init --runtime`, `deriveRequest()`, and cross-runtime conformance suite), compile-time `TypedMiddleware` context narrowing, `@hyper/neon` Managed Better Auth integration, configurable `validationErrorStatus` and `onValidationError`, seamless `hyper update` peer-dependency/env/transitive-dependency handling, and React 19 SSR benchmarks.
+
 ### Added
 
 - **`@usehyper/cli`:** added `--install` and `package.json`-aware missing peer dependency detection/installation to `hyper update` (shared via `registry/peers.ts` with `hyper add`), surfaced newly pulled or transitively bumped dependency components, new `.env.local` additions, and file add/update/removal breakdowns in both human and `--json` output, and fixed `hyper add --diff` / `--view` to apply the configured `runtime` rewrite on `core/platform.ts`.

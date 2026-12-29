@@ -13,7 +13,7 @@ export async function readCliVersion(): Promise<string> {
   } catch {
     // Fallback when package.json cannot be read (e.g. standalone binary).
   }
-  return "1.7.0"
+  return "1.8.0"
 }
 
 export async function runVersion(args: ParsedArgs): Promise<number> {
