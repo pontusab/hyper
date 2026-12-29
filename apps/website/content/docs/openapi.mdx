@@ -1,14 +1,12 @@
 ---
 title: OpenAPI
 seoTitle: Generate OpenAPI Specs from TypeScript Routes
-description: Emit OpenAPI 3.1 / 3.2 JSON specs and serve Scalar API Reference directly from declared routes and Standard Schema validators.
+description: Generate OpenAPI 3.1 and 3.2 specifications and serve interactive Scalar or Swagger API documentation directly from your Hyper routes and schemas.
 ---
 
-`@hyper/openapi` converts your Hyper route table and Standard Schema inputs into an OpenAPI 3.1 (`3.1.0` / `3.1.1`) or OpenAPI `3.2.0` document without maintaining separate YAML files or decorators.
+Hand-maintained OpenAPI YAML files drift from your code almost immediately. The OpenAPI component builds an OpenAPI 3.1 or 3.2 document directly from your Hyper route table and Standard Schema validators without decorators or duplicate definitions.
 
-Schemas implementing **Standard JSON Schema v1** (`~standard.jsonSchema`, supported natively by Zod v4+, `@hyper/effect` v4, and ArkType v2.1+) are converted automatically with zero extra configuration.
-
-Valibot does not implement Standard JSON Schema, so Valibot schemas need [`valibotConverter`](/docs/packages/openapi-valibot). Without it, they appear in the spec as a plain `{ "type": "object" }`.
+Schema libraries that implement Standard JSON Schema v1 (Zod v4+, Effect v4, and ArkType v2.1+) convert automatically with no extra configuration. Valibot does not implement Standard JSON Schema yet, so pass the converter from [`@hyper/openapi-valibot`](/docs/packages/openapi-valibot); without it, Valibot schemas appear in the generated spec as plain empty objects.
 
 ## Install
 
@@ -18,9 +16,9 @@ hyper add openapi openapi-valibot
 # For older versions, add openapi-zod or openapi-arktype.
 ```
 
-## Serve `/openapi.json` and `/docs`
+## Serve the spec and interactive docs
 
-Use `openapiHandlers(app, config)` to mount the JSON specification and interactive [Scalar](https://github.com/scalar/scalar) API Reference (default; pass `ui: "swagger"` to use Swagger UI instead):
+Mount the JSON specification alongside an interactive [Scalar](https://github.com/scalar/scalar) API reference directly on your app, or switch the UI option to Swagger UI if you prefer:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -53,7 +51,7 @@ export default api
 
 ## Describe responses
 
-The return type of a handler isn't known at runtime, so declare what it sends with `responses`:
+TypeScript return types disappear at runtime, so declare response schemas explicitly when you want typed output in your OpenAPI spec and [generated clients](/docs/client):
 
 ```ts title="src/users.ts"
 import { Hyper, created } from "@hyper/core"
@@ -69,25 +67,33 @@ export const users = new Hyper().post(
 )
 ```
 
-They replace the default `200` in the spec, and [generated clients](/docs/client) use them as the result type. On `route.<verb>` builders the method is `.responses({ 201: User })`. By default, response schemas have zero runtime overhead; add `.use(validateResponses())` from `@hyper/core` when you want runtime validation and unknown-key stripping on both `.responses()` and returned `.throws()` JSON responses.
+Declared response schemas replace the default untyped 200 entry in the spec (on standalone route builders, attach them with the responses method). They carry no runtime overhead by default. If you also want runtime response validation and unknown-key stripping on both success responses and thrown JSON errors, mount the response validation middleware from core.
 
 ## Security schemes, RFC 9457 errors, and multipart bodies
 
-`@hyper/openapi` infers common API conventions directly from your routes and app config:
+The OpenAPI generator reads common conventions straight from your routes and app configuration so you do not have to repeat them manually.
 
-- **Auto-detected `securitySchemes` & `security`**: routes protected by `@hyper/auth-jwt`, `@hyper/api-key`, `@hyper/basic-auth`, `@hyper/auth`, or `@hyper/session` automatically register matching `components.securitySchemes` (`bearerAuth`, `apiKeyAuth`, `basicAuth`, `sessionCookie`) and operation-level `security` requirements. Set `meta: { auth: false }` to mark an operation public (`security: []`), `meta: { security: [...] }` for custom requirements, or pass top-level `securitySchemes` / `security` / `tags` to `generate()` / `openapiHandlers()`.
-- **RFC 9457 `problemJson()` detection**: when an app uses `formatError: problemJson()`, error responses emit `"application/problem+json"` and hoist a canonical `ProblemDetails` component schema automatically. Pass `includeDefaultErrors: true` on any app to automatically emit the configured validation error status (`400` by default, or `validationErrorStatus` such as `422`), `401` (auth-protected routes), and `403` (CSRF-protected mutations).
-- **Multipart & binary uploads**: body schemas containing binary fields (`v.file()`, `v.blob()`, `v.instance(File)`, or Zod `z.file()`) automatically emit `"multipart/form-data"` instead of `"application/json"`. Override any route's media type with `meta: { contentType: "application/x-www-form-urlencoded" }`.
+### Authentication and security schemes
+
+Routes guarded by Hyper's built-in JWT, API key, basic auth, session, or custom auth components automatically register matching OpenAPI security schemes and per-operation security requirements. You can mark an individual route public in its metadata, declare custom operation requirements when needed, or pass top-level security schemes and tags when building the spec.
+
+### RFC 9457 Problem Details and default errors
+
+When your app formats errors with RFC 9457 Problem Details, OpenAPI emits problem-JSON error responses and hoists a shared ProblemDetails component schema automatically. Enable default error responses in the OpenAPI config to emit your configured validation error status (400 by default, or a custom status like 422), 401 on auth-protected routes, and 403 on CSRF-protected mutations.
+
+### Multipart and binary uploads
+
+Request body schemas containing file or blob fields automatically emit multipart form-data instead of JSON. Override any route's media type in its route metadata if it accepts another format, such as URL-encoded form payloads.
 
 ## Static spec generation via CLI
 
-Export `openapi.json` during CI or release builds without running the server:
+Export `openapi.json` during CI or release builds without booting your server:
 
 ```bash title="Terminal"
 hyper openapi ./openapi.json --openapi-version 3.2.0
 ```
 
-The command uses whichever `openapi-valibot`, `openapi-zod`, and `openapi-arktype` converters are installed.
+The CLI automatically loads whichever Valibot, Zod, or ArkType converter packages are installed in your project.
 
 ## Schema converters
 
@@ -99,13 +105,13 @@ The command uses whichever `openapi-valibot`, `openapi-zod`, and `openapi-arktyp
 | ArkType                      | `@hyper/openapi-arktype`    | `arktypeConverter`                        |
 | Effect Schema                | `@hyper/effect`             | `effectSchemaConverter`                   |
 
-If your app mixes schema libraries across sub-apps, pass multiple converters in the `converters` array; `@hyper/openapi` checks explicit converters first and automatically falls back to `standardJsonSchemaConverter`.
+If your app mixes schema libraries across sub-apps, pass multiple converters in the options array. Explicit converters run first and fall back to the built-in Standard JSON Schema converter.
 
-With Zod, `z.date()` and `z.coerce.date()` are documented as `date-time` strings, and types without a JSON Schema form, such as `z.bigint()`, as `{}`.
+With Zod, date schemas are documented as ISO date-time strings, and types without a JSON Schema representation (such as bigints) fall back to an empty schema object.
 
 ## Route metadata fields
 
-Annotate routes via `meta` to enrich the generated spec:
+Annotate routes through the metadata object to enrich the generated spec:
 
 | `meta` field  | OpenAPI mapping                                                                                                                      |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------ |

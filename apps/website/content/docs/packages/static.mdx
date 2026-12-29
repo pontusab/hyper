@@ -1,10 +1,10 @@
 ---
 title: "@hyper/static"
 seoTitle: Static File Server for Bun
-description: Zero-copy static file and SPA server plugin powered by Bun.file() with Range, ETag 304, and precompressed sidecar support.
+description: Serve static assets and single-page applications from disk with range requests, conditional caching, and precompressed sidecars.
 ---
 
-`@hyper/static` serves files and single-page apps directly from disk via `Bun.file()` (OS `sendfile`, zero JS buffer copies). A file wins over a route with the same path. Everything else goes to your routes.
+Reach for `@hyper/static` when you want your Hyper app to serve static assets, downloads, or a single-page frontend directly from disk without copying file contents through JavaScript buffers. It streams files through Bun's native file API, handles byte-range requests and conditional 304 responses, and checks disk before falling through to your API routes. When a file on disk and a route share the same path, the file wins.
 
 ## Install
 
@@ -31,7 +31,7 @@ export default new Hyper()
   .get("/api/health", () => ok({ ok: true }))
 ```
 
-For single-page applications, enable `spa: true` so paths without a file extension that match neither a file nor a route get `index.html`:
+For single-page applications, enable SPA fallback so extensionless paths that match neither a file on disk nor a registered route receive `index.html`:
 
 ```ts title="src/app.ts"
 export default new Hyper().use(
@@ -42,19 +42,19 @@ export default new Hyper().use(
 )
 ```
 
-An unknown path below `/api` gets `index.html` too. For a `404` there, add a route for `/api/*`.
+Keep in mind that unknown API paths also receive the fallback page when SPA mode is turned on. Add a catch-all API route if you want missing API endpoints to return a 404 instead.
 
-`serveStatic()` is the same handler for use in your own code. It doesn't know your routes, so with `spa: true` call it last.
+If you need to call the static handler directly inside your own route or middleware, use the standalone handler export. Because it has no visibility into your registered routes, register it last whenever SPA fallback is enabled.
 
 ## Precompressed files
 
-With `precompressed: true`, the smallest `.zst`, `.br`, or `.gz` file the client accepts is sent instead of the original. Create them after your build:
+When precompressed serving is enabled, the middleware looks for Zstd, Brotli, and gzip sidecar files next to each asset and serves the smallest encoding the client accepts. Build those sidecars right after bundling your assets:
 
 ```bash title="Terminal"
 hyper compress ./public
 ```
 
-A compressed file older than its original is ignored, so a forgotten rebuild can't serve old content.
+Any sidecar file older than its source file is ignored automatically, so a forgotten compression pass never serves stale content.
 
 ## Options
 
@@ -76,8 +76,8 @@ A compressed file older than its original is ignored, so a forgotten rebuild can
 | `headers`        | `undefined`    | Extra response headers added to every static response.                                 |
 
 <Callout title="Path traversal protection" tone="info">
-  Paths containing null bytes, backslashes, or `..` segments that escape `root` are rejected with
-  `400` / `403`, and symlinks whose real target lies outside `root` are refused unless
-  `followSymlinks: true` is explicitly enabled. Dotfiles like `.env` and `.git` are denied by
+  Paths containing null bytes, backslashes, or parent-directory segments that escape the configured
+  root directory are rejected with 400 or 403. Symlinks pointing outside the root are refused unless
+  symlink following is explicitly enabled, and dotfiles such as `.env` and `.git` are denied by
   default.
 </Callout>

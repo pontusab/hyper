@@ -128,7 +128,7 @@ export async function buildLlmsTxt(): Promise<string> {
     "",
     `> ${HOME_HEADLINE}. ${DESCRIPTION}`,
     "",
-    "Hyper is an open-source (MIT) API framework that runs on Bun. Routes compile onto `Bun.serve({ routes })` with Standard Schema validation and request-boundary security defaults (plus opt-in `STRICT_SECURITY` headers). Components are copied into your repository as TypeScript source.",
+    "Hyper is an open-source (MIT) TypeScript API framework built on Web Standards, with native drivers for Bun, Node.js, and Cloudflare Workers. Components are copied into your repository as TypeScript source you can read, edit, and commit.",
     "",
     "## Quick start for coding agents",
     "",
@@ -141,10 +141,10 @@ export async function buildLlmsTxt(): Promise<string> {
     "",
     "## Core conventions",
     "",
-    "- Default-export `new Hyper()` in `src/app.ts` so Bun auto-serves without calling `.listen()`.",
-    "- Always return through `@hyper/core` response helpers (`ok`, `created`, `notFound`, `noContent`, etc.).",
-    "- Always validate route `params`, `query`, `body`, and `headers` with a Standard Schema library (`valibot`, `zod`, `arktype`).",
-    "- Verify changes with `bun check && bun test` using in-process `app.fetch(new Request(...))` tests.",
+    "- Export the Hyper app as the default export in `src/app.ts` so Bun serves it automatically and tests can import it without binding a port.",
+    "- Return responses through `@hyper/core` helpers like `ok`, `created`, `notFound`, and `noContent`.",
+    "- Validate route params, query strings, bodies, and headers with any Standard Schema library (Valibot, Zod, or ArkType).",
+    "- Verify changes with `bun check && bun test` using in-process `app.fetch()` tests.",
   ]
 
   for (const group of DOCS_NAV) {

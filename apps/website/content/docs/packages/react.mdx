@@ -1,13 +1,10 @@
 ---
 title: "@hyper/react"
 seoTitle: React 19 Integration Package
-description: Isomorphic SSR client, React 19 Suspense streaming SSR, React Email markup rendering, and XSS-safe hydration scripts for Hyper.
+description: React 19 streaming SSR, static HTML and React Email rendering, XSS-safe hydration helpers, and an isomorphic Hyper client.
 ---
 
-`@hyper/react` provides React 19 primitives for Hyper:
-
-- `@hyper/react` (browser-safe) — `createIsomorphicClient<App>()` and `unwrapResult()` for React 19 `use()` and `<ErrorBoundary>`
-- `@hyper/react/server` — `renderStream()`, `renderHtml()`, `renderMarkup()` (React Email), `serializeState()`, and `hydrationScript()`
+Use this package when you render React 19 views directly from a Hyper server or call a Hyper API from a React meta-framework. It splits across two entrypoints so server rendering code never ends up in browser bundles: the root entrypoint holds browser-safe client and result helpers, and `@hyper/react/server` holds streaming SSR, static HTML, email markup, and hydration helpers.
 
 ## Install
 
@@ -15,9 +12,9 @@ description: Isomorphic SSR client, React 19 Suspense streaming SSR, React Email
 hyper add react
 ```
 
-## Streaming SSR (`renderStream`)
+## Streaming SSR
 
-`renderStream()` wraps React 19's `renderToReadableStream`, binds `req.signal` to cancel rendering on client disconnect, sets `content-type: text/html; charset=utf-8`, and redacts internal shell errors so stack traces never leak to clients:
+The streaming helper wraps React 19's readable stream renderer, sets the UTF-8 HTML content type, and binds rendering to the request's abort signal so disconnected clients stop server work immediately. If the shell fails before streaming begins, internal errors are redacted so stack traces never leak to browsers:
 
 ```tsx title="src/ssr.tsx"
 import { Hyper } from "@hyper/core"
@@ -43,7 +40,11 @@ export default new Hyper({ security: { headers: true } }).get("/", ({ req }) =>
 )
 ```
 
-## React Email & static HTML (`renderMarkup`, `renderHtml`)
+When embedding initial server state in the document, the hydration helper escapes HTML-sensitive characters and validates script IDs and CSP nonces to prevent script injection.
+
+## React Email and static HTML
+
+Use the markup helper when you need a synchronous HTML string for transactional email templates (such as React Email or Resend). Use the HTML helper when you want a full document response with a doctype header for static pages:
 
 ```tsx title="src/emails.tsx"
 import { renderHtml, renderMarkup } from "@hyper/react/server"
@@ -71,9 +72,9 @@ export function staticPageResponse(): Response {
 }
 ```
 
-## Isomorphic SSR client (`createIsomorphicClient`)
+## Isomorphic SSR client
 
-Call your Hyper app in-process via `app.fetch` on the server (Next.js Server Components, TanStack Start loaders, Bun SSR) and over HTTP `fetch` in the browser — zero network hop on SSR:
+When your React frontend renders on the same server as your Hyper API (such as Next.js Server Components, TanStack Start loaders, or Bun SSR), calling your own API over HTTP adds unnecessary network overhead. The isomorphic client dispatches directly to your app in-process on the server and uses standard HTTP fetch in the browser:
 
 ```ts title="src/lib/client.ts"
 import { Hyper, ok } from "@hyper/core"

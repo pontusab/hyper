@@ -1,10 +1,12 @@
 ---
 title: "@usehyper/cli"
 seoTitle: "@usehyper/cli Package"
-description: CLI for scaffolding projects, running hot-reload dev servers, AOT builds, codegen, audits, and managing source-owned registry components.
+description: Command-line tool for scaffolding Hyper apps, running dev servers, building AOT binaries, auditing security, and managing registry components.
 ---
 
-`@usehyper/cli` provides the `hyper` executable for local development, production AOT builds, OpenAPI/client/MCP projection, and registry operations.
+Use this package when you want the `hyper` executable for day-to-day development, production builds, security and environment checks, client and OpenAPI generation, and managing source-owned components in your project.
+
+You can install it as a project dev dependency or run individual commands directly with Bun without installing it globally.
 
 ## Install
 
@@ -29,5 +31,15 @@ hyper openapi ./openapi.json
 hyper mcp src/app.ts --audit
 hyper add auth-jwt rate-limit log
 ```
+
+## Common workflows
+
+| Workflow                 | Commands                                      | What it does                                                                                   |
+| ------------------------ | --------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Scaffold and develop     | `hyper init`, `hyper dev`, `hyper routes`     | Creates a project from a template, runs the hot-reload dev server, and prints the route table. |
+| Build and optimize       | `hyper build`, `hyper optimize`               | Compiles bundled or native AOT binaries and inspects `Bun.serve` route compilation tiers.      |
+| Audit before shipping    | `hyper security --check`, `hyper env --check` | Flags insecure defaults, missing environment variables, and risky route configurations.        |
+| Project APIs and clients | `hyper client`, `hyper openapi`, `hyper mcp`  | Generates typed clients, exports OpenAPI JSON specs, and audits or serves MCP tools.           |
+| Manage components        | `hyper add`, `hyper diff`, `hyper update`     | Copies source-owned components into `src/hyper/`, diffs local edits, and pulls upgrades.       |
 
 See the full [CLI Reference](/docs/cli) for every command and flag.

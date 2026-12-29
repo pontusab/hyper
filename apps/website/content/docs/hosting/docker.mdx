@@ -1,12 +1,14 @@
 ---
 title: Docker & VPS
 seoTitle: Self-Host a Hyper API with Docker or a VPS
-description: Ship Hyper in minimal oven/bun:1.5-alpine containers or on any Linux VPS with multi-core reusePort, graceful SIGTERM draining, and Caddy or Nginx proxy trust.
+description: Ship Hyper in minimal Alpine Bun containers or on any Linux VPS with multi-core port reuse, graceful shutdown draining, and Caddy or Nginx proxy trust.
 ---
 
-Hyper builds into a compact bundle (`hyper build`) that runs on `oven/bun:1.5-alpine` or directly on any Linux VPS (Hetzner, DigitalOcean, AWS EC2, Bare Metal) with zero external runtime dependencies.
+Self-hosting gives you predictable infrastructure costs and direct control over CPU, disk, and networking. Because `hyper build` compiles your app into a compact bundle with no extra runtime dependencies, you can run it inside a minimal Alpine Bun container or directly on any Linux VPS such as Hetzner, DigitalOcean, or AWS EC2.
 
 ## 1. Multi-stage Dockerfile
+
+Install dependencies and build the bundle in a builder stage, then copy only the compiled output into a clean runtime image running as the non-root Bun user. Include a health check against your readiness endpoint so Docker and orchestrators know when the container is ready for traffic.
 
 ```dockerfile title="Dockerfile"
 FROM oven/bun:1.5-alpine AS build
@@ -28,9 +30,9 @@ HEALTHCHECK --interval=15s --timeout=3s --start-period=5s --retries=3 \
 CMD ["bun", "run", "dist/app.js"]
 ```
 
-## 2. Multi-core clustering with `reusePort`
+## 2. Multi-core clustering
 
-On multi-core Linux hosts, spawn one Bun worker per CPU core sharing the same socket via `SO_REUSEPORT`:
+A single Bun process runs on one event loop thread. On multi-core Linux hosts, spawn one worker per CPU core and turn on socket port reuse so the Linux kernel balances incoming connections across every core without an extra local load balancer.
 
 ```ts title="src/cluster.ts"
 import { availableParallelism } from "node:os"
@@ -46,7 +48,7 @@ for (let i = 0; i < workers; i++) {
 }
 ```
 
-Enable `reusePort` on your app:
+Enable port reuse on your app when the cluster flag is present:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -65,9 +67,11 @@ export default new Hyper({
   .get("/hello", () => ok({ ok: true }))
 ```
 
-## 3. Reverse proxy trust (Caddy / Nginx)
+## 3. Reverse proxy trust (Caddy and Nginx)
 
-When running behind **one** reverse proxy on the same host (Caddy or Nginx) that appends the caller's socket IP to `X-Forwarded-For`, set `trustedProxies: 1`. If you also sit behind Cloudflare in front of Caddy, either set `trustedProxies: 2` or lock the origin firewall to Cloudflare IPs and set `trustedHeader: "cf-connecting-ip"`.
+Hyper ignores forwarded IP headers by default so callers cannot spoof rate limits or IP filters. When your app sits behind one reverse proxy on the same host (such as Caddy or Nginx) that appends the caller's socket address, configure one trusted proxy hop.
+
+If Cloudflare also sits in front of your reverse proxy, either configure two trusted proxy hops or restrict your host firewall to Cloudflare IP ranges and trust Cloudflare's client IP header directly.
 
 ```caddy title="Caddyfile"
 api.example.com {
@@ -78,9 +82,11 @@ api.example.com {
 }
 ```
 
-## 4. Graceful draining (`SIGTERM`)
+## 4. Graceful draining
 
-Docker gives containers 10 seconds before `SIGKILL` (Kubernetes gives 30 seconds). Hyper drains open connections for 9 seconds by default and then disposes plugins and decorated resources (`[Symbol.asyncDispose]()`). For longer streaming endpoints, raise both your orchestrator's stop grace period and Hyper's drain window:
+Rolling restarts drop active requests if a container is terminated before responses finish. Docker waits 10 seconds after sending `SIGTERM` before forcing `SIGKILL`, and Kubernetes waits 30 seconds by default.
+
+Hyper drains open connections for 9 seconds by default, then closes remaining sockets and disposes plugins and decorated resources. If you serve long-running streaming endpoints that need more time to finish, increase both your orchestrator's stop grace period and Hyper's drain timeout:
 
 ```ts title="src/server.ts"
 import app from "./app"

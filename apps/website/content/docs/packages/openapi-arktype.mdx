@@ -1,10 +1,12 @@
 ---
 title: "@hyper/openapi-arktype"
 seoTitle: ArkType to OpenAPI Converter
-description: Zero-dependency ArkType v2 SchemaConverter plugin for @hyper/openapi.
+description: Convert ArkType v2 schemas into JSON Schema for Hyper OpenAPI documents without adding ArkType as a converter dependency.
 ---
 
-`@hyper/openapi-arktype` structurally detects ArkType v2 schemas and delegates to their native `.toJsonSchema()` method without requiring ArkType as a runtime dependency.
+Use this package when your Hyper routes validate requests with ArkType v2 and you want OpenAPI schema generation without adding ArkType as a runtime dependency.
+
+On ArkType v2.1+, Hyper's OpenAPI generator already handles conversion through Standard JSON Schema v1. Registering this converter covers earlier ArkType v2 releases as well, preferring Standard JSON Schema when available and falling back to ArkType's native JSON Schema output.
 
 ## Install
 
@@ -25,6 +27,8 @@ export const oa = openapiHandlers(api.build(), {
   converters: [arktypeConverter],
 })
 ```
+
+## Exports
 
 | Export             | Type              | Description                                                          |
 | ------------------ | ----------------- | -------------------------------------------------------------------- |

@@ -1,12 +1,14 @@
 ---
 title: Fly.io
 seoTitle: Deploy a Hyper API to Fly.io
-description: Run Hyper on Fly.io Machines with oven/bun:1.5-alpine, /readyz health checks, Fly-Client-IP trust, multi-core reusePort, and the fly() env preset.
+description: Run Hyper on Fly.io Machines with Alpine Bun containers, readiness health checks, Fly proxy IP trust, multi-core port reuse, and Fly environment validation.
 ---
 
-Fly.io runs long-lived Firecracker MicroVMs close to your users — ideal for Hyper APIs that use `bun:sqlite` on volumes, WebSockets, `@hyper/cron`, and multi-core `reusePort`.
+Fly.io runs long-lived Firecracker MicroVMs close to your users. That makes it a strong fit for Hyper APIs that rely on SQLite on attached volumes, WebSockets, in-process cron jobs, and multi-core port reuse.
 
-## 1. Validate env with `fly()`
+## 1. Validate Fly environment variables
+
+Extend your environment schema with the Fly preset so platform metadata is typed alongside your application secrets.
 
 ```ts title="src/env.ts"
 import { createEnv, e, fly, secret } from "@hyper/env"
@@ -20,11 +22,13 @@ export const env = createEnv({
 })
 ```
 
-All `FLY_*` variables (`FLY_APP_NAME`, `FLY_REGION`, `FLY_MACHINE_ID`, `FLY_ALLOC_ID`, `FLY_PUBLIC_IP`, `FLY_IMAGE_REF`) are optional locally so `bun dev` works without stubbing them.
+All Fly platform variables (app name, region, machine ID, allocation ID, public IP, and image ref) default to optional locally, so local development works without stubbing them.
 
-## 2. Configure `Fly-Client-IP` and `/readyz`
+## 2. Configure proxy trust and readiness checks
 
-Fly Proxy always overwrites the `Fly-Client-IP` header on external requests. Pass `trustedHeader: "fly-client-ip"` to `@hyper/rate-limit`, `@hyper/ip-filter`, or `clientIp()` when your app is only reachable through Fly Proxy:
+Fly Proxy always overwrites the `Fly-Client-IP` header on external requests. When your app is only reachable through Fly Proxy, tell rate limiting, IP filtering, and client IP lookups to trust that header rather than generic forwarded headers.
+
+Register the health plugin so Fly can poll the readiness endpoint before sending traffic to a newly deployed machine.
 
 ```ts title="src/app.ts"
 import { Hyper, clientIp, ok } from "@hyper/core"
@@ -51,7 +55,9 @@ export default new Hyper({
   )
 ```
 
-## 3. Add `Dockerfile` and `fly.toml`
+## 3. Add a Dockerfile and fly.toml
+
+Use a multi-stage container build with `hyper build` so the final Alpine image only carries your compiled bundle and the Bun runtime. Point Fly's HTTP check in `fly.toml` at your readiness path so deploys wait until dependencies are reachable.
 
 ```dockerfile title="Dockerfile"
 FROM oven/bun:1.5-alpine AS build
@@ -92,6 +98,8 @@ primary_region = "iad"
 
 ## 4. Deploy
 
+Create the Fly app, set your production secrets, and ship your first release.
+
 ```bash title="Terminal"
 fly launch --no-deploy
 fly secrets set DATABASE_URL="postgres://..."
@@ -99,7 +107,7 @@ fly deploy
 ```
 
 <Callout title="Graceful shutdown">
-  Fly sends `SIGINT` by default (`kill_signal = "SIGINT"`). Hyper's `.listen()` and `hyper build`
-  automatically drain in-flight requests and run plugin/resource disposal on both `SIGINT` and
-  `SIGTERM`.
+  Fly sends `SIGINT` by default when stopping a machine. Both programmatic listeners and compiled
+  builds drain in-flight requests and run plugin and resource disposal on interrupt and termination
+  signals, so rolling deploys finish open work before exiting.
 </Callout>

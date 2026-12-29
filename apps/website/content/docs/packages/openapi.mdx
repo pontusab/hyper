@@ -1,14 +1,12 @@
 ---
 title: "@hyper/openapi"
 seoTitle: OpenAPI 3.1 and 3.2 Generator Package
-description: OpenAPI 3.1 / 3.2 document serializer with built-in Standard JSON Schema v1 support, pluggable converters, and Scalar API Reference handlers.
+description: Generate OpenAPI 3.1 and 3.2 documents from your Hyper routes with automatic Standard JSON Schema support and interactive Scalar or Swagger UI docs.
 ---
 
-`@hyper/openapi` projects your Hyper route table, `params` / `query` / `headers` / `body` schemas, `.throws()` contracts, `meta` summaries/descriptions, and `.deprecated()` metadata into an OpenAPI 3.1 (`3.1.0` / `3.1.1`) or OpenAPI `3.2.0` JSON document plus ready-to-mount [Scalar](https://github.com/scalar/scalar) API Reference HTML (with Swagger UI available via `ui: "swagger"`).
+Use this package when you want an OpenAPI specification and interactive API docs generated directly from your Hyper route table. It reads route parameters, query strings, headers, request bodies, declared errors, summaries, descriptions, and deprecation flags, then emits an OpenAPI 3.1 or 3.2 JSON document alongside a ready-to-mount [Scalar](https://github.com/scalar/scalar) API Reference page (with Swagger UI available as an opt-in fallback).
 
-Schemas implementing **Standard JSON Schema v1** (`~standard.jsonSchema`, supported natively by Zod v4+, `@hyper/effect` v4, and ArkType v2.1+) convert automatically with zero extra setup.
-
-Valibot does not implement Standard JSON Schema, so Valibot schemas need [`valibotConverter`](/docs/packages/openapi-valibot). Without it, they appear in the spec as a plain `{ "type": "object" }`.
+Validators that implement Standard JSON Schema v1 (Zod v4+, Effect v4, and ArkType v2.1+) convert automatically with no extra packages. Valibot does not implement Standard JSON Schema, so Valibot routes need [`@hyper/openapi-valibot`](/docs/packages/openapi-valibot); without a matching converter, schemas fall back to a generic object in the generated spec.
 
 ## Install
 
@@ -44,7 +42,7 @@ api.get("/docs", ({ req }) => oa.docs(req))
 export default api
 ```
 
-Declare what a route sends with [`responses`](/docs/openapi#describe-responses). Without it, the spec has an untyped `200`.
+Declare what a route returns using [response schemas](/docs/openapi#describe-responses). Routes without declared responses still appear in the spec, but their 200 response is left untyped.
 
 ## Exports
 

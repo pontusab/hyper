@@ -1,31 +1,31 @@
 ---
 title: Hosting
 seoTitle: Hosting Hyper APIs on Bun, Node.js, and Cloudflare Workers
-description: Deploy Hyper with native speed on Bun, Node.js, and Cloudflare Workers — plus Fly.io, Railway, Render, Unkey, Vercel, and Docker.
+description: Deploy Hyper on Bun, Node.js, and Cloudflare Workers, with platform guides for Fly.io, Railway, Render, Unkey, Vercel, and Docker.
 ---
 
-Hyper runs on Web Standards (`app.fetch`) with dedicated native platform drivers so every host uses its fastest path.
+Hyper builds on standard Fetch and ships dedicated runtime drivers so your app takes the fastest HTTP path on Bun, Node.js, and Cloudflare Workers. Choose a long-lived container host when you need WebSockets, in-process cron jobs, or local SQLite storage, or choose a serverless platform when you prefer scale-to-zero compute backed by external stores.
 
 ## Runtimes
 
 ### Bun
 
-Default-export a `Hyper` instance (or call `.listen()`) to mount directly onto native `Bun.serve({ routes })`, WebSockets, and standalone AOT binaries via `hyper build`.
+Default-exporting a Hyper app or starting a listener mounts your routes directly onto Bun's native HTTP server, with full support for WebSockets, multi-core port reuse, and compiled production bundles. Most Bun hosts run long-lived containers; Vercel's Bun runtime is stateless and currently in beta.
 
 | Platform                             | Runtime model           | Bun 1.5+                                        | `reusePort` / WebSockets / Cron | `@hyper/env` preset |
 | ------------------------------------ | ----------------------- | ----------------------------------------------- | ------------------------------- | ------------------- |
 | [Fly.io](/docs/hosting/fly)          | Long-lived MicroVMs     | Yes (`oven/bun:1.5-alpine`)                     | Full support                    | `fly()`             |
 | [Railway](/docs/hosting/railway)     | Long-lived containers   | Yes (Railpack auto-detects `bun.lock`)          | Full support                    | `railway()`         |
 | [Render](/docs/hosting/render)       | Long-lived web services | Yes (native Bun 1.5 default)                    | Full support                    | `render()`          |
-| [Unkey](/docs/hosting/unkey)         | Long-lived containers   | Yes (auto-detected, pinned in `.bun-version`)   | Full support                    | —                   |
+| [Unkey](/docs/hosting/unkey)         | Long-lived containers   | Yes (auto-detected, pinned in `.bun-version`)   | Full support                    | None                |
 | [Vercel](/docs/hosting/vercel)       | Vercel Functions (Beta) | Beta (`bunVersion: "1.4.x"` in `vercel.json`)\* | Stateless Fluid compute         | `vercel()`          |
-| [Docker & VPS](/docs/hosting/docker) | Self-hosted containers  | Yes (`oven/bun:1.5-alpine`)                     | Full support                    | —                   |
+| [Docker & VPS](/docs/hosting/docker) | Self-hosted containers  | Yes (`oven/bun:1.5-alpine`)                     | Full support                    | None                |
 
-\*Vercel Functions runs native `Bun.serve()` in Beta (`"bunVersion": "1.4.x"` as of Dec 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
+\*Vercel Functions runs native Bun in beta (pinning 1.4.x as of December 2026). Check the [Vercel guide](/docs/hosting/vercel) for stateless store requirements and current runtime limits.
 
 ### Node.js
 
-Import `@hyper/core/node` to serve any Hyper app on Node.js 22+ over `node:http` or `node:https` with lazy `Request` wrapping, synchronous fast-path response flushing, streaming/SSE backpressure, and graceful draining:
+If your deployment environment standardizes on Node.js 22 or newer, the Node driver serves any Hyper app over standard Node HTTP or HTTPS servers without changing your routes. It delays Request object wrapping until a handler needs it, flushes simple responses synchronously, handles streaming and SSE backpressure, and drains open connections during shutdown.
 
 ```ts title="src/server.node.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -38,7 +38,7 @@ await node.serve(app, { port: 3000, hostname: "0.0.0.0" })
 
 ### Cloudflare Workers
 
-Scaffold directly with `bun create hyper my-worker --runtime cloudflare` or import `@hyper/core/cloudflare` to export a zero-`nodejs_compat` Worker module with typed `ctx.env`, `ctx.defer()` wired to `executionCtx.waitUntil()`, and fail-closed `CF-Connecting-IP` support. See the full [Cloudflare Workers guide](/docs/hosting/cloudflare).
+On Cloudflare Workers, Hyper runs on pure Web Standards without enabling the Node compatibility flag. Scaffold a new Worker with the Cloudflare runtime flag, or wrap your app with the Cloudflare driver for per-request environment validation, deferred background work, and trusted client IP lookup. See the full [Cloudflare Workers guide](/docs/hosting/cloudflare).
 
 ```ts title="src/worker.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -51,12 +51,14 @@ export default cloudflare.serve(app)
 
 ## Production checklist (every host)
 
-Regardless of where you deploy, verify four things before shipping:
+Before shipping to any host, make sure your entrypoint covers four fundamentals so rolling deploys, health checks, and IP-based limits behave reliably.
 
-1. **Bind `0.0.0.0` and `PORT`.** Container hosts assign `PORT` dynamically and route external traffic over the container interface, not `127.0.0.1`.
-2. **Validate env & secrets at boot.** Use [`@hyper/env`](/docs/packages/env) with your host's preset (`fly()`, `railway()`, `render()`, `vercel()`) and run `hyper env --check` in CI.
-3. **Expose `/readyz` and `/livez`.** Add [`@hyper/health`](/docs/packages/health) so rolling deploys only cut over once dependencies are reachable, and drain cleanly on `SIGTERM`.
-4. **Configure proxy trust explicitly.** Hyper's `clientIp()` ignores `X-Forwarded-For` by default so callers can't spoof rate limits or IP filters. Set `trustedProxies` or `trustedHeader` to match your host's edge proxy.
+| Requirement       | What to configure                                                                                                                                                                         |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Network binding   | Bind `0.0.0.0` and read `PORT` from the environment. Container hosts assign ports dynamically and route traffic over the container interface rather than loopback.                        |
+| Boot validation   | Validate environment variables and secrets at startup with [`@hyper/env`](/docs/packages/env) and your host preset (`fly()`, `railway()`, `render()`, `vercel()`), then check them in CI. |
+| Health & shutdown | Add [`@hyper/health`](/docs/packages/health) to expose `/readyz` and `/livez` so rolling deploys wait until dependencies are reachable and drain cleanly on `SIGTERM`.                    |
+| Proxy trust       | Set `trustedProxies` or `trustedHeader` to match your edge proxy. Hyper ignores `X-Forwarded-For` by default so callers cannot spoof rate limits or IP filters.                           |
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"

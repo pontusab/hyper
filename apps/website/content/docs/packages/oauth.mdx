@@ -1,12 +1,12 @@
 ---
 title: "@hyper/oauth"
 seoTitle: OAuth 2.1 & OIDC Login Flows for Hyper APIs
-description: Zero-dependency OAuth 2.1 and OpenID Connect login flows with mandatory PKCE S256, signed transaction cookies, JWKS ID-token verification, and ctx.auth integration.
+description: OAuth 2.1 and OpenID Connect login flows for Hyper with mandatory PKCE S256, signed transaction cookies, JWKS ID-token verification, and session integration.
 ---
 
-`@hyper/oauth` provides a standard, zero-dependency OAuth 2.1 and OpenID Connect client for Hyper. It ships presets for Google, GitHub, Microsoft, Discord, and Linear, plus a generic `oidc()` helper for any OpenID Connect Discovery 1.0 provider (Auth0, Okta, Keycloak, Cognito, Authentik).
+Use this package when you want browser sign-in with OAuth 2.1 or OpenID Connect providers without pulling in a third-party auth SDK. It ships built-in presets for Google, GitHub, Microsoft, Discord, and Linear, along with a generic OpenID Connect Discovery helper for providers like Auth0, Okta, Keycloak, Cognito, and Authentik.
 
-Every flow wires directly into `@hyper/session` and `@hyper/auth` so `ctx.auth.session()`, `ctx.auth.require()`, and `requireSession()` work the same way as Better Auth, Clerk, Supabase, and WorkOS.
+Signed-in users are stored through Hyper's session middleware and exposed on the standard auth context, so your route guards work the same way whether users sign in through OAuth, Better Auth, Clerk, Supabase, or WorkOS.
 
 ## Install
 
@@ -14,7 +14,7 @@ Every flow wires directly into `@hyper/session` and `@hyper/auth` so `ctx.auth.s
 hyper add oauth
 ```
 
-This also installs its peers (`@hyper/auth`, `@hyper/auth-jwt`, `@hyper/session`).
+This also installs its peer packages for auth, JWT verification, and sessions.
 
 ## Usage
 
@@ -57,15 +57,17 @@ export default new Hyper()
   }))
 ```
 
-This mounts three routes under `basePath` (default `/auth`):
+Mounting the extension registers three routes under your configured base path (default `/auth`):
 
-- `GET /auth/:provider` — redirects the browser to the provider's authorization URL with a signed `HttpOnly; SameSite=Lax` transaction cookie.
-- `GET /auth/:provider/callback` — verifies `state`, `iss` (RFC 9207), PKCE `code_verifier`, and OIDC `id_token` (JWKS + `nonce`), calls `onSignIn`, rotates the session ID, and redirects to `successRedirect`.
-- `POST /auth/logout` — destroys the active session and returns `204`.
+| Route                          | Behavior                                                                                                                                              |
+| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /auth/:provider`          | Sets a signed `HttpOnly; SameSite=Lax` transaction cookie and redirects the browser to the provider's authorization URL.                              |
+| `GET /auth/:provider/callback` | Verifies `state`, `iss` (RFC 9207), PKCE `code_verifier`, and OIDC `id_token` (JWKS + `nonce`), calls `onSignIn`, rotates the session, and redirects. |
+| `POST /auth/logout`            | Destroys the active session and returns `204` (or redirects to `logoutRedirect` when configured).                                                     |
 
 ## Sub-apps and custom paths
 
-Use `auth.withAuth` on mounted sub-apps to type `ctx.auth` without re-mounting the login routes, or `auth.handlers(providerId)` to mount a provider at custom paths:
+On mounted sub-apps, attach the auth context helper so handlers receive typed auth access without registering a second copy of the login routes. If you want custom login and callback paths instead of the default prefix, build standalone handlers for a single provider and mount them on your own routes:
 
 ```ts title="src/routes.ts"
 import { Hyper } from "@hyper/core"
@@ -102,13 +104,21 @@ export default new Hyper()
 
 ## Security defaults
 
-- **Mandatory PKCE `S256`:** every authorization request generates a 256-bit `code_verifier` and `S256` challenge.
-- **Signed, short-lived transaction cookie:** `state`, `nonce`, `code_verifier`, provider ID, and expiry are HMAC-SHA256 signed with `cookieSecret` (`>= 32` bytes enforced at boot) and cleared on every callback whether it succeeds or fails.
-- **Cryptographic ID-token verification:** OIDC providers verify `id_token` signatures against the issuer's JWKS via `@hyper/auth-jwt`, checking `iss`, `aud`, `exp`, `alg`, and constant-time `nonce`.
-- **Session fixation & CSRF defense:** callbacks call `ctx.session.regenerate()` before storing the user, rotating both the session ID and any session-bound CSRF token.
-- **Open-redirect protection:** `?returnTo=` query parameters are restricted to same-origin relative paths (`//`, `/\`, absolute URLs, and control characters fall back to `successRedirect`). Developer-configured `successRedirect`, `errorRedirect`, and `logoutRedirect` accept safe relative paths or explicit HTTPS frontend URLs (e.g. `https://app.example.com/dashboard`).
-- **Auth rate-limiting integration:** mounted OAuth routes carry `meta: { internal: true, auth: false, authEndpoint: true }`, so `authRateLimit()` from `@hyper/rate-limit` and `hyper security --check` protect them automatically.
-- **HTTPS required:** `redirectBase`, `issuer`, and discovered endpoints must use `https://` outside loopback (`localhost` / `127.0.0.1` / `[::1]`) unless `allowInsecureHttp: true` is explicitly set.
+### PKCE and signed transaction cookies
+
+Every authorization request enforces PKCE S256 with a fresh 256-bit verifier. The state, nonce, PKCE verifier, provider ID, and expiry are stored in a short-lived cookie (10 minutes by default) signed with HMAC-SHA256 using your cookie secret. Hyper refuses cookie secrets shorter than 32 bytes at boot, and clears the transaction cookie on every callback whether sign-in succeeds or fails.
+
+### Cryptographic ID-token verification
+
+OpenID Connect providers verify ID-token signatures against the issuer's JWKS. Verification checks the issuer, audience, expiration, signing algorithm, and a constant-time nonce match before your sign-in handler runs.
+
+### Session rotation and open-redirect defense
+
+Every verified callback regenerates the active session ID before writing the user, which blocks session fixation and rotates any session-bound CSRF token. Post-login `returnTo` query parameters are restricted to same-origin relative paths; protocol-relative URLs, backslashes, absolute URLs, and control characters fall back to your configured success redirect. Developer-configured redirect targets accept relative paths or explicit HTTPS frontend URLs.
+
+### Rate limiting and transport security
+
+Mounted OAuth routes are tagged as public auth endpoints, so Hyper's auth rate limiters and `hyper security --check` cover them automatically. Your callback origin, issuer URLs, and discovered provider endpoints must use HTTPS outside loopback addresses unless you explicitly opt into insecure HTTP for local testing.
 
 ## Exports
 

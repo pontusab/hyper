@@ -1,10 +1,10 @@
 ---
 title: "@hyper/supabase"
 seoTitle: Supabase Auth and Webhooks for Hyper APIs
-description: Verify Supabase JWTs on ctx.auth with getClaims() and handle signed Supabase Database Webhooks or Auth Hooks.
+description: Verify Supabase access tokens locally and handle signed Supabase Database Webhooks and Auth Hooks.
 ---
 
-`@hyper/supabase` verifies [Supabase](https://supabase.com) access tokens via `supabase.auth.getClaims()` and puts the verified claims on `ctx.auth`, plus mounts signed Standard Webhooks endpoints for Supabase Database Webhooks and Auth Hooks.
+Reach for `@hyper/supabase` when your app authenticates users with [Supabase](https://supabase.com) Auth or receives Supabase Database Webhooks and Auth Hooks. It verifies incoming access tokens into typed session claims on the request context and mounts a signed endpoint for incoming webhook deliveries.
 
 ## Install
 
@@ -42,7 +42,11 @@ export default new Hyper()
   })
 ```
 
-For asymmetric signing keys (ES256/RS256), `getClaims()` verifies tokens locally against Supabase's cached JWKS (`/.well-known/jwks.json`) without a per-request Auth round-trip.
+Disable session persistence and automatic token refresh on the server-side Supabase client, as shown above, so concurrent requests never share mutable auth state. Missing, expired, or invalid tokens leave the caller unauthenticated, and routes behind a session guard respond with a 401.
+
+When your Supabase project signs tokens with asymmetric keys (ES256 or RS256), verification runs locally against Supabase's cached public key set without a per-request round-trip to the Auth server. If you want zero network calls even on a cold start, pass a static JSON Web Key Set in the auth options.
+
+Incoming webhook requests are verified against the exact raw body bytes using the Standard Webhooks specification before any handler executes. Payloads larger than the configured byte limit or older than the replay window are rejected automatically, and passing an array of secrets lets you rotate signing keys without downtime.
 
 ## Options
 

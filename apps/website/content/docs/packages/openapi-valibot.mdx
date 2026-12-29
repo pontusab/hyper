@@ -1,10 +1,12 @@
 ---
 title: "@hyper/openapi-valibot"
 seoTitle: Valibot to OpenAPI Converter
-description: Lightweight Valibot SchemaConverter plugin for @hyper/openapi.
+description: Convert Valibot schemas into JSON Schema for Hyper OpenAPI documents, including validation constraints, string formats, and metadata.
 ---
 
-`@hyper/openapi-valibot` converts Valibot schemas into JSON Schema for OpenAPI. The result describes the input, which is what a client sends.
+Use this package when your Hyper routes validate requests with Valibot and you generate OpenAPI documents. Because Valibot does not implement Standard JSON Schema v1, Valibot schemas fall back to a generic object unless you register this converter.
+
+The converter describes each schema's input shape, matching what API callers actually send over the wire.
 
 ## Install
 
@@ -26,15 +28,19 @@ export const oa = openapiHandlers(api.build(), {
 })
 ```
 
+## What gets converted
+
+| Category | Supported Valibot features                                                                                                                            |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Schemas  | Objects (strict, loose, and with rest), arrays, tuples, records, unions, variants, intersections, literals, picklists, enums, optional, and nullable. |
+| Limits   | `minLength`, `maxLength`, `length`, `nonEmpty`, `minValue`, `maxValue`, `gtValue`, `ltValue`, `integer`, `multipleOf`, and flagless `regex`.          |
+| Formats  | `email`, `url`, `uuid`, `ipv4`, `ipv6`, `isoDate`, and `isoTimestamp`.                                                                                |
+| Metadata | `title`, `description`, `examples`, and static default values.                                                                                        |
+
+Coercion pipes that convert unknown query or header input into a number are documented as numbers. Validation checks placed after a transform are omitted because they run against the transformed value rather than the raw request payload. Custom check functions, lazy recursive schemas, and date instances have no direct JSON Schema equivalent here and are left undescribed.
+
+## Exports
+
 | Export             | Type              | Description                                                              |
 | ------------------ | ----------------- | ------------------------------------------------------------------------ |
 | `valibotConverter` | `SchemaConverter` | Detects Valibot `kind: "schema"` nodes and projects them to JSON Schema. |
-
-## What gets converted
-
-- **Schemas:** objects (including strict, loose, and with rest), arrays, tuples, records, unions, variants, intersections, literals, picklists, enums, and optional or nullable wrappers.
-- **Limits:** `minLength`, `maxLength`, `length`, `nonEmpty`, `minValue`, `maxValue`, `gtValue`, `ltValue`, `integer`, `multipleOf`, and `regex` without flags.
-- **Formats:** `email`, `url`, `uuid`, `ipv4`, `ipv6`, `isoDate`, and `isoTimestamp`.
-- **Metadata:** `title`, `description`, `examples`, and static default values.
-
-`v.pipe(v.unknown(), v.toNumber(), ...)` is documented as a number. Checks that run after `v.transform` are left out, because they apply to the transformed value. `v.check` rules, `lazy`, and `date` have no JSON Schema equivalent here and are not described.

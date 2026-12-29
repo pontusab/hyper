@@ -1,10 +1,10 @@
 ---
 title: "@hyper/effect"
 seoTitle: Effect v4 HTTP APIs on Bun
-description: Opt-in Effect v4 plugin for Hyper — direct function* handlers, bottom-up service & error inference, zero-generic effectProvide middleware, Effect Schema OpenAPI 3.2 projection, streaming, and fiber interruption.
+description: Optional Effect v4 plugin for Hyper with generator route handlers, inferred services and errors, Effect Schema OpenAPI generation, streaming, and fiber interruption.
 ---
 
-`@hyper/effect` brings idiomatic [Effect v4](https://effect.website) ergonomics to Hyper as an opt-in plugin. Apps that do not install `@hyper/effect` pay zero runtime cost; apps that opt in get direct `function*` route & middleware handlers, bottom-up service (`R`) and error (`E`) inference, zero-generic `effectProvide` middleware, auto-typed `.catchTags()`, Effect `Schema` validation with automatic OpenAPI 3.1/3.2 projection, streaming/SSE, and abort-driven fiber interruption.
+Reach for `@hyper/effect` when your codebase already uses [Effect v4](https://effect.website) for dependency injection, typed errors, and structured concurrency, and you want your HTTP layer to participate directly in those types. Apps that do not install it pay no runtime cost. Apps that opt in can write route handlers as generators, infer required services and tagged errors from the routes up, validate requests with Effect Schema (with OpenAPI 3.1 and 3.2 output), stream responses, and interrupt fibers automatically when a client disconnects.
 
 ## Install
 
@@ -15,7 +15,7 @@ bun add effect
 
 ## Quick start
 
-Write route handlers directly as `function*` generators (or pass `Effect` values, plain Hyper handlers, or static string shortcuts side by side). Services (`RMissing`) and typed errors (`E`) flow bottom-up just like Effect itself:
+Write route handlers directly as generators, or mix Effect values, plain Hyper handlers, and static string shortcuts in the same app. Required services and typed errors flow up from your routes so missing dependencies fail at compile time instead of at runtime:
 
 ```ts title="src/app.ts"
 import { created, ok } from "@hyper/core"
@@ -68,11 +68,11 @@ export default hyperEffect()
   .provide(UserRepo.layer)
 ```
 
-For incremental adoption on an existing Hyper app, plug `effectPlugin()` into `new Hyper().use(effectPlugin({ layer }))` or wrap individual routes with `effectHandler(function* (...) { ... })` / `effectRoute`.
+If you are adopting Effect gradually inside an existing Hyper app, attach the Effect plugin to your existing builder or wrap individual handlers instead of converting the entire router at once.
 
-## Layers & Bottom-Up Dependency Injection
+## Layers and bottom-up dependency injection
 
-Chain `.provide(layer)` (supporting both independent and dependent layers via `Layer.provideMerge`) or `.provideService(tag, impl)` either before registering routes or at the end of the app chain:
+Provide layers or individual service implementations either before registering routes or at the end of the app chain. Dependent layers compose automatically, and building or starting the server fails to compile if any service yielded by a route or mounted sub-app has not been supplied:
 
 ```ts title="src/app.ts"
 import { hyperEffect } from "@hyper/effect"
@@ -87,11 +87,11 @@ export const api = hyperEffect()
   .provide(UserRepo.layer) // can depend on Database
 ```
 
-Scoped resources (`Effect.acquireRelease` inside `Layer.effect`) are automatically finalized when `app.close()` runs or when `serveEffect` / `serverLayer` shuts down. Pass `scoped: true` to `hyperEffect({ scoped: true })` to unlock per-request `Effect.acquireRelease` inside route handlers with automatic cleanup on response or client abort.
+Scoped resources acquired inside a layer are finalized automatically when the app closes or the Effect server shuts down. Enable scoped mode on the builder if you also want per-request resource acquisition inside route handlers with automatic cleanup on response or client abort.
 
-## Zero-Generic Context Middleware (`effectProvide`)
+## Context middleware
 
-Use `effectProvide(Tag, fn)` to derive a per-request `Context.Service` with zero manual generic annotations — both required services (`RReq`) and typed errors (`E`) are inferred automatically:
+Use the service provider helper to derive a per-request Effect service without manual generic annotations. Both the services it depends on and the typed errors it can fail with are inferred automatically:
 
 ```ts title="src/middleware.ts"
 import { effectProvide } from "@hyper/effect"
@@ -103,32 +103,40 @@ export const requireAuth = effectProvide(CurrentUser, function* ({ req }) {
 })
 ```
 
-Mount `.use(requireAuth)` on an `EffectHyper` builder to scope it to all routes registered after it (without leaking `CurrentUser` out of modular sub-apps), or pass `{ use: [requireAuth] }` on a single route. For full before/after middleware wrapping `next()` in a single fiber (e.g. tracing, timing, transactions), use `effectMiddleware(function* ({ req, next }) { ... })`.
+Register the middleware on a builder to make the service available to every route added after it without leaking out of modular sub-apps, or attach it to a single route. When you need full before-and-after control wrapping the next handler inside one fiber (such as tracing, timing, or transactions), use the Effect middleware helper instead.
 
-## Request-Scoped Services
+## Request-scoped services
 
-Inside any Effect handler, middleware, or deep domain service called from a route, `yield*` the active request without prop-drilling:
+Inside any Effect handler, middleware, or domain service called from a route, you can yield the active request context directly without threading arguments down every call:
 
-- `HyperRequest` — the active Web `Request`
-- `HyperContext` — Hyper's decorated / derived `AppContext`
-- `HyperHandlerContext` — full `HandlerCtx` (`req`, `url`, `params`, `query`, `body`, `headers`, `cookies`, `ctx`)
+| Service tag           | Provides                                                                                  |
+| --------------------- | ----------------------------------------------------------------------------------------- |
+| `HyperRequest`        | The active Web `Request`.                                                                 |
+| `HyperContext`        | Hyper's decorated and derived `AppContext`.                                               |
+| `HyperHandlerContext` | Full `HandlerCtx` (`req`, `url`, `params`, `query`, `body`, `headers`, `cookies`, `ctx`). |
 
-Set `provideRequestContext: false` on `hyperEffect(...)` / `effectPlugin(...)` to opt out for maximum microbenchmark throughput when you only read handler arguments.
+If your handlers only read their direct arguments and you want maximum throughput in tight benchmarks, disable request context injection in the builder or plugin options.
 
-## Typed Error Mapping
+## Typed error mapping
 
-Failures in Effect's `E` channel map cleanly to HTTP responses:
+Effect keeps expected domain errors separate from unexpected defects, and `@hyper/effect` preserves that boundary when producing HTTP responses:
 
-1. Returning `Effect.fail(notFound(...))` (any `Response`) sends that `Response` directly.
-2. `TaggedHttpError(tag, defaults)` and `HttpError` are yieldable Effect errors carrying HTTP `status`, `code`, `why`, and `fix`.
-3. `.catchTag(tag, mapper)` and `.catchTags({ ... })` autocomplete every tagged error yielded by routes, middleware, and mounted sub-apps, infer `e` automatically, and map them to a status code, `HyperErrorInit`, `HyperError`, or `Response`.
-4. Built-in Effect errors map automatically (and remain overridable via `.catchTag()`): `Schema.SchemaError` → `400`, `Cause.NoSuchElementError` (`Effect.fromOption`) → `404`, `Cause.TimeoutError` (`Effect.timeout`) → `504`, `Cause.IllegalArgumentError` → `400`.
-5. Unmapped errors and defects (`Effect.die`) are logged, and the client gets a generic `500`. Map a defect with `.catchDefect(...)` to change that.
-6. Mapping a tag to a status of `500` or above sends the tag as the message. Use a mapper function to send your own.
+| Failure source                           | HTTP behavior                                                                                                                                                 |
+| ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Effect.fail(response)`                  | Sends the returned `Response` directly (for example from `notFound()`).                                                                                       |
+| `TaggedHttpError` / `HttpError`          | Yieldable Effect errors carrying HTTP `status`, `code`, `why`, and `fix`.                                                                                     |
+| `.catchTag()` / `.catchTags()`           | Autocompletes every tagged error from routes, middleware, and sub-apps, inferring `e` and mapping to a status, `HyperErrorInit`, `HyperError`, or `Response`. |
+| `Schema.SchemaError`                     | Maps to `400` by default (overridable via `.catchTag()`).                                                                                                     |
+| `Cause.NoSuchElementError`               | Maps to `404` by default (such as failures from `Effect.fromOption`).                                                                                         |
+| `Cause.TimeoutError`                     | Maps to `504` by default (such as failures from `Effect.timeout`).                                                                                            |
+| `Cause.IllegalArgumentError`             | Maps to `400` by default.                                                                                                                                     |
+| Unmapped errors & defects (`Effect.die`) | Logged on the server; clients receive a generic `500` unless you handle defects explicitly with `.catchDefect()`.                                             |
 
-## Effect Schema & Zero-Config OpenAPI 3.2
+When you map a tagged error directly to a status code of 500 or higher, the tag name is sent as the message. Pass a mapper function instead whenever you want to control the response message.
 
-Pass raw Effect `Schema` values directly into `params`, `query`, `body`, `headers`, `env`, `throws`, or `errors`. `effectSchema()` lazily attaches Standard JSON Schema v1 (`~standard.jsonSchema`), so `@hyper/openapi` generates OpenAPI 3.1 / 3.2 (including hoisting recursive `Schema.suspend` `$defs` into `components.schemas`) with zero extra converters:
+## Effect Schema and OpenAPI 3.2
+
+Pass Effect schemas directly into route parameter, query, body, header, environment, or error definitions. The schema adapter attaches Standard JSON Schema v1 metadata lazily, so `@hyper/openapi` generates OpenAPI 3.1 and 3.2 documents (including hoisting recursive definitions into shared component schemas) without extra converters:
 
 ```ts title="src/openapi.ts"
 import { openapiHandlers } from "@hyper/openapi"
@@ -141,9 +149,9 @@ const docs = openapiHandlers(api.build(), {
 api.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => docs.docs(req))
 ```
 
-## Full Example: Task API (Modular Sub-Apps, Auth, Live SSE, OpenAPI 3.2 & Tests)
+## Full example: Task API
 
-A complete, runnable example lives in [`apps/examples/effect`](https://github.com/pontusab/hyper/tree/main/apps/examples/effect):
+A complete runnable example covering modular sub-apps, authentication, live SSE, OpenAPI 3.2, and tests lives in [`apps/examples/effect`](https://github.com/pontusab/hyper/tree/main/apps/examples/effect):
 
 ```ts title="src/routes/tasks.ts"
 import { created, ok } from "@hyper/core"
@@ -226,11 +234,13 @@ api.get("/openapi.json", ({ req }) => docs.spec(req)).get("/docs", ({ req }) => 
 export default api
 ```
 
-## Streaming, Server Lifecycle & Testing
+## Streaming, server lifecycle, and testing
 
-- `effectStream(stream)` & `effectSse(stream)` — turn Effect `Stream`s into streaming HTTP / SSE responses with automatic fiber interruption on client disconnect.
-- `serveEffect(app, listenOpts?)` & `serverLayer(app, listenOpts?)` — run Hyper as a scoped Effect resource or composable `Layer<HyperServer>` (compile-time enforced `RMissing = never`).
-- `app.withLayer(MockLayer)` — creates an isolated, immutable test clone backed by mock layers without mutating the production app (works on both root apps and standalone sub-apps).
+Effect streams convert directly into streaming HTTP responses or Server-Sent Events, and the underlying fiber is interrupted automatically if the client disconnects.
+
+You can run a Hyper app as a scoped Effect resource or compose it into a larger application as a server layer. Both verify at compile time that every required service has been provided before startup.
+
+For tests, clone a root app or standalone sub-app with mock layers using the layer-override method. It returns an isolated copy without mutating the production app.
 
 ## Exports
 
@@ -239,7 +249,7 @@ export default api
 | `hyperEffect(opts?)`                                    | Primary Effect v4 + Hyper factory with bottom-up `R` / `E` inference and direct `function*` routes. |
 | `effectPlugin(opts?)`                                   | Opt-in `HyperPlugin` + `.use()` extension for existing `new Hyper()` apps.                          |
 | `EffectHyper`                                           | Fluent builder tracking `Ctx`, `RProvided`, `RMissing`, and `E`.                                    |
-| `effectProvide(Tag, fn)`                                | Zero-generic per-request service provider middleware (`function*` or `Effect`).                     |
+| `effectProvide(Tag, fn)`                                | Per-request service provider middleware (`function*` or `Effect`) without manual generics.          |
 | `effectMiddleware(fn)`                                  | Single-fiber before/after Effect middleware wrapping `next()` (`function*` or `Effect`).            |
 | `effectRoute` / `effectHandler(fn, opts?)`              | Per-route Effect builder and handler wrapper for plain Hyper apps.                                  |
 | `HyperRequest` / `HyperContext` / `HyperHandlerContext` | Yieldable request-scoped Effect `Context.Service` tags.                                             |
@@ -247,3 +257,4 @@ export default api
 | `effectSchema` / `effectSchemaConverter`                | Standard Schema + Standard JSON Schema v1 adapter for Effect Schema.                                |
 | `effectStream` / `effectSse`                            | Convert Effect `Stream`s into HTTP streams and Server-Sent Events with disconnect cleanup.          |
 | `serveEffect` / `serverLayer` / `HyperServer`           | Scoped Effect server lifecycle and composable `Layer<HyperServer>`.                                 |
+| `app.withLayer(MockLayer)`                              | Creates an isolated test clone backed by mock layers on root apps or standalone sub-apps.           |

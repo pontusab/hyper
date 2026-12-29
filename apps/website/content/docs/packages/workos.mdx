@@ -1,10 +1,10 @@
 ---
 title: "@hyper/workos"
 seoTitle: WorkOS AuthKit and Webhooks for Hyper APIs
-description: Verify WorkOS AuthKit sealed sessions on ctx.auth with optional token refresh, plus signed WorkOS webhooks.
+description: Verify WorkOS AuthKit sealed session cookies with optional token refresh, and handle signed WorkOS webhooks.
 ---
 
-`@hyper/workos` verifies [WorkOS](https://workos.com) AuthKit sealed session cookies on `ctx.auth` using Bun's native `Bun.CookieMap`, and mounts signed `POST` endpoints for WorkOS events (`workos-signature`).
+Reach for `@hyper/workos` when your application uses [WorkOS](https://workos.com) AuthKit for SSO or user management, or needs to consume WorkOS events. It unseals AuthKit session cookies into typed sessions on the request context and mounts a signed endpoint for incoming WorkOS webhooks.
 
 ## Install
 
@@ -47,7 +47,11 @@ export default new Hyper()
   })
 ```
 
-When `autoRefresh: true` is enabled, expired access tokens are refreshed automatically and the updated `HttpOnly; Secure; SameSite=Lax` cookie is appended via `Set-Cookie` without overwriting other cookies on the response.
+AuthKit sessions are parsed from the incoming cookie header with Bun's native cookie parser and verified through your WorkOS client. Startup throws if the cookie password is shorter than 32 characters, or if any cookie option contains unsafe characters or combines SameSite None with an insecure cookie.
+
+When automatic refresh is enabled, an expired access token is refreshed transparently and the newly sealed cookie is appended to the response with HttpOnly, Secure, and SameSite Lax defaults. Appending the header preserves any other cookies set by your route handlers or middleware, including error responses returned after a refresh succeeds.
+
+Webhook endpoints verify the exact raw request bytes against the WorkOS signature header before parsing JSON or running handlers. Passing an array of secrets lets you rotate signing keys without downtime, and startup rejects missing or short secrets under 16 characters so forged events cannot be accepted.
 
 ## Options
 

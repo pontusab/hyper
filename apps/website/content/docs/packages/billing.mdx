@@ -1,10 +1,10 @@
 ---
 title: "@hyper/billing"
 seoTitle: Checkout and Customer Portal Routes for Bun
-description: The shared checkout and customer portal routes that Stripe and Polar support build on.
+description: Shared checkout and customer portal routes that Hyper billing provider packages build on.
 ---
 
-`@hyper/billing` has the checkout and customer portal routes that [`@hyper/stripe`](/docs/packages/stripe) and [`@hyper/polar`](/docs/packages/polar) share. They install it for you. Add it yourself only to connect another provider.
+Reach for `@hyper/billing` only when you are wiring up a payment provider that Hyper does not ship a dedicated package for. It provides the shared checkout and customer portal routes used by the [Stripe](/docs/packages/stripe) and [Polar](/docs/packages/polar) packages, which install it automatically so URLs, options, and error behavior stay consistent across providers.
 
 ## Install
 
@@ -35,6 +35,12 @@ export default new Hyper().use(
 )
 ```
 
+Each route is mounted only when its corresponding option is configured, so you can expose checkout without a customer portal or add the portal later. Requesting a product name that is not listed in your product map fails with a 404, preventing callers from substituting arbitrary price IDs.
+
+Signed-out visitors can still start a guest checkout when your customer resolver returns null, but hitting the customer portal while signed out returns a 401. If a signed-in user has no billing account yet and the provider returns null for their portal URL, the portal route responds with a 404.
+
+Both redirect responses use HTTP 303 and set a no-store cache header, because checkout and portal URLs belong to a single customer and must never be cached by a proxy or CDN.
+
 ## Routes
 
 | Route                    | Added when        | Description                                                                             |
@@ -51,6 +57,6 @@ export default new Hyper().use(
 | `paths`    | `/checkout`, `/portal` | Change where the routes are.                                        |
 
 <Callout title="Take the customer from the session" tone="warn">
-  `customer` decides whose billing the portal opens. Never read it from the URL, the body, or a
-  header, which anyone can change.
+  The customer resolver decides whose billing account the portal opens. Never read customer identity
+  from the URL, request body, or a header that callers can modify.
 </Callout>

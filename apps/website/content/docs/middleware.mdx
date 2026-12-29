@@ -1,18 +1,18 @@
 ---
 title: Middleware & Lifecycle
 seoTitle: Middleware and Request Lifecycle
-description: Route middleware, static decoration, per-request derivation, plugin hooks, and graceful resource disposal.
+description: How to attach shared singletons at boot, compute per-request context, wrap routes with middleware, and hook into the request lifecycle.
 ---
 
-Hyper separates three concerns so hot paths stay fast and types stay exact:
+Most frameworks lump setup code, request context, and response wrapping into one middleware stack. Hyper splits them into three distinct stages so routes stay fast and types stay predictable:
 
-1. **`.decorate()`** — Constructed once at boot (database pools, caches, loggers).
-2. **`.derive()`** — Runs once per request to compute typed per-request context (authenticated user, request ID).
-3. **`.use(middleware | plugin)`** — Wraps route execution or hooks into the full request lifecycle.
+1. Decoration runs once at boot for shared singletons like database pools, caches, and SDK clients.
+2. Derivation runs once per request to compute typed context like the current user or request ID.
+3. Middleware and plugins wrap handlers or hook into specific points of the request lifecycle.
 
-## Static decoration & per-request derivation
+## Boot decoration and per-request derivation
 
-Both `.decorate()` and `.derive()` widen the `Ctx` type parameter on the returned `Hyper` instance:
+Both stages extend the context type automatically on the returned app, so downstream handlers see your database and request values without extra type annotations:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -32,9 +32,9 @@ const api = new Hyper()
   })
 ```
 
-### Automatic shutdown with `Symbol.asyncDispose`
+### Automatic shutdown cleanup
 
-Any decorated object implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()` is automatically closed when the server drains on `SIGTERM`/`SIGINT` or `api.stop()`.
+If any decorated object implements standard JavaScript disposal (`Symbol.asyncDispose` or `Symbol.dispose`), Hyper closes it automatically when the server drains on shutdown or when you stop the app in tests:
 
 ```ts title="src/db.ts"
 import { SQL } from "bun"
@@ -52,7 +52,7 @@ export function createDb(url: string) {
 
 ## Route middleware
 
-Middleware has the signature `({ ctx, input, req, path, params, next }) => Response | Promise<Response>`. Call `next()` to run the rest of the chain, or return a response early to short-circuit.
+A middleware function wraps downstream execution. Call the next function in the chain to continue to the route handler, or return a response early to short-circuit:
 
 ```ts title="src/middleware/timing.ts"
 import { type Middleware } from "@hyper/core"
@@ -67,7 +67,7 @@ export const serverTiming: Middleware = async ({ next }) => {
 }
 ```
 
-Attach middleware globally via `.use(mw)` or on individual routes via `route.get(...).use(mw)`:
+Attach middleware across an app (or sub-app) with `.use()`, or attach it to a single route:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -76,13 +76,13 @@ import { serverTiming } from "./middleware/timing"
 export default new Hyper().use(serverTiming).get("/ping", () => ({ pong: true }))
 ```
 
-App and sub-app middleware runs first, then the route's own, whichever was added first. Auth on the app therefore always runs before, say, a cache on a route.
+App and sub-app middleware always runs before route-level middleware, regardless of registration order. That means an auth check mounted on your app will always run before a cache middleware attached to an individual route.
 
-Middleware runs after the body is parsed. Read it from `input.body`; the `req` stream has already been consumed.
+Note that middleware runs after the request body has been parsed. Read parsed payloads from the middleware's input argument rather than reading the raw request stream again.
 
-### Lifecycle middleware helpers
+### Lightweight lifecycle helpers
 
-For non-wrapping hooks, `@hyper/core` exports four lightweight helpers:
+When you want to observe a route without wrapping the chain yourself, core ships four small middleware helpers:
 
 | Helper          | Fires                                      | Arguments                           |
 | --------------- | ------------------------------------------ | ----------------------------------- |
@@ -93,7 +93,7 @@ For non-wrapping hooks, `@hyper/core` exports four lightweight helpers:
 
 ## Plugins
 
-Plugins (`HyperPlugin`) hook into app-wide request stages, including `preRoute` before route matching:
+When you need hooks that run before route matching, cover 404 responses, or apply to every outgoing response, write a plugin:
 
 ```ts title="src/plugins/cors-gate.ts"
 import type { HyperPlugin } from "@hyper/core"
@@ -133,4 +133,4 @@ export const healthGate: HyperPlugin = {
 | `request.onResponse({ req, res })`            | Last, for every response                | Mutate headers                                  |
 | `dispose()`                                   | When the app closes                     | No                                              |
 
-`after` runs only when a route succeeds. Use `onResponse` for headers every response needs: it also covers errors, `404`, `405`, and responses from `preRoute`. If it or `onError` throws, the error is logged and the response is sent anyway.
+The after hook only runs when a route succeeds. Use the final response hook for headers that belong on every response, including errors, 404s, 405s, and short-circuited pre-route responses. If a response or error hook throws, Hyper logs the hook failure and still delivers the response.

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/core"
 seoTitle: "@hyper/core API Reference"
-description: Core HTTP runtime, Bun.serve({ routes }) compiler, Standard Schema validation, security defaults, and response helpers.
+description: Core HTTP runtime for Hyper with Bun route compilation, Standard Schema validation, security defaults, response helpers, and multi-runtime adapters.
 ---
 
-`@hyper/core` is the runtime foundation of every Hyper app. It compiles verb chains, route builders, static responses, and sub-apps onto `Bun.serve({ routes })`. Request-boundary guards are always on; response security headers are opt-in via `security: { headers: true }` or `STRICT_SECURITY`.
+Every Hyper application starts with `@hyper/core`. It compiles your route chains, static responses, validation schemas, and mounted sub-apps onto Bun's native HTTP router while enforcing safe request-boundary defaults such as body size limits, nesting caps, and error sanitization. Response security headers are opt-in through the security configuration or the strict preset.
 
 ## Install
 
@@ -37,7 +37,7 @@ export default new Hyper()
 | `Hyper` / `hyper(opts?)`                                                         | Chainable app builder with `.get()`, `.post()`, `.all()`, `.page()`, `.mount()`, `.ws()`, `.use()`, `.decorate()`, `.derive()`, `.ready()`, `.listen()` (with `startup: "strict" \| "retry"`). |
 | `app(config)`                                                                    | Low-level immutable app compiler returning `HyperApp` (`fetch`, `routes`, `websocket`, `routeList`, `config`, `ready`, `dispose`, `Symbol.asyncDispose`).                                      |
 | `route.<verb>(path)`                                                             | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.derive()`, `.responses()`, `.throws()`, `.meta()`, `.handle()`.                                              |
-| `group(prefix)` / `resource(...)`                                                | Modular route groups with typed `.derive()`, fluent & callback `.guard()`, verb methods, and REST resource builders.                                                                           |
+| `group(prefix)` / `resource(...)`                                                | Modular route groups with typed `.derive()`, fluent and callback `.guard()`, verb methods, and REST resource builders.                                                                         |
 | `formDataToObject(fd, opts?)`                                                    | Prototype-safe, field-capped `FormData` coercion (also applied automatically on schema-validated `multipart/form-data` routes).                                                                |
 | `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                                 | Composable plugins for validated boot-time env (`ctx.env` / `useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                                            |
 | `validateResponses(opts?)`                                                       | Composable scoped plugin that validates and strips undeclared fields against `.responses()` Standard Schemas (`mode: "throw" \| "log"`).                                                       |
@@ -46,17 +46,28 @@ export default new Hyper()
 | `ok`, `created`, `noContent`, `text`, `html`, `sse`, `sseJson`, `stream`, `file` | Zero-allocation prebaked response helpers and typed SSE (`text` / `json`) streams.                                                                                                             |
 | `HyperError` / `createError` / `asHyperError`                                    | Structured wire errors with `status`, `code`, `why`, `fix`.                                                                                                                                    |
 | `problemJson(opts?)` / `problem(status, init?)`                                  | RFC 9457 `application/problem+json` error formatter (`formatError`) and response helper.                                                                                                       |
-| `acceptsEncoding(header, encoding)`                                              | Whether an `Accept-Encoding` header allows an encoding, including `q=0` and `*`.                                                                                                               |
+| `acceptsEncoding(header, encoding)`                                              | Checks whether an `Accept-Encoding` header allows an encoding, including `q=0` and `*`.                                                                                                        |
 | `onStart`, `onSuccess`, `onError`, `onFinish`                                    | Non-wrapping lifecycle middleware helpers.                                                                                                                                                     |
-| `DEFAULT_SECURITY` / `STRICT_SECURITY`                                           | Security presets: body-boundary guards only (default) or full headers + HSTS + method-override + 30 s timeout.                                                                                 |
+| `DEFAULT_SECURITY` / `STRICT_SECURITY`                                           | Security presets: body-boundary guards only (default) or full headers, HSTS, method-override protection, and a 30 s timeout.                                                                   |
 | `parseEnv` / `secret` / `useEnv`                                                 | Boot-time environment validation, request-scoped env access, and log redaction markers.                                                                                                        |
 
 ## Background tasks, form uploads, and guarded groups
 
-- **`ctx.defer(fn)`**: schedule non-blocking post-response tasks (audit logs, webhooks, metrics) in FIFO order with per-task error isolation, a 64-task cap per request, and automatic draining on `dispose()` / `close()` / `SIGTERM`.
-- **Schema-validated `multipart/form-data` & URL-encoded forms**: routes with a `{ body }` Standard Schema automatically coerce `multipart/form-data` (and collect repeated keys into arrays for both multipart and `application/x-www-form-urlencoded`), rejecting prototype-chain keys and payloads exceeding `DEFAULT_MAX_FORM_FIELDS` (`1_000`). Untyped routes still receive raw `FormData`.
-- **Typed `group().guard()` & `.derive()`**: attach shared `params`/`query`/`headers` schemas and middleware either fluently or inside a scoped `.guard(opts, (g) => ...)` callback; guard schemas compose fail-closed with per-route schemas.
-- **Typed middleware context narrowing (`TypedMiddleware<Errs, AddedCtx>`)**: middleware that populates `ctx` (built-ins like `authJwt()`, `apiKey()`, `basicAuth()`, `session()`, `webhook()`, or custom `TypedMiddleware<Errs, AddedCtx>` factories) automatically narrows `ctx` inside downstream handlers across per-route `{ use: [...] }`, `app.use(mw)`, `group().guard({ use: [...] })`, `route.<verb>().use(mw)`, `.ws({ use: [...] })`, and `@hyper/effect` — with zero runtime overhead and without leaking past scoped `.guard()` callbacks or falsely widening `.derive()`.
+### Post-response background tasks
+
+When a route needs to run non-blocking work after sending a response, such as audit logs, webhooks, or metrics, schedule it with the request's defer helper. Tasks execute in FIFO order with isolated error handling so one failure never stops the rest, each request is capped at 64 tasks, and pending work drains automatically when the app closes or receives a shutdown signal.
+
+### Schema-validated form uploads
+
+Routes that declare a body schema automatically parse multipart and URL-encoded form payloads into plain objects, collecting repeated keys into arrays. Prototype-chain keys are rejected and payloads exceeding 1,000 fields fail safely before reaching your handler. Routes without a body schema still receive the raw web FormData object.
+
+### Guarded route groups
+
+Route groups let you share parameter, query, and header schemas alongside middleware across related endpoints, either fluently or inside a scoped guard callback. Guard schemas compose fail-closed with per-route schemas, so an individual route can narrow requirements further but never bypass the group guard.
+
+### Typed middleware context narrowing
+
+Middleware that attaches values to the request context narrows the context type automatically for downstream handlers, with no runtime overhead. Built-in auth, session, and webhook middleware all follow this pattern, and your own typed middleware works across per-route chains, app-wide middleware, guarded groups, route builders, WebSockets, and the Effect integration without leaking outside scoped callbacks or falsely widening unrelated derivations.
 
 ```ts title="src/typed-middleware.ts"
 import { Hyper, type TypedMiddleware, type TypedResponse, group } from "@hyper/core"
@@ -105,9 +116,9 @@ const api = group("/v1").guard({ headers: v.object({ "x-api-key": v.string() }) 
 export default hyper().use(api)
 ```
 
-## WinterCG Fetch mounting (`.mount()` & `.all()`)
+## Mounting WinterCG Fetch handlers
 
-Mount any standard WinterCG Fetch handler `(req) => Response` or `{ fetch(req) }` (Better Auth, Hono, GraphQL Yoga, or another Hyper app) under a prefix, or register a handler across all 7 HTTP methods with `.all()`:
+You can mount any standard Fetch handler (such as Better Auth, Hono, GraphQL Yoga, or another Hyper app) under a path prefix, or register a single handler across all seven HTTP methods:
 
 ```ts title="src/mount.ts"
 import { Hyper, STRICT_SECURITY } from "@hyper/core"
@@ -123,13 +134,13 @@ export default new Hyper({ security: STRICT_SECURITY })
   .mount("/auth", externalApp, { bodyLimitBytes: 64 * 1024 })
 ```
 
-Mounted handlers run through Hyper's middleware, `rawBody` size limits, error sanitization, `STRICT_SECURITY` headers, `server` header stripping, and verified `clientIp()` propagation across both `app.fetch()` and `.listen()`. Prefix stripping is on by default (`stripPrefix: false` keeps the original path).
+Mounted handlers stay behind Hyper's request pipeline: middleware, raw body size limits, error sanitization, strict security headers, server header stripping, and verified client IP propagation all behave identically whether you call the fetch handler directly or run a live server. Prefix stripping is enabled by default, and you can disable it when the mounted app expects to see the full path.
 
-## Cloudflare Workers (`@hyper/core/cloudflare`)
+## Cloudflare Workers
 
-`@hyper/core` runs on Cloudflare Workers without `nodejs_compat`. Declare the same `.env()` schema you use on Bun or Node, then export `cloudflare.serve(api)`. Handlers, middleware, `.decorate()`, and `.derive()` all read validated vars and bindings from `ctx.env`. `defer()` is tied to the Worker request, and `clientIp()` can use `CF-Connecting-IP`.
+`@hyper/core/cloudflare` runs on Cloudflare Workers without Node compatibility flags. Declare the same environment schema you use on Bun or Node, then export the Cloudflare adapter. Handlers, middleware, decorations, and derivations read validated variables and platform bindings from the request environment, deferred tasks tie into the Worker request lifecycle, and client IP detection can read `CF-Connecting-IP`.
 
-With `rawBody: true`, you can read the original bytes from `req.body` and use `ctx.env` to look up a webhook signing secret. The size limit still applies while you read.
+When raw body access is enabled, you can read the original bytes from the request stream and pull a webhook signing secret from the validated environment while the body size limit stays enforced.
 
 ```ts title="src/worker.ts"
 import { Hyper, clientIp } from "@hyper/core"
@@ -159,11 +170,11 @@ const api = new Hyper().env(env).get("/users/:id", ({ params, req, ctx, defer })
 export default cloudflare.serve(api)
 ```
 
-If you only need typed bindings and no schema, use `.use(cloudflare<WorkerBindings>())` and read them from `ctx.env`.
+If you only need typed bindings without schema validation, attach the Cloudflare plugin with your bindings interface and read them directly from the request environment.
 
-## Node.js (`@hyper/core/node`)
+## Node.js and other runtimes
 
-Use `@hyper/core/node` to serve a Hyper app on Node.js (v22+) with socket-level `clientIp()`, streaming and SSE support, graceful `SIGTERM`/`SIGINT` draining, and `await using` disposal:
+Use `@hyper/core/node` to serve a Hyper app on Node.js v22 or newer with socket-level client IP resolution, streaming and SSE support, graceful shutdown draining, and async disposal:
 
 ```ts title="src/server.ts"
 import { Hyper, clientIp } from "@hyper/core"
@@ -179,4 +190,4 @@ const server = await node.serve(api, { port: 3000 })
 void server
 ```
 
-For Deno and other Fetch-based runtimes, pass `app.fetch` directly (for example `Deno.serve(api.fetch)`).
+For Deno and other Fetch-based runtimes, pass the compiled fetch handler directly to the runtime's server entrypoint.

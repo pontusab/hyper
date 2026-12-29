@@ -1,10 +1,10 @@
 ---
 title: Webhooks
 seoTitle: Typed, Verified Webhooks in Bun
-description: Receive signed webhooks from Resend, Clerk, Supabase, Svix, and others in a Hyper API, with a typed handler per event.
+description: Receive and verify signed webhooks from Resend, Clerk, Supabase, Svix, GitHub, and custom providers with typed per-event handlers in Hyper.
 ---
 
-`webhookEvents()` from [`@hyper/webhook`](/docs/packages/webhook) adds a route that verifies each delivery and calls the handler for its type:
+Handling webhooks safely requires verifying the signature against the exact raw request bytes before parsing JSON or running side effects. [`@hyper/webhook`](/docs/packages/webhook) mounts a route that checks every delivery and dispatches it to a typed handler per event type:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -29,6 +29,8 @@ export default new Hyper().use(
 
 ## Services
 
+Pick the helper or provider component that matches your sender's signing scheme:
+
 | Service                                                                                                 | How                                                                  |
 | ------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------- |
 | Resend, Clerk, OpenAI, Svix, and any other [Standard Webhooks](https://www.standardwebhooks.com) sender | `webhookEvents({ secret })`                                          |
@@ -41,7 +43,7 @@ export default new Hyper().use(
 
 ## Verify with an SDK
 
-`verify` gets the exact bytes. Return the event and an ID the signature covers, or throw if the signature is wrong:
+When a service requires its own SDK to check signatures, pass a custom verifier function. Hyper gives it the exact raw request bytes and headers; return the parsed event and a delivery ID covered by the signature, or throw if verification fails:
 
 ```ts
 webhookEvents<AcmeEvent>({
@@ -54,4 +56,4 @@ webhookEvents<AcmeEvent>({
 })
 ```
 
-Every handler also gets `{ id, req, ctx }`. The `id` stays the same when a delivery is sent again, so use it to [skip duplicates](/docs/integrations/billing#duplicates-and-order).
+Every event handler also receives the delivery ID, raw request, and request context as its second argument. Because the delivery ID stays the same across retries, store it to [skip duplicate deliveries](/docs/integrations/billing#duplicates-and-order).

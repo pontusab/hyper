@@ -1,14 +1,14 @@
 ---
 title: Error Handling
 seoTitle: Structured API Error Handling
-description: Structured HyperError payloads, agent-actionable why/fix fields, declared error contracts, and custom error hooks.
+description: Return typed contract errors, throw structured HyperErrors with why and fix guidance, emit RFC 9457 Problem Details, and observe failures safely.
 ---
 
-Hyper separates **contract errors** (returned via helpers like `notFound()`) from **thrown errors** (`HyperError`). Every uncaught error is normalized at the boundary into a consistent JSON envelope without leaking internal stack traces.
+Good API errors tell callers what went wrong and how to recover, without ever leaking stack traces, SQL, or internal paths. Hyper distinguishes expected contract errors (returned from handlers via response helpers) from thrown errors, and normalizes every uncaught exception into one predictable JSON envelope.
 
-## Throwing `HyperError`
+## Throwing structured errors
 
-Use `createError` (or `new HyperError(...)`) to attach an HTTP status, machine-readable `code`, and optional `why` / `fix` guidance:
+When an operation cannot continue, throw a structured error with an HTTP status, a stable machine code, and optional guidance explaining why it failed and how to fix it:
 
 ```ts title="src/routes/billing.ts"
 import { Hyper, createError, ok } from "@hyper/core"
@@ -28,7 +28,7 @@ export const billing = new Hyper().post("/charges", async ({ ctx }) => {
 })
 ```
 
-Wire response emitted to clients:
+Clients receive a consistent JSON payload:
 
 ```json title="404 JSON response"
 {
@@ -42,7 +42,7 @@ Wire response emitted to clients:
 }
 ```
 
-### `HyperErrorInit` fields
+### Error fields
 
 | Field     | Type                      | Wire output? | Description                                                               |
 | --------- | ------------------------- | ------------ | ------------------------------------------------------------------------- |
@@ -55,9 +55,9 @@ Wire response emitted to clients:
 | `details` | `Record<string, unknown>` | Yes          | Structured metadata (secrets are redacted in logs).                       |
 | `cause`   | `unknown`                 | **No**       | Preserved on `Error.cause` for server logs, stripped from HTTP responses. |
 
-## Declaring route error contracts with `.throws()` and guards
+## Declaring route error contracts
 
-Declare expected error statuses with `.throws()` on `route.<verb>` builders, `Hyper` verb options, or `group().guard({ throws })`. Hyper flows those error types — together with built-in auth/CSRF middleware errors (`requireSession()`, `authJwt()`, `apiKey()`, `basicAuth()`, `csrfGuard()`) — end-to-end into `RouteMap`, `createRpcClient({ resultTypes: true })`, `hyper client --result-types`, OpenAPI specs, and MCP manifests with zero hot-path overhead:
+You can declare the error statuses and shapes a route (or route group) may return. Those error contracts, along with errors from built-in auth and CSRF middleware, flow straight into your typed RPC client, OpenAPI document, and MCP manifest with no runtime overhead:
 
 ```ts title="src/routes/users.ts"
 import { Hyper, group, notFound, ok } from "@hyper/core"
@@ -78,15 +78,15 @@ const admin = group("/admin")
 export const api = new Hyper().use(admin)
 ```
 
-Returned 4xx/5xx responses (such as `notFound(...)`) carry your exact declared payload shape, while thrown `HyperError`s are serialized by Hyper's error boundary (or your custom `formatError`). Enable opt-in runtime enforcement with `validateResponses()` from `@hyper/core` to validate and strip unknown keys from both `.responses()` and returned `.throws()` JSON responses.
+Error responses returned directly from handlers keep your exact declared JSON shape, while thrown errors pass through Hyper's error boundary (or your custom error formatter). If you also want runtime validation and stripping of undeclared keys on outgoing responses, install the optional response validation plugin from `@hyper/core`.
 
 ## Unknown paths and methods
 
-A path no route matches is a `404` with `code: "not_found"`. A path that exists with other methods is a `405` with `code: "method_not_allowed"`, and an `Allow` header lists them. An `OPTIONS` request to such a path gets an empty `204` with the same header, unless you have a route or a plugin like `cors()` that answers it.
+Requests to paths that do not exist receive a 404 with code `not_found`. Requests to an existing path with an unsupported HTTP verb receive a 405 with an `Allow` header listing the valid methods. An `OPTIONS` request to a matched path returns an empty 204 with the same header unless you register a route or a CORS plugin handles it first.
 
-## RFC 9457 Problem Details & `formatError`
+## RFC 9457 Problem Details and custom formatters
 
-Pass `formatError: problemJson()` to `new Hyper({ ... })` (or `app({ ... })`) to emit [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) `application/problem+json` responses for every error path — thrown `HyperError`s, validation failures, `404`, `405` (preserving `Allow`), body limits, and unhandled `500`s:
+If your API standardizes on [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) Problem Details, wire the built-in formatter into your app constructor. It covers every error path automatically: thrown errors, validation failures, 404s, 405s (keeping the `Allow` header), oversized bodies, and unexpected 500s:
 
 ```ts title="src/app.ts"
 import { Hyper, problem, problemJson } from "@hyper/core"
@@ -105,11 +105,11 @@ export default new Hyper({
 })
 ```
 
-`problemJson()` sets `Content-Type: application/problem+json; charset=utf-8`, strips query strings from `instance` so tokens never leak into error bodies, and keeps Hyper's `code`, `fix`, `links`, and `details` extension members. You can also pass any `(error: HyperError, req?: Request) => Response` function to `formatError` for custom wire envelopes — if your formatter throws, Hyper logs the error and falls back to a safe `500` response.
+The Problem Details formatter sets the `application/problem+json` content type, strips query strings from the instance URI so tokens never leak into error payloads, and preserves Hyper's code, fix, links, and details fields. You can also pass your own formatting function for any custom envelope. If a custom formatter throws, Hyper logs the failure and falls back to a safe 500 response.
 
 ## Observing errors
 
-Use the `onError` middleware helper or a plugin's `request.onError` hook to report errors to logs, Sentry, or OpenTelemetry without changing wire serialization:
+To report failures to logs, Sentry, or OpenTelemetry without changing what clients receive, attach an error hook via middleware or a plugin:
 
 ```ts title="src/plugins/error-reporter.ts"
 import { asHyperError, type HyperPlugin } from "@hyper/core"
@@ -129,7 +129,7 @@ export const errorReporter: HyperPlugin = {
 ```
 
 <Callout title="Unknown errors">
-  Anything other than a `HyperError` becomes a generic `500` with `code: "internal_error"`, and the
-  original is printed to stderr. Set `reportsErrors: true` on a plugin that logs errors itself to
-  avoid printing them twice.
+  Anything other than a `HyperError` becomes a generic 500 with code `internal_error`, and the
+  original exception is written to stderr. Mark error-reporting plugins with `reportsErrors: true`
+  so Hyper does not log the same failure twice.
 </Callout>

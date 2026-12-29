@@ -1,8 +1,10 @@
 ---
 title: Auth Providers
 seoTitle: Better Auth or Clerk for a Hyper API
-description: Choose between Better Auth, Clerk, and plain JWTs for a Hyper API, and guard routes the same way with each.
+description: Choose between Better Auth, Clerk, Neon, Supabase, WorkOS, OAuth, or plain JWTs for your Hyper API and guard routes with one consistent interface.
 ---
+
+Choosing an auth integration comes down to where you want users and sessions to live. Pick a hosted provider, a database-backed library, or low-level JWT and cookie primitives depending on your stack:
 
 | Use                                       | When                                                                       |
 | ----------------------------------------- | -------------------------------------------------------------------------- |
@@ -17,7 +19,7 @@ description: Choose between Better Auth, Clerk, and plain JWTs for a Hyper API, 
 
 ## Guard routes
 
-Better Auth, Clerk, Neon, Supabase, and WorkOS share `ctx.auth` and `requireSession()`. Put public routes on the root app and private ones in a sub-app:
+Better Auth, Clerk, Neon, Supabase, and WorkOS all expose the same auth helper on the request context and the same session-required guard. Put public routes on your root app and mount private routes inside a guarded sub-app:
 
 ```ts title="src/app.ts"
 import { betterAuth, requireSession, withAuth } from "@hyper/better-auth"
@@ -38,12 +40,20 @@ export default new Hyper()
   .use(account)
 ```
 
-`withAuth(auth)` types `ctx.auth` in the sub-app. With Clerk, add the same `clerk(client, config)` to both. With Neon, create `neonAuth()` once and `.use()` that value in both. The session is still looked up once.
+Sub-apps need the provider's typing middleware so TypeScript knows the shape of the auth context inside them. With Better Auth, attach the companion typing helper shown above; with Clerk, attach the same middleware to both apps; with Neon, create the auth middleware once and mount that instance on both. Hyper caches the session lookup per request, so it only runs once.
 
-A route that works both ways reads `await ctx.auth.session()`, which is `null` when signed out. Public routes that never ask don't cost a lookup.
+Routes that support both signed-in and anonymous callers can read the optional session method, which resolves to null when signed out. Public routes that never read the session pay no lookup cost at all.
 
-What the session holds depends on the provider: `{ user, session }` with Better Auth, `{ userId, orgId, has() }` with Clerk, `{ userId, email, role, organization, claims }` with Neon, `{ userId, email, role, claims }` with Supabase, and `{ user, sessionId, organizationId, role, permissions }` with WorkOS.
+Each provider populates its own session fields:
+
+| Provider    | Session shape                                            |
+| ----------- | -------------------------------------------------------- |
+| Better Auth | `{ user, session }`                                      |
+| Clerk       | `{ userId, orgId, has() }`                               |
+| Neon        | `{ userId, email, role, organization, claims }`          |
+| Supabase    | `{ userId, email, role, claims }`                        |
+| WorkOS      | `{ user, sessionId, organizationId, role, permissions }` |
 
 ## Another provider
 
-[`@hyper/auth`](/docs/packages/auth) turns any function that finds a session into the same `ctx.auth` and guard.
+If you use a custom identity service or a provider without a dedicated component, [`@hyper/auth`](/docs/packages/auth) wraps any async session lookup function into the same auth context helper and route guard.

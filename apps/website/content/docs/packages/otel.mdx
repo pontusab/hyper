@@ -4,7 +4,11 @@ seoTitle: OpenTelemetry Tracing for Hyper APIs
 description: OpenTelemetry request tracing middleware and built-in per-route SLO latency histograms.
 ---
 
-`@hyper/otel` records per-route latency into a built-in `SloRecorder` and emits HTTP spans (`http.method`, `http.route`, `http.url`, `http.duration_ms`) whenever an OpenTelemetry `Tracer` is supplied.
+Reach for `@hyper/otel` when you want per-route latency tracking and distributed OpenTelemetry spans without wrapping every handler by hand. It records request durations into a lightweight in-process SLO histogram and emits HTTP spans (method, route pattern, URL, and duration) whenever you supply an OpenTelemetry tracer.
+
+You can use the latency recorder on its own without an external collector when you only need local per-route percentile checks, or combine it with any OpenTelemetry SDK tracer.
+
+Define per-route p95 and p99 targets to flag slow regressions in tests or health endpoints without shipping metrics to an external backend.
 
 ## Install
 
@@ -33,7 +37,7 @@ export default new Hyper()
 
 ## Traces across services
 
-By default `otel()` starts a new trace on every request (`acceptTraceparent: false`), so untrusted public callers cannot spoof trace IDs, suppress tracing with `-00`, or force 100% sampling with `-01`. To pass your active span on to internal services you call, add `traceHeaders(c)`:
+By default, the middleware starts a fresh trace on every incoming request instead of trusting an incoming `traceparent` header. That prevents untrusted public callers from spoofing trace IDs, suppressing tracing, or forcing 100% sampling. When your handler calls an internal downstream service, attach the outgoing trace headers helper to propagate your active span:
 
 ```ts
 app.get("/orders", async (c) => {
@@ -42,7 +46,7 @@ app.get("/orders", async (c) => {
 })
 ```
 
-Behind a trusted internal gateway or service mesh that sanitizes incoming `traceparent` headers, opt in with `otel({ acceptTraceparent: true })` to continue the caller's trace (or pass `traceHeaders(c, { trustIncoming: true })` when forwarding without a tracer).
+If your service sits behind a trusted internal gateway or service mesh that sanitizes incoming trace headers, enable incoming trace acceptance in the middleware options. When forwarding headers without a local tracer, you can also opt into trusting incoming headers on the trace headers helper directly.
 
 ## Exports
 

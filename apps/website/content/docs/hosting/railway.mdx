@@ -1,12 +1,14 @@
 ---
 title: Railway
 seoTitle: Deploy a Hyper API to Railway
-description: Deploy Hyper to Railway with zero-config Railpack Bun detection, railway.json /readyz health checks, trustedProxies, and the railway() env preset.
+description: Deploy Hyper to Railway with automatic Railpack Bun detection, readiness health checks, proxy trust configuration, and Railway environment validation.
 ---
 
-Railway's Railpack builder detects `bun.lock` automatically and runs your Hyper service in a long-lived container — supporting WebSockets, `@hyper/cron`, and persistent volumes with zero Dockerfile required.
+Railway's Railpack builder detects your Bun lockfile automatically and runs your Hyper service in a long-lived container without requiring a custom Dockerfile. Because the process stays running between requests, WebSockets, in-process cron jobs, and persistent volumes work out of the box.
 
-## 1. Validate env with `railway()`
+## 1. Validate Railway environment variables
+
+Extend your environment schema with the Railway preset so deployment metadata (environment name, service name, project ID, public and private domains, and Git commit SHA) is typed and validated at boot.
 
 ```ts title="src/env.ts"
 import { createEnv, e, railway, secret } from "@hyper/env"
@@ -20,11 +22,9 @@ export const env = createEnv({
 })
 ```
 
-The `railway()` preset types `RAILWAY_ENVIRONMENT`, `RAILWAY_ENVIRONMENT_NAME`, `RAILWAY_SERVICE_NAME`, `RAILWAY_PROJECT_ID`, `RAILWAY_PUBLIC_DOMAIN`, `RAILWAY_PRIVATE_DOMAIN`, and `RAILWAY_GIT_COMMIT_SHA`.
+## 2. Bind all interfaces, add readiness checks, and trust the proxy
 
-## 2. Bind `0.0.0.0`, add `/readyz`, and trust Railway's proxy
-
-Railway injects `PORT` at runtime and forwards traffic through its edge proxy (1 hop):
+Railway injects the listening port dynamically at runtime and routes external traffic through a single edge proxy hop. Bind your server to all network interfaces, add the health plugin for readiness probes, and configure one trusted proxy hop so rate limiting uses the real client IP.
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -50,7 +50,9 @@ export default new Hyper({
   )
 ```
 
-## 3. Configure `railway.json` and `package.json`
+## 3. Configure railway.json and package.json
+
+Add build and start scripts to `package.json`, declare Bun 1.5 or newer in the engines field, and point `railway.json` at Railpack and your readiness endpoint.
 
 ```json title="package.json"
 {
@@ -82,7 +84,7 @@ export default new Hyper({
 
 ## 4. Deploy
 
-Connect your Git repository in the Railway dashboard or deploy directly from the CLI:
+Connect your Git repository in the Railway dashboard, or deploy directly from the CLI.
 
 ```bash title="Terminal"
 railway init
@@ -92,5 +94,6 @@ railway up
 
 <Callout title="Private networking">
   When connecting to a Railway Postgres or Redis service over private networking, bind your app to
-  `::` (dual-stack) or `0.0.0.0` and use the private `.railway.internal` URL in `DATABASE_URL`.
+  all IPv4 or dual-stack interfaces and point your database URL at the private `.railway.internal`
+  hostname.
 </Callout>

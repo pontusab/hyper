@@ -1,26 +1,43 @@
 ---
 title: "create-hyper"
 seoTitle: create-hyper Project Scaffolder
-description: Project scaffolder invoked via bun create hyper <dir> for spinning up new Hyper APIs.
+description: Project scaffolder invoked with bun create hyper to spin up a new Hyper API from built-in templates.
 ---
 
-`create-hyper` is the starter shim behind `bun create hyper`, delegating to `@usehyper/cli`'s `init` templates and automatically installing selected source-owned components into `src/hyper/`.
+Use this package when starting a new Hyper project from scratch. Running `bun create hyper` creates the target directory, delegates to the Hyper CLI initializer, copies the template's source-owned components into your project, and configures TypeScript path aliases so you can start the server right away.
 
 ## Usage
 
 <CreateCommand command="bun create hyper my-api" />
 
-Pass a template name directly to skip prompts:
+Pass a template name directly to skip the interactive prompt:
 
 ```bash title="Terminal"
 bun create hyper my-api --template api
 ```
 
+By default, scaffolding targets Bun and refuses to write into a non-empty directory. You can target another runtime, add extra components, include agent rules, or run non-interactively in CI using the flags below.
+
 ## Templates
 
-| Template  | Contents                                                         |
-| --------- | ---------------------------------------------------------------- |
-| `minimal` | Single `src/app.ts` with `@hyper/core` and `bun test` setup.     |
-| `api`     | Routes, structured logging, and tests.                           |
-| `full`    | Auth, sessions, rate limiting, OpenAPI, and Dockerfile.          |
-| `mcp`     | API routes with opt-in `meta.mcp` tools and `@hyper/mcp` server. |
+| Template     | Contents                                                                                      |
+| ------------ | --------------------------------------------------------------------------------------------- |
+| `minimal`    | Core runtime only (`/health` and `/hello/:name` routes) with `bun test` setup.                |
+| `api`        | Core runtime with structured JSON logging and tests.                                          |
+| `ai`         | Core runtime, logging, OpenAPI 3.1 + Scalar docs at `/docs`, and opt-in MCP tool annotations. |
+| `production` | Logging, strict CORS, rate limiting, `/healthz` probes, and Scalar API docs.                  |
+| `react`      | Full-stack Bun setup with React 19, TanStack Query v5, Tailwind v4, and typed Hyper client.   |
+
+Every API template supports Bun, Cloudflare Workers, and Node.js. The React template targets Bun only.
+
+## Options
+
+| Flag                    | Default     | Description                                                              |
+| ----------------------- | ----------- | ------------------------------------------------------------------------ |
+| `-t, --template <name>` | Interactive | Template to scaffold (`minimal`, `api`, `ai`, `production`, or `react`). |
+| `-r, --runtime <name>`  | `bun`       | Target runtime (`bun`, `cloudflare`, or `node`).                         |
+| `--add <a,b,...>`       | None        | Extra registry components to install into `src/hyper/`.                  |
+| `--agent-rules`         | `false`     | Include an `AGENTS.md` file with Hyper coding agent rules.               |
+| `-y, --yes`             | `false`     | Accept default choices without interactive prompts.                      |
+| `-f, --force`           | `false`     | Allow scaffolding into a non-empty directory.                            |
+| `--no-install`          | `false`     | Skip running `bun install` after writing template files.                 |

@@ -1,15 +1,17 @@
 ---
 title: Billing
 seoTitle: Sell Subscriptions from a Hyper API
-description: Sell plans with Stripe or Polar from a Hyper API, tie purchases to your users, and handle webhook retries safely.
+description: Sell subscriptions with Stripe or Polar from a Hyper API, grant access safely from verified webhooks, and guard against duplicate deliveries and checkout abuse.
 ---
+
+Hyper's billing components handle checkout redirects, customer billing portals, and signed webhook verification. Choose a provider based on whether you want to act as the merchant of record yourself:
 
 | Use                             | When                                                                 |
 | ------------------------------- | -------------------------------------------------------------------- |
 | [Stripe](/docs/packages/stripe) | You want the most payment options, and to be the seller yourself.    |
 | [Polar](/docs/packages/polar)   | You want the provider to be the seller and handle sales tax and VAT. |
 
-Both add the same three routes:
+Both components register the same three routes:
 
 | Route                       | Description                                     |
 | --------------------------- | ----------------------------------------------- |
@@ -19,11 +21,11 @@ Both add the same three routes:
 
 ## Give access
 
-Give access when the webhook arrives, not on the success page. Anyone can open that page, and someone who pays may close the tab before it loads.
+Always grant plan access or credits when the verified webhook arrives, never on your checkout success page. Anyone can open a success URL directly, and paying customers often close the tab before the redirect loads.
 
 ## Duplicates and order
 
-Providers send an event again when your handler fails or is slow, so the same one can arrive twice. Store the delivery's `id` in the same transaction as the change:
+Billing providers retry deliveries whenever your handler fails or responds slowly, so the same event can arrive more than once. Store the delivery ID inside the same database transaction as the entitlement change so retries become safe no-ops:
 
 ```ts nocheck
 "checkout.session.completed": (event, { id }) =>
@@ -33,10 +35,10 @@ Providers send an event again when your handler fails or is slow, so the same on
   }),
 ```
 
-Events can also arrive out of order. When the order matters, fetch the current subscription from the provider instead of trusting the event.
+Events can also arrive out of order. When ordering matters (for instance, an upgrade followed closely by a cancellation), fetch the current subscription from the provider's API instead of assuming the newest event reflects the latest state.
 
-If a handler throws, the provider gets a `500` and tries again. Move slow work to a queue: Polar waits about 10 seconds, and Stripe about 20.
+If a handler throws, the provider gets a 500 response and retries later. Move slow work onto a background queue to stay inside provider timeouts: Polar waits about 10 seconds, and Stripe waits about 20.
 
 ## Limit checkouts
 
-Each visit to `/checkout/:product` creates a checkout with the provider. Add [`rateLimit()`](/docs/packages/rate-limit) before the billing routes so a script can't create thousands.
+Every request to the checkout route creates a new checkout session with your billing provider. Mount [`@hyper/rate-limit`](/docs/packages/rate-limit) before your billing routes so an automated script cannot flood your account with thousands of open checkouts.

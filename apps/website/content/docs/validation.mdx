@@ -1,14 +1,14 @@
 ---
 title: Validation
 seoTitle: Request Validation with Valibot, Zod, ArkType
-description: Validate params, query, body, and headers using any Standard Schema v1 library.
+description: Validate route params, query strings, request bodies, headers, and environment variables with any Standard Schema library.
 ---
 
-Hyper accepts any [Standard Schema v1](https://standardschema.dev) validator directly — Valibot, Zod, ArkType, or custom schemas — with zero adapter boilerplate. The docs use [Valibot](https://valibot.dev); see [Choosing a validator](#choosing-a-validator) for why.
+Hyper accepts any [Standard Schema v1](https://standardschema.dev) validator directly (Valibot, Zod, ArkType, or your own custom schemas) with no wrapper or adapter plugin. The examples across these docs use [Valibot](https://valibot.dev); see [Choosing a validator](#choosing-a-validator) if you are deciding between them.
 
 ## Validating route inputs
 
-Pass schemas via the route options object on `.get()` / `.post()` or chained methods on `route.<verb>()`:
+Attach schemas in the route options object (or via chained methods on standalone route builders). Hyper parses the input, rejects invalid requests before your handler runs, and types the handler arguments automatically:
 
 ```ts title="src/routes/users.ts"
 import { Hyper, created, ok } from "@hyper/core"
@@ -37,7 +37,7 @@ export const users = new Hyper()
   })
 ```
 
-All four input surfaces are supported:
+All four request input surfaces work the same way:
 
 | Option    | Source                      | Notes                                                                                                                                                                                          |
 | --------- | --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -46,22 +46,22 @@ All four input surfaces are supported:
 | `body`    | Parsed request body         | Parses JSON, `multipart/form-data`, `application/x-www-form-urlencoded`, and `text/plain`; enforces `bodyLimitBytes` and rejects `__proto__`/`constructor`/`prototype` keys before validation. |
 | `headers` | Lowercased request headers  | Useful for required tokens, API versions, or idempotency keys.                                                                                                                                 |
 
-`?tag=a&tag=b` arrives as `["a", "b"]`. For `?tag=a`, `v.array(v.string())` gets `["a"]`: a single value the schema refuses is tried again as a list. A repeated key where the schema wants one value is a `400`.
+Repeated query parameters arrive as arrays. If your schema expects an array and the caller only sends a single value, Hyper retries it as a single-item array before failing. Sending a repeated key when the schema expects one scalar value returns a 400.
 
 ## Choosing a validator
 
-Hyper does not depend on a validator, so you can use any of them, or several in one app. In our reproducible scale and real-app suite ([`bun run bench:scale`](/docs/benchmarks#scale-real-app-workload-and-typecheck), Apple M4, Bun 1.5.0):
+Because Hyper does not bundle a validator, you can pick whichever library fits your project (or mix more than one in the same app). Here is how the two most common options compare on our 400-route scale suite ([`bun run bench:scale`](/docs/benchmarks#scale-real-app-workload-and-typecheck), Apple M4, Bun 1.5.0):
 
 | Validator | Startup (400 routes) | RSS (400 routes) | Auth + validated + logged RPS |
 | --------- | -------------------- | ---------------- | ----------------------------- |
 | Valibot   | `4.2 ms`             | `40.0 MB`        | `123,531 req/s`               |
 | Zod v4    | `11.1 ms`            | `56.1 MB`        | `120,835 req/s`               |
 
-- **Valibot** gives the fastest startup, smallest compiled build, and lowest memory per route (`+23.2 kB/route`). OpenAPI needs one extra step: pass [`valibotConverter`](/docs/packages/openapi-valibot).
-- **Zod v4** converts to OpenAPI out of the box via Standard JSON Schema v1 (`~standard.jsonSchema`) with zero extra converter setup.
-- **ArkType** also implements Standard JSON Schema v1 natively and validates quickly per call with a larger startup footprint.
+Valibot gives the fastest startup, smallest compiled output, and lowest memory per route. The only tradeoff is that OpenAPI generation needs one extra converter from [`@hyper/openapi-valibot`](/docs/packages/openapi-valibot).
 
-Swapping the library doesn't change any Hyper code:
+Zod v4 converts to OpenAPI out of the box through Standard JSON Schema v1 with no extra converter. ArkType also supports Standard JSON Schema natively and validates quickly per call, with a slightly heavier startup cost.
+
+Swapping libraries never changes your Hyper route code:
 
 ```ts title="src/routes/zod.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -88,7 +88,7 @@ export const cart = new Hyper().post("/cart", { body: payload }, ({ body }) => c
 
 ## Validation error payload
 
-When validation fails, Hyper throws a `SchemaValidationError` (an `Error` subclass carrying `.issues`), which the error boundary maps to a `400 Bad Request` `HyperError` response:
+When validation fails, Hyper turns the schema issues into a structured 400 Bad Request response automatically:
 
 ```json title="400 response"
 {
@@ -108,11 +108,11 @@ When validation fails, Hyper throws a `SchemaValidationError` (an `Error` subcla
 }
 ```
 
-### Custom status (`422`) and `onValidationError`
+### Custom status codes and redacting raw input
 
-To return `422 Unprocessable Content` for schema validation failures (while keeping malformed JSON and prototype-pollution rejections at `400 Bad Request` per RFC 9110), set `validationErrorStatus` on the app (and optionally override individual routes via `meta: { validationErrorStatus }`). OpenAPI `includeDefaultErrors` and observability plugins (`@hyper/log`, `@hyper/evlog`, `@hyper/otel`) pick up the configured status automatically.
+If your API returns 422 Unprocessable Content for schema failures while keeping malformed JSON at 400 Bad Request, set a validation error status on the app (and override it per route in route metadata if needed). OpenAPI default error responses and logging/tracing plugins pick up the configured status automatically.
 
-Use `onValidationError` to sanitize or remap validation and body-parse errors **before `request.onError`** runs — preventing raw input values embedded in schema issue messages from reaching logs or traces, while preserving `formatError`, security headers, explicit route `headers`, and `onResponse` hooks:
+Schema libraries sometimes include the caller's raw input inside error messages, which you may not want leaking into logs or responses. Use the validation error hook on the app to remap or sanitize validation and body-parse errors before logging and error-reporting hooks run:
 
 ```ts title="src/app.ts"
 import { Hyper, HyperError, SchemaValidationError } from "@hyper/core"
@@ -136,11 +136,11 @@ export default new Hyper({
 }).post("/users", { body: v.object({ email: v.pipe(v.string(), v.email()) }) }, ({ body }) => body)
 ```
 
-Return a `HyperError` to replace the error passed to `request.onError` and `formatError`, return a `Response` for a custom wire shape (still finalized with security headers, route `headers`, and `onResponse`, while `request.onError` receives a sanitized `HyperError`), or return `undefined` to fall back to Hyper's default handling.
+From that hook you can return a replacement `HyperError` (which flows to both your error hooks and your error formatter), return a custom `Response` (which still receives security headers, route headers, and response hooks while logging a sanitized error), or return `undefined` to fall back to Hyper's default handling.
 
 ## Environment validation
 
-Validate environment variables once at boot with `.env(...)` and mark secrets so structured logs redact them automatically:
+Validate environment variables once at boot and list your secret keys so structured logs redact them automatically:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -158,4 +158,4 @@ export default new Hyper()
   .get("/health", ({ ctx }) => ({ port: ctx.env.PORT }))
 ```
 
-Handlers read the parsed values from `ctx.env`. On Cloudflare Workers, `.env()` validates the Worker `env` object and still exposes it as `ctx.env`. Run `hyper env --check` in CI or container startup to verify required env vars before booting.
+Handlers read the parsed, typed values from the request context. On Cloudflare Workers, the same schema validates the Worker bindings object per request. Run `hyper env --check` in CI or during container startup to catch missing configuration before booting.

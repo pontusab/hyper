@@ -1,10 +1,10 @@
 ---
 title: "@hyper/posthog"
 seoTitle: PostHog Analytics for Hyper APIs
-description: Capture PostHog events from a Hyper API tied to the signed-in user, and report unexpected errors.
+description: Send PostHog product events tied to the signed-in user and report unexpected server errors from your Hyper API.
 ---
 
-`@hyper/posthog` captures [PostHog](https://posthog.com) events tied to the signed-in user, and reports unexpected errors to its error tracking.
+Use this package when you want backend [PostHog](https://posthog.com) analytics tied to the signed-in user alongside automatic reporting for unexpected server errors. It attaches a request-scoped PostHog helper to your route context so handlers can record events without blocking the HTTP response.
 
 ## Install
 
@@ -29,17 +29,25 @@ export default new Hyper()
   })
 ```
 
-Use the same ID your frontend passes to `posthog.identify()`. Without one, events are anonymous. `ctx.auth.current` is set once something in the request has read the session, such as `requireSession()`.
+## Identity and delivery
 
-`capture()` returns right away. Events are sent in the background, and the rest on shutdown.
+Return the same user ID your frontend sends to PostHog so browser and server activity merge into a single profile. The identity callback runs lazily when an event is recorded, which means session or auth middleware has already populated the current user. If no ID is returned, or if the callback throws, the event is sent anonymously and the request continues normally.
 
-For feature flags, use [`@hyper/flags`](/docs/packages/flags) with PostHog's provider.
+Recording an event returns right away while the PostHog client flushes events in the background. When the server shuts down, the plugin drains any remaining queued events automatically.
+
+Unexpected 5xx server errors are forwarded to PostHog error tracking with the HTTP method and matched route pattern (never the raw URL, so path IDs and query tokens are not leaked). Expected 4xx client errors are ignored.
+
+For feature flags, use [`@hyper/flags`](/docs/packages/flags) with PostHog's OpenFeature provider.
 
 ## Options
 
-| Option          | Default | Description                                                                        |
-| --------------- | ------- | ---------------------------------------------------------------------------------- |
-| `distinctId`    | None    | The user's ID.                                                                     |
-| `captureErrors` | `true`  | Report unexpected errors. Turn it off if another service, such as Sentry, does it. |
+| Option          | Default | Description                                                                                |
+| --------------- | ------- | ------------------------------------------------------------------------------------------ |
+| `distinctId`    | None    | Callback returning the user ID for the current request. Omit to record anonymous events.   |
+| `captureErrors` | `true`  | Report unexpected server errors to PostHog. Set to `false` if another tool handles errors. |
 
-`capture(event, properties, { distinctId, groups })` can also record an event for another user or for a group.
+## Request API
+
+| Method                                           | Purpose                                                                                                |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------------------ |
+| `ctx.posthog.capture(event, properties?, opts?)` | Queues an event for the current user. Pass `opts.distinctId` or `opts.groups` to override attribution. |

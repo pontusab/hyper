@@ -1,12 +1,12 @@
 ---
 title: CLI
 seoTitle: CLI Command Reference
-description: Command reference for scaffolding, development, AOT builds, code generation, auditing, and registry management.
+description: Command reference for scaffolding, development, production builds, code generation, security checks, and registry management.
 ---
 
-Run commands via `bunx hyper <command>` or add `@usehyper/cli` to your project scripts.
+Run commands directly with `bunx hyper` or add `@usehyper/cli` to your project scripts.
 
-In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a short name, and only the highlighted row shows a hint. Status lines stay on one row while work is in progress.
+In an interactive terminal, `hyper init` and `hyper add` open a compact picker where only the highlighted row shows extra detail, keeping the list easy to scan.
 
 ## Core commands
 
@@ -25,7 +25,7 @@ In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a 
 | `hyper compress <dir>`   | Write `.zst`, `.br`, and `.gz` files for `staticFiles({ precompressed: true })`.                          |
 | `hyper version`          | Print CLI and runtime version info.                                                                       |
 
-## Code generation & introspection
+## Code generation and introspection
 
 | Command                         | Flags                         | Description                                                    |
 | ------------------------------- | ----------------------------- | -------------------------------------------------------------- |
@@ -45,11 +45,11 @@ In a terminal, `hyper init` and `hyper add` use a compact picker: each row is a 
 | `hyper remove <component>` | Delete a component and prune empty component directories.                 |
 | `hyper doctor`             | Check toolchain, config, drift, and untracked files in component dirs.    |
 
-`hyper add`, `hyper update`, and `hyper remove` reconcile files against `hyper.lock.json` before touching disk. Unmodified files that a newer component version no longer ships are removed automatically (and empty subdirectories under `baseDir` are pruned). If any file you edited locally would be overwritten or removed, the command stops without modifying files or `hyper.lock.json`, lists the conflicting paths, and tells you how to inspect them with `hyper diff` or proceed with `--force`. `--dry-run` (including `--dry-run --json`) runs the same preflight and previews planned writes, removals, and conflicts.
+Every registry mutation checks `hyper.lock.json` before touching disk. Unmodified files that a newer version no longer ships are cleaned up automatically along with empty folders.
 
-If an earlier upgrade left untracked files inside `src/hyper/<component>/` that are no longer listed in `hyper.lock.json`, `hyper doctor` surfaces them as a non-fatal warning so you can review and delete them safely.
+If a file you edited locally would be overwritten or removed, the command stops without touching anything, lists the conflicting paths, and tells you how to inspect them with `hyper diff` or proceed with a force flag. You can also preview planned writes, removals, and conflicts ahead of time with a dry run.
 
-If the registry can't be reached, the CLI uses the copy it came with. It never replaces a component with an older version. To go back, remove it first.
+If an older upgrade left untracked files inside a component directory, `hyper doctor` flags them as a warning so you can review and clean them up safely. When the remote registry is unreachable, the CLI falls back to its built-in snapshot, and it never downgrades an installed component unless you remove it first.
 
 ## Build flags
 
@@ -67,7 +67,7 @@ hyper build src/app.ts --bundle --minify --strict --explain
 | `--no-trim` | Disable Bun 1.5 dead-code trimming of unused middleware/plugins.   |
 | `--smol`    | Use a smaller GC heap: less RSS, slower for allocation-heavy apps. |
 
-## Optimization analysis (`hyper optimize`)
+## Optimization analysis
 
 ```bash title="Terminal"
 hyper optimize
@@ -76,4 +76,6 @@ hyper optimize --format agent        # dense Markdown checklist for coding agent
 hyper optimize --fail-on high --json # CI gate
 ```
 
-`hyper optimize` inspects your booted app's exact `Bun.serve({ routes })` compilation tiers (`native-static`, `native-direct-pure`, `native-json-post-pure`, `native-direct-ctx`, `native-json-post`, `native-lifecycle`, `fetch-fallback`), calculates estimated plugin/middleware overhead from `package-perf.json`, and scans your own route handlers and `package.json` for implementation-layer bottlenecks (blocking `*Sync` I/O, `await` in loops, independent sequential `await`s, per-request `RegExp`/schema allocations, manual `req.json()`, `fs.readFile`, and slower userland dependencies with Bun-native replacements). When invoked by an AI coding agent (`CURSOR_AGENT`, `CLAUDECODE`, `CODEX`, etc.), it defaults automatically to the zero-ANSI `agent` format unless `--format human` or `--json` is specified.
+Running `hyper optimize` inspects your booted app to see which routes hit Bun's native fast paths and which fall back to full lifecycle dispatch. It also estimates plugin overhead from Hyper's package telemetry and scans your route handlers and dependencies for common bottlenecks like synchronous I/O, sequential awaits inside loops, per-request regex or schema allocations, manual body parsing, and packages that have faster Bun-native alternatives.
+
+When an AI coding agent invokes the command, it automatically switches to a plain, zero-ANSI Markdown checklist unless you ask for human or JSON output explicitly.

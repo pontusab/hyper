@@ -1,10 +1,10 @@
 ---
 title: "@hyper/client"
 seoTitle: Typed RPC Client Package
-description: Typed RPC client runtime, fetchTransport, codegen, SSE subscriptions, and TanStack Query adapters.
+description: Typed RPC client, fetch transport, static code generator, and streaming helpers for calling Hyper APIs from browsers, Bun, or Node.
 ---
 
-`@hyper/client` provides both a zero-codegen end-to-end typed RPC client (`createRpcClient<typeof app>()`) and static client generation (`hyper client <outDir>`), backed by a lightweight `fetchTransport` for browsers, Bun, or Node.
+Reach for this package when you want to call a Hyper API from a frontend or another service without maintaining hand-written fetch wrappers or duplicating request and response types. You can infer a Proxy client straight from your server's TypeScript type with no build step, or generate static client files with `hyper client <outDir>` for separate repositories. Both paths share a small fetch transport that runs in browsers, Bun, and Node.
 
 ## Install
 
@@ -12,9 +12,9 @@ description: Typed RPC client runtime, fetchTransport, codegen, SSE subscription
 hyper add client
 ```
 
-## Zero-codegen typed RPC (`createRpcClient`)
+## Typed RPC client
 
-Import only the server's `type` — zero server code ships to your frontend bundle:
+Because the RPC client only needs your server's TypeScript type, no server code enters your frontend bundle:
 
 ```ts title="src/rpc-client.ts"
 import { createRpcClient, fetchTransport } from "@hyper/client"
@@ -36,11 +36,11 @@ const user = await api.users({ id: "u_1" }).get()
 const created = await api.users.post({ body: { email: "ada@example.com" } })
 ```
 
-`fetchTransport` automatically encodes plain objects containing `File` / `Blob` fields as `multipart/form-data`, and also accepts explicit `FormData` or `URLSearchParams`.
+If a request body is a plain object containing file or blob fields, the fetch transport encodes it as multipart form data automatically. You can also pass FormData or URLSearchParams directly.
 
-## Typed SSE, WebSockets, and per-status `Result` unions
+## Streaming, WebSockets, and typed error results
 
-Routes returning `sse()` / `sseJson()`, `.ws()` routes, and multi-status `TypedResponse` / `.responses()` handlers infer end-to-end through `createRpcClient`:
+Server-sent event routes, WebSocket routes, and handlers that return multiple status codes carry their full types through to the client. Enabling result mode returns a discriminated union keyed by HTTP status instead of throwing on non-2xx responses:
 
 ```ts title="src/streaming-rpc.ts"
 import { createRpcClient, fetchTransport } from "@hyper/client"
@@ -86,9 +86,11 @@ ws.send({ text: "hi" })
 ws.close()
 ```
 
-When serving `sseJson()` cross-origin to browsers, `@hyper/cors` automatically includes `x-hyper-sse-encoding` in `Access-Control-Expose-Headers` (if using an external proxy/CORS layer, expose `x-hyper-sse-encoding` so browsers can detect JSON-encoded streams).
+When serving JSON event streams cross-origin to browsers, Hyper's CORS middleware exposes the `x-hyper-sse-encoding` header automatically. If an external proxy or gateway handles CORS for you, add that header to its exposed headers list so browsers can detect JSON-encoded streams.
 
-## Low-level `createClient`
+## Low-level client
+
+If you prefer calling routes with explicit method and path strings rather than through the Proxy interface, build a lower-level client on the same transport:
 
 ```ts title="src/api-client.ts"
 import { createClient, fetchTransport, subscribe } from "@hyper/client"
@@ -111,7 +113,7 @@ const user = await client.call({
 
 | Export                             | Entrypoint                     | Purpose                                                                                                                                                                                                              |
 | ---------------------------------- | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `createRpcClient`                  | `@hyper/client`                | Zero-codegen end-to-end typed Proxy RPC client (HTTP, SSE, WebSocket `.subscribe()`, per-status `Result` unions).                                                                                                    |
+| `createRpcClient`                  | `@hyper/client`                | Proxy RPC client inferred from your app type (HTTP, SSE, WebSocket `.subscribe()`, and per-status `Result` unions).                                                                                                  |
 | `createClient` / `routerToClient`  | `@hyper/client`                | Typed RPC caller and plain-router client with `:param` interpolation (`applyPathParams`).                                                                                                                            |
 | `fetchTransport`                   | `@hyper/client`                | Fetch-backed transport with `request()`, `stream()`, `wsUrl()`, headers, and automatic multipart files.                                                                                                              |
 | `RpcWebSocket`                     | `@hyper/client`                | Typed WebSocket wrapper with `.send()`, `.on()`, `.close()`, and bounded `[Symbol.asyncIterator]()`.                                                                                                                 |

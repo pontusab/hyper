@@ -1,17 +1,19 @@
 ---
 title: Typed Client
 seoTitle: Generate a Typed TypeScript API Client
-description: Generate zero-runtime-bloat typed TypeScript clients from your Hyper route graph, or use fetchTransport directly.
+description: Call your Hyper API from browsers, Node, Bun, or edge workers with an inferred RPC client, a generated client package, or a low-level fetch transport.
 ---
 
-Hyper offers two ways to consume your API with full TypeScript inference — both run in browsers, Node, Bun, and edge workers:
+Hyper gives you two ways to consume your API with full TypeScript inference across browsers, Node, Bun, and edge workers:
 
-- **Zero-codegen inferred RPC (`createRpcClient<typeof app>()`)** — import only your server's `type` in a monorepo and call routes directly with full param, query, header, body, and return-type inference.
-- **Static client codegen (`hyper client`)** — emit a standalone `client.js` + `client.d.ts` for separate repos or non-workspace frontends.
+| Approach                                | Best for                                                    | Tradeoff                                                                         |
+| --------------------------------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Inferred RPC client (`createRpcClient`) | Monorepos where clients can import your server's `App` type | No codegen step, but requires a shared workspace or type package.                |
+| Static codegen (`hyper client`)         | Separate repositories or frontends outside your monorepo    | Emits standalone `client.js` and `client.d.ts` files; re-run when routes change. |
 
-## Zero-codegen typed RPC (`createRpcClient`)
+## Inferred RPC client
 
-Install the client component and pass your server's `typeof` to `createRpcClient`:
+When your frontend and API live in the same workspace, you do not need a codegen step. Install the client component with `hyper add client`, import only your server's type, and wrap a fetch transport:
 
 ```ts title="src/rpc.ts"
 import { createRpcClient, fetchTransport } from "@hyper/client"
@@ -29,18 +31,20 @@ const api = createRpcClient<App>(fetchTransport({ baseUrl: "https://api.example.
 const user = await api.users({ id: "u_1" }).get()
 ```
 
-Pass `{ resultTypes: true }` to receive discriminated per-status `{ ok: true, status, data } | { ok: false, status, error }` unions — automatically narrowing declared 2xx/4xx/5xx `TypedResponse`, `.responses()`, `.throws()`, `group().guard({ throws, use })`, and built-in auth/CSRF middleware errors (`requireSession()`, `authJwt()`, `apiKey()`, `basicAuth()`, `csrfGuard()`), while parsing both Hyper error envelopes and RFC 9457 `application/problem+json` responses. You can also consume `sse()` / `sseJson()` routes as typed `AsyncGenerator` streams, open `.ws()` routes via `.subscribe()` (`RpcWebSocket`), or pass any HTTP method directly to `queryOptions` / `mutationOptions` from `@hyper/client/tanstack-query`.
+By default, a non-2xx response throws an error. Enable result types in the client options to receive a discriminated union with status, data, and error fields instead. Narrowing covers declared response schemas, thrown error schemas, route-group guards, and built-in auth or CSRF middleware errors, and the client parses both Hyper error envelopes and RFC 9457 problem details.
 
-## Generate a typed client
+The same RPC client consumes server-sent event routes as typed async generators, opens WebSocket routes via its subscribe helper, and plugs directly into Hyper's TanStack Query helpers.
 
-Install the client component, then generate from your app entrypoint:
+## Generate a static client
+
+If your frontend lives in a separate repository or cannot import your server's TypeScript types, generate standalone client files from your app entrypoint:
 
 ```bash title="Terminal"
 hyper add client
 hyper client ./src/generated src/app.ts --base-url https://api.example.com
 ```
 
-The first argument is a directory. Use `api` as it is, or `build` to set the base URL and headers:
+The first argument is the output directory. Import the default client as-is, or call the exported builder to configure a custom base URL and per-request headers:
 
 ```ts title="src/api.ts"
 import { build } from "./generated/client.js"
@@ -53,21 +57,21 @@ export const api = build({
 const user = await api.users.get<User>({ params: { id: "u_1" } })
 ```
 
-`headers` can be a function, which runs for every request.
+Passing a function for headers runs it on every request, which lets you attach a fresh auth token without rebuilding the client.
 
 ### Inputs and outputs
 
-Inputs are typed from each route's `params` (including wildcard `*`), `query`, `headers`, and `body` schemas (binary fields map to `Blob | File`). Results are typed from the route's `responses`, and `--result-types` narrows error branches from `.throws()` schemas as well as 4xx/5xx `responses`:
+Request inputs are typed from each route's path parameters (including wildcards), query, headers, and body schemas, with binary fields mapped to browser File and Blob types. Return values are typed from each route's declared response schemas, and result-typed clients also narrow error branches from declared thrown errors and 4xx or 5xx responses:
 
 ```ts
 new Hyper().get("/users/:id", { responses: { 200: User } }, ({ params }) => ok(find(params.id)))
 ```
 
-Without `responses`, a result is `unknown` until you name its type, as with `get<User>` above, because a handler's return type can't be read from the running app.
+If a route does not declare response schemas, its result stays typed as unknown until you pass a type argument at the call site, because a handler's return type cannot be inspected at runtime.
 
 ### Method names
 
-Give a route a name to choose where it lives on the client. Dots create groups:
+Give a route a name in its metadata to control where it appears on the generated client. Dots nest methods into groups:
 
 ```ts
 new Hyper().get("/users/:id", { meta: { name: "users.get" } }, ({ params }) =>
@@ -75,11 +79,11 @@ new Hyper().get("/users/:id", { meta: { name: "users.get" } }, ({ params }) =>
 )
 ```
 
-Without a name, the method and path are used: `GET /users/:id` becomes `api.getUsersById`. Two routes that end up with the same name are an error.
+Without an explicit name, Hyper derives a camel-cased method name from the HTTP verb and path (for example, a GET route for users by ID becomes a generated getter method). Name collisions fail code generation rather than silently overwriting another route.
 
-## Result-typed errors (`--result-types`)
+## Result-typed errors
 
-By default a failed request throws. Pass `--result-types` to get `{ ok: true, data }` or `{ ok: false, error }` instead:
+By default, a failed request throws. Pass `--result-types` when generating a client to return a discriminated result object instead:
 
 ```bash title="Terminal"
 hyper client ./src/generated src/app.ts --result-types
@@ -87,7 +91,6 @@ hyper client ./src/generated src/app.ts --result-types
 
 ```ts title="src/users.ts"
 const result = await api.users.create<User>({ body: { email: "ada@example.com" } })
-
 if (!result.ok) {
   console.error(result.error.status, result.error.code, result.error.fix)
 } else {
@@ -95,9 +98,9 @@ if (!result.ok) {
 }
 ```
 
-## Low-level `createClient` & `fetchTransport`
+## Low-level transport and client
 
-Use `createClient` with `fetchTransport` when you want custom retries, headers, or an injected `fetch` implementation (for example `app.fetch` in tests):
+Drop down to the low-level client and fetch transport when you need custom retries, shared headers, or an injected fetch implementation (such as passing your app's fetch handler in tests without opening a network port):
 
 ```ts title="src/client.ts"
 import { createClient, fetchTransport } from "@hyper/client"
@@ -116,12 +119,18 @@ const res = await client.call({
 })
 ```
 
-## What gets sent
+## Request serialization
 
-- **Query:** a list repeats its key, so `{ tag: ["a", "b"] }` becomes `?tag=a&tag=b`. Dates are sent in ISO format.
-- **Body:** objects and strings are sent as JSON. `FormData`, `URLSearchParams`, `Blob`, bytes, and streams are sent as they are. To send a string as it is, set its `content-type` header.
+| Surface      | Serialization rules                                                                                                                                     |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Query params | Arrays repeat their key (`{ tag: ["a", "b"] }` becomes `?tag=a&tag=b`). `Date` values serialize in ISO format.                                          |
+| Request body | Objects and strings serialize as JSON. `FormData`, `URLSearchParams`, `Blob`, byte arrays, and streams are sent as-is. Set `content-type` for raw text. |
 
-## SSE subscriptions & TanStack Query
+## SSE subscriptions and TanStack Query
 
-- **Server-Sent Events**: `import { subscribe } from "@hyper/client"` reads events with `fetch`, so it can send headers. It throws when the server answers with an error, and disconnects when you leave the loop.
-- **TanStack Query**: `import { queryOptions, mutationOptions } from "@hyper/client/tanstack-query"` builds query keys and options from either an inferred `createRpcClient` method (`api.users({ id }).get`) or a generated `hyper client` method (`api.users.get`).
+The client package also exports helpers for streaming responses and React query caching:
+
+| Helper                            | Import                         | What it does                                                                                                                               |
+| --------------------------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `subscribe`                       | `@hyper/client`                | Reads Server-Sent Events over `fetch` so you can send auth headers, throw on error statuses, and close the stream when you leave the loop. |
+| `queryOptions`, `mutationOptions` | `@hyper/client/tanstack-query` | Builds TanStack Query keys and options from either an inferred RPC route or a generated client method.                                     |

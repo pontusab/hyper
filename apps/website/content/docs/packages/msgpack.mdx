@@ -1,10 +1,10 @@
 ---
 title: "@hyper/msgpack"
 seoTitle: MessagePack Middleware for Bun
-description: Content-negotiated MessagePack binary encoding/decoding middleware and standalone codec.
+description: Negotiate MessagePack binary requests and responses in Hyper APIs alongside a standalone encoder and decoder.
 ---
 
-`@hyper/msgpack` transparently switches responses to compact `application/msgpack` when clients send `Accept: application/msgpack` and decodes inbound `Content-Type: application/msgpack` payloads with zero Promise overhead on standard JSON requests.
+Use this package when internal services or bandwidth-sensitive clients want compact binary payloads without giving up JSON for everyone else. Clients that request MessagePack through their Accept header receive binary responses, and inbound MessagePack request bodies are decoded before reaching your handler. Standard JSON requests bypass the middleware with no extra async overhead.
 
 ## Install
 
@@ -23,6 +23,14 @@ export default new Hyper()
   .get("/metrics", () => ok({ cpu: 0.42, memMb: 128, up: true }))
 ```
 
+## Behavior and limits
+
+Route body schemas run before middleware, so they receive raw request bytes rather than the decoded MessagePack object. For routes that accept MessagePack request bodies, validate the decoded input inside the handler instead of attaching a route body schema. Malformed, truncated, or unsafe inbound payloads fail with a 400 response.
+
+Encoding follows JSON rules: dates and custom objects serialize through their JSON representation, and undefined properties, functions, and symbols are omitted. Streams, files, errors, and empty responses are left alone so Hyper handles them normally.
+
+The built-in codec covers the core types used in API traffic (null, booleans, numbers, strings, binary buffers, arrays, and maps). To guard against malicious input, decoding enforces a 100-level nesting limit, rejects prototype-pollution keys, and refuses 64-bit integers that JavaScript cannot represent without rounding. It does not support MessagePack extension types, native timestamps, or BigInts.
+
 ## Direct codec exports
 
 ```ts title="src/codec.ts"
@@ -32,10 +40,9 @@ const bytes = encode({ hello: "world", count: 42 })
 const value = decode(bytes)
 ```
 
-| Export                            | Purpose                                                                                                                 |
-| --------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `msgpack()`                       | Content-negotiated middleware preserving HTTP status codes and headers.                                                 |
-| `encode(value)` / `decode(bytes)` | Standalone encoder and decoder. `decode` throws `MsgpackDecodeError` on invalid, too deeply nested, or oversized input. |
-| `CONTENT_TYPE`                    | `"application/msgpack"`.                                                                                                |
-
-Values become what JSON would make of them: a `Date` is an ISO string, `toJSON()` is used, and `undefined` properties are left out. Streams, files, and errors aren't encoded. `decode` refuses 64-bit integers that JavaScript can't hold exactly.
+| Export                            | Purpose                                                                                                              |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `msgpack()`                       | Content-negotiated middleware preserving HTTP status codes and headers while adding `Vary: Accept`.                  |
+| `encode(value)` / `decode(bytes)` | Standalone encoder and decoder. `decode` throws `MsgpackDecodeError` on invalid, too deeply nested, or unsafe input. |
+| `MsgpackDecodeError`              | Error class thrown by `decode` and translated to HTTP 400 by the middleware.                                         |
+| `CONTENT_TYPE`                    | `"application/msgpack"`.                                                                                             |

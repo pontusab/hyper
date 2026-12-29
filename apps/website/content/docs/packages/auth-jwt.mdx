@@ -1,10 +1,10 @@
 ---
 title: "@hyper/auth-jwt"
 seoTitle: JWT Auth Middleware for Bun
-description: HS256/RS256 JWT verification middleware and plugin with strict minimum secret enforcement.
+description: Symmetric and asymmetric JWT verification middleware and plugin with strict minimum secret enforcement and JWKS support.
 ---
 
-`@hyper/auth-jwt` verifies `Authorization: Bearer <token>` headers and attaches verified claims to `ctx.user`.
+Reach for `@hyper/auth-jwt` when callers authenticate with bearer JWTs in the authorization header, whether signed by your own service with a shared secret or by an external identity provider using public keys or JWKS. It verifies tokens on the hot path, rejects weak secrets at startup, and attaches verified claims to `ctx.user`.
 
 ## Install
 
@@ -29,15 +29,15 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes, including static text ones such as `/health`, with `meta: { auth: false }`.
+Middleware protects only the routes registered **after** it, so declare public endpoints such as login first. If you want every route protected regardless of registration order, install the JWT plugin instead and open individual public routes (including static text routes such as health checks) via route metadata.
 
-Pass `loadUser(payload)` to look up the user behind the token. Returning `null` or `undefined` rejects the request with `401 unknown_user`, so tokens of deleted users stop working.
+Pass a user loader when you need to look up the account behind a token. Returning null or undefined rejects the request with a 401, so tokens belonging to deleted or revoked users stop working immediately.
 
-`authJwt()` returns a `TypedMiddleware` that automatically narrows `ctx.user` and `ctx.jwt` on protected routes (per-route `{ use: [...] }`, `app.use(...)`, `group().guard({ use: [...] })`, `route.<verb>().use(...)`, and `.ws({ use: [...] })`). When `loadUser` is supplied, `ctx.user` is inferred directly from its non-falsy return type with no `declare module` boilerplate required.
+The middleware automatically narrows the authenticated user and decoded token types on protected routes across single-route chains, app-wide middleware, guarded groups, route builders, and WebSockets. When you supply a user loader, the user type is inferred directly from its non-falsy return type without manual module augmentation.
 
 ## Public keys and JWKS
 
-Use one of these instead of `secret` when someone else signs the tokens:
+Use a JWKS endpoint or a static public key instead of a shared secret when another service signs your tokens:
 
 ```ts
 authJwt({ jwksUrl: "https://acme.eu.auth0.com/.well-known/jwks.json", issuer, audience })
@@ -51,17 +51,15 @@ authJwt({ publicKey: process.env.JWT_PUBLIC_KEY!, issuer, audience })
 | `publicKey`    | `undefined`      | PEM string, JWK, or `KeyObject`.                                             |
 | `algorithms`   | From the key     | Narrows what's accepted.                                                     |
 
-RS256, RS384, RS512, ES256, ES384, and EdDSA are supported. The key decides which algorithms are possible, so a token can't pick a weaker one, and RSA keys need at least 2048 bits. If the provider is down, known keys keep working; with no keys at all, requests get `503 auth_unavailable`.
+RS256, RS384, RS512, ES256, ES384, and EdDSA are supported. The key itself decides which algorithms are possible so a token cannot negotiate a weaker algorithm, and RSA keys must be at least 2048 bits. If your identity provider is down, cached keys keep working; if no keys are available at all, requests fail closed with a 503.
 
-Set `issuer` and `audience`. Without them, a token the provider issued for another app is accepted too.
+Always set both issuer and audience. Without them, a valid token that the same provider issued for another application will be accepted too.
 
 ## Roles
 
-This component only answers who the caller is. For what they may do, see [Roles and permissions](/docs/auth#roles-and-permissions).
+This package only answers who the caller is. For authorization checks, see [Roles and permissions](/docs/auth#roles-and-permissions). The middleware works on root apps, mounted sub-apps, and individual route builders.
 
-`authJwt()` also works on a sub-app or an individual `route.<verb>`.
-
-## Exports & options
+## Exports and options
 
 | Export                                     | Purpose                                                             |
 | ------------------------------------------ | ------------------------------------------------------------------- |

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/circuit-breaker"
 seoTitle: Circuit Breaker Middleware for Bun
-description: Zero-allocation 3-state circuit breaker middleware and standalone executor to prevent cascading failures.
+description: Three-state circuit breaker middleware and standalone executor for Hyper to stop cascading upstream failures.
 ---
 
-`@hyper/circuit-breaker` isolates unhealthy upstreams using a classic 3-state (`closed` → `open` → `half-open`) state machine with zero background timers and a zero-Promise sync fast path on healthy routes.
+Use `@hyper/circuit-breaker` to isolate flaky or overloaded upstreams before slow failures tie up your server. It implements a three-state breaker (closed, open, and half-open) with no background timers, short-circuiting traffic with a 503 response and a Retry-After header while an unhealthy dependency recovers.
 
 ## Install
 
@@ -29,7 +29,7 @@ export default new Hyper()
   .get("/upstream", async () => ok(await fetchUpstream()))
 ```
 
-Use `createCircuitBreaker()` directly to guard arbitrary service calls or inspect `.state` and `.stats()`:
+When you want to wrap a specific outbound client instead of an entire route, create a standalone breaker so you can guard individual service calls and inspect its current state or counters:
 
 ```ts title="src/billing.ts"
 import { createCircuitBreaker } from "@hyper/circuit-breaker"
@@ -43,9 +43,11 @@ export const stripeBreaker = createCircuitBreaker({
 export const charge = () => stripeBreaker.execute(() => callStripe())
 ```
 
-Thrown `HyperError`s below `500`, such as a `404`, are the caller's mistake and don't count as failures.
+## What counts as a failure
 
-A `Response` returned to `execute()`, such as from `fetch`, counts as a failure when `isFailure` says so. If a probe never finishes, another is allowed after `resetTimeoutMs`.
+Thrown client errors below status 500 (such as a 400 or 404) are the caller's mistake rather than an unhealthy upstream, so they do not count toward tripping the breaker. Server errors at 500 and above, along with unexpected exceptions, count as failures.
+
+A Response returned to the standalone executor (such as from a fetch call) is classified as a failure using your failure predicate, which defaults to status 500 or higher. After the reset cooldown elapses, the breaker moves to half-open and allows limited probe requests through; if a probe stalls and never finishes, another probe is allowed after the reset timeout.
 
 ## Options
 

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/ip-filter"
 seoTitle: IP Allowlist and Denylist for Bun
-description: Pre-compiled IPv4 and IPv6 CIDR allowlist and denylist plugin and middleware with trusted-proxy support.
+description: IPv4 and IPv6 CIDR allowlist and denylist plugin and middleware for Hyper with trusted-proxy support.
 ---
 
-`@hyper/ip-filter` compiles IP addresses and CIDR blocks into 32-bit unsigned masks (IPv4) and 128-bit `BigInt` masks (IPv6, normalizing IPv4-mapped `::ffff:a.b.c.d` automatically) at boot for nanosecond bitwise matching with zero regexes on the hot path.
+Use `@hyper/ip-filter` when you want to restrict an app, admin panel, or internal route to specific IP addresses and CIDR blocks, or deny traffic from blocked networks before it reaches your handlers. Addresses and ranges are compiled into IPv4 and IPv6 bitmasks at startup (normalizing IPv4-mapped IPv6 addresses automatically), and any malformed address or CIDR rule throws immediately on boot.
 
 ## Install
 
@@ -29,9 +29,19 @@ export default new Hyper()
   .get("/internal", () => ok({ ok: true }))
 ```
 
-`ipFilterPlugin()` checks every request before routing, including routes registered before it and paths that don't exist. To restrict only a sub-app or a single route, use the `ipFilter()` middleware. Use `compileIpMatcher(rules)` to reuse the compiled CIDR matcher anywhere.
+## App-wide plugin vs route middleware
 
-A rule that isn't a valid address or range, such as `10.0.0.0/`, throws at startup.
+The app-wide plugin checks every request before routing, covering routes registered before it as well as paths that do not exist. To restrict only a single route or sub-app, use the route middleware instead. You can also compile a standalone CIDR matcher to check addresses outside HTTP middleware.
+
+Deny rules always run before allow rules. When an allowlist is set, any address that does not match an allow rule receives a 403 JSON response unless you provide a custom denial handler.
+
+## Exports
+
+| Export                    | Purpose                                                         |
+| ------------------------- | --------------------------------------------------------------- |
+| `ipFilterPlugin(config)`  | App-wide plugin checking every request before routing.          |
+| `ipFilter(config)`        | Route or sub-app middleware enforcing allow and deny rules.     |
+| `compileIpMatcher(rules)` | Compiles IPv4 and IPv6 CIDR strings into a reusable IP matcher. |
 
 ## Options
 

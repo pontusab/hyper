@@ -1,47 +1,49 @@
 ---
 title: Quick Start
 seoTitle: "Quick Start: Build a Hyper API"
-description: Scaffold a Hyper project, run the dev server, or set up your coding agent in one command.
+description: Scaffold a Hyper project, start the dev server, or wire up your coding agent in one command.
 ---
 
 <AgentOnly>
 ## Connect your coding agent
 
-Give your agent Hyper's official project rules (`AGENTS.md`) and registry MCP access so it writes idiomatic Hyper code from the first commit.
+Install Hyper's project rules into `AGENTS.md` and connect the hosted registry MCP server so your agent knows Hyper's conventions from the first commit.
 
 <AgentToolSetup />
 
-## Agent checklist & best practices
+## Agent checklist
 
-1. **Always install `agent-rules` first** — `hyper add agent-rules` drops `AGENTS.md` into the repo root, where coding agents read it.
-2. **Use `hyper add <component>`** — Browse components via `https://hyperjs.ai/llms.txt` or MCP tool `listComponents` on `https://hyperjs.ai/mcp`.
-3. **Never call `.listen()` in `src/app.ts`** — Export `export default new Hyper()` so Bun auto-serves and `bun test` imports the app without binding ports.
-4. **Always use response helpers & schemas** — `ok()`, `created()`, `notFound()`, and `createError()` plus Standard Schema inputs keep OpenAPI, MCP, `llms.txt`, and typed clients in sync.
-5. **Verify before finishing** — Run `bun check`, `bun test`, and `hyper routes`.
+1. Install agent rules first with `hyper add agent-rules` so `AGENTS.md` sits in the repository root.
+2. Add components with `hyper add` after browsing `https://hyperjs.ai/llms.txt` or querying `https://hyperjs.ai/mcp`.
+3. Export the app as the default export in `src/app.ts` instead of starting a listener there, so Bun serves it automatically and tests stay in-process.
+4. Use the built-in response helpers, structured errors, and Standard Schema validators so OpenAPI, MCP, `llms.txt`, and typed clients stay in sync.
+5. Verify your work with `bun check`, `bun test`, and `hyper routes`.
 
 </AgentOnly>
 
 <HumanOnly>
 ## Create a project
 
+The fastest way to start is with the project scaffolder:
+
 <CreateCommand command="bun create hyper my-api" />
 
-Start the server in watch mode:
+Start the dev server in watch mode:
 
 ```bash title="Terminal"
 cd my-api
 bun run dev
 ```
 
-Verify the running server:
+Hit the health route to confirm it is running:
 
 ```bash title="Terminal"
 curl http://localhost:3000/health
 ```
 
-## Add to an existing Bun project
+## Add to an existing project
 
-Initialize Hyper in an existing Bun repository and add core plus your validator (for example `valibot`):
+If you already have a Bun repository, initialize Hyper, copy core into your repo, and install a validator such as Valibot:
 
 ```bash title="Terminal"
 bunx hyper init
@@ -49,7 +51,7 @@ hyper add core
 bun add valibot
 ```
 
-Create `src/app.ts`:
+Create `src/app.ts` with a few routes:
 
 ```ts title="src/app.ts"
 import { Hyper, created, notFound, ok } from "@hyper/core"
@@ -71,7 +73,7 @@ export default new Hyper()
   })
 ```
 
-Run it directly with Bun (Bun serves `export default new Hyper()` natively on `PORT ?? 3000`):
+Run it directly with Bun. Because the file exports the app as its default export, Bun serves it automatically on port 3000 (or whatever `PORT` is set to):
 
 ```bash title="Terminal"
 bun --watch src/app.ts
@@ -79,7 +81,7 @@ bun --watch src/app.ts
 
 ## Add coding agent rules
 
-Working with a coding agent? Install Hyper's rules into your repo so agents follow every convention automatically:
+If you work with a coding agent, copy Hyper's conventions into your repo root so it writes idiomatic routes, schemas, and tests right away:
 
 ```bash title="Terminal"
 hyper add agent-rules
@@ -105,6 +107,6 @@ my-api/
 ```
 
 <Callout title="Test isolation">
-  Because `src/app.ts` exports the `Hyper` instance without calling `.listen()`, importing it in
-  `bun test` never binds a port — `app.fetch()` runs completely in-process.
+  Because `src/app.ts` exports the app without starting a listener, importing it in tests never
+  binds a port. Every test request runs completely in-process.
 </Callout>

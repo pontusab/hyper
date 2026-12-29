@@ -3,12 +3,12 @@ import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { PackageSetupCard } from "@/components/audience-blocks"
-import { DocActions } from "@/components/doc-actions"
+import { AudienceToggle } from "@/components/audience-context"
 import { DocsToc } from "@/components/docs-toc"
 import { JsonLd } from "@/components/json-ld"
 import { PackagePerfPopover } from "@/components/package-perf-popover"
 import { compileDoc, FLAT_DOCS } from "@/lib/docs"
-import { docMarkdownHref, readDocMarkdown } from "@/lib/docs-raw"
+import { docMarkdownHref } from "@/lib/docs-raw"
 import { getOfficialIntegration } from "@/lib/integrations"
 import { getPackagePerf, PACKAGE_PERF_META } from "@/lib/package-perf"
 import { pageMetadata } from "@/lib/site"
@@ -50,12 +50,11 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function DocPage({ params }: PageProps) {
   const { slug } = await params
-  const [doc, rawMarkdown] = await Promise.all([compileDoc(slug), readDocMarkdown(slug)])
+  const doc = await compileDoc(slug)
   if (!doc) notFound()
 
   const pkgName = doc.slug.startsWith("packages/") ? doc.slug.slice("packages/".length) : null
   const pkgPerf = pkgName ? getPackagePerf(pkgName) : null
-  const mdHref = docMarkdownHref(doc.slug)
 
   return (
     <div className="mx-auto flex w-full max-w-[74rem] items-start justify-center gap-12 px-6 py-10 sm:px-10 lg:py-12">
@@ -87,7 +86,11 @@ export default async function DocPage({ params }: PageProps) {
               {doc.frontmatter.description}
             </p>
           ) : null}
-          <DocActions markdown={rawMarkdown ?? ""} mdHref={mdHref} />
+          {doc.hasAudienceBlocks ? (
+            <div className="mt-5">
+              <AudienceToggle size="sm" />
+            </div>
+          ) : null}
         </header>
 
         {pkgName ? (

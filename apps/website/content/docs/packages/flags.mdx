@@ -1,10 +1,10 @@
 ---
 title: "@hyper/flags"
 seoTitle: Feature Flags for Hyper APIs with OpenFeature
-description: Read feature flags in a Hyper API from LaunchDarkly, PostHog, or any other OpenFeature provider.
+description: Evaluate feature flags in a Hyper API through OpenFeature, with support for LaunchDarkly, PostHog, Datadog, and other providers.
 ---
 
-`@hyper/flags` puts feature flags on `ctx.flags`. It uses [OpenFeature](https://openfeature.dev), the open standard, so it works with LaunchDarkly, PostHog, Datadog, and others, and you can switch without changing your routes.
+Use this package when you want server-side feature flags inside route handlers without tying your application code to one vendor SDK. It wraps [OpenFeature](https://openfeature.dev) and attaches a request-scoped flag evaluator to your route context, so you can switch between LaunchDarkly, PostHog, Datadog, or an in-memory test provider by changing a single setup file.
 
 ## Install
 
@@ -30,11 +30,15 @@ export default new Hyper()
   })
 ```
 
-The second argument is the default. You get it when the flag doesn't exist, has another type, or the service can't be reached. `string()`, `number()`, and `object()` work the same way.
+## Fallbacks and lifecycle
+
+Every flag lookup requires a fallback value as its second argument. That fallback is returned whenever the flag does not exist, has a different type, the provider cannot be reached, or your targeting context callback throws an error.
+
+The targeting context callback runs lazily the first time a request checks a flag and at most once per request. Routes that never read a flag pay no targeting overhead. When the server shuts down, the plugin closes the OpenFeature SDK cleanly.
 
 ## Providers
 
-Install one with `bun add` and export it from `src/flags.ts`:
+Install a provider package with `bun add` and export it from `src/flags.ts`:
 
 ### PostHog
 
@@ -55,10 +59,19 @@ import { LaunchDarklyProvider } from "@launchdarkly/openfeature-node-server"
 export const provider = new LaunchDarklyProvider(process.env.LAUNCHDARKLY_SDK_KEY!)
 ```
 
-OpenFeature lists [the other providers](https://openfeature.dev/ecosystem).
+OpenFeature maintains a list of [additional server providers](https://openfeature.dev/ecosystem).
 
 ## Options
 
-| Option    | Default | Description                                                                                                   |
-| --------- | ------- | ------------------------------------------------------------------------------------------------------------- |
-| `context` | None    | Who the flags are for. `targetingKey` is the user's ID. Read once per request, when the first flag is needed. |
+| Option    | Default | Description                                                                                                               |
+| --------- | ------- | ------------------------------------------------------------------------------------------------------------------------- |
+| `context` | None    | Async or sync callback returning the OpenFeature evaluation context (such as `targetingKey`). Evaluated once per request. |
+
+## Request API
+
+| Method                                 | Purpose                                                                      |
+| -------------------------------------- | ---------------------------------------------------------------------------- |
+| `ctx.flags.boolean(key, defaultValue)` | Evaluates a boolean flag and returns `defaultValue` on missing or error.     |
+| `ctx.flags.string(key, defaultValue)`  | Evaluates a string flag and returns `defaultValue` on missing or error.      |
+| `ctx.flags.number(key, defaultValue)`  | Evaluates a numeric flag and returns `defaultValue` on missing or error.     |
+| `ctx.flags.object(key, defaultValue)`  | Evaluates a JSON object flag and returns `defaultValue` on missing or error. |

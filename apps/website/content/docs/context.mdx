@@ -1,12 +1,14 @@
 ---
 title: Context & Responses
 seoTitle: Request Context and Response Helpers
-description: Handler arguments, return coercion, response helpers, cookies, streaming, SSE, and zero-copy files.
+description: What every route handler receives, how return values become HTTP responses, and how to stream data, server-sent events, and files.
 ---
+
+Handlers in Hyper take one typed context object and return a value. You never mutate a response object or remember to call a send method.
 
 ## Handler context
 
-Every handler receives a single typed object:
+Destructure only what a route needs. Expensive properties like the parsed URL, cookies, and outgoing response headers are created lazily on first read:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -40,7 +42,7 @@ new Hyper().get("/inspect/:id", ({ req, url, params, query, body, headers, cooki
 
 ## Return value coercion
 
-Handlers return values rather than calling `res.send()`. Hyper coerces return values automatically:
+Return plain values directly when a default 200 or 204 status is all you need. Hyper converts them into HTTP responses for you:
 
 | Returned value                          | HTTP response                                                                            |
 | --------------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -52,7 +54,7 @@ Handlers return values rather than calling `res.send()`. Hyper coerces return va
 
 ## Response helpers
 
-Import explicit helpers from `@hyper/core` to set status codes and headers while keeping TypeScript return inference exact:
+When you want an explicit status code, custom headers, or exact return types for your RPC client and OpenAPI spec, use the built-in helpers from `@hyper/core`:
 
 ```ts title="src/routes/users.ts"
 import {
@@ -90,7 +92,9 @@ import {
 | `unprocessable(body?)`   | `422`  | `application/json; charset=utf-8` |
 | `tooManyRequests(body?)` | `429`  | `application/json; charset=utf-8` |
 
-## Streaming, SSE, and static files
+## Streaming, SSE, and files
+
+For server-sent events, chunked exports, and binary assets, return an async generator or file helper:
 
 ```ts title="src/routes/media.ts"
 import { Hyper, file, sse, stream } from "@hyper/core"
@@ -117,6 +121,6 @@ export const media = new Hyper()
   .get("/logo.png", () => file("./public/logo.png"))
 ```
 
-While `sse()` has nothing to send, it sends a comment every 5 seconds, so that Bun and proxies don't close the connection as idle. `sse(events, { keepAliveMs })` changes that, and `0` turns it off. An event can also have an `id`, which browsers send back as `Last-Event-ID` when they reconnect, and `retry`, the milliseconds to wait first. With [`@hyper/subscribe`](/docs/packages/subscribe) that ID is passed to your handler.
+While an event stream is idle, Hyper sends a keep-alive comment every 5 seconds so Bun and reverse proxies do not close the connection. You can change that interval or pass 0 to disable it. Events can also carry an ID (which browsers send back when reconnecting) and a retry delay in milliseconds. If you use [`@hyper/subscribe`](/docs/packages/subscribe), that reconnect ID is handed straight to your handler.
 
-`file(path)` delegates to `Bun.file(path)` so Bun handles range requests, MIME detection, kernel `sendfile`, and missing-file `404` responses natively.
+The file helper delegates to Bun's native file response, so byte ranges, MIME detection, zero-copy streaming, and 404 responses for missing files work automatically.

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/proxy"
 seoTitle: Reverse Proxy and API Gateway for Bun
-description: Zero-buffering streaming HTTP reverse proxy and API gateway plugin powered by Bun's native fetch().
+description: Streaming HTTP reverse proxy and API gateway plugin for Hyper with SSRF guards, hop-by-hop header stripping, and upstream timeouts.
 ---
 
-`@hyper/proxy` streams request and response bodies directly to upstream services using Bun's native `fetch()`, strips RFC 9110 hop-by-hop headers, appends `X-Forwarded-*` headers, enforces timeouts (`504 Gateway Timeout`), and locks the target origin against SSRF.
+Use `@hyper/proxy` to forward routes or path prefixes to upstream HTTP services without buffering request or response bodies in memory. It strips RFC 9110 hop-by-hop headers, sets forwarding headers, enforces upstream timeouts (returning 504 when an upstream stalls), and locks forwarding to the configured HTTP or HTTPS target origin.
 
 ## Install
 
@@ -30,7 +30,7 @@ export default new Hyper()
   .get("/health", () => ok({ ok: true }))
 ```
 
-For per-route forwarding, use the standalone `proxy()` helper inside any handler:
+When you want to forward only specific routes after running middleware or validation, omit the prefix option and call the returned forwarder inside a handler:
 
 ```ts title="src/app.ts"
 import { proxy } from "@hyper/proxy"
@@ -40,7 +40,13 @@ app.get("/reports/*", ({ req }) => forward(req))
 app.post("/reports", ({ req, body }) => forward(req, body))
 ```
 
-Pass `body` for requests that have one, because it's already been read when the handler runs. With `prefix`, the request is forwarded before that and arrives byte for byte.
+Pass the parsed body argument for requests that carry a body, because Hyper has already read the stream by the time a route handler runs. When you mount the proxy with a prefix instead, Hyper forwards requests before routing so the raw body streams upstream byte for byte.
+
+## Forwarding headers and security
+
+Client-supplied forwarding headers (such as X-Forwarded-For and X-Real-IP) are stripped by default so callers cannot forge their address or host to your upstream service. Only enable trusting existing forwarding headers when another reverse proxy you control runs in front of Hyper.
+
+Targets are validated at startup to allow only HTTP and HTTPS origins, and path traversal attempts that try to escape above the target's base path fail with a 502 response. Redirect handling defaults to manual so browsers follow 3xx responses directly; changing it to follow lets an upstream redirect your proxy to arbitrary internal or external hosts, creating an SSRF risk.
 
 ## Options
 
