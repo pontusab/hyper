@@ -1,5 +1,5 @@
 /**
- * `@hyper/core` — modular, Bun-first HTTP framework.
+ * `@hyper/core` — Web Standards HTTP framework with native speed per platform.
  */
 
 export { VERSION } from "./routing/hyper.ts"

@@ -16,8 +16,12 @@ import type {
   PlatformRouteBuilder,
 } from "./types.ts"
 
-export function makeTextResponse(body: string, init: ResponseInit): Response {
-  return new Response(body, init)
+export function makeTextResponse(
+  body: string,
+  init: ResponseInit,
+  useDefaultInit = false,
+): Response {
+  return useDefaultInit ? new Response(body) : new Response(body, init)
 }
 
 export function makeJsonResponse(

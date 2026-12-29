@@ -3,6 +3,8 @@
  * trusting `X-Forwarded-For` unless `trustedProxies` or `trustedHeader` is configured.
  */
 
+import { getRequestContextExtras } from "../runtime/request-extras.ts"
+
 export interface RequestIpServer {
   requestIP(req: Request): { readonly address: string } | null
 }
@@ -21,8 +23,12 @@ export interface SocketIpSource {
 // `requestIP` resolves requests from any server in the process, so tracking the active one suffices.
 export let currentIpServer: RequestIpServer | null = null
 let assigned: WeakMap<Request, string> | null = null
-let trustedHeaders: WeakMap<Request, string> | null = null
-let socketSources: WeakMap<Request, SocketIpSource> | null = null
+
+export const REQUEST_SOCKET: unique symbol = Symbol("hyper.request.socket")
+
+interface RequestWithSocket extends Request {
+  [REQUEST_SOCKET]?: SocketIpSource | null
+}
 
 /** Record the active `Bun.Server` instance; ignores non-Bun runtime arguments. */
 export function trackServer(server: unknown): void {
@@ -34,24 +40,7 @@ export function trackServer(server: unknown): void {
 
 /** Attach an explicit client IP to a synthetic `Request` (tests or in-process `invoke()`). */
 export function setClientIp(req: Request, ip: string): void {
-  if (assigned === null) assigned = new WeakMap()
-  assigned.set(req, ip)
-}
-
-/**
- * Lazily bind a platform-overwritten IP header (such as Cloudflare's `cf-connecting-ip`)
- * strictly to `req`'s object identity so `Headers.get` is only called if `clientIp(req)` runs.
- */
-export function setTrustedIpHeader(req: Request, headerName: string): void {
-  ;(trustedHeaders ??= new WeakMap()).set(req, headerName)
-}
-
-/**
- * Lazily bind a TCP socket source (such as Node's `incoming.socket`) strictly to `req`
- * so `remoteAddress` is only read if `clientIp(req)` is called.
- */
-export function setClientIpSocket(req: Request, socket: SocketIpSource): void {
-  ;(socketSources ??= new WeakMap()).set(req, socket)
+  ;(assigned ??= new WeakMap()).set(req, ip)
 }
 
 /** Return the normalized caller IP address, or `null` when unavailable. */
@@ -74,16 +63,14 @@ function socketIp(req: Request): string | null {
     const ip = assigned.get(req)
     if (ip !== undefined) return normalizeIp(ip)
   }
-  if (trustedHeaders !== null) {
-    const hdr = trustedHeaders.get(req)
-    if (hdr !== undefined) {
-      const value = req.headers.get(hdr)?.trim()
-      if (value) return normalizeIp(value)
-    }
+  const trustedHeader = getRequestContextExtras(req)?.trustedIpHeader
+  if (trustedHeader !== undefined) {
+    const value = req.headers.get(trustedHeader)?.trim()
+    if (value) return normalizeIp(value)
   }
-  if (socketSources !== null) {
-    const addr = socketSources.get(req)?.remoteAddress
-    if (addr) return normalizeIp(addr)
+  const boundSocket = (req as RequestWithSocket)[REQUEST_SOCKET]
+  if (boundSocket != null && boundSocket.remoteAddress) {
+    return normalizeIp(boundSocket.remoteAddress)
   }
   const ip = currentIpServer?.requestIP(req)?.address
   return ip ? normalizeIp(ip) : null

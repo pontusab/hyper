@@ -4,7 +4,7 @@
  * and the first-class Cloudflare Workers adapter (`@hyper/core/cloudflare`).
  */
 
-import { describe, expect, test } from "bun:test"
+import { describe, expect, spyOn, test } from "bun:test"
 import { mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 import {
@@ -16,7 +16,7 @@ import {
   setDeferredTracker,
   type StandardSchemaV1,
 } from "../index.ts"
-import { cloudflare } from "../adapters/cloudflare.ts"
+import { cloudflare, getCloudflareContext } from "../adapters/cloudflare.ts"
 import { bunPlatform } from "../platform/bun.ts"
 import { webPlatform } from "../platform/web.ts"
 
@@ -71,15 +71,19 @@ describe("WebCookieMap (pure Web Standards RFC 6265 parity with Bun.CookieMap)",
     expect(web.get("y")).toBe("2")
   })
 
-  test("rejects CR/LF/NUL/semicolon header injection in cookie names, values, and attributes", () => {
-    const map = new WebCookieMap()
+  test("rejects CR/LF/NUL/semicolon/non-ASCII header injection in cookie names, values, and attributes", () => {
+    const map = new WebCookieMap("__proto__=polluted; safe=1")
     expect(() => map.set("bad\r\nname", "1")).toThrow(TypeError)
     expect(() => map.set("bad name", "1")).toThrow(TypeError)
+    expect(() => map.set("café", "1")).toThrow(TypeError)
     expect(() => map.set("ok", "val\r\nX-Evil: 1")).toThrow(TypeError)
     expect(() => map.set("ok", "val; HttpOnly")).toThrow(TypeError)
     expect(() => map.set("ok", "1", { path: "/\r\nX-Evil: 1" })).toThrow(TypeError)
     expect(() => map.set("ok", "1", { domain: "a.com; Secure" })).toThrow(TypeError)
     expect(() => map.set("ok", "1", { maxAge: Number.NaN })).toThrow(TypeError)
+    const json = map.toJSON()
+    expect(Object.getPrototypeOf(json)).toBeNull()
+    expect(json.safe).toBe("1")
   })
 })
 
@@ -186,14 +190,15 @@ describe("@hyper/core/cloudflare adapter", () => {
   test("isolates per-request env bindings, wires defer() to waitUntil(), and binds CF-Connecting-IP", async () => {
     const events: string[] = []
     const appInstance = new Hyper()
-      .use(cloudflare.bindings<WorkerEnv>())
+      .use(cloudflare<WorkerEnv>())
       .get("/whoami", ({ req, ctx, defer }) => {
         defer(async () => {
           await Promise.resolve()
-          events.push(`deferred:${ctx.cf.env.KV_PREFIX}`)
+          events.push(`deferred:${ctx.env.KV_PREFIX}`)
         })
         return {
-          prefix: ctx.cf.env.KV_PREFIX,
+          prefix: ctx.env.KV_PREFIX,
+          hasExecCtx: typeof ctx.executionCtx.waitUntil === "function",
           ip: clientIp(req),
         }
       })
@@ -218,8 +223,8 @@ describe("@hyper/core/cloudflare adapter", () => {
       worker.fetch(reqB, { KV_PREFIX: "tenant-b", API_SECRET: "b" }, execCtx),
     ])
 
-    expect(await resA.json()).toEqual({ prefix: "tenant-a", ip: "203.0.113.10" })
-    expect(await resB.json()).toEqual({ prefix: "tenant-b", ip: "198.51.100.7" })
+    expect(await resA.json()).toEqual({ prefix: "tenant-a", hasExecCtx: true, ip: "203.0.113.10" })
+    expect(await resB.json()).toEqual({ prefix: "tenant-b", hasExecCtx: true, ip: "198.51.100.7" })
 
     // defer() tasks were registered with executionCtx.waitUntil()
     expect(waited.length).toBe(2)
@@ -250,20 +255,70 @@ describe("@hyper/core/cloudflare adapter", () => {
     expect(await res.json()).toEqual({ ip: null })
   })
 
-  test("cloudflare.bindings() fails closed outside cloudflare.serve()", async () => {
+  test("cloudflare() fails closed outside cloudflare.serve()", async () => {
     const appInstance = new Hyper()
-      .use(cloudflare.bindings<WorkerEnv>())
-      .get("/x", ({ ctx }) => ({ prefix: ctx.cf.env.KV_PREFIX }))
+      .use(cloudflare<WorkerEnv>())
+      .get("/x", ({ ctx }) => ({ prefix: ctx.env.KV_PREFIX }))
 
     const res = await appInstance.fetch(new Request("https://api.example.com/x"))
     expect(res.status).toBe(500)
+    expect(() => getCloudflareContext(new Request("https://api.example.com/x"))).toThrow(
+      /unavailable/,
+    )
   })
 
-  test("cloudflare.env() validates once per env reference and re-validates distinct test envs", async () => {
+  test("frozen Request still receives Worker env through the WeakMap fallback", async () => {
+    const worker = cloudflare.serve(
+      new Hyper()
+        .use(cloudflare<WorkerEnv>())
+        .get("/ctx", ({ ctx }) => ({ prefix: ctx.env.KV_PREFIX })),
+    )
+    const req = new Request("https://api.example.com/ctx")
+    Object.freeze(req)
+    const res = await worker.fetch(req, { KV_PREFIX: "frozen", API_SECRET: "secret" })
+    expect(await res.json()).toEqual({ prefix: "frozen" })
+  })
+
+  test("getCloudflareContext returns the same request env as ctx.env", async () => {
+    const worker = cloudflare.serve(
+      new Hyper().use(cloudflare<WorkerEnv>()).get("/ctx", ({ req, ctx }) => ({
+        fromCtx: ctx.env.KV_PREFIX,
+        fromGet: getCloudflareContext<WorkerEnv>(req).env.KV_PREFIX,
+      })),
+    )
+    const res = await worker.fetch(new Request("https://api.example.com/ctx"), {
+      KV_PREFIX: "tenant-a",
+      API_SECRET: "secret",
+    })
+    expect(await res.json()).toEqual({ fromCtx: "tenant-a", fromGet: "tenant-a" })
+  })
+
+  test(".env(schema) validates Worker env and types ctx.env without cloudflare()", async () => {
+    const envSchema: StandardSchemaV1<unknown, { readonly STAGE: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(input) {
+          const STAGE = (input as { STAGE?: string }).STAGE
+          return typeof STAGE === "string"
+            ? { value: { STAGE } }
+            : { issues: [{ message: "missing STAGE", path: ["STAGE"] }] }
+        },
+      },
+    }
+    const worker = cloudflare.serve(
+      new Hyper().env(envSchema).get("/stage", ({ ctx }) => ({ stage: ctx.env.STAGE })),
+    )
+    const res = await worker.fetch(new Request("https://api.example.com/stage"), { STAGE: "prod" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ stage: "prod" })
+  })
+
+  test(".env(schema) validates once per env reference and exposes vars + bindings on ctx.env", async () => {
     let validations = 0
     const envSchema: StandardSchemaV1<
       unknown,
-      { readonly STAGE: string; readonly SECRET: string }
+      { readonly STAGE: string; readonly SECRET: string; readonly MAX_ITEMS: number }
     > = {
       "~standard": {
         version: 1,
@@ -274,35 +329,174 @@ describe("@hyper/core/cloudflare adapter", () => {
           if (typeof obj?.STAGE !== "string" || typeof obj?.SECRET !== "string") {
             return { issues: [{ message: "missing required var", path: ["STAGE"] }] }
           }
-          return { value: { STAGE: obj.STAGE, SECRET: obj.SECRET } }
+          return {
+            value: {
+              STAGE: obj.STAGE,
+              SECRET: obj.SECRET,
+              MAX_ITEMS: Number(obj.MAX_ITEMS ?? 10),
+            },
+          }
         },
       },
     }
 
+    interface Bindings {
+      readonly CACHE: { get(k: string): string }
+    }
+
     const appInstance = new Hyper()
-      .use(cloudflare.env(envSchema, { secrets: ["SECRET"] }))
-      .get("/stage", ({ ctx }) => ({ stage: ctx.cfEnv.STAGE }))
+      .env({ schema: envSchema, secrets: ["SECRET"] })
+      .use(cloudflare<Bindings>())
+      .get("/stage", ({ ctx }) => ({
+        stage: ctx.env.STAGE,
+        maxItems: ctx.env.MAX_ITEMS,
+        cached: ctx.env.CACHE.get("k"),
+      }))
 
     const worker = cloudflare.serve(appInstance)
-    const sharedEnv = { STAGE: "prod", SECRET: "super-secret" }
+    const sharedEnv = {
+      STAGE: "prod",
+      SECRET: "super-secret",
+      MAX_ITEMS: "25",
+      CACHE: { get: (k: string) => `val:${k}` },
+    }
 
     const r1 = await worker.fetch(new Request("https://api.example.com/stage"), sharedEnv)
     const r2 = await worker.fetch(new Request("https://api.example.com/stage"), sharedEnv)
-    expect(await r1.json()).toEqual({ stage: "prod" })
-    expect(await r2.json()).toEqual({ stage: "prod" })
+    expect(await r1.json()).toEqual({ stage: "prod", maxItems: 25, cached: "val:k" })
+    expect(await r2.json()).toEqual({ stage: "prod", maxItems: 25, cached: "val:k" })
     expect(validations).toBe(1)
 
     // Distinct env object re-validates cleanly (great for isolated tests)
     const r3 = await worker.fetch(new Request("https://api.example.com/stage"), {
       STAGE: "staging",
       SECRET: "other",
+      CACHE: { get: () => "staging-val" },
     })
-    expect(await r3.json()).toEqual({ stage: "staging" })
+    expect(await r3.json()).toEqual({ stage: "staging", maxItems: 10, cached: "staging-val" })
     expect(validations).toBe(2)
 
-    // Invalid env fails closed with 500
-    const rBad = await worker.fetch(new Request("https://api.example.com/stage"), {})
+    // Invalid env fails closed with 500 and never echoes secret values
+    const rBad = await worker.fetch(new Request("https://api.example.com/stage"), {
+      SECRET: "leaked-secret",
+    })
     expect(rBad.status).toBe(500)
+    expect(await rBad.text()).not.toContain("leaked-secret")
+  })
+
+  test("invalid Worker env on the first request fails closed without leaking secrets", async () => {
+    const envSchema: StandardSchemaV1<
+      unknown,
+      { readonly STAGE: string; readonly SECRET: string }
+    > = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(input) {
+          const obj = input as { STAGE?: string; SECRET?: string }
+          return typeof obj?.STAGE === "string" && typeof obj?.SECRET === "string"
+            ? { value: { STAGE: obj.STAGE, SECRET: obj.SECRET } }
+            : { issues: [{ message: "missing required var", path: ["STAGE"] }] }
+        },
+      },
+    }
+    const worker = cloudflare.serve(
+      new Hyper()
+        .env({ schema: envSchema, secrets: ["SECRET"] })
+        .get("/stage", ({ ctx }) => ({ stage: ctx.env.STAGE })),
+    )
+    const logged = spyOn(console, "error").mockImplementation(() => {})
+    try {
+      const res = await worker.fetch(new Request("https://api.example.com/stage"), {
+        SECRET: "leaked-secret",
+      })
+      expect(res.status).toBe(500)
+      expect(await res.text()).not.toContain("leaked-secret")
+    } finally {
+      logged.mockRestore()
+    }
+  })
+
+  test(".env(schema) + ctx.env works on derive, decorate, and plugin before hooks", async () => {
+    const envSchema: StandardSchemaV1<unknown, { readonly STAGE: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(input) {
+          const STAGE = (input as { STAGE?: string }).STAGE
+          return typeof STAGE === "string"
+            ? { value: { STAGE } }
+            : { issues: [{ message: "missing STAGE", path: ["STAGE"] }] }
+        },
+      },
+    }
+
+    let beforeStage: string | null = null
+    const worker = cloudflare.serve(
+      new Hyper()
+        .env(envSchema)
+        .decorate((env) => ({ bootStage: (env as { STAGE?: string }).STAGE ?? null }))
+        .derive(({ ctx, env }) => ({
+          deriveEnv: (env as { STAGE?: string }).STAGE ?? null,
+          deriveCtx: (ctx.env as { STAGE?: string } | undefined)?.STAGE ?? null,
+        }))
+        .use({
+          name: "before-env",
+          request: {
+            before({ ctx }) {
+              beforeStage = (ctx.env as { STAGE?: string } | undefined)?.STAGE ?? null
+            },
+          },
+        })
+        .get("/stage", ({ ctx }) => ({
+          stage: ctx.env.STAGE,
+          bootStage: ctx.bootStage,
+          deriveEnv: ctx.deriveEnv,
+          deriveCtx: ctx.deriveCtx,
+          beforeStage,
+        })),
+    )
+
+    const res = await worker.fetch(new Request("https://api.example.com/stage"), { STAGE: "prod" })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({
+      stage: "prod",
+      bootStage: "prod",
+      deriveEnv: "prod",
+      deriveCtx: "prod",
+      beforeStage: "prod",
+    })
+  })
+
+  test("mutating ctx.env cannot poison later requests that share the Worker env object", async () => {
+    const envSchema: StandardSchemaV1<unknown, { readonly STAGE: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate(input) {
+          const STAGE = (input as { STAGE?: string }).STAGE
+          return typeof STAGE === "string"
+            ? { value: { STAGE } }
+            : { issues: [{ message: "missing STAGE", path: ["STAGE"] }] }
+        },
+      },
+    }
+    const worker = cloudflare.serve(
+      new Hyper().env(envSchema).get("/stage", ({ ctx }) => {
+        const stage = ctx.env.STAGE
+        try {
+          ;(ctx.env as { STAGE: string }).STAGE = "mutated"
+        } catch {
+          // Frozen request env rejects mutation.
+        }
+        return { stage }
+      }),
+    )
+    const sharedEnv = { STAGE: "prod" }
+    const first = await worker.fetch(new Request("https://api.example.com/stage"), sharedEnv)
+    const second = await worker.fetch(new Request("https://api.example.com/stage"), sharedEnv)
+    expect(await first.json()).toEqual({ stage: "prod" })
+    expect(await second.json()).toEqual({ stage: "prod" })
   })
 
   test("setDeferredTracker works generically for any Fetch runtime with waitUntil", async () => {
@@ -337,16 +531,16 @@ describe("@hyper/core/cloudflare adapter", () => {
 import { Hyper, clientIp, etag, timingSafeEqualStr } from "@hyper/core"
 import { cloudflare } from "@hyper/core/cloudflare"
 const api = new Hyper({ security: { headers: true } })
-  .use(cloudflare.bindings<{ TENANT: string; onDefer?: (id: string) => void }>())
+  .use(cloudflare<{ TENANT: string; onDefer?: (id: string) => void }>())
   .get("/ping", () => "pong")
   .get("/users/:id", ({ params, cookies, ctx, defer, req }) => {
     const prev = cookies().get("seen")
     cookies().set("seen", params.id, { httpOnly: true, sameSite: "strict" })
-    defer(() => { ctx.cf.env.onDefer?.(params.id) })
+    defer(() => { ctx.env.onDefer?.(params.id) })
     return {
       id: params.id,
       prev,
-      tenant: ctx.cf.env.TENANT,
+      tenant: ctx.env.TENANT,
       ip: clientIp(req),
       tag: etag(params.id),
       eq: timingSafeEqualStr("abc", "abc") && !timingSafeEqualStr("abc", "abd"),
@@ -468,23 +662,23 @@ interface KvLike {
 }
 
 const api = new Hyper({ security: { headers: true } })
-  .use(cloudflare.bindings<{ TENANT: string; KV: KvLike }>())
+  .use(cloudflare<{ TENANT: string; KV: KvLike }>())
   .get("/ping", () => "pong")
   .get("/files/:name.:ext", ({ params }) => ({ name: params.name, ext: params.ext }))
   .get("/users/:id", ({ params, cookies, ctx, defer, req }) => {
     const prev = cookies().get("seen")
     cookies().set("seen", params.id, { httpOnly: true, sameSite: "strict" })
-    defer(() => ctx.cf.env.KV.put("seen:" + params.id, ctx.cf.env.TENANT))
+    defer(() => ctx.env.KV.put("seen:" + params.id, ctx.env.TENANT))
     return {
       id: params.id,
       prev,
-      tenant: ctx.cf.env.TENANT,
+      tenant: ctx.env.TENANT,
       ip: clientIp(req),
       tag: etag(params.id),
       eq: timingSafeEqualStr("abc", "abc") && !timingSafeEqualStr("abc", "abd"),
     }
   })
-  .get("/kv/:id", async ({ params, ctx }) => ({ val: await ctx.cf.env.KV.get("seen:" + params.id) }))
+  .get("/kv/:id", async ({ params, ctx }) => ({ val: await ctx.env.KV.get("seen:" + params.id) }))
   .get("/stream", () =>
     sse(
       (async function* () {

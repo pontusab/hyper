@@ -34,5 +34,25 @@ export const env = createEnv({
 export default new Hyper()
   .env(hyperEnv(env))
   .use(log())
-  .get("/health", () => ok({ ok: true, region: env.FLY_REGION ?? "local" }))
+  .get("/health", ({ ctx }) => ok({ ok: true, region: ctx.env.FLY_REGION ?? "local" }))
+```
+
+On Cloudflare Workers, declare a lazy schema with `defineEnvSchema()` and attach it with the same `.env()` call:
+
+```ts
+import { Hyper } from "@hyper/core"
+import { cloudflare } from "@hyper/core/cloudflare"
+import { defineEnvSchema, e, secret } from "@hyper/env"
+
+const env = defineEnvSchema({
+  server: {
+    STAGE: e.string(),
+    API_SECRET: secret(e.string({ minLength: 32 })),
+    KV: e.binding<{ get(key: string): Promise<string | null> }>(),
+  },
+})
+
+export default cloudflare.serve(
+  new Hyper().env(env).get("/stage", ({ ctx }) => ({ stage: ctx.env.STAGE })),
+)
 ```

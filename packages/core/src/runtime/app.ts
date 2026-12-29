@@ -12,6 +12,7 @@ import {
   DEFAULT_SECURITY,
   type SecurityDefaults,
 } from "../security/defaults.ts"
+import { HyperError } from "../security/error.ts"
 import {
   type AppConfig,
   type AppLike,
@@ -210,10 +211,10 @@ export function app(config: AppConfig = {}): HyperApp {
     return state
   }
 
-  const startBoot = (): BootedState | Promise<BootedState> => {
+  const startBoot = (req?: Request): BootedState | Promise<BootedState> => {
     if (bootedCache !== null) return bootedCache
     if (bootedPromise !== null) return bootedPromise
-    const res = bootPlugins(plugins, instance)
+    const res = bootPlugins(plugins, instance, req)
     if (isThenable<BootedState>(res)) {
       return (bootedPromise = res.then(commitBoot, (err) => {
         bootedPromise = null
@@ -248,10 +249,11 @@ export function app(config: AppConfig = {}): HyperApp {
         lastLogged = err
         console.error("hyper: startup failed", err)
       }
+      if (err instanceof HyperError) return handleErrorSync(err, https, rt, true, req)
       return unavailable(req, https)
     }
     try {
-      const res = startBoot()
+      const res = startBoot(req)
       return isThenable<BootedState>(res) ? res.then(onReady, onFail) : onReady(res)
     } catch (err) {
       return onFail(err)
@@ -260,6 +262,7 @@ export function app(config: AppConfig = {}): HyperApp {
 
   const hasFastDispatch = !hooks.hasLifecycle && hooks.derive.length === 0
   const hasPreRoute = hooks.preRoute.length > 0
+  const needsPreDispatch = rt.rejectMethodOverride || hasPreRoute
   const hasOnNotFound = hooks.onNotFound.length > 0
   const fastPostEligible = hasFastDispatch && rt.formatError === undefined
 
@@ -271,36 +274,37 @@ export function app(config: AppConfig = {}): HyperApp {
     booted: BootedState,
     socketFramed = false,
   ): Response | Promise<Response> => {
-    if (hasFastDispatch && !hasContextOverrides()) {
-      if (!cr.hasInput) {
-        const fast = cr.fastFetch
-        if (fast !== null && fast !== undefined) return fast(req, params, https)
-        let ictx: RequestContext | undefined
-        try {
-          ictx = new RequestContext(req, params, booted.staticCtx)
-          return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx)
-        } catch (e) {
-          return handleErrorSync(e, https, rt, false, req, ictx)
+    if (!hasContextOverrides()) {
+      if (cr.fastFetch) return cr.fastFetch(req, params, https)
+      if (hasFastDispatch) {
+        if (!cr.hasInput) {
+          let ictx: RequestContext | undefined
+          try {
+            ictx = new RequestContext(req, params, booted.staticCtx)
+            return finishOutput(cr.handler(ictx), https, rt, cr, req, ictx)
+          } catch (e) {
+            return handleErrorSync(e, https, rt, false, req, ictx)
+          }
         }
-      }
-      if (
-        fastPostEligible &&
-        cr.body !== null &&
-        !cr.rawBody &&
-        !cr.route.params &&
-        !cr.route.query &&
-        !cr.route.headers
-      ) {
-        const fast = cr.body.fastJsonPost(
-          cr,
-          params,
-          req,
-          https,
-          rt,
-          booted.staticCtx,
-          socketFramed,
-        )
-        if (fast !== null) return fast
+        if (
+          fastPostEligible &&
+          cr.body !== null &&
+          !cr.rawBody &&
+          !cr.route.params &&
+          !cr.route.query &&
+          !cr.route.headers
+        ) {
+          const fast = cr.body.fastJsonPost(
+            cr,
+            params,
+            req,
+            https,
+            rt,
+            booted.staticCtx,
+            socketFramed,
+          )
+          if (fast !== null) return fast
+        }
       }
     }
     return dispatchLifecycle(rt, cr, params, req, https, booted, socketFramed)
@@ -321,12 +325,11 @@ export function app(config: AppConfig = {}): HyperApp {
   const matchAndDispatch = (
     req: Request,
     rawUrl: string,
-    qIdx: number,
     https: boolean,
     booted: BootedState,
     socketFramed: boolean,
   ): Response | Promise<Response> => {
-    const pathname = extractPathname(rawUrl, qIdx)
+    const pathname = extractPathname(rawUrl)
     const method = req.method
     const router = routerCache ?? getRouter()
     const staticHit = router.matchStatic(method, pathname)
@@ -352,41 +355,63 @@ export function app(config: AppConfig = {}): HyperApp {
   }
 
   const routeRequest = (
+    b: BootedState,
     req: Request,
     rawUrl: string,
     https: boolean,
-    booted: BootedState,
     socketFramed: boolean,
   ): Response | Promise<Response> => {
-    const qIdx = rawUrl.indexOf("?")
     if (rt.rejectMethodOverride) {
-      const rej = rejectOverrideIfNeeded(req, rawUrl, qIdx, https, rt)
+      const rej = rejectOverrideIfNeeded(req, rawUrl, rawUrl.indexOf("?"), https, rt)
       if (rej !== null) return rej
     }
     return hasPreRoute
       ? runShortCircuit(hooks.preRoute, req, https, rt, () =>
-          matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed),
+          matchAndDispatch(req, rawUrl, https, b, socketFramed),
         )
-      : matchAndDispatch(req, rawUrl, qIdx, https, booted, socketFramed)
+      : matchAndDispatch(req, rawUrl, https, b, socketFramed)
+  }
+
+  const dispatchWithHooks = (
+    b: BootedState,
+    req: Request,
+    rawUrl: string,
+    https: boolean,
+    socketFramed: boolean,
+  ): Response | Promise<Response> => {
+    if (b.wrapRequest === undefined) return routeRequest(b, req, rawUrl, https, socketFramed)
+    try {
+      const out = b.wrapRequest(req, () => routeRequest(b, req, rawUrl, https, socketFramed))
+      return isThenable<Response>(out)
+        ? out.then(undefined, (e) => handleErrorSync(e, https, rt, false, req))
+        : out
+    } catch (e) {
+      return handleErrorSync(e, https, rt, false, req)
+    }
   }
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {
     let socketFramed = false
     if (server !== undefined && server !== null) {
+      wsRuntime?.bindServer(req, server)
       if (server === currentIpServer) {
-        wsRuntime?.bindServer(req, server)
         socketFramed = true
       } else {
         trackServer(server)
-        wsRuntime?.bindServer(req, server)
         socketFramed = typeof (server as { readonly requestIP?: unknown }).requestIP === "function"
       }
     }
     const rawUrl = req.url
     const https = rt.emitHsts && isHttpsUrl(rawUrl)
-    return bootedCache === null
-      ? bootForRequest(req, https, (b) => routeRequest(req, rawUrl, https, b, socketFramed))
-      : routeRequest(req, rawUrl, https, bootedCache, socketFramed)
+    const b = bootedCache
+    if (b === null) {
+      return bootForRequest(req, https, (booted) =>
+        dispatchWithHooks(booted, req, rawUrl, https, socketFramed),
+      )
+    }
+    return b.wrapRequest === undefined && !needsPreDispatch
+      ? matchAndDispatch(req, rawUrl, https, b, socketFramed)
+      : dispatchWithHooks(b, req, rawUrl, https, socketFramed)
   }
 
   const fetch =

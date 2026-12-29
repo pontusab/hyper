@@ -83,7 +83,7 @@ export function problemJson(options: ProblemJsonOptions = {}): ErrorFormatter {
     }
     if (err.why !== undefined) body.detail = err.why
     if (includeInstance && req !== undefined) {
-      body.instance = extractPathname(req.url, req.url.indexOf("?"))
+      body.instance = extractPathname(req.url)
     }
     if (err.code !== undefined) body.code = err.code
     if (err.fix !== undefined) body.fix = err.fix

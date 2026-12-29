@@ -154,7 +154,10 @@ async function readBytesCapped(
       if (done) break
       if (!value) continue
       total += value.byteLength
-      if (total > max) throw payloadTooLarge(total, max)
+      if (total > max) {
+        void reader.cancel().catch(() => {})
+        throw payloadTooLarge(total, max)
+      }
       if (first === null) {
         first = value
       } else if (chunks === null) {

@@ -11,12 +11,19 @@
 export {
   createEnv,
   createEnvAsync,
+  defineEnvSchema,
   EnvValidationError,
   getEnvSecrets,
   hyperEnv,
   toEnvExample,
 } from "./create-env.ts"
-export type { CreateEnvOptions, CreateEnvResult, EnvValidationIssue } from "./create-env.ts"
+export type {
+  CreateEnvOptions,
+  CreateEnvResult,
+  DefineEnvSchemaOptions,
+  EnvSchemaDefinition,
+  EnvValidationIssue,
+} from "./create-env.ts"
 export {
   clerkEnv,
   defineEnvPreset,
@@ -47,6 +54,7 @@ export type {
 export { e, ENV_FIELD_META, getFieldMeta, secret } from "./schemas.ts"
 export type {
   BaseOptions,
+  BindingOptions,
   CsvOptions,
   DurationOptions,
   EnvBuilders,

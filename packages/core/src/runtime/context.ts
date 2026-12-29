@@ -3,12 +3,13 @@
  * and counter-gated per-request `ctx` overrides for in-process `invoke()`.
  */
 
+import { createCookieMap } from "@hyper/core/platform"
 import { copyHeadersSafe } from "../http/response.ts"
 import { parseQueryFromRawUrl } from "../http/url.ts"
-import { createCookieMap } from "@hyper/core/platform"
 import type { CookieMapLike } from "../platform/types.ts"
 import { withMutableHeaders } from "../security/defaults.ts"
 import { type AppContext, type InternalHandlerCtx, toAppContext } from "../types.ts"
+import { getRequestContextExtras, overlayRequestContext } from "./request-extras.ts"
 import { EMPTY_APP_CTX } from "./plugins.ts"
 
 export type DeferredTask = () => void | Promise<unknown>
@@ -144,8 +145,9 @@ export class RequestContext implements InternalHandlerCtx {
   }
 
   get ctx(): AppContext {
-    return (this.#ctx ??=
-      this.#staticCtx === EMPTY_APP_CTX ? toAppContext({}) : { ...this.#staticCtx })
+    if (this.#ctx !== null) return this.#ctx
+    const base = this.#staticCtx === EMPTY_APP_CTX ? toAppContext({}) : { ...this.#staticCtx }
+    return (this.#ctx = overlayRequestContext(base, this.req))
   }
 
   get url(): URL {
@@ -246,10 +248,16 @@ export class RequestContext implements InternalHandlerCtx {
         }
       }
     })
-    const reqTracker = deferredTrackers !== null ? deferredTrackers.get(this.req) : undefined
-    if (reqTracker !== undefined) {
-      if (typeof reqTracker === "function") reqTracker(run)
-      else reqTracker.waitUntil(run)
+    const extrasWait = getRequestContextExtras(this.req)?.executionCtx as
+      { waitUntil?(promise: Promise<unknown>): void } | undefined
+    if (typeof extrasWait?.waitUntil === "function") {
+      extrasWait.waitUntil(run)
+    } else {
+      const reqTracker = deferredTrackers !== null ? deferredTrackers.get(this.req) : undefined
+      if (reqTracker !== undefined) {
+        if (typeof reqTracker === "function") reqTracker(run)
+        else reqTracker.waitUntil(run)
+      }
     }
     track?.(run)
   }

@@ -2,7 +2,7 @@
   "name": "@hyper/core",
   "version": "1.7.1",
   "type": "module",
-  "description": "Hyper core — Bun-first, AI-native API framework runtime.",
+  "description": "Hyper core — Web Standards API framework with native speed on Bun, Node.js, and Cloudflare Workers.",
   "hyper": {
     "title": "Core"
   },

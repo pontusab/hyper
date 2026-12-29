@@ -29,7 +29,7 @@ function assertSafeName(name: string): void {
   }
   for (let i = 0; i < name.length; i++) {
     const c = name.charCodeAt(i)
-    if (c <= 0x20 || c === 0x7f || COOKIE_NAME_SEPARATORS.has(c)) {
+    if (c <= 0x20 || c >= 0x7f || COOKIE_NAME_SEPARATORS.has(c)) {
       throw new TypeError(`Invalid cookie name: ${JSON.stringify(name)}`)
     }
   }
@@ -213,7 +213,7 @@ export class WebCookieMap implements CookieMapLike {
   }
 
   toJSON(): Record<string, string> {
-    const out: Record<string, string> = {}
+    const out: Record<string, string> = Object.create(null)
     this.#cookies.forEach((v, k) => {
       out[k] = v
     })

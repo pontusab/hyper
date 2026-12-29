@@ -13,9 +13,10 @@ describe("@hyper/core/node (live Node.js runtime & adapter parity)", () => {
       await writeFile(
         entry,
         `
-import { Hyper, clientIp, defineEnv, noContent, sse, timingSafeEqualStr, useEnv } from "@hyper/core"
+import { Hyper, clientIp, defineEnv, noContent, sse, text, timingSafeEqualStr, useEnv } from "@hyper/core"
 import { node } from "@hyper/core/node"
 import { createServer } from "node:http"
+import { connect } from "node:net"
 
 const envPlugin = defineEnv({
   "~standard": {
@@ -88,6 +89,7 @@ try {
 
   const rHead = await fetch(base + "/ping", { method: "HEAD" })
   const headText = await rHead.text()
+  const headLength = rHead.headers.get("content-length")
 
   const rEmpty = await fetch(base + "/empty")
 
@@ -141,13 +143,69 @@ try {
   await reader.cancel().catch(() => {})
   await new Promise((r) => setTimeout(r, 40))
 
-  // Also test createListener standalone on a raw node:http Server
-  const rawSrv = createServer(node.createListener(new Hyper().get("/custom", () => ({ via: "listener" }))))
+  // Also test createListener standalone on a raw node:http Server, including
+  // single-header fast path (headers: false) and middleware header mutation on NodeFastResponse.
+  const bareApi = new Hyper({ security: { headers: false } })
+    .get("/custom", () => ({ via: "listener" }))
+    .get("/plain", () => "hello")
+    .get("/admin", () => "SECRET_ADMIN")
+    .get(
+      "/mutated",
+      {
+        use: [
+          async ({ next }) => {
+            const res = (await next()) as Response
+            res.headers.set("x-mutated", "yes")
+            return res
+          },
+        ],
+      },
+      () => text("ok"),
+    )
+  const rawSrv = createServer(node.createListener(bareApi))
   await new Promise<void>((resolve) => rawSrv.listen(0, "127.0.0.1", () => resolve()))
   const rawPort = (rawSrv.address() as { port: number }).port
   const rCustom = await fetch("http://127.0.0.1:" + rawPort + "/custom")
   const customJson = await rCustom.json()
+  const rPlain = await fetch("http://127.0.0.1:" + rawPort + "/plain")
+  const plainText = await rPlain.text()
+  const rMutated = await fetch("http://127.0.0.1:" + rawPort + "/mutated")
+  const mutatedText = await rMutated.text()
+
+  const sendRawHttp = (rawReq: string): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const sock = connect(rawPort, "127.0.0.1", () => sock.write(rawReq))
+      const chunks: Buffer[] = []
+      sock.on("data", (d) => chunks.push(d))
+      sock.on("error", reject)
+      sock.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")))
+    })
+
+  // Malicious Host header containing path/query chars must fail closed with 400 (no /admin routing bypass).
+  const badHostRaw = await sendRawHttp("GET /plain HTTP/1.1\\r\\nHost: evil.com/admin?\\r\\nConnection: close\\r\\n\\r\\n")
+  // Valid IPv6 Host header with port must succeed.
+  const ipv6HostRaw = await sendRawHttp("GET /plain HTTP/1.1\\r\\nHost: [::1]:3000\\r\\nConnection: close\\r\\n\\r\\n")
+
   await new Promise<void>((resolve) => rawSrv.close(() => resolve()))
+
+  // Verify NodeFastResponse Web Standard Response parity via app.fetch()
+  const fastText = await bareApi.fetch(new Request("http://local/plain"))
+  const fastTextClone = fastText.clone()
+  const fastTextIsResp = fastText instanceof Response
+  const fastTextBefore = fastText.bodyUsed
+  const fastTextVal = await fastText.text()
+  const fastTextAfter = fastText.bodyUsed
+  let fastDoubleReadThrew = false
+  try {
+    await fastText.text()
+  } catch (err) {
+    fastDoubleReadThrew = err instanceof TypeError
+  }
+  const fastBytes = Array.from(await fastTextClone.bytes())
+  const fastJson = await bareApi.fetch(new Request("http://local/custom"))
+  const fastJsonClone = fastJson.clone()
+  const fastJsonVal = await fastJson.json()
+  const fastBlobText = await (await fastJsonClone.blob()).text()
 
   // Graceful close must drain deferred tasks
   await srv.close(true)
@@ -155,7 +213,7 @@ try {
   console.log(JSON.stringify({
     bunDefined: typeof (globalThis as { Bun?: unknown }).Bun !== "undefined",
     ping: [rPing.status, pingText, rPing.headers.get("content-length"), rPing.headers.get("x-content-type-options"), rPing.headers.get("server")],
-    head: [rHead.status, headText],
+    head: [rHead.status, headText, headLength],
     empty: rEmpty.status,
     user: [rUser.status, userJson, rUser.headers.get("content-length")],
     search: [rSearch.status, searchJson],
@@ -167,6 +225,21 @@ try {
     sse: [rSse.status, rSse.headers.get("content-type"), sseText.trim()],
     sseAborted,
     custom: [rCustom.status, customJson],
+    plain: [rPlain.status, plainText, rPlain.headers.get("content-length")],
+    mutated: [rMutated.status, mutatedText, rMutated.headers.get("x-mutated")],
+    badHostStatus: badHostRaw.split("\\r\\n")[0],
+    badHostLeakedAdmin: badHostRaw.includes("SECRET_ADMIN"),
+    ipv6HostStatus: ipv6HostRaw.split("\\r\\n")[0],
+    fastResponse: {
+      isResp: fastTextIsResp,
+      before: fastTextBefore,
+      after: fastTextAfter,
+      doubleReadThrew: fastDoubleReadThrew,
+      text: fastTextVal,
+      bytes: fastBytes,
+      json: fastJsonVal,
+      blobText: fastBlobText,
+    },
     deferredEvents,
   }))
 } catch (err) {
@@ -208,7 +281,7 @@ try {
 
       expect(res.bunDefined).toBe(false)
       expect(res.ping).toEqual([200, "pong", "4", "nosniff", null])
-      expect(res.head).toEqual([200, ""])
+      expect(res.head).toEqual([200, "", "4"])
       expect(res.empty).toBe(204)
       expect(res.user).toEqual([200, { id: "42" }, "11"])
       expect(res.search).toEqual([200, { q: "hyper" }])
@@ -234,6 +307,21 @@ try {
       ])
       expect(res.sseAborted).toBe(true)
       expect(res.custom).toEqual([200, { via: "listener" }])
+      expect(res.plain).toEqual([200, "hello", "5"])
+      expect(res.mutated).toEqual([200, "ok", "yes"])
+      expect(res.badHostStatus).toBe("HTTP/1.1 400 Bad Request")
+      expect(res.badHostLeakedAdmin).toBe(false)
+      expect(res.ipv6HostStatus).toBe("HTTP/1.1 200 OK")
+      expect(res.fastResponse).toEqual({
+        isResp: true,
+        before: false,
+        after: true,
+        doubleReadThrew: true,
+        text: "hello",
+        bytes: [104, 101, 108, 108, 111],
+        json: { via: "listener" },
+        blobText: '{"via":"listener"}',
+      })
       expect(res.deferredEvents).toEqual(["flushed"])
     } finally {
       await rm(dir, { recursive: true, force: true })

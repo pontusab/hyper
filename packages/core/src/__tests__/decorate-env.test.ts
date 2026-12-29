@@ -33,11 +33,14 @@ describe("decorate + env", () => {
     expect(await res.json()).toEqual({ has: true, kind: "memory" })
   })
 
-  test("env parses and is available via useEnv()", async () => {
+  test("env parses and is available via useEnv() and ctx.env", async () => {
     const schema = envSchema()
-    const r = route.get("/env").handle(() => {
+    const r = route.get("/env").handle(({ ctx }) => {
       const env = useEnv<{ NODE_ENV: string }>()
-      return ok({ NODE_ENV: env.NODE_ENV })
+      return ok({
+        NODE_ENV: env.NODE_ENV,
+        fromCtx: (ctx as { env: { NODE_ENV: string } }).env.NODE_ENV,
+      })
     })
     const a = app({
       routes: [r],
@@ -45,7 +48,7 @@ describe("decorate + env", () => {
     })
     const res = await a.fetch(new Request("http://localhost/env"))
     expect(res.status).toBe(200)
-    expect(await res.json()).toEqual({ NODE_ENV: "test" })
+    expect(await res.json()).toEqual({ NODE_ENV: "test", fromCtx: "test" })
   })
 
   test("env parse error is logged, and the client gets a generic 503 with Retry-After", async () => {

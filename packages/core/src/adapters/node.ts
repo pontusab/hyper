@@ -1,12 +1,9 @@
 /**
- * First-class Node.js HTTP/HTTPS adapter (`@hyper/core/node`) targeting latest stable Node (v22–26+).
+ * Node.js HTTP/HTTPS adapter (`@hyper/core/node`) targeting latest stable Node (v22–26+).
  *
- * - Lazy Web Standard `Request` wrapper (`instanceof Request === true`) with zero `Headers` or
- *   `ReadableStream` allocation on routes that do not access headers or bodies.
- * - Synchronous zero-stream `ServerResponse` flushing with exact `Content-Length` for Hyper
- *   text/JSON responses, plus backpressure-aware streaming and immediate SSE `flushHeaders()`.
- * - Socket-level `clientIp()` binding (`incoming.socket.remoteAddress`, fail-closed),
- *   `app.ready()` startup boot, graceful `SIGTERM`/`SIGINT` draining, and `Symbol.asyncDispose`.
+ * - Pairs lazy `NodeIncomingRequest` with synchronous `NodeFastResponse` flushing,
+ *   exact `Content-Length`, backpressure-aware streaming, and immediate SSE `flushHeaders()`.
+ * - Socket-level `clientIp()`, eager `app.ready()` boot, graceful draining, and `Symbol.asyncDispose`.
  */
 
 import {
@@ -22,12 +19,17 @@ import {
   createServer as createHttpsServer,
 } from "node:https"
 import type { AddressInfo } from "node:net"
-import { Readable } from "node:stream"
-import { setClientIpSocket } from "../http/client-ip.ts"
-import { readNodeRawBody } from "../platform/raw-body.ts"
+import {
+  NodeFastResponse,
+  type NodeFlatHeaders,
+  readNodeFastWrite,
+  readNodeRawBody,
+} from "../platform/node-response.ts"
+import { utf8ByteLength } from "../platform/node.ts"
 import { disposeApp } from "../runtime/app.ts"
 import { isThenable } from "../schema/standard.ts"
 import { type AppLike, resolveApp } from "../types.ts"
+import { createNodeRequest, ensureNodeRequestProto } from "./node-request.ts"
 
 export interface NodeListenerOptions {
   /** Fallback `Host` header when an HTTP/1.0 client omits it. Default: `"localhost"`. */
@@ -78,242 +80,6 @@ export interface NodeHyperServer extends AsyncDisposable {
   close(drain?: boolean, drainLimitMs?: number): Promise<void>
 }
 
-const BODYLESS_METHODS = new Set(["GET", "HEAD"])
-
-function buildHeadersFromRaw(rawHeaders: readonly string[]): Headers {
-  const headers = new Headers()
-  for (let i = 0; i < rawHeaders.length; i += 2) {
-    const key = rawHeaders[i]!
-    if (key.length === 0 || key.charCodeAt(0) === 58) continue // skip HTTP/2 pseudo-headers
-    headers.append(key, rawHeaders[i + 1]!)
-  }
-  return headers
-}
-
-function readIncomingBuffer(incoming: IncomingMessage): Promise<Buffer> {
-  return new Promise<Buffer>((resolve, reject) => {
-    let first: Buffer | null = null
-    let chunks: Buffer[] | null = null
-    let total = 0
-
-    const onData = (chunk: Buffer | string): void => {
-      const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk
-      total += buf.byteLength
-      if (first === null) {
-        first = buf
-      } else if (chunks === null) {
-        chunks = [first, buf]
-      } else {
-        chunks.push(buf)
-      }
-    }
-    const onEnd = (): void => {
-      cleanup()
-      if (first === null) resolve(Buffer.alloc(0))
-      else if (chunks === null) resolve(first)
-      else resolve(Buffer.concat(chunks, total))
-    }
-    const onError = (err: Error): void => {
-      cleanup()
-      reject(err)
-    }
-    const onAborted = (): void => {
-      cleanup()
-      reject(new DOMException("The request body stream was aborted.", "AbortError"))
-    }
-    const cleanup = (): void => {
-      incoming.off("data", onData)
-      incoming.off("end", onEnd)
-      incoming.off("error", onError)
-      incoming.off("aborted", onAborted)
-    }
-
-    incoming.on("data", onData)
-    incoming.once("end", onEnd)
-    incoming.once("error", onError)
-    incoming.once("aborted", onAborted)
-  })
-}
-
-/**
- * Lazy Web Standard `Request` backed by Node's `IncomingMessage`.
- *
- * Avoids `new Request()`, `new Headers()`, and `Readable.toWeb()` allocations on the
- * hot path whenever a route only inspects `req.url` and `req.method`, while maintaining
- * `req instanceof Request === true` and full Web Standards method parity on demand.
- */
-class NodeIncomingRequest {
-  readonly #incoming: IncomingMessage
-  readonly #nodeRes: ServerResponse
-  readonly #url: string
-  readonly #method: string
-  #headers: Headers | null = null
-  #signal: AbortSignal | null = null
-  #body: ReadableStream<Uint8Array> | null | undefined = undefined
-  #bodyUsed = false
-  #native: Request | null = null
-
-  constructor(incoming: IncomingMessage, nodeRes: ServerResponse, url: string, method: string) {
-    this.#incoming = incoming
-    this.#nodeRes = nodeRes
-    this.#url = url
-    this.#method = method
-  }
-
-  get url(): string {
-    return this.#url
-  }
-
-  get method(): string {
-    return this.#method
-  }
-
-  get headers(): Headers {
-    return (this.#headers ??= buildHeadersFromRaw(this.#incoming.rawHeaders))
-  }
-
-  get signal(): AbortSignal {
-    if (this.#signal === null) {
-      const controller = new AbortController()
-      this.#signal = controller.signal
-      if (this.#nodeRes.destroyed && !this.#nodeRes.writableFinished) {
-        controller.abort()
-      } else {
-        this.#nodeRes.once("close", () => {
-          if (!this.#nodeRes.writableFinished) controller.abort()
-        })
-      }
-    }
-    return this.#signal
-  }
-
-  get bodyUsed(): boolean {
-    return this.#native !== null ? this.#native.bodyUsed : this.#bodyUsed
-  }
-
-  get body(): ReadableStream<Uint8Array> | null {
-    if (this.#native !== null) return this.#native.body
-    if (this.#body !== undefined) return this.#body
-    if (BODYLESS_METHODS.has(this.#method)) {
-      this.#body = null
-      return null
-    }
-    this.#body = Readable.toWeb(this.#incoming) as unknown as ReadableStream<Uint8Array>
-    return this.#body
-  }
-
-  get cache(): RequestCache {
-    return "default"
-  }
-
-  get credentials(): RequestCredentials {
-    return "same-origin"
-  }
-
-  get destination(): RequestDestination {
-    return ""
-  }
-
-  get integrity(): string {
-    return ""
-  }
-
-  get keepalive(): boolean {
-    return false
-  }
-
-  get mode(): RequestMode {
-    return "cors"
-  }
-
-  get redirect(): RequestRedirect {
-    return "follow"
-  }
-
-  get referrer(): string {
-    return "about:client"
-  }
-
-  get referrerPolicy(): ReferrerPolicy {
-    return ""
-  }
-
-  #consumeRawBuffer(): Promise<Buffer> {
-    if (this.#native !== null) {
-      return this.#native.arrayBuffer().then((ab) => Buffer.from(ab))
-    }
-    if (this.#bodyUsed) {
-      return Promise.reject(new TypeError("Body has already been consumed."))
-    }
-    this.#bodyUsed = true
-    if (BODYLESS_METHODS.has(this.#method)) return Promise.resolve(Buffer.alloc(0))
-    return readIncomingBuffer(this.#incoming)
-  }
-
-  #materializeNative(): Request {
-    if (this.#native !== null) return this.#native
-    const body = this.body
-    const init: RequestInit & { duplex?: "half" } = {
-      method: this.#method,
-      headers: this.headers,
-      signal: this.signal,
-    }
-    if (body !== null) {
-      init.body = body
-      init.duplex = "half"
-    }
-    this.#native = new Request(this.#url, init)
-    return this.#native
-  }
-
-  text(): Promise<string> {
-    return this.#consumeRawBuffer().then((buf) => buf.toString("utf8"))
-  }
-
-  json(): Promise<unknown> {
-    return this.#consumeRawBuffer().then((buf) => JSON.parse(buf.toString("utf8")) as unknown)
-  }
-
-  arrayBuffer(): Promise<ArrayBuffer> {
-    return this.#consumeRawBuffer().then(
-      (buf) => buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) as ArrayBuffer,
-    )
-  }
-
-  bytes(): Promise<Uint8Array<ArrayBuffer>> {
-    return this.#consumeRawBuffer().then((buf) => {
-      const copy = new Uint8Array(buf.byteLength)
-      copy.set(buf)
-      return copy
-    })
-  }
-
-  blob(): Promise<Blob> {
-    return this.#consumeRawBuffer().then((buf) => {
-      const copy = new Uint8Array(buf.byteLength)
-      copy.set(buf)
-      return new Blob([copy], {
-        type: this.headers.get("content-type") ?? "",
-      })
-    })
-  }
-
-  formData(): Promise<FormData> {
-    return this.#materializeNative().formData()
-  }
-
-  clone(): Request {
-    return this.#materializeNative().clone()
-  }
-}
-
-let requestProtoLinked = false
-function ensureRequestProto(): void {
-  if (requestProtoLinked) return
-  requestProtoLinked = true
-  Object.setPrototypeOf(NodeIncomingRequest.prototype, Request.prototype)
-}
-
 function collectFlatHeaders(headers: Headers): {
   readonly list: string[]
   readonly hasContentLength: boolean
@@ -329,27 +95,69 @@ function collectFlatHeaders(headers: Headers): {
     list.push(key, value)
   })
   if (headers.has("set-cookie")) {
-    const cookies = headers.getSetCookie()
-    for (let i = 0; i < cookies.length; i++) {
-      list.push("set-cookie", cookies[i]!)
-    }
+    for (const cookie of headers.getSetCookie()) list.push("set-cookie", cookie)
   }
   return { list, hasContentLength, isEventStream }
 }
 
+function endWithBody(nodeRes: ServerResponse, body: string, isHead: boolean): void {
+  if (isHead) nodeRes.end()
+  else nodeRes.end(body)
+}
+
+function writeFlatBody(
+  status: number,
+  body: string,
+  flat: NodeFlatHeaders,
+  nodeRes: ServerResponse,
+  isHead: boolean,
+): void {
+  const ct = flat.singleContentType
+  if (ct !== null) {
+    nodeRes.writeHead(status, {
+      "content-type": ct,
+      "content-length": utf8ByteLength(body),
+    })
+    endWithBody(nodeRes, body, isHead)
+    return
+  }
+  const rec = flat.record
+  if (rec !== null) {
+    nodeRes.writeHead(
+      status,
+      flat.hasContentLength ? rec : { ...rec, "content-length": utf8ByteLength(body) },
+    )
+    endWithBody(nodeRes, body, isHead)
+    return
+  }
+  const list = flat.hasContentLength
+    ? flat.list
+    : [...flat.list, "content-length", String(utf8ByteLength(body))]
+  nodeRes.writeHead(status, list as string[])
+  endWithBody(nodeRes, body, isHead)
+}
+
 function writeNodeResponse(res: Response, nodeRes: ServerResponse, isHead: boolean): void {
   if (nodeRes.destroyed || nodeRes.writableEnded) {
-    if (res.body !== null && !res.bodyUsed) void res.body.cancel().catch(() => {})
+    if (!(res instanceof NodeFastResponse) && res.body !== null && !res.bodyUsed) {
+      void res.body.cancel().catch(() => {})
+    }
     return
   }
 
+  const fast = readNodeFastWrite(res)
+  if (fast !== undefined) {
+    writeFlatBody(fast.status, fast.body, fast.flat, nodeRes, isHead)
+    return
+  }
+
+  const raw = readNodeRawBody(res)
   const { list, hasContentLength, isEventStream } = collectFlatHeaders(res.headers)
-  const raw = !isHead ? readNodeRawBody(res) : undefined
 
   if (raw !== undefined) {
-    if (!hasContentLength) list.push("content-length", String(Buffer.byteLength(raw)))
-    nodeRes.writeHead(res.status, list)
-    nodeRes.end(raw)
+    const out = hasContentLength ? list : [...list, "content-length", String(utf8ByteLength(raw))]
+    nodeRes.writeHead(res.status, out)
+    endWithBody(nodeRes, raw, isHead)
     return
   }
 
@@ -392,9 +200,7 @@ async function streamResponseBody(
       const { done, value } = await reader.read()
       if (done || closed) break
       if (value === undefined || value.byteLength === 0) continue
-      if (!nodeRes.write(value)) {
-        await waitForDrain(nodeRes)
-      }
+      if (!nodeRes.write(value)) await waitForDrain(nodeRes)
     }
     if (!closed && !nodeRes.writableEnded) nodeRes.end()
   } catch {
@@ -434,6 +240,50 @@ function handleUnhandledFetchError(err: unknown, nodeRes: ServerResponse): void 
   }
 }
 
+function isSafeHost(host: string): boolean {
+  const len = host.length
+  if (len === 0 || len > 255) return false
+  for (let i = 0; i < len; i++) {
+    const c = host.charCodeAt(i)
+    if (
+      (c >= 48 && c <= 57) || // 0-9
+      (c >= 97 && c <= 122) || // a-z
+      (c >= 65 && c <= 90) || // A-Z
+      c === 46 || // .
+      c === 45 || // -
+      c === 58 || // :
+      c === 91 || // [
+      c === 93 // ]
+    ) {
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+function requestPrefix(incoming: IncomingMessage, forcedPrefix: string | null): string {
+  if (forcedPrefix !== null) return forcedPrefix
+  return (incoming.socket as { readonly encrypted?: boolean } | null)?.encrypted
+    ? "https://"
+    : "http://"
+}
+
+function buildRequestUrl(
+  incoming: IncomingMessage,
+  rawPath: string,
+  forcedPrefix: string | null,
+  fallbackHost: string,
+): string | null {
+  const rawHost = incoming.headers.host
+  if (rawHost !== undefined && !isSafeHost(rawHost)) return null
+  if (rawPath.charCodeAt(0) === 47) {
+    return `${requestPrefix(incoming, forcedPrefix)}${rawHost ?? fallbackHost}${rawPath}`
+  }
+  if (rawPath.startsWith("http://") || rawPath.startsWith("https://")) return rawPath
+  return `${requestPrefix(incoming, forcedPrefix)}${rawHost ?? fallbackHost}/${rawPath}`
+}
+
 /**
  * Create a Node.js `http.RequestListener` from any `Hyper` or `HyperApp` instance.
  * Plugs directly into `node:http`, `node:https`, or custom Node servers.
@@ -442,36 +292,35 @@ export function createNodeListener(
   target: AppLike,
   opts: NodeListenerOptions = {},
 ): RequestListener {
-  ensureRequestProto()
-  const resolved = resolveApp(target)
-  const fetchFn = resolved.fetch
+  ensureNodeRequestProto()
+  const fetchFn = resolveApp(target).fetch
   const fallbackHost = opts.defaultHost ?? "localhost"
-  const forcedScheme = opts.scheme
+  const forcedPrefix = opts.scheme !== undefined ? `${opts.scheme}://` : null
 
   return (incoming: IncomingMessage, nodeRes: ServerResponse): void => {
     const rawPath = incoming.url ?? "/"
     const method = incoming.method ?? "GET"
-    let url: string
-    if (rawPath.startsWith("http://") || rawPath.startsWith("https://")) {
-      url = rawPath
-    } else {
-      const scheme =
-        forcedScheme ??
-        ((incoming.socket as { readonly encrypted?: boolean } | null)?.encrypted ? "https" : "http")
-      const host = incoming.headers.host ?? fallbackHost
-      url =
-        rawPath.charCodeAt(0) === 47
-          ? `${scheme}://${host}${rawPath}`
-          : `${scheme}://${host}/${rawPath}`
+    const url = buildRequestUrl(incoming, rawPath, forcedPrefix, fallbackHost)
+    if (url === null) {
+      nodeRes.writeHead(400, ["content-type", "text/plain; charset=utf-8", "content-length", "11"])
+      nodeRes.end("Bad Request")
+      return
     }
-
-    const req = new NodeIncomingRequest(incoming, nodeRes, url, method) as unknown as Request
-    if (incoming.socket) setClientIpSocket(req, incoming.socket)
-
+    const req = createNodeRequest(incoming, nodeRes, url, method)
     const isHead = method === "HEAD"
+
     try {
       const out = fetchFn(req)
-      if (isThenable<Response>(out)) {
+      if (out instanceof NodeFastResponse) {
+        if (!nodeRes.destroyed && !nodeRes.writableEnded) {
+          const fast = out.readFastWrite()
+          if (fast !== undefined) {
+            writeFlatBody(fast.status, fast.body, fast.flat, nodeRes, isHead)
+            return
+          }
+        }
+        writeNodeResponse(out as unknown as Response, nodeRes, isHead)
+      } else if (isThenable<Response>(out)) {
         out.then(
           (res) => writeNodeResponse(res, nodeRes, isHead),
           (err) => handleUnhandledFetchError(err, nodeRes),
@@ -486,7 +335,7 @@ export function createNodeListener(
 }
 
 /**
- * Start a high-performance Node.js HTTP/HTTPS server for a `Hyper` or `HyperApp` instance,
+ * Start a Node.js HTTP/HTTPS server for a `Hyper` or `HyperApp` instance,
  * with eager startup boot, real socket `clientIp()`, graceful draining, and `Symbol.asyncDispose`.
  */
 export async function serveNode(

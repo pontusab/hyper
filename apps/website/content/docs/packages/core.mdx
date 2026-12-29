@@ -39,7 +39,7 @@ export default new Hyper()
 | `route.<verb>(path)`                                                             | Immutable `RouteBuilder` with `.params()`, `.query()`, `.body()`, `.headers()`, `.derive()`, `.responses()`, `.throws()`, `.meta()`, `.handle()`.                                              |
 | `group(prefix)` / `resource(...)`                                                | Modular route groups with typed `.derive()`, fluent & callback `.guard()`, verb methods, and REST resource builders.                                                                           |
 | `formDataToObject(fd, opts?)`                                                    | Prototype-safe, field-capped `FormData` coercion (also applied automatically on schema-validated `multipart/form-data` routes).                                                                |
-| `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                                 | Composable plugins for validated boot-time env (`useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                                                        |
+| `defineEnv(cfg)` / `decorate(fn)` / `derive(fn)`                                 | Composable plugins for validated boot-time env (`ctx.env` / `useEnv()`), static `ctx` singletons, and per-request `ctx` derivation.                                                            |
 | `validateResponses(opts?)`                                                       | Composable scoped plugin that validates and strips undeclared fields against `.responses()` Standard Schemas (`mode: "throw" \| "log"`).                                                       |
 | `invoke(api, input)` / `testApp(api, overrides)`                                 | Standalone in-process route invocation and isolated scoped test clones accepting either `HyperApp` or `Hyper`.                                                                                 |
 | `toOpenAPI` / `toMCPManifest` / `toClientManifest`                               | Standalone contract projections accepting `HyperApp`, `Hyper`, or `readonly Route[]`.                                                                                                          |
@@ -127,37 +127,37 @@ Mounted handlers run through Hyper's middleware, `rawBody` size limits, error sa
 
 ## Cloudflare Workers (`@hyper/core/cloudflare`)
 
-`@hyper/core` runs on Cloudflare Workers without `nodejs_compat`. Use `@hyper/core/cloudflare` for typed per-request Worker bindings (`D1`, `KV`, `R2`, `Queues`, secrets), validated `env` bindings, `defer()` wired to `executionCtx.waitUntil()`, and `CF-Connecting-IP` support in `clientIp()`:
+`@hyper/core` runs on Cloudflare Workers without `nodejs_compat`. Declare the same `.env()` schema you use on Bun or Node, then export `cloudflare.serve(api)`. Handlers, middleware, `.decorate()`, and `.derive()` all read validated vars and bindings from `ctx.env`. `defer()` is tied to the Worker request, and `clientIp()` can use `CF-Connecting-IP`.
 
 ```ts title="src/worker.ts"
 import { Hyper, clientIp } from "@hyper/core"
 import { cloudflare } from "@hyper/core/cloudflare"
-import * as v from "valibot"
+import { defineEnvSchema, e, secret } from "@hyper/env"
 
-interface WorkerBindings {
-  readonly STAGE: string
-  readonly API_SECRET: string
-}
-
-const envSchema = v.object({
-  STAGE: v.string(),
-  API_SECRET: v.string(),
+const env = defineEnvSchema({
+  server: {
+    STAGE: e.string(),
+    API_SECRET: secret(e.string({ minLength: 32 })),
+    KV: e.binding<{
+      get(key: string): Promise<string | null>
+      put(key: string, value: string): Promise<void>
+    }>(),
+  },
 })
 
-const api = new Hyper()
-  .use(cloudflare.bindings<WorkerBindings>())
-  .use(cloudflare.env(envSchema, { secrets: ["API_SECRET"] }))
-  .get("/users/:id", ({ params, req, ctx, defer }) => {
-    defer(() => console.log("served", params.id, ctx.cfEnv.STAGE))
-    return {
-      id: params.id,
-      stage: ctx.cfEnv.STAGE,
-      ip: clientIp(req),
-    }
-  })
+const api = new Hyper().env(env).get("/users/:id", ({ params, req, ctx, defer }) => {
+  defer(() => ctx.env.KV.put(`seen:${params.id}`, ctx.env.STAGE))
+  return {
+    id: params.id,
+    stage: ctx.env.STAGE,
+    ip: clientIp(req),
+  }
+})
 
 export default cloudflare.serve(api)
 ```
+
+If you only need typed bindings and no schema, use `.use(cloudflare<WorkerBindings>())` and read them from `ctx.env`.
 
 ## Node.js (`@hyper/core/node`)
 

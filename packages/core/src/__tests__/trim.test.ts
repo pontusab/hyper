@@ -77,11 +77,13 @@ describe("bun compile --trim", () => {
         "platform/web.ts",
         "platform/cookies.ts",
         "platform/node.ts",
+        "platform/node-response.ts",
+        "adapters/node-request.ts",
         "adapters/cloudflare.ts",
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
       }
-      expect(out.bytes).toBeLessThan(39_500)
+      expect(out.bytes).toBeLessThan(39_900)
     } finally {
       await rm(dir, { recursive: true, force: true })
     }
@@ -93,7 +95,7 @@ describe("bun compile --trim", () => {
       const entry = join(dir, "worker.ts")
       await writeFile(
         entry,
-        `import { Hyper } from "@hyper/core"\nimport { cloudflare } from "@hyper/core/cloudflare"\nconst api = new Hyper().use(cloudflare.bindings<{ KEY: string }>()).get("/", () => "hi")\nexport default cloudflare.serve(api)\n`,
+        `import { Hyper } from "@hyper/core"\nimport { cloudflare } from "@hyper/core/cloudflare"\nconst api = new Hyper().use(cloudflare<{ KEY: string }>()).get("/", () => "hi")\nexport default cloudflare.serve(api)\n`,
       )
       const built = await Bun.build({
         entrypoints: [entry],
@@ -112,12 +114,13 @@ describe("bun compile --trim", () => {
       for (const dropped of [
         "platform/bun.ts",
         "platform/node.ts",
-        "platform/raw-body.ts",
+        "platform/node-response.ts",
         "runtime/bun-routes.ts",
         "runtime/server.ts",
         "runtime/pages.ts",
         "adapters/bun.ts",
         "adapters/node.ts",
+        "adapters/node-request.ts",
       ]) {
         expect(kept.some((p) => p.endsWith(dropped))).toBe(false)
       }

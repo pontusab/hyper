@@ -103,7 +103,10 @@ export interface HyperOptions<Prefix extends string = string> {
   readonly prefix?: Prefix
   /** Overrides merged onto `DEFAULT_SECURITY`. */
   readonly security?: Partial<SecurityDefaults>
-  /** Env schema, secret paths, and source parsed once at boot. */
+  /**
+   * Env schema, secret paths, and source parsed once at boot.
+   * Prefer `.env(schema)` when you need `ctx.env` typed from the schema.
+   */
   readonly env?: EnvConfigLike
   /** Display name surfaced in startup banners and diagnostics. */
   readonly name?: string
@@ -136,6 +139,13 @@ export interface HyperOptions<Prefix extends string = string> {
 export type { ListenOptions, StartupMode }
 
 export type InferSchema<S, Fallback> = S extends StandardSchemaV1<unknown, infer O> ? O : Fallback
+
+type InferEnvConfig<C> =
+  C extends StandardSchemaV1<unknown, infer Out>
+    ? Out
+    : C extends { readonly schema: StandardSchemaV1<unknown, infer Out> }
+      ? Out
+      : Record<string, unknown>
 
 export interface RouteOpts<
   P extends StandardSchemaV1 | undefined = StandardSchemaV1 | undefined,
@@ -915,14 +925,26 @@ export class Hyper<
     return this as unknown as Hyper<Ctx & Readonly<A>, Routes, Prefix, AppErrs, MwCtx>
   }
 
-  /** Declare env schema parsed at boot; replaces any prior `.env()` configuration. */
-  env(cfg: EnvConfigLike): this {
+  /**
+   * Declare env schema parsed at boot; replaces any prior `.env()` configuration.
+   * On Cloudflare Workers, the same schema validates the Worker `env` object and
+   * exposes the parsed result as `ctx.env`.
+   */
+  env<const C extends EnvConfigLike>(
+    cfg: C,
+  ): Hyper<Ctx & { readonly env: InferEnvConfig<C> }, Routes, Prefix, AppErrs, MwCtx> {
     this.#invalidate()
     const idx = this.#plugins.findIndex((p) => p.name === ENV_PLUGIN_NAME)
     const plugin = defineEnv(cfg)
     if (idx >= 0) this.#plugins[idx] = plugin
     else this.#plugins.unshift(plugin)
-    return this
+    return this as unknown as Hyper<
+      Ctx & { readonly env: InferEnvConfig<C> },
+      Routes,
+      Prefix,
+      AppErrs,
+      MwCtx
+    >
   }
 
   security(overrides: Partial<SecurityDefaults>): this {

@@ -33,6 +33,7 @@ export type InferSchemaOutput<S> = S extends StandardSchemaV1<unknown, infer O> 
 /** Metadata carried on built-in schemas and `secret(...)` wrappers. */
 export interface EnvFieldMeta {
   readonly secret?: boolean | undefined
+  readonly binding?: boolean | undefined
   readonly description?: string | undefined
   readonly example?: string | undefined
   readonly defaultValue?: unknown
@@ -473,7 +474,7 @@ function buildJson<T = unknown>(options?: JsonOptions<T>): EnvSchema<T | undefin
     defaultExample: "{}",
     parse(raw) {
       if (typeof raw !== "string") return fail("Expected a JSON string.")
-      if (Buffer.byteLength(raw, "utf8") > maxBytes) {
+      if (new TextEncoder().encode(raw).byteLength > maxBytes) {
         return fail(`JSON value exceeds maxBytes (${maxBytes}).`)
       }
       let parsed: unknown
@@ -527,6 +528,31 @@ function buildDuration(options?: DurationOptions): EnvSchema<number | undefined>
       return { value: ms }
     },
   })
+}
+
+export interface BindingOptions {
+  readonly description?: string
+  readonly optional?: boolean
+}
+
+function buildBinding<T>(
+  options: BindingOptions & { readonly optional: true },
+): EnvSchema<T | undefined>
+function buildBinding<T>(options?: BindingOptions): EnvSchema<T>
+function buildBinding<T>(options: BindingOptions = {}): EnvSchema<T | undefined> {
+  return makeSchema(
+    (raw) => {
+      if (raw === undefined || raw === null) {
+        return options.optional ? { value: undefined } : fail("Required runtime binding is missing")
+      }
+      return { value: raw as T }
+    },
+    {
+      binding: true,
+      description: options.description,
+      optional: options.optional,
+    },
+  )
 }
 
 /**
@@ -591,6 +617,10 @@ export interface EnvBuilders {
     (options: DurationOptions & { readonly optional: true }): EnvSchema<number | undefined>
     (options?: DurationOptions): EnvSchema<number>
   }
+  readonly binding: {
+    <T>(options: BindingOptions & { readonly optional: true }): EnvSchema<T | undefined>
+    <T>(options?: BindingOptions): EnvSchema<T>
+  }
 }
 
 export const e: EnvBuilders = {
@@ -604,4 +634,5 @@ export const e: EnvBuilders = {
   csv: buildCsv,
   json: buildJson,
   duration: buildDuration,
+  binding: buildBinding,
 }

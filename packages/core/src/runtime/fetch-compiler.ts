@@ -1,8 +1,6 @@
 /**
- * Shared pre-compiled monomorphic fast-path dispatchers used by both `app.fetch()`
- * (Cloudflare Workers `workerd`, Deno, Node.js, in-process Bun) and `bun-routes.ts`
- * (`Bun.serve({ routes })`), including prebaked HTTP + HTTPS (HSTS) `ResponseInit`
- * objects so production HTTPS requests on Workers stay allocation-minimal.
+ * Pre-compiled monomorphic fast-path dispatchers shared by `app.fetch()` and `bun-routes.ts`,
+ * with prebaked HTTP + HTTPS (HSTS) `ResponseInit` objects for zero-`RequestContext` routes.
  */
 
 import { cloneStaticResponse, makeJsonResponse, makeTextResponse } from "@hyper/core/platform"
@@ -69,11 +67,11 @@ function makeFinalizer(cr: PreparedRoute, rt: RuntimeConfig, https: boolean) {
   const useHeaders = rt.useHeaders
   const textInit = useHeaders ? initSecureText200(https) : initText200()
   const jsonInit = useHeaders ? initSecureJson200(https) : initJson200()
-  const useDefaultJson = !useHeaders
+  const useDefaultInit = !useHeaders
   const finish = (v: HandlerReturn): Response | Promise<Response> => {
-    if (typeof v === "string") return makeTextResponse(v, textInit)
+    if (typeof v === "string") return makeTextResponse(v, textInit, useDefaultInit)
     if (v !== null && typeof v === "object") {
-      if (isPlainJsonValue(v)) return makeJsonResponse(v, jsonInit, useDefaultJson)
+      if (isPlainJsonValue(v)) return makeJsonResponse(v, jsonInit, useDefaultInit)
       if (v instanceof Response && !useHeaders) return stripServerHeader(v)
     }
     return finishOutput(v, https, rt, cr)
@@ -93,28 +91,25 @@ export function compilePureRunner(
   const call0 = cr.handler as () => HandlerReturn | Promise<HandlerReturn>
   const callPure = cr.handler as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
   const fastAsync = cr.timeoutMs === 0 && rt.formatError === undefined
-  const [finishHttp, onErrHttp] = makeFinalizer(cr, rt, false)
-  const [finishHttps, onErrHttps] = rt.emitHsts
-    ? makeFinalizer(cr, rt, true)
-    : [finishHttp, onErrHttp]
 
   if (fastAsync) {
+    const [finishHttp, onErrHttp] = makeFinalizer(cr, rt, false)
+    const [finishHttps, onErrHttps] = rt.emitHsts
+      ? makeFinalizer(cr, rt, true)
+      : [finishHttp, onErrHttp]
+
+    const settle = (
+      out: HandlerReturn | Promise<HandlerReturn>,
+      https: boolean,
+    ): Response | Promise<Response> => {
+      const fin = https ? finishHttps : finishHttp
+      return out instanceof Promise ? out.then(fin, https ? onErrHttps : onErrHttp) : fin(out)
+    }
+
     if (shape === HANDLER_ZERO_ARG) {
-      if (!rt.emitHsts) {
-        return () => {
-          try {
-            const out = call0()
-            return out instanceof Promise ? out.then(finishHttp, onErrHttp) : finishHttp(out)
-          } catch (e) {
-            return handleErrorSync(e, false, rt, false)
-          }
-        }
-      }
       return (req, _params, https) => {
         try {
-          const out = call0()
-          const fin = https ? finishHttps : finishHttp
-          return out instanceof Promise ? out.then(fin, https ? onErrHttps : onErrHttp) : fin(out)
+          return settle(call0(), https)
         } catch (e) {
           return handleErrorSync(e, https, rt, false, req)
         }
@@ -122,21 +117,9 @@ export function compilePureRunner(
     }
 
     if (!needQuery) {
-      if (!rt.emitHsts) {
-        return (req, params) => {
-          try {
-            const out = callPure({ params: needParams ? params : EMPTY_PARAMS, req })
-            return out instanceof Promise ? out.then(finishHttp, onErrHttp) : finishHttp(out)
-          } catch (e) {
-            return handleErrorSync(e, false, rt, false, req)
-          }
-        }
-      }
       return (req, params, https) => {
         try {
-          const out = callPure({ params: needParams ? params : EMPTY_PARAMS, req })
-          const fin = https ? finishHttps : finishHttp
-          return out instanceof Promise ? out.then(fin, https ? onErrHttps : onErrHttp) : fin(out)
+          return settle(callPure({ params: needParams ? params : EMPTY_PARAMS, req }), https)
         } catch (e) {
           return handleErrorSync(e, https, rt, false, req)
         }
@@ -145,13 +128,14 @@ export function compilePureRunner(
 
     return (req, params, https) => {
       try {
-        const out = callPure({
-          params: needParams ? params : EMPTY_PARAMS,
-          query: parseQueryFromRawUrl(req.url),
-          req,
-        })
-        const fin = https ? finishHttps : finishHttp
-        return out instanceof Promise ? out.then(fin, https ? onErrHttps : onErrHttp) : fin(out)
+        return settle(
+          callPure({
+            params: needParams ? params : EMPTY_PARAMS,
+            query: parseQueryFromRawUrl(req.url),
+            req,
+          }),
+          https,
+        )
       } catch (e) {
         return handleErrorSync(e, https, rt, false, req)
       }

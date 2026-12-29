@@ -1,15 +1,19 @@
 /**
  * Node.js platform driver (`@hyper/core/platform` under the `"node"` export condition).
  *
- * Uses `WebCookieMap`, native `node:async_hooks` `AsyncLocalStorage`,
- * `node:crypto` `timingSafeEqual`, `Buffer.byteLength`, `process.env`, and
- * non-enumerable raw body hints so `@hyper/core/node` flushes text/JSON responses
- * synchronously without `ReadableStream` overhead.
+ * Uses `WebCookieMap`, `node:async_hooks` `AsyncLocalStorage`, `node:crypto`
+ * `timingSafeEqual`, `process.env`, and `NodeFastResponse` so `@hyper/core/node`
+ * flushes text/JSON responses synchronously without `ReadableStream` overhead.
  */
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { timingSafeEqual } from "node:crypto"
-import { readNodeRawBody, tagNodeRawBody } from "./raw-body.ts"
+import {
+  NodeFastResponse,
+  copyNodeResponseTags,
+  createNodeJsonResponse,
+  createNodeTextResponse,
+} from "./node-response.ts"
 import type { AsyncStoreLike, PlatformDriver } from "./types.ts"
 import {
   PAGE_RUNTIME,
@@ -33,28 +37,36 @@ export {
   xxh3,
 }
 
-export function makeTextResponse(body: string, init: ResponseInit): Response {
-  return tagNodeRawBody(new Response(body, init), body)
+export function makeTextResponse(
+  body: string,
+  init: ResponseInit,
+  useDefaultInit = false,
+): Response {
+  return createNodeTextResponse(body, init, useDefaultInit)
 }
 
 export function makeJsonResponse(
   body: unknown,
   init: ResponseInit,
-  _useDefaultInit = false,
+  useDefaultInit = false,
 ): Response {
   const serialized = JSON.stringify(body)
-  if (serialized === undefined) return Response.json(body, init)
-  return tagNodeRawBody(new Response(serialized, init), serialized)
+  if (serialized === undefined) return Response.json(body, useDefaultInit ? undefined : init)
+  return createNodeJsonResponse(serialized, init, useDefaultInit)
 }
 
 export function cloneStaticResponse(res: Response): Response {
-  const cloned = res.clone()
-  const raw = readNodeRawBody(res)
-  return raw !== undefined ? tagNodeRawBody(cloned, raw) : cloned
+  if (res instanceof NodeFastResponse) return res.clone()
+  return copyNodeResponseTags(res, res.clone())
 }
 
+/** Exact UTF-8 byte length with an inline ASCII fast path avoiding native `Buffer.byteLength` crossings. */
 export function utf8ByteLength(text: string): number {
-  return Buffer.byteLength(text)
+  const len = text.length
+  for (let i = 0; i < len; i++) {
+    if (text.charCodeAt(i) > 0x7f) return Buffer.byteLength(text)
+  }
+  return len
 }
 
 export function timingSafeEqualStr(a: string, b: string): boolean {

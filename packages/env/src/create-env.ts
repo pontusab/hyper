@@ -12,7 +12,13 @@
  */
 
 import type { EnvPreset, EnvSchemaShape } from "./presets.ts"
-import { type InferSchemaOutput, type StandardSchemaV1, getFieldMeta } from "./schemas.ts"
+import {
+  type InferSchemaOutput,
+  type StandardSchemaIssue,
+  type StandardSchemaResult,
+  type StandardSchemaV1,
+  getFieldMeta,
+} from "./schemas.ts"
 
 /** Matches `@hyper/core`'s `SECRET_PATHS` symbol so `@hyper/log` redacts automatically. */
 const CORE_SECRET_PATHS: unique symbol = Symbol.for("@hyper/core/secret-paths")
@@ -500,6 +506,7 @@ export function toEnvExample(env: object): string {
   for (const key of meta.keys) {
     const schema = meta.schemas[key]
     const field = getFieldMeta(schema)
+    if (field?.binding) continue
     const tags: string[] = []
     if (field?.secret) tags.push("secret")
     if (field?.optional) tags.push("optional")
@@ -545,6 +552,139 @@ function pickDeclaredSource(
   return picked
 }
 
+function buildCombinedValidator<TOut>(
+  keys: readonly string[],
+  schemas: Readonly<Record<string, StandardSchemaV1>>,
+  emptyAsUndef: boolean,
+): (input: unknown) => StandardSchemaResult<TOut> | Promise<StandardSchemaResult<TOut>> {
+  return (input: unknown) => {
+    const src =
+      input !== null && typeof input === "object" ? (input as Record<string, unknown>) : {}
+    const out: Record<string, unknown> = {}
+    const issues: StandardSchemaIssue[] = []
+
+    const record = (
+      key: string,
+      rawStr: string | undefined,
+      res: StandardSchemaResult<unknown>,
+    ): void => {
+      if (res.issues) {
+        issues.push({ path: [key], message: formatIssueMessage(res.issues, rawStr) })
+      } else {
+        out[key] = res.value
+      }
+    }
+
+    const runFrom = (
+      start: number,
+    ): StandardSchemaResult<TOut> | Promise<StandardSchemaResult<TOut>> => {
+      for (let i = start; i < keys.length; i++) {
+        const key = keys[i]!
+        const raw = src[key]
+        const rawStr = typeof raw === "string" ? raw : undefined
+        const val = emptyAsUndef && raw === "" ? undefined : raw
+        const res = schemas[key]!["~standard"].validate(val)
+        if (res instanceof Promise) {
+          return res.then((resolved) => {
+            record(key, rawStr, resolved)
+            return runFrom(i + 1)
+          })
+        }
+        record(key, rawStr, res)
+      }
+      return issues.length > 0 ? { issues } : { value: out as TOut }
+    }
+
+    return runFrom(0)
+  }
+}
+
+export type DefineEnvSchemaOptions<
+  TServer extends EnvSchemaShape = Record<never, never>,
+  TClient extends EnvSchemaShape = Record<never, never>,
+  TExtends extends readonly EnvPreset[] = readonly [],
+  TPrefix extends string | undefined = undefined,
+> = Omit<CreateEnvOptions<TServer, TClient, TExtends, TPrefix>, "source">
+
+export interface EnvSchemaDefinition<TOut extends Record<string, unknown>> extends StandardSchemaV1<
+  unknown,
+  TOut
+> {
+  /** Self-reference so `new Hyper().env(appEnv)` accepts it directly. */
+  readonly schema: StandardSchemaV1<unknown, TOut>
+  /** Secret variable names marked with `secret(...)` for automatic log redaction. */
+  readonly secrets: readonly string[]
+  /** Validate and return a frozen, secret-redacted env proxy (defaults to `Bun.env` / `process.env`). */
+  parse(source?: Readonly<Record<string, unknown>>): TOut
+  /** Async variant for schemas with async Standard Schema refinements. */
+  parseAsync(source?: Readonly<Record<string, unknown>>): Promise<TOut>
+}
+
+/**
+ * Define a reusable, lazy environment schema that works identically across Bun, Node.js,
+ * and Cloudflare Workers (`new Hyper().env(appEnv)` + `cloudflare.serve(app)`).
+ *
+ * - Validates on demand (`appEnv.parse()`, `new Hyper().env(appEnv)`, or per-request on Workers)
+ *   without eagerly reading `process.env` at module import time.
+ * - Supports all `e.*` builders (including `e.binding<T>()`), `secret(...)`, and presets (`extends`).
+ * - Works directly with `toEnvExample(appEnv)` and `getEnvSecrets(appEnv)`.
+ */
+export function defineEnvSchema<
+  TServer extends EnvSchemaShape = Record<never, never>,
+  TClient extends EnvSchemaShape = Record<never, never>,
+  TExtends extends readonly EnvPreset[] = readonly [],
+  TPrefix extends string | undefined = undefined,
+>(
+  options: DefineEnvSchemaOptions<TServer, TClient, TExtends, TPrefix>,
+): EnvSchemaDefinition<CreateEnvResult<TServer, TClient, TExtends>> {
+  type Out = CreateEnvResult<TServer, TClient, TExtends>
+  const emptyAsUndef = options.emptyStringAsUndefined ?? true
+  const { merged, serverKeys, clientKeys, secretKeys } = collectMergedSchemas(options)
+  const keys = Object.keys(merged)
+  const frozenSecrets = Object.freeze([...secretKeys])
+
+  const meta: EnvMetaRecord = Object.freeze({
+    keys,
+    serverKeys,
+    clientKeys,
+    secretKeys,
+    schemas: merged,
+    explicitSource: undefined,
+    emptyStringAsUndefined: emptyAsUndef,
+  })
+
+  const def: EnvSchemaDefinition<Out> = {
+    "~standard": {
+      version: 1,
+      vendor: "@hyper/env",
+      validate: buildCombinedValidator<Out>(keys, merged, emptyAsUndef),
+    },
+    get schema(): StandardSchemaV1<unknown, Out> {
+      return def
+    },
+    secrets: frozenSecrets,
+    parse(source?: Readonly<Record<string, unknown>>): Out {
+      return createEnv({
+        ...options,
+        ...(source !== undefined && {
+          source: source as Readonly<Record<string, string | undefined>>,
+        }),
+      })
+    },
+    parseAsync(source?: Readonly<Record<string, unknown>>): Promise<Out> {
+      return createEnvAsync({
+        ...options,
+        ...(source !== undefined && {
+          source: source as Readonly<Record<string, string | undefined>>,
+        }),
+      })
+    },
+  }
+
+  Object.defineProperty(def, ENV_META, { value: meta, enumerable: false })
+  return def
+}
+
 /**
  * Bridge a `createEnv()` object into `new Hyper().env(hyperEnv(env))`.
  *
@@ -562,29 +702,11 @@ export function hyperEnv(env: object): {
     "~standard": {
       version: 1,
       vendor: "@hyper/env",
-      async validate(input: unknown) {
-        const src =
-          input !== null && typeof input === "object"
-            ? (input as Record<string, string | undefined>)
-            : {}
-        const out: Record<string, unknown> = {}
-        const issues: { readonly message: string; readonly path: readonly string[] }[] = []
-        for (const key of meta.keys) {
-          const schema = meta.schemas[key]!
-          const raw = src[key]
-          const val = meta.emptyStringAsUndefined && raw === "" ? undefined : raw
-          const res = await schema["~standard"].validate(val)
-          if (res.issues) {
-            issues.push({
-              path: [key],
-              message: formatIssueMessage(res.issues, raw),
-            })
-          } else {
-            out[key] = res.value
-          }
-        }
-        return issues.length > 0 ? { issues } : { value: out }
-      },
+      validate: buildCombinedValidator<Record<string, unknown>>(
+        meta.keys,
+        meta.schemas,
+        meta.emptyStringAsUndefined,
+      ),
     },
   }
 
