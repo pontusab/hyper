@@ -8,6 +8,7 @@ import { JsonLd } from "@/components/json-ld"
 import { Letterhead } from "@/components/letterhead"
 import { ModuleGrid } from "@/components/module-grid"
 import { Sponsors } from "@/components/sponsors"
+import { Testimonials } from "@/components/testimonials"
 import { DESCRIPTION, HOME_TITLE, OG_HERO_VIDEO, OG_IMAGE, SITE_NAME, SITE_URL } from "@/lib/site"
 import { homeJsonLd } from "@/lib/structured-data"
 
@@ -37,6 +38,7 @@ export default function HomePage() {
         <Benchmark />
         <StarterExamples />
         <ModuleGrid />
+        <Testimonials />
         <Sponsors />
       </div>
       <Footer />
