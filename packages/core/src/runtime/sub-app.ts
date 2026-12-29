@@ -47,6 +47,13 @@ export function mountSubApp(
         "Fix: configure `formatError` on the root app instead.",
     )
   }
+  if (subCfg.validationErrorStatus !== undefined || subCfg.onValidationError !== undefined) {
+    throw new Error(
+      "Hyper.use: mounted sub-app sets `validationErrorStatus` or `onValidationError`, which only applies to the root app. " +
+        "Why: silently dropping validation error handling would change wire responses and logging without warning. " +
+        "Fix: configure it on the root app (or use per-route `meta.validationErrorStatus`).",
+    )
+  }
   if (subCfg.websocket !== undefined) {
     throw new Error(
       "Hyper.use: mounted sub-app sets `websocket` server limits, which only apply to the root app. " +

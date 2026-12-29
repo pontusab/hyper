@@ -8,6 +8,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **`@hyper/core`, `@hyper/openapi` (#79):** added app-level (and per-route `meta`) `validationErrorStatus` (default `400`, e.g. `422`, propagated through `SchemaValidationError.status` → `errorWireStatus()` for `@hyper/log`/`@hyper/evlog`/`@hyper/otel` parity and OpenAPI `includeDefaultErrors`) and pre-`onError` `onValidationError` hook for sanitizing or mapping schema validation and body-parse errors (`SchemaValidationError`, `invalid_json`, `invalid_form_data`, `prototype_pollution_rejected`, `json_too_deep`, `too_many_form_fields`) into a `HyperError` or `Response` while preserving security headers, route `headers`, `formatError`, and `onResponse`.
 - **`@hyper/neon` (1.0.0):** new component that verifies Neon Managed Better Auth tokens (EdDSA, against the branch's JWKS, with `iss` and `aud` pinned to the auth URL's origin) and puts `{ userId, email, name, emailVerified, role, organization, claims, token }` on `ctx.auth`, so `requireSession()` works the same as with the other auth providers.
 - **`@hyper/env`:** added the `neonAuthEnv()` preset for `NEON_AUTH_BASE_URL` and `NEON_AUTH_JWKS_URL`.
 - **`@hyper/core`, `@hyper/effect` (Web Standards, Cloudflare Workers & Node.js):**

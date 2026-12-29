@@ -32,6 +32,8 @@ export type {
   RouteGroup,
   RouteHandler,
   RouteMeta,
+  ValidationErrorArgs,
+  ValidationErrorHandler,
 } from "./types.ts"
 
 // Runtime

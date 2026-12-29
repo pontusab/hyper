@@ -596,6 +596,24 @@ describe("declared responses", () => {
     expect(assertAllRefsResolve(out as never)).toBeGreaterThan(0)
   })
 
+  test("includeDefaultErrors honors app-level and per-route validationErrorStatus", () => {
+    const body = schema({
+      type: "object",
+      properties: { email: { type: "string" } },
+      required: ["email"],
+    })
+    const built = new Hyper({ validationErrorStatus: 422 })
+      .post("/users", { body }, () => ({ ok: true }))
+      .post("/legacy", { body, meta: { validationErrorStatus: 400 } }, () => ({ ok: true }))
+      .build()
+
+    const out = generate(built, { includeDefaultErrors: true })
+    expect(out.paths["/users"]!.post!.responses["422"]?.description).toBe("Unprocessable Content")
+    expect(out.paths["/users"]!.post!.responses["400"]).toBeUndefined()
+    expect(out.paths["/legacy"]!.post!.responses["400"]?.description).toBe("Bad Request")
+    expect(out.paths["/legacy"]!.post!.responses["422"]).toBeUndefined()
+  })
+
   test("detects problemJson() formatter and emits application/problem+json + ProblemDetails schema", () => {
     const built = new Hyper({ formatError: problemJson() })
       .post(

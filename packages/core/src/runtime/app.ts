@@ -128,7 +128,7 @@ export function app(config: AppConfig = {}): HyperApp {
     if (seenRoutes.has(key)) throw new Error(`Duplicate route: ${key}`)
     seenRoutes.add(key)
     wsRuntime ??= r.capabilities?.ws
-    return prepareRoute(r, security)
+    return prepareRoute(r, security, config.validationErrorStatus)
   })
 
   const rawPages = config.pages
@@ -195,7 +195,15 @@ export function app(config: AppConfig = {}): HyperApp {
   }
 
   const hooks = compileHooks(plugins)
-  const rt = createRuntimeConfig(security, hooks, config.formatError, undefined, trackDeferred)
+  const rt = createRuntimeConfig(
+    security,
+    hooks,
+    config.formatError,
+    undefined,
+    trackDeferred,
+    config.validationErrorStatus,
+    config.onValidationError,
+  )
   const websocket = wsRuntime?.createHandler(config.websocket, security.bodyLimitBytes)
 
   let bootedPromise: Promise<BootedState> | null = null
@@ -264,7 +272,8 @@ export function app(config: AppConfig = {}): HyperApp {
   const hasPreRoute = hooks.preRoute.length > 0
   const needsPreDispatch = rt.rejectMethodOverride || hasPreRoute
   const hasOnNotFound = hooks.onNotFound.length > 0
-  const fastPostEligible = hasFastDispatch && rt.formatError === undefined
+  const fastPostEligible =
+    hasFastDispatch && rt.formatError === undefined && rt.onValidationError === undefined
 
   const dispatchCore = (
     cr: PreparedRoute,

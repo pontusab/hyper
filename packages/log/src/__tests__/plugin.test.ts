@@ -207,6 +207,44 @@ describe("@hyper/log plugin", () => {
     ])
   })
 
+  test("logs custom validationErrorStatus (422) and sanitized onValidationError HyperError", async () => {
+    const drain = memoryDrain()
+    const bodySchema: StandardSchemaV1<unknown, { email: string }> = {
+      "~standard": {
+        version: 1,
+        vendor: "test",
+        validate() {
+          return { issues: [{ message: 'Invalid email: received "secret-pii"', path: ["email"] }] }
+        },
+      },
+    }
+    const server = new Hyper({
+      validationErrorStatus: 422,
+      onValidationError({ error }) {
+        return new HyperError({
+          status: error.status,
+          code: "validation_failed",
+          message: "Validation failed.",
+        })
+      },
+    })
+      .use(log({ drains: [drain] }))
+      .post("/signup", { body: bodySchema }, ({ body }) => body)
+
+    const res = await server.fetch(
+      new Request("http://localhost/signup", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ email: "secret-pii" }),
+      }),
+    )
+    expect(res.status).toBe(422)
+    expect(drain.events).toHaveLength(1)
+    expect(drain.events[0]!.status).toBe(422)
+    expect((drain.events[0]!.err as { message?: string }).message).toBe("Validation failed.")
+    expect(JSON.stringify(drain.events[0])).not.toContain("secret-pii")
+  })
+
   test("adds custom redact names to the defaults instead of replacing them", async () => {
     const drain = memoryDrain()
     const r = route.get("/billing").handle(({ ctx }) => {

@@ -47,6 +47,7 @@ import type {
   Route,
   RouteGroup,
   RouteMeta,
+  ValidationErrorHandler,
 } from "../types.ts"
 import {
   ALL_HTTP_METHODS,
@@ -96,7 +97,7 @@ import type {
 
 export type { MountHandler, MountOptions, PathParams, RouteDef, RouteMap, WsRouteDef }
 
-export const VERSION: string = "1.7.2"
+export const VERSION: string = "1.7.3"
 
 export interface HyperOptions<Prefix extends string = string> {
   /** Mount all routes registered on this instance under this prefix. */
@@ -130,6 +131,10 @@ export interface HyperOptions<Prefix extends string = string> {
   readonly maxRequestBodySize?: number
   /** Custom wire formatter for all error responses (e.g. `problemJson()`). */
   readonly formatError?: ErrorFormatter
+  /** Default HTTP status for schema validation failures (400–499). Default: `400`. */
+  readonly validationErrorStatus?: number
+  /** Pre-`onError` hook for sanitizing or mapping validation and body-parse errors. */
+  readonly onValidationError?: ValidationErrorHandler
   /** Server-level WebSocket resource limits when `.ws()` routes are registered. */
   readonly websocket?: WsServerOptions
   /** Startup failure policy for `.listen()`: `"strict"` (default) or `"retry"`. */
@@ -960,6 +965,12 @@ export class Hyper<
       ...(this.#pages.length > 0 && { pages: this.#pages }),
       plugins: this.#plugins,
       ...(this.#options.formatError && { formatError: this.#options.formatError }),
+      ...(this.#options.validationErrorStatus !== undefined && {
+        validationErrorStatus: this.#options.validationErrorStatus,
+      }),
+      ...(this.#options.onValidationError && {
+        onValidationError: this.#options.onValidationError,
+      }),
       ...(this.#options.websocket && { websocket: this.#options.websocket }),
       security: this.#securityOverrides,
     }

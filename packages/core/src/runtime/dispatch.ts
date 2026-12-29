@@ -47,6 +47,7 @@ import {
   type HttpMethod,
   type Route,
   type RouteHandler,
+  type ValidationErrorHandler,
   toAppContext,
 } from "../types.ts"
 import { RequestContext, getRequestContextOverride, hasContextOverrides } from "./context.ts"
@@ -63,7 +64,17 @@ export interface RuntimeConfig {
   readonly checkUrl: boolean
   readonly hooks: CompiledHooks
   readonly formatError: ErrorFormatter | undefined
+  readonly validationErrorStatus: number
+  readonly onValidationError: ValidationErrorHandler | undefined
   readonly trackDeferred?: (p: Promise<void>) => void
+}
+
+function checkValidationStatus(status: number | undefined): number {
+  if (status === undefined) return 400
+  if (!Number.isInteger(status) || status < 400 || status > 499) {
+    throw new RangeError(`hyper: validationErrorStatus must be 400-499, got ${status}`)
+  }
+  return status
 }
 
 export function createRuntimeConfig(
@@ -72,6 +83,8 @@ export function createRuntimeConfig(
   formatError: ErrorFormatter | undefined,
   nodeEnv: string | undefined = readEnv("NODE_ENV"),
   trackDeferred?: (p: Promise<void>) => void,
+  validationErrorStatus?: number,
+  onValidationError?: ValidationErrorHandler,
 ): RuntimeConfig {
   const emitHsts = s.headers && s.hstsEnv !== false && (nodeEnv ?? "development") === s.hstsEnv
   return {
@@ -83,6 +96,8 @@ export function createRuntimeConfig(
     checkUrl: s.rejectMethodOverride || emitHsts,
     hooks,
     formatError,
+    validationErrorStatus: checkValidationStatus(validationErrorStatus),
+    onValidationError,
     ...(trackDeferred !== undefined && { trackDeferred }),
   }
 }
@@ -100,6 +115,7 @@ export interface PreparedRoute {
   readonly timeoutMs: number
   readonly bodyLimitBytes: number
   readonly rawBody: boolean
+  readonly validationErrorStatus: number
   readonly headers: Record<string, string> | null
   readonly queryStandard: StandardSchemaV1Props<unknown, unknown> | null
   readonly bodyStandard: StandardSchemaV1Props<unknown, unknown> | null
@@ -107,7 +123,11 @@ export interface PreparedRoute {
   fastFetch: FastFetchFn | null | undefined
 }
 
-export function prepareRoute(route: Route, security: SecurityDefaults): PreparedRoute {
+export function prepareRoute(
+  route: Route,
+  security: SecurityDefaults,
+  defaultValidationStatus = 400,
+): PreparedRoute {
   const rawBody = route.meta.rawBody === true
   const body = hasBody(route.method) || rawBody ? (route.capabilities?.body ?? null) : null
   if (rawBody && route.body !== undefined) {
@@ -126,6 +146,9 @@ export function prepareRoute(route: Route, security: SecurityDefaults): Prepared
       typeof route.meta.timeoutMs === "number" ? route.meta.timeoutMs : security.requestTimeoutMs,
     bodyLimitBytes: route.meta.bodyLimitBytes ?? security.bodyLimitBytes,
     rawBody,
+    validationErrorStatus: checkValidationStatus(
+      route.meta.validationErrorStatus ?? defaultValidationStatus,
+    ),
     headers: route.meta.headers ?? null,
     queryStandard: route.query ? route.query["~standard"] : null,
     bodyStandard: route.body ? route.body["~standard"] : null,
@@ -231,6 +254,46 @@ function readHeadersMap(req: Request): Record<string, string> {
 
 const INPUT_UNSET: unknown = {}
 
+const INPUT_ERROR_CODES =
+  "|invalid_json|invalid_form_data|prototype_pollution_rejected|json_too_deep|too_many_form_fields|"
+
+function finishError(
+  rt: RuntimeConfig,
+  cr: PreparedRoute,
+  req: Request,
+  https: boolean,
+  booted: BootedState,
+  ctx: AppContext | undefined,
+  err: unknown,
+  ictx: RequestContext | undefined,
+  customRes?: Response,
+): Response | Promise<Response> {
+  const { hooks } = rt
+  const emit = (): Response => {
+    if (customRes !== undefined) {
+      ictx?.flushDeferred(rt.trackDeferred)
+      return finalize(customRes, https, rt, cr.headers)
+    }
+    return handleErrorSync(
+      err,
+      https,
+      rt,
+      hooks.onError.length > 0 && hooks.reportsErrors,
+      req,
+      ictx,
+      cr.headers,
+    )
+  }
+  if (hooks.onError.length === 0) return emit()
+  const resolved = ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
+  const p = runHookChain(
+    hooks.onError,
+    { req, ctx: resolved, error: err, route: cr.route },
+    "hyper: onError hook failed",
+  )
+  return p ? p.then(emit) : emit()
+}
+
 function failLifecycle(
   rt: RuntimeConfig,
   cr: PreparedRoute,
@@ -241,18 +304,48 @@ function failLifecycle(
   err: unknown,
   ictx?: RequestContext,
 ): Response | Promise<Response> {
-  const { hooks } = rt
-  if (hooks.onError.length === 0)
-    return handleErrorSync(err, https, rt, false, req, ictx, cr.headers)
-  const resolved = ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
-  const p = runHookChain(
-    hooks.onError,
-    { req, ctx: resolved, error: err, route: cr.route },
-    "hyper: onError hook failed",
-  )
-  return p
-    ? p.then(() => handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx, cr.headers))
-    : handleErrorSync(err, https, rt, hooks.reportsErrors, req, ictx, cr.headers)
+  const e =
+    err instanceof SchemaValidationError && err.status !== cr.validationErrorStatus
+      ? new SchemaValidationError(err.issues, cr.validationErrorStatus)
+      : err
+  const onVal = rt.onValidationError
+  if (
+    onVal !== undefined &&
+    (e instanceof SchemaValidationError ||
+      (e instanceof HyperError &&
+        e.code !== undefined &&
+        INPUT_ERROR_CODES.includes(`|${e.code}|`)))
+  ) {
+    const resolved =
+      ctx ?? applyCtxOverride(booted.hasStaticCtx ? { ...booted.staticCtx } : {}, req)
+    return (async () => {
+      let mapped: HyperError | Response | undefined
+      try {
+        mapped = await onVal({ error: e, req, ctx: resolved, route: cr.route })
+      } catch (hookErr) {
+        console.error("hyper: onValidationError failed", hookErr)
+      }
+      if (mapped instanceof Response) {
+        const sanitized = new HyperError({
+          status: mapped.status,
+          code: "validation_failed",
+          message: "Request failed validation.",
+        })
+        return finishError(rt, cr, req, https, booted, resolved, sanitized, ictx, mapped)
+      }
+      return finishError(
+        rt,
+        cr,
+        req,
+        https,
+        booted,
+        resolved,
+        mapped instanceof HyperError ? mapped : e,
+        ictx,
+      )
+    })()
+  }
+  return finishError(rt, cr, req, https, booted, ctx, e, ictx)
 }
 
 function finishLifecycleOut(
@@ -616,7 +709,7 @@ export function handleErrorSync(
     err = e
   } else if (e instanceof SchemaValidationError) {
     err = new HyperError({
-      status: 400,
+      status: e.status,
       code: "validation_failed",
       message: "Request failed validation.",
       details: { issues: e.issues.map((i) => ({ path: issuePath(i), message: i.message })) },

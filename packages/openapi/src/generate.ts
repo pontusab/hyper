@@ -234,6 +234,7 @@ export function generate(app: HyperApp, cfg: GenerateConfig = {}): OpenAPIDoc {
   }
   const paths: Record<string, Record<string, OpenAPIOperation>> = {}
 
+  const defaultValidationStatus = app.config.validationErrorStatus ?? 400
   for (const r of app.routeList) {
     if (r.meta.internal) continue
     const { path: p, wildcards } = toOpenApiPath(r.path)
@@ -245,6 +246,7 @@ export function generate(app: HyperApp, cfg: GenerateConfig = {}): OpenAPIDoc {
       isProblem,
       errorMediaType,
       includeDefaultErrors,
+      defaultValidationStatus,
     )
     if (!paths[p]) paths[p] = {}
     paths[p][r.method.toLowerCase()] = operation
@@ -648,6 +650,7 @@ function buildOperation(
   isProblem: boolean,
   errorMediaType: string,
   includeDefaultErrors: boolean,
+  defaultValidationStatus: number,
 ): OpenAPIOperation {
   const hint = routeHintBase(r)
   const parameters: OpenAPIParam[] = []
@@ -795,7 +798,9 @@ function buildOperation(
         },
       }
     }
-    if (hasValidation) addDefaultErr("400")
+    if (hasValidation) {
+      addDefaultErr(String(r.meta.validationErrorStatus ?? defaultValidationStatus))
+    }
     if (hasAuth) addDefaultErr("401")
     if (hasCsrf) addDefaultErr("403")
   }

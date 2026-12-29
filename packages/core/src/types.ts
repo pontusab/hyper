@@ -12,8 +12,13 @@ import type { CookieMapLike } from "./platform/types.ts"
 import type { RequestContext } from "./runtime/context.ts"
 import type { PreparedRoute, RuntimeConfig } from "./runtime/dispatch.ts"
 import type { BootedState, HyperPlugin } from "./runtime/plugins.ts"
-import type { StandardSchemaV1, StandardSchemaV1Props } from "./schema/standard.ts"
+import type {
+  SchemaValidationError,
+  StandardSchemaV1,
+  StandardSchemaV1Props,
+} from "./schema/standard.ts"
 import type { SecurityDefaults } from "./security/defaults.ts"
+import type { HyperError } from "./security/error.ts"
 import type { ErrorFormatter } from "./security/problem.ts"
 
 /** HTTP verbs supported by Hyper's router and route builder. */
@@ -63,6 +68,8 @@ export interface RouteMeta {
   readonly timeoutMs?: number
   readonly bodyLimitBytes?: number
   readonly rawBody?: boolean
+  /** Override the HTTP status returned for schema validation failures on this route (400–499). */
+  readonly validationErrorStatus?: number
   readonly examples?: readonly RouteExample[]
   readonly [k: string]: unknown
 }
@@ -230,6 +237,28 @@ export type BunDevelopmentOptions =
       readonly chromeDevToolsAutomaticWorkspaceFolders?: boolean
     }
 
+/** Arguments passed to `onValidationError` before `request.onError` and `formatError` run. */
+export interface ValidationErrorArgs {
+  readonly error: SchemaValidationError | HyperError
+  readonly req: Request
+  readonly ctx: AppContext | undefined
+  readonly route: Route
+}
+
+/**
+ * Pre-`onError` hook for input validation and body-parse failures
+ * (`SchemaValidationError`, `invalid_json`, `invalid_form_data`, `prototype_pollution_rejected`,
+ * `json_too_deep`, `too_many_form_fields`).
+ *
+ * - Return a `HyperError` to replace the error observed by `request.onError` and `formatError`.
+ * - Return a `Response` for a custom wire shape (still finalized with security headers, route
+ *   `headers`, and `onResponse`; `request.onError` receives a sanitized `HyperError`).
+ * - Return `undefined` to fall back to Hyper's default handling.
+ */
+export type ValidationErrorHandler = (
+  args: ValidationErrorArgs,
+) => HyperError | Response | undefined | Promise<HyperError | Response | undefined>
+
 /** Configuration passed to `app()`. */
 export interface AppConfig {
   readonly routes?: readonly Route[]
@@ -243,6 +272,10 @@ export interface AppConfig {
   readonly plugins?: readonly HyperPlugin[]
   /** Custom error wire formatter (e.g. `problemJson()` for RFC 9457). */
   readonly formatError?: ErrorFormatter
+  /** Default HTTP status for schema validation failures (400–499). Default: `400`. */
+  readonly validationErrorStatus?: number
+  /** Pre-`onError` hook for sanitizing or mapping validation and body-parse errors. */
+  readonly onValidationError?: ValidationErrorHandler
   /** Server-level WebSocket resource limits when `.ws()` routes are registered. */
   readonly websocket?: WsServerOptions
 }

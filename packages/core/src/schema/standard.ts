@@ -121,10 +121,12 @@ export function isStandardSchema(value: unknown): value is StandardSchemaV1 {
 
 export class SchemaValidationError extends Error {
   readonly issues: readonly StandardSchemaV1Issue[]
+  readonly status: number
 
-  constructor(issues: readonly StandardSchemaV1Issue[]) {
+  constructor(issues: readonly StandardSchemaV1Issue[], status = 400) {
     super(issues.map((i) => `${issuePath(i).join(".") || "(root)"}: ${i.message}`).join("; "))
     this.name = "SchemaValidationError"
     this.issues = issues
+    this.status = status
   }
 }

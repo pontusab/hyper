@@ -10,8 +10,8 @@ const BUN_BODY_LIMIT_MESSAGE = "Request body exceeded maxRequestBodySize"
 
 /** Map a thrown error to its HTTP status when it is a recognized Hyper / Bun client error. */
 export function errorWireStatus(error: unknown): number {
-  if (error instanceof HyperError) return error.status
-  if (error instanceof SchemaValidationError || error instanceof PrototypePollutionError) return 400
+  if (error instanceof HyperError || error instanceof SchemaValidationError) return error.status
+  if (error instanceof PrototypePollutionError) return 400
   if (error instanceof Error && error.message === BUN_BODY_LIMIT_MESSAGE) return 413
   return 500
 }

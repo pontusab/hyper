@@ -450,7 +450,7 @@ function finishValidatedBody(
   try {
     if (res.issues) {
       return handleErrorSync(
-        new SchemaValidationError(res.issues),
+        new SchemaValidationError(res.issues, cr.validationErrorStatus),
         https,
         rt,
         false,
@@ -709,7 +709,12 @@ function compilePureJsonPost(
         return Promise.resolve(r).then((res) => {
           try {
             if (res.issues) {
-              return handleErrorSync(new SchemaValidationError(res.issues), false, rt, false)
+              return handleErrorSync(
+                new SchemaValidationError(res.issues, cr.validationErrorStatus),
+                false,
+                rt,
+                false,
+              )
             }
             return emitPure(res.value, params)
           } catch (e) {
@@ -718,7 +723,12 @@ function compilePureJsonPost(
         }, mapBodyErr)
       }
       if (r.issues) {
-        return handleErrorSync(new SchemaValidationError(r.issues), false, rt, false)
+        return handleErrorSync(
+          new SchemaValidationError(r.issues, cr.validationErrorStatus),
+          false,
+          rt,
+          false,
+        )
       }
       return emitPure(r.value, params)
     } catch (e) {
@@ -905,7 +915,7 @@ function compileJsonPost(
               try {
                 if (res.issues) {
                   return handleErrorSync(
-                    new SchemaValidationError(res.issues),
+                    new SchemaValidationError(res.issues, cr.validationErrorStatus),
                     https,
                     rt,
                     false,
@@ -924,7 +934,7 @@ function compileJsonPost(
         }
         if (r.issues) {
           return handleErrorSync(
-            new SchemaValidationError(r.issues),
+            new SchemaValidationError(r.issues, cr.validationErrorStatus),
             https,
             rt,
             false,
@@ -1116,7 +1126,7 @@ function lifecycleJsonPost(
         return Promise.resolve(v).then((res) => {
           try {
             return res.issues
-              ? onError(new SchemaValidationError(res.issues))
+              ? onError(new SchemaValidationError(res.issues, cr.validationErrorStatus))
               : invokeLifecycleBody(
                   cr,
                   params,
@@ -1134,7 +1144,7 @@ function lifecycleJsonPost(
         }, onError)
       }
       return v.issues
-        ? onError(new SchemaValidationError(v.issues))
+        ? onError(new SchemaValidationError(v.issues, cr.validationErrorStatus))
         : invokeLifecycleBody(cr, params, req, ctx, v.value, onDone, onError, setActive, ctxOwned)
     } catch (e) {
       return onError(e)

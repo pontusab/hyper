@@ -108,6 +108,36 @@ When validation fails, Hyper throws a `SchemaValidationError` (an `Error` subcla
 }
 ```
 
+### Custom status (`422`) and `onValidationError`
+
+To return `422 Unprocessable Content` for schema validation failures (while keeping malformed JSON and prototype-pollution rejections at `400 Bad Request` per RFC 9110), set `validationErrorStatus` on the app (and optionally override individual routes via `meta: { validationErrorStatus }`). OpenAPI `includeDefaultErrors` and observability plugins (`@hyper/log`, `@hyper/evlog`, `@hyper/otel`) pick up the configured status automatically.
+
+Use `onValidationError` to sanitize or remap validation and body-parse errors **before `request.onError`** runs — preventing raw input values embedded in schema issue messages from reaching logs or traces, while preserving `formatError`, security headers, explicit route `headers`, and `onResponse` hooks:
+
+```ts title="src/app.ts"
+import { Hyper, HyperError, SchemaValidationError } from "@hyper/core"
+import * as v from "valibot"
+
+export default new Hyper({
+  validationErrorStatus: 422,
+  onValidationError({ error }) {
+    if (error instanceof SchemaValidationError) {
+      return new HyperError({
+        status: error.status,
+        code: "validation_failed",
+        message: "One or more fields are invalid.",
+        details: {
+          fields: error.issues.map((i) => i.path?.map(String).join(".") ?? ""),
+        },
+      })
+    }
+    return undefined
+  },
+}).post("/users", { body: v.object({ email: v.pipe(v.string(), v.email()) }) }, ({ body }) => body)
+```
+
+Return a `HyperError` to replace the error passed to `request.onError` and `formatError`, return a `Response` for a custom wire shape (still finalized with security headers, route `headers`, and `onResponse`, while `request.onError` receives a sanitized `HyperError`), or return `undefined` to fall back to Hyper's default handling.
+
 ## Environment validation
 
 Validate environment variables once at boot with `.env(...)` and mark secrets so structured logs redact them automatically:

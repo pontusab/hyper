@@ -215,7 +215,7 @@ export function buildBunRoutes(
         isParam,
       )
     }
-    if (fastEligible && isJsonPostRoute(cr)) {
+    if (fastEligible && rt.onValidationError === undefined && isJsonPostRoute(cr)) {
       return cr.body!.compileJsonPost(
         cr,
         rt,
