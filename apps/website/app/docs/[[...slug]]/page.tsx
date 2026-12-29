@@ -32,7 +32,8 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
   const doc = await compileDoc(slug)
   if (!doc) return { title: "Docs" }
   const pkgName = doc.slug.startsWith("packages/") ? doc.slug.slice("packages/".length) : null
-  const integration = pkgName ? getOfficialIntegration(pkgName) : undefined
+  const integrationSlug = pkgName ?? (doc.slug === "react" ? "react" : null)
+  const integration = integrationSlug ? getOfficialIntegration(integrationSlug) : undefined
   return pageMetadata({
     title: doc.frontmatter.seoTitle,
     description: doc.frontmatter.description,
