@@ -442,14 +442,26 @@ describe("@hyper/env Standard Schema interop, presets, and .env.example", () => 
     expect(secrets).not.toContain("NEON_AUTH_BASE_URL")
   })
 
-  test("neonAuthEnv() requires an https base URL and leaves the JWKS URL optional", () => {
+  test("neonAuthEnv() requires an https base URL and validates optional https JWKS URL", () => {
     const base = "https://ep-a-1.neonauth.us-east-2.aws.neon.tech/neondb/auth"
+    const jwks = `${base}/.well-known/jwks.json`
     const env = createEnv({ extends: [neonAuthEnv()], source: { NEON_AUTH_BASE_URL: base } })
     expect(env.NEON_AUTH_BASE_URL).toBe(base)
     expect(env.NEON_AUTH_JWKS_URL).toBeUndefined()
     expect(getEnvSecrets(env)).toEqual([])
 
-    for (const source of [{}, { NEON_AUTH_BASE_URL: base.replace("https:", "http:") }]) {
+    const withJwks = createEnv({
+      extends: [neonAuthEnv()],
+      source: { NEON_AUTH_BASE_URL: base, NEON_AUTH_JWKS_URL: jwks },
+    })
+    expect(withJwks.NEON_AUTH_JWKS_URL).toBe(jwks)
+    expect(getEnvSecrets(withJwks)).toEqual([])
+
+    for (const source of [
+      {},
+      { NEON_AUTH_BASE_URL: base.replace("https:", "http:") },
+      { NEON_AUTH_BASE_URL: base, NEON_AUTH_JWKS_URL: jwks.replace("https:", "http:") },
+    ]) {
       expect(() => createEnv({ extends: [neonAuthEnv()], source })).toThrow(EnvValidationError)
     }
   })

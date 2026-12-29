@@ -79,17 +79,20 @@ A role change shows up in tokens issued after it. A token issued earlier keeps t
 
 ## Verification
 
-Only EdDSA tokens whose `iss` and `aud` are the origin of `baseUrl` are accepted, the way Neon issues them. Each branch has its own auth URL and keys, so a token from a preview branch doesn't work against production.
+Only EdDSA tokens with a numeric `exp` claim whose `iss` and `aud` are the origin of `baseUrl` are accepted, the way Neon issues them. Each branch has its own auth URL and keys, so a token from a preview branch doesn't work against production.
 
-Keys are fetched from the JWKS URL and kept for 10 minutes. A token with an unknown key ID fetches them again early. If Neon can't be reached, known keys keep working; with no keys at all, requests get `503 auth_unavailable`. A token for a banned user counts as signed out.
+Keys are fetched from the JWKS URL and kept for 10 minutes. Once cached, verification runs synchronously with zero network calls. A token with an unknown key ID fetches keys again early (rate-limited by cooldown). If Neon can't be reached, known keys keep working; with no keys at all, requests get `503 auth_unavailable`. Tokens without `exp`, oversized tokens (`> 16 KiB`), or tokens for a banned user count as signed out.
 
-`neonAuth()` throws at startup when `baseUrl` isn't a URL, when the JWKS URL isn't `https`, or when it's on a different host than `baseUrl`.
+`neonAuth()` fails fast at startup when `baseUrl` isn't an `https` URL (loopback `http://localhost` is allowed in dev/tests), includes a query string, fragment, or embedded credentials, when `jwksUrl` is on a different origin than `baseUrl`, or when `jwksMaxAgeMs` / `clockToleranceSec` are invalid.
+
+Because `@hyper/neon` verifies Ed25519 signatures via `@hyper/auth-jwt` (`node:crypto`), it runs natively on Bun and Node.js, and on Cloudflare Workers with `nodejs_compat` enabled.
 
 ## Options
 
-| Option         | Default                           | Description                                                     |
-| -------------- | --------------------------------- | --------------------------------------------------------------- |
-| `baseUrl`      | Required                          | `NEON_AUTH_BASE_URL` for the branch.                            |
-| `jwksUrl`      | `<baseUrl>/.well-known/jwks.json` | `NEON_AUTH_JWKS_URL`. Must be on the same host as `baseUrl`.    |
-| `getToken`     | `Authorization: Bearer <token>`   | Custom token extractor. Return `null` when no token is present. |
-| `jwksMaxAgeMs` | `600_000` (10 m)                  | How long fetched keys are used before checking for new ones.    |
+| Option              | Default                           | Description                                                                   |
+| ------------------- | --------------------------------- | ----------------------------------------------------------------------------- |
+| `baseUrl`           | Required                          | `NEON_AUTH_BASE_URL` for the branch.                                          |
+| `jwksUrl`           | `<baseUrl>/.well-known/jwks.json` | `NEON_AUTH_JWKS_URL`. Must be on the same origin as `baseUrl`.                |
+| `getToken`          | `Authorization: Bearer <token>`   | Custom sync or async token extractor. Return `null` when no token is present. |
+| `jwksMaxAgeMs`      | `600_000` (10 m)                  | How long fetched keys are used before checking for new ones.                  |
+| `clockToleranceSec` | `30` (30 s)                       | Allowed clock skew in seconds for `exp` and `nbf` validation.                 |

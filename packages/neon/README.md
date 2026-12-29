@@ -1,6 +1,6 @@
 # @hyper/neon
 
-Verify [Neon](https://neon.com) Managed Better Auth tokens and put the session on `ctx.auth`. Tokens are checked against the branch's JWKS, so your API holds no auth secret.
+Verify [Neon](https://neon.com) Managed Better Auth tokens and put the session on `ctx.auth`. Tokens are checked locally against the branch's JWKS, so your API holds no auth secret.
 
 ## Install
 
@@ -14,11 +14,13 @@ hyper add neon
 
 ```ts
 import { Hyper } from "@hyper/core"
+import { createEnv, neonAuthEnv } from "@hyper/env"
 import { neonAuth, requireSession } from "@hyper/neon"
 
+const env = createEnv({ extends: [neonAuthEnv()] })
 const auth = neonAuth({
-  baseUrl: process.env.NEON_AUTH_BASE_URL!,
-  jwksUrl: process.env.NEON_AUTH_JWKS_URL,
+  baseUrl: env.NEON_AUTH_BASE_URL,
+  jwksUrl: env.NEON_AUTH_JWKS_URL,
 })
 
 export default new Hyper()
