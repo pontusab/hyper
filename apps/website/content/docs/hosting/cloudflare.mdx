@@ -1,0 +1,99 @@
+---
+title: Cloudflare Workers
+seoTitle: Deploy a Hyper API to Cloudflare Workers
+description: Run Hyper on Cloudflare Workers with pure Web Standards, zero nodejs_compat flags, typed Worker bindings, waitUntil deferrals, and fail-closed CF-Connecting-IP.
+---
+
+Hyper runs on Cloudflare Workers (`workerd`) with **100% pure Web Standards** — zero `Bun.*`, zero `Buffer`, zero `node:*` imports, and **no `nodejs_compat` compatibility flag required**.
+
+## 1. Scaffold a Worker
+
+Pass `--runtime cloudflare` to `bun create hyper` or `hyper init` (or pick **Cloudflare Workers** in the interactive wizard):
+
+```bash title="Terminal"
+bun create hyper my-worker --runtime cloudflare
+cd my-worker
+bun run dev
+```
+
+This writes `hyper.config.json` with `"runtime": "cloudflare"`, binds `src/hyper/core/platform.ts` to the pure Web driver (`./platform/web.ts`), and scaffolds `wrangler.jsonc` and `src/app.ts` wired to `@hyper/core/cloudflare`.
+
+## 2. Configure `wrangler.jsonc`
+
+No `nodejs_compat` flag is needed unless your own dependencies require Node built-ins:
+
+```json title="wrangler.jsonc"
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-worker",
+  "main": "src/app.ts",
+  "compatibility_date": "2026-12-01"
+}
+```
+
+## 3. Typed `env`, bindings, `defer()`, and `clientIp()`
+
+Use `new Hyper().env(schema)` to validate Worker secrets/vars per request on `ctx.env`, compose optional `cloudflare<Bindings>()` for KV/D1/R2/Queues bindings, and export `cloudflare.serve(app)`:
+
+```ts title="src/app.ts"
+import { Hyper, clientIp, ok } from "@hyper/core"
+import { cloudflare } from "@hyper/core/cloudflare"
+import * as v from "valibot"
+
+interface Bindings {
+  readonly CACHE: {
+    get(key: string): Promise<string | null>
+    put(key: string, value: string): Promise<void>
+  }
+}
+
+const EnvSchema = v.object({
+  API_STAGE: v.optional(v.string(), "production"),
+})
+
+export const app = new Hyper()
+  .env(EnvSchema)
+  .use(cloudflare<Bindings>())
+  .get("/health", ({ ctx, req, defer }) => {
+    defer(async () => {
+      await ctx.env.CACHE.put("last-health", new Date().toISOString())
+    })
+    return ok({
+      ok: true,
+      stage: ctx.env.API_STAGE,
+      ip: clientIp(req) ?? "unknown",
+    })
+  })
+
+export default cloudflare.serve(app)
+```
+
+What `cloudflare.serve(app)` wires automatically:
+
+- **Per-request `ctx.env`**: Validates Worker `env` against `.env(schema)` and merges typed Cloudflare bindings from `cloudflare<Bindings>()` onto `ctx.env` (without requiring `AsyncLocalStorage` or `nodejs_compat`).
+- **Background tasks**: `ctx.defer(fn)` schedules promises directly on `executionCtx.waitUntil(...)` with FIFO ordering and error isolation.
+- **Fail-closed `clientIp(req)`**: Trusts `CF-Connecting-IP` only on requests entering through `cloudflare.serve(app)` and still ignores spoofable `X-Forwarded-For` headers.
+
+<Callout title="Ambient useEnv() on bare Workers">
+  Because bare Workers without `nodejs_compat` do not expose `AsyncLocalStorage`, read validated
+  config from `ctx.env` inside handlers rather than calling ambient `useEnv()`.
+</Callout>
+
+## 4. Stateless stores on Workers
+
+Workers isolates are stateless and scale horizontally across Cloudflare's edge. Pair Hyper with edge-native stores instead of in-memory singletons:
+
+| Feature             | Recommended on Cloudflare Workers                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------------- |
+| Rate limiting       | [`upstashRateLimitStore()`](/docs/packages/upstash) or Cloudflare Rate Limiting binding / Durable Objects |
+| Cache & idempotency | Cloudflare KV / Cache API or [`@hyper/upstash`](/docs/packages/upstash)                                   |
+| Sessions & auth     | Signed JWTs ([`@hyper/auth-jwt`](/docs/packages/auth-jwt)) or KV/Redis-backed `@hyper/session`            |
+| Database            | Cloudflare D1, Hyperdrive + Postgres, or Neon/Supabase over HTTP                                          |
+| Scheduled jobs      | Cloudflare Cron Triggers (`scheduled` handler) or [`@hyper/inngest`](/docs/packages/inngest)              |
+
+## 5. Deploy
+
+```bash title="Terminal"
+npx wrangler secret put DATABASE_URL
+bun run deploy
+```

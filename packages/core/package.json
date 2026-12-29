@@ -31,16 +31,16 @@
       "default": "./src/platform/web.ts"
     },
     "./bun": {
-      "types": "./src/adapters/bun.ts",
-      "import": "./src/adapters/bun.ts"
+      "types": "./src/bun.ts",
+      "import": "./src/bun.ts"
     },
     "./cloudflare": {
-      "types": "./src/adapters/cloudflare.ts",
-      "import": "./src/adapters/cloudflare.ts"
+      "types": "./src/cloudflare.ts",
+      "import": "./src/cloudflare.ts"
     },
     "./node": {
-      "types": "./src/adapters/node.ts",
-      "import": "./src/adapters/node.ts"
+      "types": "./src/node.ts",
+      "import": "./src/node.ts"
     },
     "./inspect": {
       "types": "./src/tooling/inspect.ts",

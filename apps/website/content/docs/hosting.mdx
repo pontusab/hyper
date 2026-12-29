@@ -38,7 +38,7 @@ await node.serve(app, { port: 3000, hostname: "0.0.0.0" })
 
 ### Cloudflare Workers
 
-Import `@hyper/core/cloudflare` to export a zero-`nodejs_compat` Worker module with typed `ctx.env`, `ctx.defer()` wired to `executionCtx.waitUntil()`, and fail-closed `CF-Connecting-IP` support:
+Scaffold directly with `bun create hyper my-worker --runtime cloudflare` or import `@hyper/core/cloudflare` to export a zero-`nodejs_compat` Worker module with typed `ctx.env`, `ctx.defer()` wired to `executionCtx.waitUntil()`, and fail-closed `CF-Connecting-IP` support. See the full [Cloudflare Workers guide](/docs/hosting/cloudflare).
 
 ```ts title="src/worker.ts"
 import { Hyper, ok } from "@hyper/core"

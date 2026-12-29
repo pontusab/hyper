@@ -50,6 +50,7 @@ export async function readConfig(cwd: string = process.cwd()): Promise<HyperConf
     registryUrl: envUrl ?? fromDisk?.registryUrl ?? DEFAULT_REGISTRY_URL,
     baseDir: fromDisk?.baseDir ?? DEFAULT_BASE_DIR,
     alias: fromDisk?.alias ?? DEFAULT_ALIAS,
+    ...(fromDisk?.runtime !== undefined && { runtime: fromDisk.runtime }),
     ...(fromDisk?.tsx !== undefined && { tsx: fromDisk.tsx }),
     ...(fromDisk?.pinVersions !== undefined && { pinVersions: fromDisk.pinVersions }),
   }
@@ -62,6 +63,7 @@ export async function writeConfig(config: HyperConfig, cwd: string = process.cwd
     registryUrl: config.registryUrl,
     baseDir: config.baseDir,
     alias: config.alias,
+    ...(config.runtime !== undefined && { runtime: config.runtime }),
     ...(config.tsx !== undefined && { tsx: config.tsx }),
     ...(config.pinVersions !== undefined && { pinVersions: config.pinVersions }),
   }

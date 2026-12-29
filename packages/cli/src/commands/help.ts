@@ -20,9 +20,10 @@ interface CommandHelp {
 export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
   init: {
     usage: "hyper init [template] [options]",
-    summary: "Scaffold a new app. Templates: minimal, api, ai, production.",
+    summary: "Scaffold a new app for Bun, Cloudflare Workers, or Node.js.",
     options: [
-      ["-t, --template <name>", "Template name"],
+      ["-r, --runtime <name>", "Target runtime: bun, cloudflare, node (default: bun)"],
+      ["-t, --template <name>", "Template: minimal, api, ai, production, react"],
       ["-d, --dir <path>", "Target directory"],
       ["--add <a,b,...>", "Extra components to install"],
       ["--alias <alias>", "Import alias (default: @hyper)"],
@@ -38,6 +39,8 @@ export const COMMAND_HELP: Readonly<Record<string, CommandHelp>> = {
     examples: [
       "hyper init",
       "hyper init api --dir my-api",
+      "hyper init api --runtime cloudflare --dir my-worker",
+      "hyper init api --runtime node --dir my-node-api",
       "hyper init production --dir billing-api --agent-rules -y",
       "hyper init minimal --dir demo --add cors,openapi,auth-jwt",
     ],

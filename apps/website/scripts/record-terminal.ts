@@ -271,6 +271,18 @@ try {
   chapter("Create")
   await Bun.sleep(500)
   let from = await type("bun create hyper app")
+  await waitFor("Pick a runtime", from)
+  await Bun.sleep(700)
+  pty.write("\x1b[B") // briefly highlight Cloudflare Workers
+  await Bun.sleep(550)
+  pty.write("\x1b[B") // briefly highlight Node.js
+  await Bun.sleep(550)
+  pty.write("\x1b[A")
+  await Bun.sleep(250)
+  pty.write("\x1b[A") // back to Bun
+  await Bun.sleep(450)
+  from = mark()
+  pty.write("\r")
   await waitFor("Pick a template", from)
   await Bun.sleep(900)
   pty.write("\x1b[A") // up from the default, API, to Minimal, which doesn't log requests

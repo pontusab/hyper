@@ -189,19 +189,20 @@ export function renderBanner(version: string, opts: BannerOptions = {}): string 
   lines.push(`  ${renderHairline(width, depth, unicode)}`)
 
   const dot = unicode ? "·" : "-"
-  const leftMeta = `v${version} ${dot} Ship insanely fast APIs on Bun`
+  const tagline = "Fast APIs on Bun, Node & Workers"
+  const leftMeta = `v${version} ${dot} ${tagline}`
   const rightMeta = "hyperjs.ai"
   const gap = Math.max(2, width - leftMeta.length - rightMeta.length)
 
   if (depth === "truecolor") {
     const vStyled = fgRgb([140, 224, 255], `\x1b[1mv${version}\x1b[22m`)
     const dotStyled = fgRgb([92, 102, 122], dot)
-    const tagStyled = fgRgb([161, 161, 170], "Ship insanely fast APIs on Bun")
+    const tagStyled = fgRgb([161, 161, 170], tagline)
     const urlStyled = fgRgb([99, 164, 255], rightMeta)
     lines.push(`  ${vStyled} ${dotStyled} ${tagStyled}${" ".repeat(gap)}${urlStyled}`)
   } else if (depth === "256" || depth === "16") {
     lines.push(
-      `  \x1b[1;36mv${version}\x1b[0m \x1b[90m${dot}\x1b[39m \x1b[2mShip insanely fast APIs on Bun\x1b[22m${" ".repeat(gap)}\x1b[36m${rightMeta}\x1b[39m`,
+      `  \x1b[1;36mv${version}\x1b[0m \x1b[90m${dot}\x1b[39m \x1b[2m${tagline}\x1b[22m${" ".repeat(gap)}\x1b[36m${rightMeta}\x1b[39m`,
     )
   } else {
     lines.push(`  ${leftMeta}${" ".repeat(gap)}${rightMeta}`)

@@ -7,10 +7,14 @@
  * tsconfig paths.
  */
 
+import type { HyperRuntime } from "./config/types.ts"
+
 export interface Template {
   readonly name: string
   readonly label: string
   readonly description: string
+  /** Runtimes supported by this template. Defaults to all runtimes when omitted. */
+  readonly runtimes?: readonly HyperRuntime[]
   /** Files emitted by `hyper init`. Paths are relative to the project root. */
   readonly files: Readonly<Record<string, string>>
   /** Components installed via `hyper add` after the files are written. */
@@ -20,6 +24,22 @@ export interface Template {
    */
   readonly extraPeerDeps?: Readonly<Record<string, string>>
 }
+
+export interface RuntimeChoice {
+  readonly value: HyperRuntime
+  readonly label: string
+  readonly hint: string
+}
+
+export const RUNTIME_CHOICES: readonly RuntimeChoice[] = [
+  { value: "bun", label: "Bun", hint: "Native Bun.serve + AOT binary (default)" },
+  {
+    value: "cloudflare",
+    label: "Cloudflare Workers",
+    hint: "Pure Web Standards, zero nodejs_compat, wrangler.jsonc",
+  },
+  { value: "node", label: "Node.js", hint: "Lazy node:http server (Node 22+)" },
+] as const
 
 const MINIMAL_APP = `import { Hyper, ok } from "@hyper/core"
 
@@ -524,6 +544,7 @@ export const TEMPLATES: Record<string, Template> = {
     name: "react",
     label: "React Fullstack",
     description: "React 19, TanStack Query v5, Tailwind v4, Bun HMR",
+    runtimes: ["bun"],
     files: {
       "src/app.ts": REACT_APP,
       "src/web/hyper.ts": REACT_HYPER_CLIENT,
@@ -540,4 +561,173 @@ export const TEMPLATES: Record<string, Template> = {
     },
     components: ["core", "client", "tanstack-query"],
   },
+}
+
+const CLOUDFLARE_WRANGLER = `{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "my-hyper-app",
+  "main": "src/app.ts",
+  "compatibility_date": "2026-12-01"
+}
+`
+
+const CLOUDFLARE_PKG = `{
+  "name": "my-hyper-app",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@usehyper/cli": "^__HYPER_CLI_VERSION__",
+    "typescript": "^5.8.0",
+    "wrangler": "^4.0.0"
+  }
+}
+`
+
+const CLOUDFLARE_TSCONFIG = `{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@hyper/*": ["./src/hyper/*", "./src/hyper/*/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": [
+    "src/hyper/core/bun.ts",
+    "src/hyper/core/node.ts",
+    "src/hyper/core/adapters/bun.ts",
+    "src/hyper/core/adapters/node.ts",
+    "src/hyper/core/adapters/node-request.ts",
+    "src/hyper/core/platform/bun.ts",
+    "src/hyper/core/platform/node.ts",
+    "src/hyper/core/platform/node-response.ts"
+  ]
+}
+`
+
+const CLOUDFLARE_TEST = `import { describe, expect, test } from "bun:test"
+import { invoke } from "@hyper/core"
+import { app } from "../src/app.ts"
+
+describe("app", () => {
+  test("GET /health returns ok", async () => {
+    const res = await invoke(app, { method: "GET", path: "/health" })
+    expect(res.status).toBe(200)
+    expect(res.data).toEqual({ ok: true })
+  })
+})
+`
+
+const NODE_SERVER = `import { node } from "@hyper/core/node"
+import { app } from "./app.ts"
+
+const port = Number(process.env.PORT ?? 3000)
+const server = await node.serve(app, { port, hostname: "0.0.0.0" })
+console.log(\`Listening on \${server.url}\`)
+`
+
+const NODE_PKG = `{
+  "name": "my-hyper-app",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "esbuild src/server.ts --bundle --platform=node --format=esm --outfile=dist/server.js",
+    "test": "bun test",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/bun": "^1.5.0",
+    "@types/node": "^22.0.0",
+    "@usehyper/cli": "^__HYPER_CLI_VERSION__",
+    "esbuild": "^0.25.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.8.0"
+  }
+}
+`
+
+const NODE_TSCONFIG = `{
+  "compilerOptions": {
+    "target": "ES2024",
+    "lib": ["ES2024", "DOM", "DOM.Iterable"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "skipLibCheck": true,
+    "paths": {
+      "@hyper/*": ["./src/hyper/*", "./src/hyper/*/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "test/**/*.ts"],
+  "exclude": [
+    "src/hyper/core/bun.ts",
+    "src/hyper/core/cloudflare.ts",
+    "src/hyper/core/adapters/bun.ts",
+    "src/hyper/core/adapters/cloudflare.ts",
+    "src/hyper/core/platform/bun.ts"
+  ]
+}
+`
+
+/** Whether a template supports the requested target runtime. */
+export function templateSupportsRuntime(template: Template, runtime: HyperRuntime): boolean {
+  return !template.runtimes || template.runtimes.includes(runtime)
+}
+
+/** Adapt a base template's files for Bun, Cloudflare Workers, or Node.js. */
+export function renderTemplateFiles(
+  template: Template,
+  runtime: HyperRuntime,
+): Record<string, string> {
+  if (runtime === "bun") return { ...template.files }
+
+  const files: Record<string, string> = { ...template.files }
+  const rawApp = files["src/app.ts"] ?? MINIMAL_APP
+
+  if (runtime === "cloudflare") {
+    const adaptedApp = rawApp.replace(
+      "export default new Hyper()",
+      "export const app = new Hyper()",
+    )
+    files["src/app.ts"] =
+      `import { cloudflare } from "@hyper/core/cloudflare"\n${adaptedApp}\nexport default cloudflare.serve(app)\n`
+    files["wrangler.jsonc"] = CLOUDFLARE_WRANGLER
+    files["package.json"] = CLOUDFLARE_PKG
+    files["tsconfig.json"] = CLOUDFLARE_TSCONFIG
+    files["test/app.test.ts"] = CLOUDFLARE_TEST
+    files[".gitignore"] = `${GITIGNORE}.wrangler/\n`
+    return files
+  }
+
+  // Node.js
+  const adaptedApp = rawApp.replace("export default new Hyper()", "export const app = new Hyper()")
+  files["src/app.ts"] = `${adaptedApp}\nexport default app\n`
+  files["src/server.ts"] = NODE_SERVER
+  files["package.json"] = NODE_PKG
+  files["tsconfig.json"] = NODE_TSCONFIG
+  return files
 }

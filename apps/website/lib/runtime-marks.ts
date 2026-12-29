@@ -97,7 +97,7 @@ export const RUNTIME_MARKS: Readonly<Record<RuntimeId, RuntimeMark>> = {
   cloudflare: {
     id: "cloudflare",
     name: "Cloudflare Workers",
-    href: "/docs/hosting#cloudflare-workers",
+    href: "/docs/hosting/cloudflare",
     viewBox: "0 0 24 24",
     heightEm: 1.15,
     paths: [
