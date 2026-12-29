@@ -9,7 +9,11 @@ import { parseQueryFromRawUrl } from "../http/url.ts"
 import type { CookieMapLike } from "../platform/types.ts"
 import { withMutableHeaders } from "../security/defaults.ts"
 import { type AppContext, type InternalHandlerCtx, toAppContext } from "../types.ts"
-import { getRequestContextExtras, overlayRequestContext } from "./request-extras.ts"
+import {
+  getRequestContextExtras,
+  overlayRequestContext,
+  setRequestContextExtras,
+} from "./request-extras.ts"
 import { EMPTY_APP_CTX } from "./plugins.ts"
 
 export type DeferredTask = () => void | Promise<unknown>
@@ -46,6 +50,14 @@ let deferredTrackers: WeakMap<Request, DeferredTracker> | null = null
  */
 export function setDeferredTracker(req: Request, track: DeferredTracker): void {
   ;(deferredTrackers ??= new WeakMap()).set(req, track)
+}
+
+/** Keep the same invocation's bindings and deferred work on the size-limited request. */
+export function inheritBodyContext(source: Request, limited: Request): void {
+  const extras = getRequestContextExtras(source)
+  if (extras !== undefined) setRequestContextExtras(limited, extras)
+  const tracker = deferredTrackers?.get(source)
+  if (tracker !== undefined) setDeferredTracker(limited, tracker)
 }
 
 export function hasContextOverrides(): boolean {

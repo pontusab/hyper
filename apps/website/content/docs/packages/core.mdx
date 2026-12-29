@@ -129,6 +129,8 @@ Mounted handlers run through Hyper's middleware, `rawBody` size limits, error sa
 
 `@hyper/core` runs on Cloudflare Workers without `nodejs_compat`. Declare the same `.env()` schema you use on Bun or Node, then export `cloudflare.serve(api)`. Handlers, middleware, `.decorate()`, and `.derive()` all read validated vars and bindings from `ctx.env`. `defer()` is tied to the Worker request, and `clientIp()` can use `CF-Connecting-IP`.
 
+With `rawBody: true`, you can read the original bytes from `req.body` and use `ctx.env` to look up a webhook signing secret. The size limit still applies while you read.
+
 ```ts title="src/worker.ts"
 import { Hyper, clientIp } from "@hyper/core"
 import { cloudflare } from "@hyper/core/cloudflare"

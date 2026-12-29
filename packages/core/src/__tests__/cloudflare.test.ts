@@ -187,6 +187,58 @@ describe("@hyper/core/cloudflare adapter", () => {
     readonly API_SECRET: string
   }
 
+  for (const derive of [false, true]) {
+    test(`rawBody keeps Worker bindings and waitUntil ${derive ? "with" : "without"} derive`, async () => {
+      const api = new Hyper().use(cloudflare<WorkerEnv>())
+      if (derive) api.derive(() => ({}))
+      api.post("/raw", { rawBody: true }, async ({ req, ctx, defer }) => {
+        const text = await req.text()
+        defer(() => Promise.resolve())
+        return {
+          text,
+          prefix: ctx.env.KV_PREFIX,
+          sameContext: getCloudflareContext(req).ctx === ctx.executionCtx,
+        }
+      })
+
+      const worker = cloudflare.serve(api)
+      await Promise.all(
+        ["a", "b"].map(async (tag) => {
+          const req = new Request("https://api.example.com/raw", { method: "POST", body: tag })
+          if (tag === "b") Object.freeze(req)
+          const waited: Promise<unknown>[] = []
+          const res = await worker.fetch(
+            req,
+            { KV_PREFIX: tag, API_SECRET: "test" },
+            {
+              waitUntil(p) {
+                waited.push(p)
+              },
+            },
+          )
+          expect(res.status).toBe(200)
+          expect(await res.json()).toEqual({ text: tag, prefix: tag, sameContext: true })
+          expect(waited.length).toBe(1)
+          await Promise.all(waited)
+        }),
+      )
+    })
+  }
+
+  test("rawBody keeps a deferred tracker registered on the incoming Request", async () => {
+    const api = new Hyper().post("/raw", { rawBody: true }, async ({ req, defer }) => {
+      defer(() => Promise.resolve())
+      return { text: await req.text() }
+    })
+    const req = new Request("https://api.example.com/raw", { method: "POST", body: "ok" })
+    const waited: Promise<void>[] = []
+    setDeferredTracker(req, (p) => waited.push(p))
+    const res = await api.fetch(req)
+    expect(await res.json()).toEqual({ text: "ok" })
+    expect(waited.length).toBe(1)
+    await Promise.all(waited)
+  })
+
   test("isolates per-request env bindings, wires defer() to waitUntil(), and binds CF-Connecting-IP", async () => {
     const events: string[] = []
     const appInstance = new Hyper()

@@ -4,7 +4,7 @@
  */
 
 import { utf8ByteLength } from "@hyper/core/platform"
-import { RequestContext } from "../runtime/context.ts"
+import { inheritBodyContext, RequestContext } from "../runtime/context.ts"
 import {
   BUN_BODY_LIMIT,
   type PreparedRoute,
@@ -413,6 +413,7 @@ function limitRawRequest(req: Request, maxBytes: number): Request {
   }
   if (req.body === null) return req
   const limited = new Request(req, { body: limitBody(req.body, maxBytes) })
+  inheritBodyContext(req, limited)
   const ip = clientIp(req)
   if (ip !== null) setClientIp(limited, ip)
   return limited
