@@ -158,6 +158,9 @@ interface MockComponentSpec {
   readonly name: string
   readonly version: string
   readonly registryDeps?: readonly string[]
+  readonly peerDeps?: Readonly<Record<string, string>>
+  readonly optionalPeerDeps?: Readonly<Record<string, string>>
+  readonly envVars?: Readonly<Record<string, string>>
   readonly files: readonly {
     readonly path: string
     readonly target?: string
@@ -180,8 +183,9 @@ async function buildManifest(spec: MockComponentSpec): Promise<RegistryComponent
     version: spec.version,
     description: `${spec.name} test component`,
     registryDeps: spec.registryDeps ?? [],
-    peerDeps: {},
-    optionalPeerDeps: {},
+    peerDeps: spec.peerDeps ?? {},
+    optionalPeerDeps: spec.optionalPeerDeps ?? {},
+    ...(spec.envVars !== undefined && { envVars: spec.envVars }),
     subpaths: {},
     files,
   }
@@ -203,8 +207,8 @@ function startMockRegistry(initial: readonly MockComponentSpec[]) {
             version: s.version,
             description: `${s.name} test component`,
             registryDeps: s.registryDeps ?? [],
-            peerDeps: {},
-            optionalPeerDeps: {},
+            peerDeps: s.peerDeps ?? {},
+            optionalPeerDeps: s.optionalPeerDeps ?? {},
             fileCount: s.files.length,
           })),
         })
@@ -728,5 +732,278 @@ describe("obsolete-file reconciliation (issue #55)", () => {
       checks: { id: string }[]
     }
     expect(cleanReport.checks.find((c) => c.id === "untracked-files")).toBeUndefined()
+  })
+})
+
+describe("seamless upgrade UX", () => {
+  test("update surfaces newly added transitive deps, missing peerDeps, and new .env.local keys", async () => {
+    const appV1: MockComponentSpec = {
+      name: "app-mod",
+      version: "1.0.0",
+      peerDeps: { "already-installed": "^1.0.0" },
+      envVars: { EXISTING_KEY: "old" },
+      files: [{ path: "app-mod/index.ts", contents: "export const v = 1\n" }],
+    }
+    const helperV1: MockComponentSpec = {
+      name: "helper",
+      version: "1.0.0",
+      peerDeps: { "new-peer": "^2.0.0" },
+      optionalPeerDeps: { "opt-peer": "^1.0.0" },
+      envVars: { NEW_API_KEY: "sk_test" },
+      files: [{ path: "helper/index.ts", contents: "export const h = 1\n" }],
+    }
+    const appV2: MockComponentSpec = {
+      name: "app-mod",
+      version: "1.1.0",
+      registryDeps: ["helper"],
+      peerDeps: { "already-installed": "^1.0.0" },
+      envVars: { EXISTING_KEY: "old" },
+      files: [
+        { path: "app-mod/index.ts", contents: 'export { h } from "@hyper/helper"\n' },
+        { path: "app-mod/extra.ts", contents: "export const extra = 2\n" },
+      ],
+    }
+
+    const reg = startMockRegistry([appV1])
+    try {
+      await writeConfig({ registryUrl: reg.url, baseDir: "src/hyper", alias: "@hyper" }, dir)
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "demo", dependencies: { "already-installed": "^1.0.0" } }),
+      )
+      expect(await runOnline(runAdd, ["app-mod"])).toBe(0)
+      await writeFile(join(dir, ".env.local"), "EXISTING_KEY=keep-my-secret\n")
+
+      reg.set([appV2, helperV1])
+
+      // Dry-run JSON reports newly pulled dependency + only the missing peer dep.
+      output = []
+      expect(await runOnline(runUpdate, [], { "dry-run": true, json: true })).toBe(0)
+      const dryJson = JSON.parse(output.join("")) as {
+        added: { name: string; version: string }[]
+        missingPeerDeps: Record<string, string>
+        envVars: { added: string[]; preserved: string[] }
+      }
+      expect(dryJson.added).toEqual([{ name: "helper", version: "1.0.0" }])
+      expect(dryJson.missingPeerDeps).toEqual({ "new-peer": "^2.0.0" })
+      expect(dryJson.envVars.added).toEqual(["NEW_API_KEY"])
+      expect(dryJson.envVars.preserved).toEqual(["EXISTING_KEY"])
+
+      // Dry-run human output says "would be added" and does not write .env.local yet.
+      output = []
+      expect(await runOnline(runUpdate, [], { "dry-run": true })).toBe(0)
+      const dryText = Bun.stripANSI(output.join("\n"))
+      expect(dryText).toContain("1 key(s) would be added to .env.local")
+      expect(await readFile(join(dir, ".env.local"), "utf8")).toBe("EXISTING_KEY=keep-my-secret\n")
+
+      // Human output prints new dependency, file breakdown, .env.local additions, optional peers, and bun add hint.
+      output = []
+      expect(await runOnline(runUpdate, [])).toBe(0)
+      const text = Bun.stripANSI(output.join("\n"))
+      expect(text).toContain("app-mod  1.0.0")
+      expect(text).toContain("+ helper  1.0.0 (new dependency)")
+      expect(text).toContain("1 new dependency added")
+      expect(text).toContain("NEW_API_KEY")
+      expect(text).toContain("preserved 1 existing key(s)")
+      expect(text).toContain("optional peers: opt-peer")
+      expect(text).toContain("bun add new-peer@^2.0.0")
+      expect(text).not.toContain("already-installed")
+
+      // Existing .env.local value was preserved and the new key was appended.
+      const envText = await readFile(join(dir, ".env.local"), "utf8")
+      expect(envText).toContain("EXISTING_KEY=keep-my-secret")
+      expect(envText).toContain("NEW_API_KEY=sk_test")
+    } finally {
+      reg.stop()
+    }
+  })
+
+  test("targeted `hyper update <component>` reports transitively updated dependencies", async () => {
+    const depV1: MockComponentSpec = {
+      name: "base-dep",
+      version: "1.0.0",
+      files: [{ path: "base-dep/index.ts", contents: "export const b = 1\n" }],
+    }
+    const depV2: MockComponentSpec = {
+      name: "base-dep",
+      version: "1.1.0",
+      files: [{ path: "base-dep/index.ts", contents: "export const b = 2\n" }],
+    }
+    const featV1: MockComponentSpec = {
+      name: "feat",
+      version: "1.0.0",
+      registryDeps: ["base-dep"],
+      files: [{ path: "feat/index.ts", contents: 'export { b } from "@hyper/base-dep"\n' }],
+    }
+    const featV2: MockComponentSpec = {
+      name: "feat",
+      version: "1.1.0",
+      registryDeps: ["base-dep"],
+      files: [
+        {
+          path: "feat/index.ts",
+          contents: 'export { b } from "@hyper/base-dep"\nexport const f = 2\n',
+        },
+      ],
+    }
+    const reg = startMockRegistry([depV1, featV1])
+    try {
+      await writeConfig({ registryUrl: reg.url, baseDir: "src/hyper", alias: "@hyper" }, dir)
+      expect(await runOnline(runAdd, ["feat"])).toBe(0)
+
+      reg.set([depV2, featV2])
+
+      output = []
+      expect(await runOnline(runUpdate, ["feat"], { "dry-run": true, json: true })).toBe(0)
+      const json = JSON.parse(output.join("")) as {
+        updated: { name: string; from: string; to: string }[]
+      }
+      expect(json.updated).toEqual([
+        { name: "feat", from: "1.0.0", to: "1.1.0" },
+        { name: "base-dep", from: "1.0.0", to: "1.1.0" },
+      ])
+
+      output = []
+      expect(await runOnline(runUpdate, ["feat"])).toBe(0)
+      const text = Bun.stripANSI(output.join("\n"))
+      expect(text).toContain("base-dep  1.0.0")
+      expect(text).toContain("(dependency)")
+      expect(text).toContain("2 component(s) updated")
+    } finally {
+      reg.stop()
+    }
+  })
+
+  test("`hyper add core --diff` and `--view` honor config.runtime without false drift on platform.ts", async () => {
+    await writeConfig(
+      { registryUrl: "https://x.invalid", baseDir: "src/hyper", alias: "@hyper", runtime: "node" },
+      dir,
+    )
+    expect(await run(runAdd, ["core"])).toBe(0)
+
+    output = []
+    expect(await run(runAdd, ["core"], { diff: true })).toBe(0)
+    const diffOut = Bun.stripANSI(output.join("\n"))
+    expect(diffOut).toContain("same     src/hyper/core/platform.ts")
+    expect(diffOut).not.toContain("drift")
+    expect(diffOut).not.toContain("@@")
+
+    output = []
+    expect(await run(runAdd, ["core"], { view: true })).toBe(0)
+    const viewed = Bun.stripANSI(output.join("\n"))
+    expect(viewed).toContain("src/hyper/core/platform.ts")
+    expect(viewed).toContain('from "./platform/node.ts"')
+    expect(viewed).not.toContain('from "./platform/bun.ts"')
+
+    // Cloudflare runtime also produces zero false drift and binds web.ts.
+    await writeConfig(
+      {
+        registryUrl: "https://x.invalid",
+        baseDir: "src/hyper",
+        alias: "@hyper",
+        runtime: "cloudflare",
+      },
+      dir,
+    )
+    expect(await run(runAdd, ["core"], { force: true })).toBe(0)
+    output = []
+    expect(await run(runAdd, ["core"], { diff: true })).toBe(0)
+    const cfDiff = Bun.stripANSI(output.join("\n"))
+    expect(cfDiff).toContain("same     src/hyper/core/platform.ts")
+    expect(cfDiff).not.toContain("drift")
+    expect(cfDiff).not.toContain("@@")
+  })
+
+  test("update rejects malicious peerDeps, quotes shell-significant ranges, and stays quiet on routine env/peer updates", async () => {
+    const v1: MockComponentSpec = {
+      name: "svc",
+      version: "1.0.0",
+      peerDeps: { zod: "^3.24.0" },
+      envVars: { SVC_SECRET: "init" },
+      files: [{ path: "svc/index.ts", contents: "export const v = 1\n" }],
+    }
+    const v2: MockComponentSpec = {
+      name: "svc",
+      version: "1.1.0",
+      peerDeps: {
+        zod: "^3.24.0",
+        "@trpc/server": ">=11.0.0 <12.0.0",
+        "--malicious": "1.0.0",
+        evil: "https://evil.example/pkg.tgz",
+      },
+      envVars: { SVC_SECRET: "init" },
+      files: [{ path: "svc/index.ts", contents: "export const v = 2\n" }],
+    }
+    const reg = startMockRegistry([v1])
+    try {
+      await writeConfig({ registryUrl: reg.url, baseDir: "src/hyper", alias: "@hyper" }, dir)
+      await writeFile(
+        join(dir, "package.json"),
+        JSON.stringify({ name: "demo", dependencies: { zod: "^3.24.0" } }),
+      )
+      expect(await runOnline(runAdd, ["svc"])).toBe(0)
+
+      reg.set([v2])
+
+      // JSON only exposes valid missing peer deps and omits unchanged envVars.
+      output = []
+      expect(await runOnline(runUpdate, [], { "dry-run": true, json: true })).toBe(0)
+      const json = JSON.parse(output.join("")) as {
+        missingPeerDeps?: Record<string, string>
+        envVars?: unknown
+      }
+      expect(json.missingPeerDeps).toEqual({ "@trpc/server": ">=11.0.0 <12.0.0" })
+      expect(json.envVars).toBeUndefined()
+
+      // Human output warns on invalid specs, quotes multi-token semver ranges, and skips preserved-only env noise.
+      output = []
+      expect(await runOnline(runUpdate, [])).toBe(0)
+      const text = Bun.stripANSI(output.join("\n"))
+      expect(text).toContain("Skipping invalid peer dependency spec(s)")
+      const runLine = text.split("\n").find((l) => l.includes("run:")) ?? ""
+      expect(runLine.trim()).toBe("run:  bun add '@trpc/server@>=11.0.0 <12.0.0'")
+      expect(runLine).not.toContain("--malicious")
+      expect(runLine).not.toContain("https://evil.example")
+      expect(text).not.toContain("preserved 1 existing key(s)")
+    } finally {
+      reg.stop()
+    }
+  })
+
+  test("update exits 2 on unknown targets instead of claiming everything is up-to-date, and handles malformed/symlinked package.json safely", async () => {
+    await run(runAdd, ["cors"])
+
+    output = []
+    expect(await run(runUpdate, ["corx"])).toBe(2)
+    const missText = Bun.stripANSI(output.join("\n"))
+    expect(missText).toContain('Not installed: "corx"')
+    expect(missText).toContain("Did you mean:")
+    expect(missText).toContain("cors")
+    expect(missText).not.toContain("Everything is up-to-date")
+
+    output = []
+    expect(await run(runUpdate, ["corx"], { json: true })).toBe(2)
+    expect(JSON.parse(output.join(""))).toMatchObject({
+      updated: [],
+      notInstalled: ["corx"],
+    })
+
+    // Malformed or symlinked package.json outside cwd degrades cleanly to null without crashing.
+    const outer = await mkdtemp(join(tmpdir(), "hyper-pkg-sec-"))
+    try {
+      await writeFile(
+        join(outer, "package.json"),
+        JSON.stringify({ dependencies: { leaked: "1.0.0" } }),
+      )
+      await symlink(join(outer, "package.json"), join(dir, "package.json"))
+      const { readInstalledPackageNames } = await import("../registry/index.ts")
+      expect(await readInstalledPackageNames(dir)).toBeNull()
+
+      await rm(join(dir, "package.json"))
+      await writeFile(join(dir, "package.json"), "null")
+      expect(await readInstalledPackageNames(dir)).toBeNull()
+    } finally {
+      await rm(outer, { recursive: true, force: true })
+    }
   })
 })

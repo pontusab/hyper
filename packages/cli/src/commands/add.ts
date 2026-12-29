@@ -14,14 +14,19 @@
  */
 
 import { lstat, readFile } from "node:fs/promises"
-import { spawn } from "node:child_process"
 import { type ParsedArgs, boolFlag, isJson } from "../args.ts"
 import { readConfig, readLock, writeLock } from "../config/index.ts"
 import {
   applyComponents,
   collectOwnedPaths,
   createRegistryClient,
+  formatShellPeerSpec,
+  handlePeerDepsInstall,
+  isValidPeerDep,
   normalizeProjectRelPath,
+  partitionPeerDeps,
+  printEnvVarChanges,
+  readInstalledPackageNames,
   readLocalFile,
   resolveDeps,
   resolveSafeProjectPath,
@@ -29,6 +34,8 @@ import {
   rewriteFile,
   sha256,
 } from "../registry/index.ts"
+
+export { formatShellPeerSpec, isValidPeerDep }
 import { formatPerfLine } from "../registry/perf.ts"
 import {
   CATEGORY_ORDER,
@@ -228,36 +235,14 @@ export async function runAdd(args: ParsedArgs): Promise<number> {
 
   printOutcome(outcome, dryRun, config.alias, ui)
 
-  // Offer or run peer dependency installation when required peer deps exist.
-  const peers = Object.entries(outcome.peerDeps)
-  if (!dryRun && peers.length > 0) {
-    const invalidPeers = peers.filter(([k, v]) => !isValidPeerDep(k, v))
-    const validPeers = peers.filter(([k, v]) => isValidPeerDep(k, v))
-    if (invalidPeers.length > 0) {
-      ui.warn(
-        `Skipping invalid peer dependency spec(s): ${invalidPeers.map(([k, v]) => `${k}@${v}`).join(", ")}`,
-      )
-    }
-    const specs = validPeers.map(([k, v]) => `${k}@${v}`)
-    let shouldInstall = specs.length > 0 && boolFlag(args.flags, "install")
-    if (specs.length > 0 && !shouldInstall && mode.interactive) {
-      const ans = await ui.confirm({
-        message: `Install ${specs.join(", ")}?`,
-        initialValue: true,
-      })
-      if (!isCancel(ans)) shouldInstall = ans
-    }
-    if (shouldInstall && specs.length > 0) {
-      const isp = ui.spinner()
-      isp.start("Installing peer dependencies…")
-      const ok = await runBunAdd(process.cwd(), specs)
-      if (ok) isp.stop("Installed peer dependencies")
-      else {
-        const quoted = validPeers.map(([k, v]) => formatShellPeerSpec(k, v)).join(" ")
-        isp.warn(`Install failed — run: bun add ${quoted}`)
-      }
-    }
-  }
+  // Offer or run peer dependency installation for any required peer deps not yet in package.json.
+  const installedPkgs = await readInstalledPackageNames(process.cwd())
+  await handlePeerDepsInstall(partitionPeerDeps(outcome.peerDeps, installedPkgs), {
+    cwd: process.cwd(),
+    ui,
+    installFlag: boolFlag(args.flags, "install"),
+    dryRun,
+  })
 
   return 0
 }
@@ -412,6 +397,7 @@ async function viewComponents(
             alias: config.alias,
             targetPath: resolved.relPath,
             baseDir: config.baseDir,
+            ...(config.runtime !== undefined && { runtime: config.runtime }),
             subpathsByComponent: subpaths,
           })
         : f.contents
@@ -468,6 +454,7 @@ async function previewDiff(
             alias: config.alias,
             targetPath: resolved.relPath,
             baseDir: config.baseDir,
+            ...(config.runtime !== undefined && { runtime: config.runtime }),
             subpathsByComponent: subpaths,
           })
         : f.contents
@@ -552,87 +539,17 @@ function printOutcome(
     console.log(`  ${s.dim(`removed ${removedCount} obsolete file(s)`)}`)
   }
 
-  const peers = Object.entries(outcome.peerDeps).filter(([k, v]) => isValidPeerDep(k, v))
-  const optionalPeers = Object.entries(outcome.optionalPeerDeps).filter(([k, v]) =>
-    isValidPeerDep(k, v),
-  )
-  if (peers.length > 0 && (dryRun || !ui.mode.interactive)) {
-    const cmd = `bun add ${peers.map(([k, v]) => formatShellPeerSpec(k, v)).join(" ")}`
-    console.log(`\n  ${s.dim("run:")}  ${s.cmd(cmd)}`)
-  }
+  const optionalPeers = partitionPeerDeps(outcome.optionalPeerDeps).valid
   if (optionalPeers.length > 0) {
     console.log(
       `  ${s.dim("optional peers:")} ${optionalPeers.map(([k]) => sanitizeTerminal(k)).join(", ")}  ${s.dim("(install only if you use them)")}`,
     )
   }
 
-  if (outcome.envVars.added.length > 0) {
-    console.log(
-      `\n  ${s.dim("env:")}  ${outcome.envVars.added.length} key(s) added to ${s.cyan(outcome.envVars.path)}`,
-    )
-    for (const k of outcome.envVars.added) console.log(`    ${s.green("+")} ${sanitizeTerminal(k)}`)
-  }
-  if (outcome.envVars.preserved.length > 0) {
-    console.log(
-      `  ${s.dim("env:")}  preserved ${outcome.envVars.preserved.length} existing key(s) in ${outcome.envVars.path}`,
-    )
-  }
+  printEnvVarChanges(outcome.envVars, ui, { dryRun, showPreservedOnly: true })
 
   if (outcome.warnings.length > 0) {
     console.log()
     for (const w of outcome.warnings) ui.warn(sanitizeTerminal(w))
   }
-}
-
-const NPM_PACKAGE_NAME_RE = /^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/
-const SEMVER_ATOM_RE =
-  /^(?:\*|[v=<>~^]{0,2}[0-9xX*]+(?:\.[0-9xX*]+){0,2}(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?)$/
-const DIST_TAG_RE = /^[a-z][a-z0-9._-]{0,63}$/
-
-function isValidVersionRange(version: string): boolean {
-  const trimmed = version.trim()
-  if (trimmed.length === 0 || trimmed.length > 128) return false
-  if (
-    trimmed.startsWith("-") ||
-    /[\r\n\0:/@\\'"`;$&(){}[\]<>?*]/.test(trimmed.replace(/[*<>]/g, ""))
-  ) {
-    return false
-  }
-  if (DIST_TAG_RE.test(trimmed)) return true
-  const branches = trimmed.split("||")
-  if (branches.length > 8) return false
-  for (const branch of branches) {
-    const tokens = branch.trim().split(/\s+/).filter(Boolean)
-    if (tokens.length === 0 || tokens.length > 4) return false
-    for (const token of tokens) {
-      if (!SEMVER_ATOM_RE.test(token)) return false
-    }
-  }
-  return true
-}
-
-/** Quote a validated `name@version` peer spec when it contains shell-significant range chars. */
-export function formatShellPeerSpec(name: string, version: string): string {
-  const spec = `${name}@${version}`
-  return /[\s|<>]/.test(spec) ? `'${spec}'` : spec
-}
-
-/** Validate an npm package name and semver range/dist-tag before passing to `bun add` or `package.json`. */
-export function isValidPeerDep(name: string, version: string): boolean {
-  if (name.length === 0 || name.length > 214) return false
-  if (name === "__proto__" || name === "constructor" || name === "prototype") return false
-  if (name.startsWith("-") || /\s/.test(name) || name.includes("..")) return false
-  if (!NPM_PACKAGE_NAME_RE.test(name)) return false
-  return isValidVersionRange(version)
-}
-
-async function runBunAdd(cwd: string, specs: readonly string[]): Promise<boolean> {
-  if (specs.length === 0 || specs.some((s) => s.startsWith("-") || /[\r\n\0]/.test(s))) {
-    return false
-  }
-  return await new Promise<boolean>((res) => {
-    const child = spawn("bun", ["add", "--", ...specs], { cwd, stdio: ["ignore", "pipe", "pipe"] })
-    child.on("error", () => res(false))
-    child.on("exit", (code) => res(code === 0))
-  })
 }

@@ -21,6 +21,17 @@ export type {
   UntrackedComponentFiles,
 } from "./ownership.ts"
 export {
+  formatBunAddCommand,
+  formatShellPeerSpec,
+  handlePeerDepsInstall,
+  isValidPeerDep,
+  partitionPeerDeps,
+  printEnvVarChanges,
+  readInstalledPackageNames,
+  runBunAdd,
+} from "./peers.ts"
+export type { PartitionedPeerDeps, PrintEnvVarOptions, PromptPeerInstallOptions } from "./peers.ts"
+export {
   isDeniedControlPath,
   normalizeProjectRelPath,
   resolveProjectPath,
