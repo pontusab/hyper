@@ -64,6 +64,7 @@ const COMPONENT_CATEGORIES: Readonly<Record<string, ComponentCategory>> = {
   "dev-mcp": "Protocols & API",
   "llms-txt": "Protocols & API",
   client: "Protocols & API",
+  connect: "Protocols & API",
   react: "Integrations",
   "tanstack-query": "Integrations",
   trpc: "Protocols & API",

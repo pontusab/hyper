@@ -1,6 +1,6 @@
 {
   "name": "agent-rules",
-  "version": "1.3.2",
+  "version": "1.3.3",
   "title": "Agent rules",
   "description": "An AGENTS.md teaching AI coding agents how to compose Hyper routes, plugins, and middleware correctly.",
   "registryDeps": [],

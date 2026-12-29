@@ -130,6 +130,12 @@ const modules = [
     path: "M3 4H10V11H3ZM18 17H25V24H18ZM10 8H20V13M17 10L20 13L23 10M18 21H8V16M5 19L8 16L11 19",
   },
   {
+    name: "connect",
+    category: "API",
+    summary: "Serve Connect and gRPC-Web Protobuf services.",
+    path: "M4 6H12V14H4ZM16 14H24V22H16ZM12 10H20V14M17 11L20 14L23 11M16 18H8V14M5 17L8 14L11 17",
+  },
+  {
     name: "cli",
     category: "Tools",
     summary: "Run dev servers, inspect routes, and compile AOT binaries.",

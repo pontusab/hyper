@@ -102,6 +102,7 @@ hyper add auth-jwt oauth session api-key basic-auth webhook ip-filter
 hyper add static cache compress etag timing circuit-breaker
 hyper add health cron context-storage proxy
 hyper add openapi openapi-valibot mcp dev-mcp llms-txt
+hyper add connect trpc subscribe msgpack
 hyper add react tanstack-query client
 hyper diff <component>       # inspect local changes vs upstream
 hyper update <component>     # pull upstream updates safely

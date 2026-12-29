@@ -1,0 +1,125 @@
+---
+title: "@hyper/connect"
+seoTitle: ConnectRPC & gRPC-Web for Hyper APIs
+description: Serve Connect and gRPC-Web Protobuf services alongside REST routes on the same Hyper port with full middleware, auth, and context parity.
+---
+
+Use `@hyper/connect` when you want to serve typed Protobuf services over [Connect](https://connectrpc.com) and gRPC-Web from the same Hyper server as your REST endpoints.
+
+Each procedure is registered as a normal Hyper route with raw request body streaming enabled. That means auth guards, rate limits, CORS, logging, tracing, security headers, and shared request context all apply uniformly across REST and RPC calls on Bun, Node.js, and Cloudflare Workers.
+
+## Install
+
+```bash title="Terminal"
+hyper add connect
+bun add @connectrpc/connect @bufbuild/protobuf
+```
+
+Generate your Protobuf TypeScript descriptors with `buf` as you would for any Connect server. Hyper does not bundle a `.proto` compiler or schema runtime.
+
+## Usage
+
+Mount your Connect router directly on a Hyper app, or scope it under a path prefix such as `/rpc`:
+
+```ts nocheck title="src/app.ts"
+import { Hyper } from "@hyper/core"
+import { connect, getHyperContext } from "@hyper/connect"
+import { ElizaService } from "./gen/eliza_pb.ts"
+
+export default new Hyper()
+  .decorate(() => ({ appName: "demo" }))
+  .get("/health", "ok")
+  .use(
+    "/rpc",
+    connect({
+      routes(router) {
+        router.service(ElizaService, {
+          say(req, context) {
+            const ctx = getHyperContext<{ appName: string }>(context)
+            return { sentence: `[${ctx.appName}] You said: ${req.sentence}` }
+          },
+        })
+      },
+    }),
+  )
+```
+
+Because each service method registers its exact procedure path and allowed HTTP methods, unknown paths fall through to your regular routes and non-idempotent procedures reject `GET` requests with 405 automatically.
+
+## Context and middleware
+
+Hyper runs app-level middleware, decorators, and derived values before calling Connect. Inside any service implementation, call `getHyperContext` to read Hyper's request context, or provide a `contextValues` callback to map values into custom Connect context keys.
+
+```ts title="src/context.ts"
+import { createContextKey, createContextValues } from "@connectrpc/connect"
+import { Hyper, unauthorized } from "@hyper/core"
+import { connect } from "@hyper/connect"
+
+const currentUserKey = createContextKey<string>("anonymous")
+
+export const app = new Hyper()
+  .derive(({ req }) => ({ userId: req.headers.get("x-user-id") ?? "" }))
+  .use(async ({ ctx, next }) => {
+    if (!ctx.userId) return unauthorized({ code: "missing_user" })
+    return next()
+  })
+  .use(
+    connect<{ userId: string }>({
+      contextValues: ({ ctx }) => createContextValues().set(currentUserKey, ctx.userId),
+      routes() {},
+    }),
+  )
+```
+
+When browser clients call your Connect or gRPC-Web endpoints cross-origin, spread the exported CORS header lists into `@hyper/cors`:
+
+```ts title="src/cors.ts"
+import { Hyper } from "@hyper/core"
+import { CONNECT_CORS_ALLOW_HEADERS, CONNECT_CORS_EXPOSE_HEADERS, connect } from "@hyper/connect"
+import { cors } from "@hyper/cors"
+
+export const app = new Hyper()
+  .use(
+    cors({
+      origin: ["https://app.example.com"],
+      headers: [...CONNECT_CORS_ALLOW_HEADERS],
+      exposeHeaders: [...CONNECT_CORS_EXPOSE_HEADERS],
+    }),
+  )
+  .use(connect({ routes() {} }))
+```
+
+## Security and error handling
+
+Incoming payloads default to a 4 MiB cap enforced at Hyper's request boundary and forwarded to Connect's `readMaxBytes`. Oversized requests with a declared length return HTTP 413 immediately, and oversized chunked streams abort upstream and return a Connect `resource_exhausted` error.
+
+By default, unexpected exceptions thrown in unary or streaming handlers are logged on the server and returned to clients as a generic internal error so stack traces or database strings never leak onto the wire. Intentional `ConnectError` instances pass through unchanged, and thrown `HyperError` instances map cleanly to their matching Connect error codes.
+
+When the server shuts down, Hyper aborts its active Connect shutdown signal so in-flight streaming RPCs terminate cleanly instead of hanging drain.
+
+## Protocol support and tradeoffs
+
+| Protocol                                                  | Support                                                                                       |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Connect (JSON and Protobuf, unary, GET, server streaming) | Supported on Bun, Node.js, and Cloudflare Workers                                             |
+| gRPC-Web (unary and server streaming)                     | Supported on Bun, Node.js, and Cloudflare Workers                                             |
+| Native gRPC (`application/grpc`)                          | Rejected with HTTP 415 by default because Fetch responses cannot send HTTP/2 trailing headers |
+
+Native gRPC carries its status code in HTTP/2 response trailers, which the Web Fetch `Response` API (`Bun.serve`, Cloudflare Workers, and standard `fetch`) does not support. Rather than letting native gRPC clients fail with a confusing missing-status protocol error, `@hyper/connect` fails fast with HTTP 415.
+
+If you need to serve an existing native gRPC fleet, either put an Envoy or gRPC-Web proxy in front of Hyper, or run `@connectrpc/connect-node` over `node:http2` on a dedicated internal port.
+
+## Options
+
+| Option           | Default    | Description                                                                                          |
+| ---------------- | ---------- | ---------------------------------------------------------------------------------------------------- |
+| `routes`         | Required   | Callback that registers services and RPC implementations on Connect's router.                        |
+| `prefix`         | `""`       | Optional path prefix prepended to every registered procedure path.                                   |
+| `maxBytes`       | `4194304`  | Maximum incoming request body size in bytes (defaults to `readMaxBytes` when set, else 4 MiB).       |
+| `meta`           | `internal` | Route metadata merged onto every registered procedure (for example `{ auth: false }`).               |
+| `contextValues`  | None       | Optional factory mapping Hyper `req` and `ctx` into Connect `ContextValues`.                         |
+| `allowGrpc`      | `false`    | Allow `application/grpc` requests instead of returning HTTP 415. Only enable behind trailer support. |
+| `sanitizeErrors` | `true`     | Redact unexpected non-`ConnectError` / non-`HyperError` messages and log them server-side.           |
+| `onError`        | `console`  | Optional callback receiving `(error, methodPath)` when an unexpected error is redacted.              |
+
+All standard Connect router options (such as `interceptors`, `jsonOptions`, `binaryOptions`, `requireConnectProtocolHeader`, `maxTimeoutMs`, and `shutdownSignal`) are also forwarded directly to `createConnectRouter`.
