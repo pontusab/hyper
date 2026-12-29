@@ -9,7 +9,7 @@
  * Drains are fire-and-forget. Errors are swallowed by the builder.
  */
 
-import { appendFile } from "node:fs/promises"
+import { platform } from "@hyper/core"
 import type { LogDrain, LogEvent } from "./types.ts"
 
 const DEFAULT_FILE_MAX_PENDING_BYTES = 4 * 1024 * 1024
@@ -18,17 +18,28 @@ const DEFAULT_AXIOM_MAX_IN_FLIGHT = 4
 const DEFAULT_AXIOM_TIMEOUT_MS = 5_000
 
 export function stdoutDrain(): LogDrain {
-  let encoder: TextEncoder | null = null
+  if (typeof Bun !== "undefined" && typeof Bun.write === "function") {
+    return {
+      name: "stdout",
+      write(event) {
+        Bun.write(Bun.stdout, `${JSON.stringify(event)}\n`).catch(() => {})
+      },
+    }
+  }
+  if (typeof process !== "undefined" && typeof process.stdout?.write === "function") {
+    let encoder: TextEncoder | null = null
+    return {
+      name: "stdout",
+      write(event) {
+        encoder ??= new TextEncoder()
+        process.stdout.write(encoder.encode(`${JSON.stringify(event)}\n`))
+      },
+    }
+  }
   return {
     name: "stdout",
     write(event) {
-      const line = `${JSON.stringify(event)}\n`
-      if (typeof Bun !== "undefined" && typeof Bun.write === "function") {
-        Bun.write(Bun.stdout, line).catch(() => {})
-      } else {
-        encoder ??= new TextEncoder()
-        process.stdout.write(encoder.encode(line))
-      }
+      console.log(JSON.stringify(event))
     },
   }
 }
@@ -61,6 +72,7 @@ export function fileDrain(path: string, config: FileDrainConfig = {}): LogDrain 
 
   const writeAll = async (): Promise<void> => {
     try {
+      const { appendFile } = await import("node:fs/promises")
       while (pending !== "") {
         const chunk = pending
         pending = ""
@@ -81,7 +93,7 @@ export function fileDrain(path: string, config: FileDrainConfig = {}): LogDrain 
     name: `file:${path}`,
     write(event) {
       const line = `${JSON.stringify(event)}\n`
-      const lineBytes = Buffer.byteLength(line, "utf8")
+      const lineBytes = platform.utf8ByteLength(line)
       if (pendingBytes + lineBytes > maxPendingBytes) {
         return writing ?? undefined
       }

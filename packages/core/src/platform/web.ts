@@ -9,12 +9,15 @@
 import type { DrainableServer, LaunchServerArgs } from "../runtime/server.ts"
 import type { BunRoutes, HtmlBundleLike, PageRuntime } from "../types.ts"
 import { WebCookieMap } from "./cookies.ts"
+import { deriveWebRequest } from "./request.ts"
 import type {
   AsyncStoreLike,
   CookieMapLike,
   PlatformDriver,
   PlatformRouteBuilder,
 } from "./types.ts"
+
+export { deriveWebRequest as makeDerivedRequest }
 
 export function makeTextResponse(
   body: string,

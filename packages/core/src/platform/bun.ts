@@ -10,9 +10,17 @@ import { AsyncLocalStorage } from "node:async_hooks"
 import { buildBunRoutes } from "../runtime/bun-routes.ts"
 import { PAGE_RUNTIME, assertValidHtmlBundle } from "../runtime/pages.ts"
 import { launchServer, stopServer } from "../runtime/server.ts"
+import { deriveWebRequest } from "./request.ts"
 import type { AsyncStoreLike, CookieMapLike, PlatformDriver } from "./types.ts"
 
-export { PAGE_RUNTIME, assertValidHtmlBundle, buildBunRoutes, launchServer, stopServer }
+export {
+  PAGE_RUNTIME,
+  assertValidHtmlBundle,
+  buildBunRoutes,
+  deriveWebRequest as makeDerivedRequest,
+  launchServer,
+  stopServer,
+}
 
 export function makeTextResponse(
   body: string,

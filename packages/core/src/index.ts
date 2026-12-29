@@ -135,6 +135,7 @@ export type {
 export {
   type DeferredTask,
   MAX_DEFERRED_PER_REQUEST,
+  originalRequest,
   setDeferredTracker,
 } from "./runtime/context.ts"
 
@@ -143,6 +144,7 @@ export {
   BODY_RUNTIME,
   DEFAULT_MAX_FORM_FIELDS,
   type FormDataToObjectOptions,
+  deriveRequest,
   formDataToObject,
   limitBody,
   parseBodyAuto,
@@ -151,6 +153,7 @@ export {
   readBytesBody,
   readTextBody,
 } from "./http/request.ts"
+export type { DeriveRequestOptions } from "./platform/types.ts"
 export {
   type SseEvent,
   type SseInit,

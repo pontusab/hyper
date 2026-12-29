@@ -1,6 +1,6 @@
 {
   "name": "@hyper/better-auth",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Better Auth sign-in routes with a typed session on ctx and a guard for private routes.",
   "hyper": {

@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test"
+import { mkdtemp, rm, writeFile } from "node:fs/promises"
+import { join } from "node:path"
 import { betterAuth as createAuth } from "better-auth"
 import { memoryAdapter } from "better-auth/adapters/memory"
 import { billing } from "@hyper/billing"
@@ -151,5 +153,98 @@ describe("@hyper/better-auth", () => {
       "/v1/auth",
     )
     expect(() => new Hyper({ prefix: "/v2" }).use(betterAuth(auth))).toThrow("prefix")
+  })
+
+  test("handles GET and POST auth routes on real Node.js node.serve() without crashing on NodeIncomingRequest", async () => {
+    const nodeBin = Bun.which("node")
+    if (!nodeBin) {
+      if (process.env.CI || process.env.HYPER_REQUIRE_NODE) {
+        throw new Error("Node.js binary not found on PATH while CI / HYPER_REQUIRE_NODE is set.")
+      }
+      return
+    }
+
+    const dir = await mkdtemp(join(import.meta.dir, "../../.tmp-better-auth-node-"))
+    try {
+      const entry = join(dir, "node-better-auth.ts")
+      await writeFile(
+        entry,
+        `
+import { Hyper } from "@hyper/core"
+import { node } from "@hyper/core/node"
+import { betterAuth, type BetterAuthInstance } from ${JSON.stringify(join(import.meta.dir, "../index.ts"))}
+
+const stubAuth: BetterAuthInstance = {
+  options: { basePath: "/api/auth" },
+  async handler(req) {
+    const body = req.method === "POST" ? await req.text() : null
+    return Response.json({
+      method: req.method,
+      path: new URL(req.url).pathname,
+      xff: req.headers.get("x-forwarded-for"),
+      body,
+    })
+  },
+  api: {
+    async getSession() {
+      return null
+    },
+  },
+  $Infer: { Session: { user: null, session: null } },
+}
+
+const api = new Hyper().use(betterAuth(stubAuth))
+const srv = await node.serve(api, { port: 0, shutdownSignals: false })
+try {
+  const rGet = await fetch(srv.url + "/api/auth/get-session", {
+    headers: { "x-forwarded-for": "198.51.100.99" },
+  })
+  const getJson = await rGet.json()
+  const rPost = await fetch(srv.url + "/api/auth/sign-in/email", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.99" },
+    body: JSON.stringify({ email: "ada@example.com" }),
+  })
+  const postJson = await rPost.json()
+  console.log(JSON.stringify({ get: [rGet.status, getJson], post: [rPost.status, postJson] }))
+} finally {
+  await srv.close(false)
+}
+`,
+      )
+      const built = await Bun.build({
+        entrypoints: [entry],
+        target: "node",
+        conditions: ["node"],
+        format: "esm",
+        minify: true,
+      })
+      expect(built.success).toBe(true)
+      const outPath = join(dir, "node-better-auth.mjs")
+      await writeFile(outPath, await built.outputs[0]!.text())
+      const proc = Bun.spawnSync([nodeBin, outPath], { stdout: "pipe", stderr: "pipe" })
+      expect(proc.exitCode, proc.stderr.toString()).toBe(0)
+      const res = JSON.parse(proc.stdout.toString().trim()) as Record<string, unknown>
+      expect(res.get).toEqual([
+        200,
+        {
+          method: "GET",
+          path: "/api/auth/get-session",
+          xff: "127.0.0.1",
+          body: null,
+        },
+      ])
+      expect(res.post).toEqual([
+        200,
+        {
+          method: "POST",
+          path: "/api/auth/sign-in/email",
+          xff: "127.0.0.1",
+          body: '{"email":"ada@example.com"}',
+        },
+      ])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

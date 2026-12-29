@@ -3,7 +3,8 @@
  * capability attached to body-bearing verbs (`post`/`put`/`patch`/`delete`).
  */
 
-import { utf8ByteLength } from "@hyper/core/platform"
+import { makeDerivedRequest, utf8ByteLength } from "@hyper/core/platform"
+import type { DeriveRequestOptions } from "../platform/types.ts"
 import { inheritBodyContext, RequestContext } from "../runtime/context.ts"
 import {
   BUN_BODY_LIMIT,
@@ -405,6 +406,20 @@ function parseBodyForRuntime(req: Request, opts: ReadBodyOptions): Promise<unkno
   })
 }
 
+/**
+ * Construct a derived `Request` (overriding URL, headers, and/or streaming body) safely
+ * across Bun, Node.js (both native `Request` and lazy `node.serve()` requests), and Web
+ * Standards runtimes while preserving Hyper's per-request bindings, deferred tracker,
+ * `invoke()` context overrides, and verified `clientIp()`.
+ */
+export function deriveRequest(req: Request, opts: DeriveRequestOptions = {}): Request {
+  const derived = makeDerivedRequest(req, opts)
+  inheritBodyContext(req, derived)
+  const ip = clientIp(req)
+  if (ip !== null) setClientIp(derived, ip)
+  return derived
+}
+
 function limitRawRequest(req: Request, maxBytes: number): Request {
   const declared = req.headers.get("content-length")
   if (declared !== null) {
@@ -412,11 +427,7 @@ function limitRawRequest(req: Request, maxBytes: number): Request {
     if (parsed > maxBytes) throw payloadTooLarge(parsed, maxBytes)
   }
   if (req.body === null) return req
-  const limited = new Request(req, { body: limitBody(req.body, maxBytes) })
-  inheritBodyContext(req, limited)
-  const ip = clientIp(req)
-  if (ip !== null) setClientIp(limited, ip)
-  return limited
+  return deriveRequest(req, { body: limitBody(req.body, maxBytes) })
 }
 
 function parseStrictContentLength(raw: string): number {

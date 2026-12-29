@@ -8,13 +8,15 @@
 
 import { AsyncLocalStorage } from "node:async_hooks"
 import { timingSafeEqual } from "node:crypto"
+import { REQUEST_SOCKET } from "../http/client-ip.ts"
 import {
   NodeFastResponse,
   copyNodeResponseTags,
   createNodeJsonResponse,
   createNodeTextResponse,
 } from "./node-response.ts"
-import type { AsyncStoreLike, PlatformDriver } from "./types.ts"
+import { deriveWebRequest } from "./request.ts"
+import type { AsyncStoreLike, DeriveRequestOptions, PlatformDriver } from "./types.ts"
 import {
   PAGE_RUNTIME,
   assertValidHtmlBundle,
@@ -35,6 +37,25 @@ export {
   launchServer,
   stopServer,
   xxh3,
+}
+
+export function makeDerivedRequest(req: Request, opts: DeriveRequestOptions = {}): Request {
+  // The Node adapter's lazy `NodeIncomingRequest` passes `instanceof Request`
+  // but lacks Undici's internal `#state`, so passing it directly to `new Request(...)` throws.
+  if (REQUEST_SOCKET in req) {
+    const init: RequestInit & { duplex?: "half" } = {
+      method: req.method,
+      headers: opts.headers ?? req.headers,
+      signal: req.signal,
+    }
+    const body = opts.body !== undefined ? opts.body : req.body
+    if (body !== null) {
+      init.body = body
+      init.duplex = "half"
+    }
+    return new Request(opts.url ?? req.url, init)
+  }
+  return deriveWebRequest(req, opts)
 }
 
 export function makeTextResponse(

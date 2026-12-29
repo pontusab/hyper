@@ -81,6 +81,15 @@ export type PlatformRouteBuilder = (
 export type PlatformServerLauncher = (args: LaunchServerArgs) => void
 export type PlatformServerStopper = (server: unknown, drain: boolean) => Promise<void>
 
+export interface DeriveRequestOptions {
+  /** Replacement URL (e.g. prefix-stripped mount URL). Defaults to `req.url`. */
+  readonly url?: string | URL
+  /** Replacement headers. Defaults to `req.headers`. */
+  readonly headers?: HeadersInit
+  /** Replacement streaming body (e.g. size-limited `ReadableStream`). Defaults to `req.body`. */
+  readonly body?: ReadableStream<Uint8Array> | null
+}
+
 /**
  * Compile-time selected runtime primitives provided by `@hyper/core/platform`
  * (`bun` on Bun, `node` on Node.js, `web` on Cloudflare Workers / Deno / Edge).

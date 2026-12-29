@@ -372,6 +372,12 @@ interface ParsedSegment {
   readonly literalChars: number
 }
 
+const REGEXP_SPECIAL_RE = /[.*+?^${}()|[\]\\]/g
+
+function escapeRegExp(text: string): string {
+  return text.replace(REGEXP_SPECIAL_RE, "\\$&")
+}
+
 function parseSegment(seg: string): ParsedSegment | null {
   if (seg.indexOf(":") === -1) return null
   const pure = PURE_PARAM_RE.exec(seg)
@@ -387,7 +393,7 @@ function parseSegment(seg: string): ParsedSegment | null {
       pattern += "([^/]+?)"
     } else {
       const text = m[0]!
-      pattern += RegExp.escape(text)
+      pattern += escapeRegExp(text)
       literalChars += text.length
     }
   }

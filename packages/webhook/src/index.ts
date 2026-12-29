@@ -19,6 +19,7 @@ import {
   type Middleware,
   type TypedMiddleware,
   type TypedResponse,
+  originalRequest,
   readBytesBody,
   requestPathname,
   tagMiddleware,
@@ -425,7 +426,11 @@ function webhookMiddleware(config: WebhookConfig): Middleware {
   const provider = config.provider ?? "hmac"
 
   const mw: Middleware = async ({ ctx, input, req, next }) => {
-    const preVerified = VERIFIED_BY_REQ.get(req)
+    let preVerified = VERIFIED_BY_REQ.get(req)
+    if (preVerified === undefined) {
+      const root = originalRequest(req)
+      if (root !== req) preVerified = VERIFIED_BY_REQ.get(root)
+    }
     if (preVerified !== undefined) {
       ;(ctx as { webhook?: VerifiedWebhook }).webhook = preVerified
       return next()

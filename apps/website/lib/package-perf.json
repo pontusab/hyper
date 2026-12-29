@@ -8,8 +8,8 @@
   "coreBaseline": {
     "p50Us": 0.28,
     "rps": 3607710,
-    "minKb": 113.6,
-    "gzipKb": 38.1
+    "minKb": 114.3,
+    "gzipKb": 38.3
   },
   "packages": {
     "agent-rules": {
@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1792,
-        "gzipKb": 473.4,
+        "minKb": 1798.4,
+        "gzipKb": 475,
         "externalDeps": 0
       },
       "runtime": {
@@ -233,8 +233,8 @@
       "scope": "hot-path",
       "standalone": true,
       "bundle": {
-        "minKb": 113.6,
-        "gzipKb": 38.1,
+        "minKb": 114.3,
+        "gzipKb": 38.3,
         "externalDeps": 0
       },
       "runtime": {
@@ -391,8 +391,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 2.7,
-        "gzipKb": 1.3,
+        "minKb": 2.8,
+        "gzipKb": 1.4,
         "externalDeps": 0
       },
       "runtime": {
@@ -405,8 +405,8 @@
       "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 5.2,
-        "gzipKb": 2.3,
+        "minKb": 6,
+        "gzipKb": 2.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -462,7 +462,7 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 8.3,
+        "minKb": 8.5,
         "gzipKb": 3.7,
         "externalDeps": 0
       },
@@ -588,7 +588,7 @@
       "tier": "sub-us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 3.4,
+        "minKb": 3.5,
         "gzipKb": 1.7,
         "externalDeps": 0
       },
@@ -602,7 +602,7 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 6.8,
+        "minKb": 6.9,
         "gzipKb": 2.7,
         "externalDeps": 1,
         "peerSdks": ["@polar-sh/sdk"]
@@ -747,8 +747,8 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 6.6,
-        "gzipKb": 2.6,
+        "minKb": 6.7,
+        "gzipKb": 2.7,
         "externalDeps": 1,
         "peerSdks": ["@supabase/supabase-js"]
       },
@@ -835,8 +835,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 7.2,
-        "gzipKb": 2.8,
+        "minKb": 7.3,
+        "gzipKb": 2.9,
         "externalDeps": 0
       },
       "runtime": {

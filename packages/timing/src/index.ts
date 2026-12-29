@@ -86,6 +86,9 @@ function escapeDesc(desc: string): string {
     .replace(/"/g, '\\"')
 }
 
+const nowNs: () => number =
+  typeof Bun !== "undefined" ? Bun.nanoseconds : () => performance.now() * 1_000_000
+
 class TimingRecorder implements ServerTiming {
   readonly #names: string[] = []
   readonly #durations: number[] = []
@@ -96,12 +99,12 @@ class TimingRecorder implements ServerTiming {
 
   constructor(precision: number) {
     this.#precision = precision
-    this.#startedNs = Bun.nanoseconds()
+    this.#startedNs = nowNs()
   }
 
   start(name: string, description?: string): void {
     this.#active.set(name, {
-      startNs: Bun.nanoseconds(),
+      startNs: nowNs(),
       ...(description !== undefined && { desc: description }),
     })
   }
@@ -110,7 +113,7 @@ class TimingRecorder implements ServerTiming {
     const entry = this.#active.get(name)
     if (entry === undefined) return 0
     this.#active.delete(name)
-    const durMs = (Bun.nanoseconds() - entry.startNs) / NS_PER_MS
+    const durMs = (nowNs() - entry.startNs) / NS_PER_MS
     this.#names.push(name)
     this.#durations.push(durMs)
     this.#descs.push(entry.desc)
@@ -124,10 +127,10 @@ class TimingRecorder implements ServerTiming {
   }
 
   measure<T>(name: string, fn: () => T, description?: string): T {
-    const startNs = Bun.nanoseconds()
+    const startNs = nowNs()
     const record = (): void => {
       this.#names.push(name)
-      this.#durations.push((Bun.nanoseconds() - startNs) / NS_PER_MS)
+      this.#durations.push((nowNs() - startNs) / NS_PER_MS)
       this.#descs.push(description)
     }
     try {
@@ -162,7 +165,7 @@ class TimingRecorder implements ServerTiming {
       parts.push(desc ? `${tok};dur=${dur};desc="${escapeDesc(desc)}"` : `${tok};dur=${dur}`)
     }
     if (totalName !== undefined) {
-      const totalMs = ((Bun.nanoseconds() - this.#startedNs) / NS_PER_MS).toFixed(p)
+      const totalMs = ((nowNs() - this.#startedNs) / NS_PER_MS).toFixed(p)
       const tok = sanitizeToken(totalName)
       parts.push(
         totalDescription
