@@ -35,7 +35,7 @@ export function homeJsonLd() {
         url: SITE_URL,
         codeRepository: REPO_URL,
         programmingLanguage: "TypeScript",
-        runtimePlatform: "Bun",
+        runtimePlatform: ["Bun", "Node.js", "Cloudflare Workers"],
         license: "https://opensource.org/license/mit",
         author: { "@id": AUTHOR_ID },
         sameAs: [REPO_URL, "https://www.npmjs.com/package/create-hyper"],

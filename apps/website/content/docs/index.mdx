@@ -1,12 +1,12 @@
 ---
 title: Introduction
 seoTitle: Introduction to the Hyper API Framework
-description: A Bun-native TypeScript framework. Add only the components you need, customize the source, and compile your API to a native binary.
+description: Built on Web Standards, tuned for native speed on Bun, Node.js, and Cloudflare Workers. Add only what you need, copied straight into your repo.
 ---
 
-Hyper is an open-source TypeScript framework for building APIs on [Bun](https://bun.sh). Use `hyper add` to copy the components you need into `src/hyper/` as TypeScript files you can read, edit, and commit.
+Hyper is an open-source TypeScript API framework built on Web Standards with native platform drivers for [Bun](https://bun.sh), [Node.js](https://nodejs.org), and [Cloudflare Workers](https://workers.cloudflare.com). Use `hyper add` to copy the components you need into `src/hyper/` as TypeScript files you can read, edit, and commit.
 
-Hyper compiles routes directly to Bun's native HTTP router. From the same route definitions, you can generate typed clients and OpenAPI specs, and expose selected routes as MCP tools for AI agents.
+Hyper compiles routes onto each platform's fastest path (`Bun.serve({ routes })`, lazy `node:http`, and zero-`nodejs_compat` `workerd`). From the same route definitions, you can generate typed clients and OpenAPI specs, and expose selected routes as MCP tools for AI agents.
 
 <AgentOnly>
 <AgentToolSetup />
@@ -36,7 +36,7 @@ export default new Hyper()
 
 ## Architecture
 
-- **Native Bun routing** — Static and dynamic routes mount onto `Bun.serve({ routes })` instead of running a JavaScript regex trie per request.
+- **Native speed per platform** — One Web Standards `app.fetch(Request) => Response` core backed by conditional platform drivers: `Bun.serve({ routes })` on Bun, zero-monkey-patch lazy `node:http` on Node.js, and zero-`nodejs_compat` pure Web Standards on Cloudflare Workers (`workerd`).
 - **Zero-allocation response templates** — Built-in response helpers (`ok`, `created`, `noContent`, `text`, `html`) reuse prebaked native `Headers` instances.
 - **Standard Schema native** — Pass any [Standard Schema v1](https://standardschema.dev) validator (`valibot`, `zod`, `arktype`) for `params`, `query`, `body`, and `headers`.
 - **Single source of truth** — Declared routes project into typed RPC clients, OpenAPI 3.1 specs, `/llms.txt`, and opt-in MCP tools without maintaining duplicate definitions.
@@ -44,14 +44,14 @@ export default new Hyper()
 
 ## Requirements
 
-- **Bun 1.5+** (recommended for AOT single-file builds, native `Bun.serve({ routes })`, and `reusePort`).
+- **Bun 1.5+**, **Node.js 22+**, or **Cloudflare Workers** (or any WinterCG Fetch runtime such as Deno via `app.fetch`).
 - **TypeScript 5.8+** with `strict: true`.
 
 ## Common questions
 
 ### Does Hyper run on Node.js, Deno, or Cloudflare Workers?
 
-Not right now. Hyper is intentionally focused on Bun so it can lean directly on `Bun.serve({ routes })`, `bun:sqlite`, `Bun.redis`, and AOT builds without cross-runtime shims. A standard runtime adapter interface is planned once the Bun-native core settles. Until then, see [Comparison](/docs/comparison) if you need multi-runtime support today.
+Yes. `@hyper/core` runs on Web Standards with dedicated native drivers for Bun (`@hyper/core/bun`), Node.js (`@hyper/core/node`), and Cloudflare Workers (`@hyper/core/cloudflare`, with no `nodejs_compat` required). Any other Fetch runtime such as Deno can serve `app.fetch` directly. See [Hosting](/docs/hosting) for setup examples per platform.
 
 ### Is Hyper an npm package?
 

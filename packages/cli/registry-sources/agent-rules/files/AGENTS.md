@@ -2,7 +2,7 @@
 
 Guidance for AI coding agents working in this repository.
 
-This project uses [Hyper](https://hyperjs.ai), a Bun-first TypeScript API framework. Framework components live directly in this repository under `src/hyper/<component>/` and are managed with the `hyper` CLI.
+This project uses [Hyper](https://hyperjs.ai), a TypeScript API framework built on Web Standards with native speed on Bun, Node.js, and Cloudflare Workers. Framework components live directly in this repository under `src/hyper/<component>/` and are managed with the `hyper` CLI.
 
 ## Quick orientation
 
