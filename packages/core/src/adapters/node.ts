@@ -399,8 +399,21 @@ export async function serveNode(
   const url = `${isTls ? "https" : "http"}://${formattedHost}:${boundPort}`
 
   let closePromise: Promise<void> | null = null
+  const registerSignals = opts.shutdownSignals !== false
+  const onSignal = (): void => {
+    void close(true, drainTimeoutMs)
+  }
+  const detachSignals = (): void => {
+    if (registerSignals) {
+      process.off("SIGTERM", onSignal)
+      process.off("SIGINT", onSignal)
+    }
+    opts.signal?.removeEventListener("abort", onSignal)
+  }
+
   const close = (drain = true, drainLimitMs = drainTimeoutMs): Promise<void> => {
     if (closePromise !== null) return closePromise
+    const deadline = drain && drainLimitMs > 0 ? Date.now() + drainLimitMs : undefined
     closePromise = (async () => {
       detachSignals()
       const closeServer = new Promise<void>((resolve) => {
@@ -430,15 +443,12 @@ export async function serveNode(
       } else {
         await closeServer
       }
-      await disposeApp(resolved, drain, drainLimitMs)
+      const remaining = deadline !== undefined ? Math.max(0, deadline - Date.now()) : drainLimitMs
+      await disposeApp(resolved, drain, remaining)
     })()
     return closePromise
   }
 
-  const onSignal = (): void => {
-    void close(true, drainTimeoutMs)
-  }
-  const registerSignals = opts.shutdownSignals !== false
   if (registerSignals) {
     process.once("SIGTERM", onSignal)
     process.once("SIGINT", onSignal)
@@ -446,13 +456,6 @@ export async function serveNode(
   if (opts.signal) {
     if (opts.signal.aborted) void close(true, drainTimeoutMs)
     else opts.signal.addEventListener("abort", onSignal, { once: true })
-  }
-  const detachSignals = (): void => {
-    if (registerSignals) {
-      process.off("SIGTERM", onSignal)
-      process.off("SIGINT", onSignal)
-    }
-    opts.signal?.removeEventListener("abort", onSignal)
   }
 
   return {

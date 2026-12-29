@@ -49,6 +49,7 @@ import {
   bootPlugins,
   compileHooks,
   disposePlugins,
+  isBootlessPlugin,
   noopAsync,
 } from "./plugins.ts"
 import { EMPTY_PARAMS, Router, lastRouterMissSawOtherMethod } from "./router.ts"
@@ -222,6 +223,7 @@ export function app(config: AppConfig = {}): HyperApp {
   const startBoot = (req?: Request): BootedState | Promise<BootedState> => {
     if (bootedCache !== null) return bootedCache
     if (bootedPromise !== null) return bootedPromise
+    if (disposePromise !== null) throw new Error("HyperApp has already been disposed.")
     const res = bootPlugins(plugins, instance, req)
     if (isThenable<BootedState>(res)) {
       return (bootedPromise = res.then(commitBoot, (err) => {
@@ -381,23 +383,55 @@ export function app(config: AppConfig = {}): HyperApp {
       : matchAndDispatch(req, rawUrl, https, b, socketFramed)
   }
 
+  const runWrapRequest = (
+    wrap: NonNullable<BootedState["wrapRequest"]>,
+    req: Request,
+    https: boolean,
+    fn: () => Response | Promise<Response>,
+    routeHeaders?: Record<string, string> | null,
+  ): Response | Promise<Response> => {
+    try {
+      const out = wrap(req, fn)
+      return isThenable<Response>(out)
+        ? out.then(undefined, (e) =>
+            handleErrorSync(e, https, rt, false, req, undefined, routeHeaders),
+          )
+        : out
+    } catch (e) {
+      return handleErrorSync(e, https, rt, false, req, undefined, routeHeaders)
+    }
+  }
+
   const dispatchWithHooks = (
     b: BootedState,
     req: Request,
     rawUrl: string,
     https: boolean,
     socketFramed: boolean,
-  ): Response | Promise<Response> => {
-    if (b.wrapRequest === undefined) return routeRequest(b, req, rawUrl, https, socketFramed)
-    try {
-      const out = b.wrapRequest(req, () => routeRequest(b, req, rawUrl, https, socketFramed))
-      return isThenable<Response>(out)
-        ? out.then(undefined, (e) => handleErrorSync(e, https, rt, false, req))
-        : out
-    } catch (e) {
-      return handleErrorSync(e, https, rt, false, req)
-    }
-  }
+  ): Response | Promise<Response> =>
+    b.wrapRequest === undefined
+      ? routeRequest(b, req, rawUrl, https, socketFramed)
+      : runWrapRequest(b.wrapRequest, req, https, () =>
+          routeRequest(b, req, rawUrl, https, socketFramed),
+        )
+
+  const dispatchBun = (
+    cr: PreparedRoute,
+    params: Record<string, string>,
+    req: Request,
+    https: boolean,
+    booted: BootedState,
+    socketFramed = false,
+  ): Response | Promise<Response> =>
+    booted.wrapRequest === undefined
+      ? dispatch(cr, params, req, https, booted, socketFramed)
+      : runWrapRequest(
+          booted.wrapRequest,
+          req,
+          https,
+          () => dispatch(cr, params, req, https, booted, socketFramed),
+          cr.headers,
+        )
 
   const handleFetch = (req: Request, server?: unknown): Response | Promise<Response> => {
     let socketFramed = false
@@ -434,7 +468,13 @@ export function app(config: AppConfig = {}): HyperApp {
     const isBooted = bootedCache !== null
     if (cachedRoutes === null || (isBooted && !cachedRoutesBooted)) {
       cachedRoutesBooted = isBooted
-      const routes = buildBunRoutes(preparedRoutes, rt, () => bootedCache, bootForRequest, dispatch)
+      const routes = buildBunRoutes(
+        preparedRoutes,
+        rt,
+        () => bootedCache,
+        bootForRequest,
+        dispatchBun,
+      )
       if (allPages.length > 0) {
         if (pageRuntime) {
           pageRuntime.mountPagesOnBunRoutes(
@@ -464,8 +504,8 @@ export function app(config: AppConfig = {}): HyperApp {
         if (booted !== null) {
           await disposePlugins(plugins)
           await booted.disposeContext?.()
-        } else if (bootedPromise === null && hasDispose) {
-          await disposePlugins(plugins.filter((p) => !p.loadEnv && !p.context && !p.build))
+        } else if (hasDispose) {
+          await disposePlugins(plugins.filter(isBootlessPlugin))
         }
       }
     })()

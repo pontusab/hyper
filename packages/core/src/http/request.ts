@@ -131,6 +131,17 @@ export function formDataToObject(
   return collectFormEntries(fd, opts)
 }
 
+function cancelStreamBestEffort(
+  target: { cancel(reason?: unknown): Promise<void> },
+  reason?: unknown,
+): void {
+  try {
+    void target.cancel(reason).catch(() => {})
+  } catch {
+    // Best-effort abort: never let a throwing upstream cancel mask 413 or hang callers.
+  }
+}
+
 async function readBytesCapped(
   req: Request,
   max: number,
@@ -149,6 +160,7 @@ async function readBytesCapped(
   let chunks: Uint8Array[] | null = null
   let total = 0
   const reader = req.body.getReader()
+  let cancelled = false
   try {
     while (true) {
       const { done, value } = await reader.read()
@@ -156,7 +168,8 @@ async function readBytesCapped(
       if (!value) continue
       total += value.byteLength
       if (total > max) {
-        void reader.cancel().catch(() => {})
+        cancelled = true
+        cancelStreamBestEffort(reader)
         throw payloadTooLarge(total, max)
       }
       if (first === null) {
@@ -168,7 +181,13 @@ async function readBytesCapped(
       }
     }
   } finally {
-    reader.releaseLock?.()
+    if (!cancelled) {
+      try {
+        reader.releaseLock?.()
+      } catch {
+        // Ignore if the runtime already released or errored the reader.
+      }
+    }
   }
   if (first === null) return new Uint8Array(0)
   if (chunks === null) return first as Uint8Array<ArrayBuffer>
@@ -294,30 +313,39 @@ export function limitBody(
 ): ReadableStream<Uint8Array> {
   let reader: ReadableStreamDefaultReader<Uint8Array> | null = null
   let total = 0
+  let cancelled = false
   return new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         reader ??= body.getReader()
-        const { done, value } = await reader.read()
-        if (done) {
-          controller.close()
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) {
+            try {
+              reader.releaseLock()
+            } catch {
+              // Ignore if the stream already closed or released the lock.
+            }
+            controller.close()
+            return
+          }
+          if (value === undefined || value.byteLength === 0) continue
+          total += value.byteLength
+          if (total > maxBytes) {
+            const err = payloadTooLarge(total, maxBytes)
+            cancelled = true
+            cancelStreamBestEffort(reader, err)
+            controller.error(err)
+            return
+          }
+          controller.enqueue(value)
           return
         }
-        total += value.byteLength
-        if (total > maxBytes) {
-          const err = payloadTooLarge(total, maxBytes)
-          await reader.cancel(err).catch(() => {})
-          controller.error(err)
-          return
-        }
-        controller.enqueue(value)
       },
-      async cancel(reason) {
-        if (reader !== null) {
-          await reader.cancel(reason).catch(() => {})
-        } else {
-          await body.cancel(reason).catch(() => {})
-        }
+      cancel(reason) {
+        if (cancelled) return
+        cancelled = true
+        cancelStreamBestEffort(reader ?? body, reason)
       },
     },
     { highWaterMark: 0 },

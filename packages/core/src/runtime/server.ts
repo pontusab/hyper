@@ -199,17 +199,16 @@ export function launchServer(args: LaunchServerArgs): void {
   if (startup === "strict" && controller !== undefined && !controller.isReady()) {
     const bootResult = controller.boot()
     if (isThenable(bootResult)) {
-      bootResult.then(
-        () => {
+      Promise.resolve(bootResult)
+        .then(() => {
           if (isActive()) onServer(startServer(owner, built, defaults, opts))
-        },
-        async (err) => {
+        })
+        .catch(async (err) => {
           if (!isActive()) return
           console.error("hyper: startup failed", err)
           await built.dispose().catch(() => {})
           process.exit(1)
-        },
-      )
+        })
       return
     }
   }

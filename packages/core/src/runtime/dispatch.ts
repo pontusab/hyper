@@ -633,6 +633,7 @@ export function dispatchLifecycle(
     if (derives.length > 0 || hooks.hasLifecycle || hasContextOverrides()) {
       const rec: Record<string, unknown> = booted.hasStaticCtx ? { ...booted.staticCtx } : {}
       const dCtx = overlayRequestContext(toAppContext(rec), req)
+      ctx = dCtx
       if (derives.length > 0) {
         const deriveArgs = {
           ctx: dCtx,
@@ -643,6 +644,7 @@ export function dispatchLifecycle(
           const added = derives[i]!(deriveArgs)
           if (isThenable<object>(added)) {
             return (async () => {
+              let resolved: AppContext
               try {
                 const first = await added
                 if (first && typeof first === "object") Object.assign(rec, first)
@@ -650,11 +652,11 @@ export function dispatchLifecycle(
                   const next = await derives[j]!(deriveArgs)
                   if (next && typeof next === "object") Object.assign(rec, next)
                 }
-                const resolved = hasContextOverrides() ? applyCtxOverride(rec, req) : dCtx
-                return runBeforeAndBody(rt, cr, params, req, https, booted, resolved, socketFramed)
+                resolved = hasContextOverrides() ? applyCtxOverride(rec, req) : dCtx
               } catch (e) {
-                return failLifecycle(rt, cr, req, https, booted, undefined, e)
+                return failLifecycle(rt, cr, req, https, booted, dCtx, e)
               }
+              return runBeforeAndBody(rt, cr, params, req, https, booted, resolved, socketFramed)
             })()
           }
           if (added && typeof added === "object") Object.assign(rec, added)
@@ -663,7 +665,7 @@ export function dispatchLifecycle(
       ctx = hasContextOverrides() ? applyCtxOverride(rec, req) : dCtx
     }
   } catch (e) {
-    return failLifecycle(rt, cr, req, https, booted, undefined, e)
+    return failLifecycle(rt, cr, req, https, booted, ctx, e)
   }
   return runBeforeAndBody(rt, cr, params, req, https, booted, ctx, socketFramed)
 }

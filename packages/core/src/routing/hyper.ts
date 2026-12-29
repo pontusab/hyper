@@ -97,7 +97,7 @@ import type {
 
 export type { MountHandler, MountOptions, PathParams, RouteDef, RouteMap, WsRouteDef }
 
-export const VERSION: string = "1.7.5"
+export const VERSION: string = "1.7.6"
 
 export interface HyperOptions<Prefix extends string = string> {
   /** Mount all routes registered on this instance under this prefix. */
@@ -989,6 +989,9 @@ export class Hyper<
   declare stop?: (drain?: boolean) => Promise<void>
 
   listen(portOrOpts?: number | ListenOptions): this & { stop(drain?: boolean): Promise<void> } {
+    if (this.#server !== undefined) {
+      throw new Error("Hyper.listen: server is already listening; call close() first.")
+    }
     const built = this.build()
     if (readEnv("HYPER_SKIP_LISTEN")) {
       return this as this & { stop(drain?: boolean): Promise<void> }
@@ -1018,6 +1021,8 @@ export class Hyper<
     const built = this.#built
     delete this.stop
     this.#server = undefined
+    this.#built = undefined
+    this.#builtFetch = undefined
     const deadline = drain && drainLimitMs !== undefined ? Date.now() + drainLimitMs : undefined
     const run = async (): Promise<void> => {
       await stopServer(this, s, drain, drainLimitMs)
