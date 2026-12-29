@@ -3,8 +3,9 @@
 import { animate, motion, useReducedMotion } from "motion/react"
 import { useEffect, useMemo, useRef, useState } from "react"
 import data from "@/lib/benchmark-data.json"
+import reactData from "@/lib/react-benchmark-data.json"
 
-type Suite = "plaintext" | "json" | "realWorld" | "memory" | "bundle"
+type Suite = "plaintext" | "json" | "realWorld" | "reactSsr" | "memory" | "bundle"
 type Phase = "idle" | "enter" | "ready"
 
 interface Entry {
@@ -16,6 +17,7 @@ interface Entry {
   readonly paramsQueryRps: number
   readonly jsonPostRps: number
   readonly realWorldRps: number
+  readonly reactStreamRps: number | null
   readonly memoryMb: number
   readonly bundleKb: number | null
 }
@@ -59,6 +61,15 @@ const SUITES: readonly SuiteMeta[] = [
     valueOf: (e) => e.realWorldRps,
   },
   {
+    id: "reactSsr",
+    label: "React SSR",
+    heading: "React 19 streaming SSR.",
+    unit: "req/s",
+    decimals: 0,
+    direction: "higher",
+    valueOf: (e) => e.reactStreamRps,
+  },
+  {
     id: "memory",
     label: "Memory",
     heading: "Tiny memory footprint.",
@@ -78,7 +89,15 @@ const SUITES: readonly SuiteMeta[] = [
   },
 ]
 
-const RESULTS: readonly Entry[] = data.results
+const REACT_STREAM_BY_ID = new Map<string, number>(
+  reactData.results.map((r) => [r.id === "hyper" ? "hyper-aot" : r.id, r.streamingSsr.rps]),
+)
+const REACT_HTML_BYTES = reactData.results[0]?.streamingSsr.bytes ?? 0
+
+const RESULTS: readonly Entry[] = data.results.map((r) => ({
+  ...r,
+  reactStreamRps: REACT_STREAM_BY_ID.get(r.id) ?? null,
+}))
 const EASE = [0.16, 1, 0.3, 1] as const
 const ENTER_MS = 1180
 
@@ -464,9 +483,20 @@ export function Benchmark() {
       </div>
 
       <p className="mt-8 text-center font-mono text-[11px] text-zinc-600">
-        {data.cpuModel} · Bun {data.bunVersion} · Node {data.nodeVersion} · {data.serverWorkers}{" "}
-        worker · {data.connections} conns · {data.trials} trials × {data.durationMs / 1000}s · Plain
-        text 16× pipelined
+        {suite === "reactSsr" ? (
+          <>
+            {reactData.hardware} · React {reactData.reactVersion} · Bun {reactData.bunVersion} ·
+            Node {reactData.nodeVersion} · {reactData.methodology.connections} conns ·{" "}
+            {reactData.methodology.trials} trials × {reactData.methodology.durationMs / 1000}s ·
+            Streaming SSR ({REACT_HTML_BYTES.toLocaleString("en-US")} B HTML)
+          </>
+        ) : (
+          <>
+            {data.cpuModel} · Bun {data.bunVersion} · Node {data.nodeVersion} · {data.serverWorkers}{" "}
+            worker · {data.connections} conns · {data.trials} trials × {data.durationMs / 1000}s ·
+            Plain text 16× pipelined
+          </>
+        )}
       </p>
     </section>
   )

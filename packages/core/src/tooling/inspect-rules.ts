@@ -322,7 +322,7 @@ export function analyzeAppFindings(profile: AppPerfProfile): readonly AppPerfFin
         currentTier: r.tier,
         targetTier: target,
         estimatedGain: `Upgrades ${r.tier} -> ${target} (0 RequestContext allocations/req)`,
-        why: "`classifyHandler()` only skips `RequestContext` allocation for flat arrow destructuring of pure keys (`params`, `query`, `body`) — nested destructuring, `(c) => c.params`, defaults, and `function` expressions fall back to full context allocation.",
+        why: "`classifyHandler()` only skips `RequestContext` allocation for flat arrow destructuring of pure keys (`params`, `query`, `body`, `req`) — nested destructuring, `(c) => c.params`, defaults, and `function` expressions fall back to full context allocation.",
         fix: `Use a flat arrow parameter list (${suggested}) => ... without nested destructuring or defaults.`,
         before:
           r.signals.pureReason === "nested-destructure"

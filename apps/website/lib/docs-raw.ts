@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises"
 import { join } from "node:path"
-import { benchmarkMarkdown } from "./benchmark-table"
+import { benchmarkMarkdown, reactBenchmarkMarkdown } from "./benchmark-table"
 import { DOCS_NAV, type DocNavItem, FLAT_DOCS, normalizeSlug } from "./docs"
 import { DESCRIPTION, HOME_HEADLINE, SITE_URL } from "./site"
 
@@ -69,6 +69,7 @@ function mdxToCleanMarkdown(source: string, heading?: string): string {
       ].join("\n"),
     )
     .replace(/<BenchmarkTable\s*\/>/g, () => benchmarkMarkdown())
+    .replace(/<ReactBenchmarkTable\s*\/>/g, () => reactBenchmarkMarkdown())
     // Unwrap <HumanOnly> and <AgentOnly> tags cleanly.
     .replace(/<\/?(?:HumanOnly|AgentOnly)>/g, "")
     // Convert <Callout title="..." ...>...</Callout> into a Markdown blockquote.

@@ -15,6 +15,8 @@ export const HANDLER_PARAMS = 1
 export const HANDLER_QUERY = 2
 /** Handler destructures `body` from its sole parameter. */
 export const HANDLER_BODY = 4
+/** Handler destructures `req` from its sole parameter. */
+export const HANDLER_REQ = 8
 
 export type HandlerShapeMask = number
 
@@ -23,19 +25,20 @@ export interface PureHandlerInput {
   params?: Record<string, string>
   query?: unknown
   body?: unknown
+  req?: Request
 }
 
 const ZERO_ARG_RE = /^(?:async\s*)?\(\s*\)\s*=>/
 const DESTRUCTURED_RE = /^(?:async\s*)?\(\s*\{([^{}()[\]='"`/\\]+)\}\s*\)\s*=>/
-const PROP_BINDING_RE = /^(params|query|body)(?:\s*:\s*[$A-Z_a-z][$0-9A-Z_a-z]*)?$/
+const PROP_BINDING_RE = /^(params|query|body|req)(?:\s*:\s*[$A-Z_a-z][$0-9A-Z_a-z]*)?$/
 
 /**
  * Classify an arrow handler's parameter list into a bitmask of pure input keys
- * (`params`, `query`, `body`), `HANDLER_ZERO_ARG`, or `HANDLER_FULL`.
+ * (`params`, `query`, `body`, `req`), `HANDLER_ZERO_ARG`, or `HANDLER_FULL`.
  *
  * Strictly conservative: rejects regular `function` expressions (which can inspect
  * `arguments`/`this`), bound functions, default values, rest patterns, nested destructuring,
- * computed keys, comments, empty `{}` destructuring, and any key outside `params|query|body`.
+ * computed keys, comments, empty `{}` destructuring, and any key outside `params|query|body|req`.
  */
 export function classifyHandler(fn: RouteHandler): HandlerShapeMask {
   if (fn.prototype !== undefined || fn.length > 1) return HANDLER_FULL
@@ -57,7 +60,14 @@ export function classifyHandler(fn: RouteHandler): HandlerShapeMask {
     const binding = PROP_BINDING_RE.exec(part)
     if (binding === null) return HANDLER_FULL
     const prop = binding[1]!
-    mask |= prop === "params" ? HANDLER_PARAMS : prop === "query" ? HANDLER_QUERY : HANDLER_BODY
+    mask |=
+      prop === "params"
+        ? HANDLER_PARAMS
+        : prop === "query"
+          ? HANDLER_QUERY
+          : prop === "body"
+            ? HANDLER_BODY
+            : HANDLER_REQ
   }
   return mask === 0 ? HANDLER_FULL : mask
 }

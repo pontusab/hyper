@@ -12,6 +12,7 @@ import {
   HANDLER_FULL,
   HANDLER_PARAMS,
   HANDLER_QUERY,
+  HANDLER_REQ,
   HANDLER_ZERO_ARG,
   classifyHandler,
 } from "../runtime/handler-shape.ts"
@@ -26,6 +27,13 @@ describe("classifyHandler", () => {
     expect(classifyHandler(asHandler(({ params }: any) => params))).toBe(HANDLER_PARAMS)
     expect(classifyHandler(asHandler(({ query }: any) => query))).toBe(HANDLER_QUERY)
     expect(classifyHandler(asHandler(({ body }: any) => body))).toBe(HANDLER_BODY)
+    expect(classifyHandler(asHandler(({ req }: any) => req))).toBe(HANDLER_REQ)
+    expect(classifyHandler(asHandler(({ params, req }: any) => [params, req]))).toBe(
+      HANDLER_PARAMS | HANDLER_REQ,
+    )
+    expect(classifyHandler(asHandler(({ params, query, req }: any) => [params, query, req]))).toBe(
+      HANDLER_PARAMS | HANDLER_QUERY | HANDLER_REQ,
+    )
     expect(classifyHandler(asHandler(({ params, query }: any) => [params, query]))).toBe(
       HANDLER_PARAMS | HANDLER_QUERY,
     )
@@ -49,8 +57,6 @@ describe("classifyHandler", () => {
     // Full context identifier
     expect(classifyHandler(asHandler((c: any) => c.params))).toBe(HANDLER_FULL)
     // Non-pure context fields
-    expect(classifyHandler(asHandler(({ req }: any) => req))).toBe(HANDLER_FULL)
-    expect(classifyHandler(asHandler(({ params, req }: any) => [params, req]))).toBe(HANDLER_FULL)
     expect(classifyHandler(asHandler(({ params, ctx }: any) => [params, ctx]))).toBe(HANDLER_FULL)
     expect(classifyHandler(asHandler(({ params, defer }: any) => [params, defer]))).toBe(
       HANDLER_FULL,
@@ -262,16 +268,79 @@ describe("pure-input Bun.serve native fast path parity", () => {
   })
 
   test("preserves strict security behavior (headers off + server header stripping)", async () => {
-    const h = new Hyper({ security: { ...STRICT_SECURITY, headers: false } }).get(
-      "/bare/:id",
-      ({ params }) => new Response(params.id, { headers: { server: "should-be-stripped" } }),
-    )
-    const server = serve(h.build(), { port: 0 })
+    const h = new Hyper({ security: { ...STRICT_SECURITY, headers: false } })
+      .get(
+        "/bare/:id",
+        ({ params }) => new Response(params.id, { headers: { server: "should-be-stripped" } }),
+      )
+      .get("/pure-req/:id", ({ params, query, req }) => ({
+        id: params.id,
+        tab: query.tab ?? null,
+        method: req.method,
+        hasSignal: req.signal instanceof AbortSignal,
+        header: req.headers.get("x-test"),
+      }))
+      .get("/async-pure/:id", async ({ params, query, req }) => {
+        if (params.id === "hyper-err") {
+          throw new HyperError({ status: 422, code: "bad_item", message: "invalid item" })
+        }
+        if (params.id === "boom") {
+          throw new Error("secret-async-password")
+        }
+        if (params.id === "res") {
+          return new Response(`ok:${query.tab ?? "none"}:${req.method}`, {
+            headers: { "content-type": "text/plain", server: "leaked" },
+          })
+        }
+        return { id: params.id, tab: query.tab ?? null, method: req.method }
+      })
+    const built = h.build()
+    const server = serve(built, { port: 0 })
     try {
       const res = await fetch(`http://127.0.0.1:${server.port}/bare/123`)
       expect(res.status).toBe(200)
       expect(await res.text()).toBe("123")
       expect(res.headers.get("server")).toBeNull()
+
+      const liveReq = await fetch(`http://127.0.0.1:${server.port}/pure-req/42?tab=overview`, {
+        headers: { "x-test": "hello" },
+      })
+      const fetchReq = await built.fetch(
+        new Request("http://127.0.0.1/pure-req/42?tab=overview", {
+          headers: { "x-test": "hello" },
+        }),
+      )
+      expect(await liveReq.json()).toEqual({
+        id: "42",
+        tab: "overview",
+        method: "GET",
+        hasSignal: true,
+        header: "hello",
+      })
+      expect(await fetchReq.json()).toEqual({
+        id: "42",
+        tab: "overview",
+        method: "GET",
+        hasSignal: true,
+        header: "hello",
+      })
+
+      // Async pure fast path parity: Response (+ server header stripping), JSON, HyperError, and redacted Error
+      for (const path of [
+        "/async-pure/res?tab=stream",
+        "/async-pure/99?tab=json",
+        "/async-pure/hyper-err",
+        "/async-pure/boom",
+      ]) {
+        const live = await fetch(`http://127.0.0.1:${server.port}${path}`)
+        const direct = await built.fetch(new Request(`http://127.0.0.1${path}`))
+        expect(live.status).toBe(direct.status)
+        expect(live.headers.get("server")).toBeNull()
+        const liveText = await live.text()
+        const directText = await direct.text()
+        expect(liveText).toBe(directText)
+        expect(liveText).not.toContain("secret-async-password")
+      }
     } finally {
       await server.stop(true)
     }

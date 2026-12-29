@@ -12,7 +12,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- **`@hyper/react` (`1.0.1`):** eliminated per-request `Headers` allocation, full-markup `.toLowerCase()` copying in `renderHtml()`, and redundant `AbortController` wrapping in `renderStream()` (+20% Static SSR throughput).
+- **`@hyper/core` (`1.7.1`):** extended the zero-`RequestContext` pure-input fast path in `classifyHandler()` / `bun-routes.ts` to support `req` (`HANDLER_REQ`) alongside `params`, `query`, and `body`, and pre-compiled sync/async response finalizers (`finishSync` / `onAsyncErr`) so async pure routes (such as `renderStream(..., { signal: req.signal })`) avoid per-request `RequestContext` and `.then()` closure allocations.
+- **`@hyper/react` (`1.0.1`):** lazily prebaked `Headers` and `ResponseInit` for `renderHtml()` / `renderStream()`, eliminated full-markup `.toLowerCase()` copying in `renderHtml()`, and added a zero-spread fast path for default / `{ signal }` calls in `renderStream()` (+20% Static SSR throughput).
 
 ## [1.7.0] - 2026-12-29
 

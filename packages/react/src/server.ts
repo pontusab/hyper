@@ -7,10 +7,22 @@ import type { ReactElement } from "react"
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server"
 
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8"
-const DEFAULT_HTML_HEADERS: Readonly<Record<string, string>> = {
-  "content-type": HTML_CONTENT_TYPE,
+
+let prebakedHtmlHeaders: Headers | null = null
+let prebakedHtml200: ResponseInit | null = null
+
+function getHtmlHeaders(): Headers {
+  return (prebakedHtmlHeaders ??= new Headers({ "content-type": HTML_CONTENT_TYPE }))
 }
-const DEFAULT_HTML_INIT: ResponseInit = { status: 200, headers: DEFAULT_HTML_HEADERS }
+
+function getHtml200Init(): ResponseInit {
+  return (prebakedHtml200 ??= { headers: getHtmlHeaders() })
+}
+
+function defaultLogStreamError(err: unknown): void {
+  console.error("hyper/react: renderStream error", err)
+}
+
 const SAFE_HTML_ID_RE = /^[A-Za-z_][A-Za-z0-9_:-]*$/
 const SAFE_NONCE_RE = /^[A-Za-z0-9+/=_-]+$/
 const UNSAFE_JSON_CHARS_RE = /[<>&\u2028\u2029]/g
@@ -59,12 +71,34 @@ export interface RenderHtmlOptions {
   readonly doctype?: boolean
 }
 
-function buildHtmlHeaders(extra?: HeadersInit): HeadersInit {
-  if (extra === undefined) return DEFAULT_HTML_HEADERS
+function buildHtmlHeaders(extra?: HeadersInit): Headers {
+  if (extra === undefined) return getHtmlHeaders()
   const headers = new Headers(extra)
   headers.delete("server")
   if (!headers.has("content-type")) headers.set("content-type", HTML_CONTENT_TYPE)
   return headers
+}
+
+function handleDefaultShellFailure(err: unknown): Response {
+  defaultLogStreamError(err)
+  return new Response(DEFAULT_SHELL_ERROR_HTML, {
+    status: 500,
+    headers: getHtmlHeaders(),
+  })
+}
+
+function handleShellFailure(err: unknown, opts?: RenderStreamOptions): Response {
+  const onError = opts?.onError ?? defaultLogStreamError
+  onError(err)
+  if (opts?.onShellError !== undefined) {
+    const custom = opts.onShellError(err)
+    if (custom instanceof Response) return custom
+    return new Response(custom, { status: 500, headers: buildHtmlHeaders(opts.headers) })
+  }
+  return new Response(DEFAULT_SHELL_ERROR_HTML, {
+    status: 500,
+    headers: buildHtmlHeaders(opts?.headers),
+  })
 }
 
 /** Zero-allocation case-insensitive check for leading `<!doctype` after optional whitespace. */
@@ -92,75 +126,91 @@ function startsWithDoctype(markup: string): boolean {
  * Returns a plain `Response` so Hyper's `finalize()` applies configured `security.headers`,
  * CSP, and strips the `server` header automatically. Shell errors never leak stack traces.
  */
-export async function renderStream(
-  element: ReactElement,
-  opts: RenderStreamOptions = {},
-): Promise<Response> {
+export function renderStream(element: ReactElement, opts?: RenderStreamOptions): Promise<Response> {
+  // Fast path: no options or only `{ signal }` (the 99% route-handler case).
+  if (
+    opts === undefined ||
+    (opts.nonce === undefined &&
+      opts.status === undefined &&
+      opts.headers === undefined &&
+      opts.bootstrapScripts === undefined &&
+      opts.bootstrapModules === undefined &&
+      opts.bootstrapScriptContent === undefined &&
+      opts.identifierPrefix === undefined &&
+      opts.waitForAllReady !== true &&
+      opts.onError === undefined &&
+      opts.onShellError === undefined)
+  ) {
+    let didError = false
+    const onError = (err: unknown): void => {
+      didError = true
+      defaultLogStreamError(err)
+    }
+    const streamOpts = opts?.signal !== undefined ? { signal: opts.signal, onError } : { onError }
+    return renderToReadableStream(element, streamOpts).then(
+      (stream) =>
+        didError
+          ? new Response(stream, { status: 500, headers: getHtmlHeaders() })
+          : new Response(stream, getHtml200Init()),
+      handleDefaultShellFailure,
+    )
+  }
+
   if (opts.nonce !== undefined && !SAFE_NONCE_RE.test(opts.nonce)) {
-    throw new Error(
-      "@hyper/react: invalid CSP nonce. " +
-        "Why: nonces with quotes or whitespace can inject HTML attributes. " +
-        "Fix: pass a base64 / base64url / hex nonce token.",
+    return Promise.reject(
+      new Error(
+        "@hyper/react: invalid CSP nonce. " +
+          "Why: nonces with quotes or whitespace can inject HTML attributes. " +
+          "Fix: pass a base64 / base64url / hex nonce token.",
+      ),
     )
   }
 
   let didError = false
+  const userOnError = opts.onError
   const reportError = (err: unknown): void => {
     didError = true
-    if (opts.onError !== undefined) opts.onError(err)
-    else console.error("hyper/react: renderStream error", err)
+    if (userOnError !== undefined) userOnError(err)
+    else defaultLogStreamError(err)
   }
 
-  try {
-    const stream = await renderToReadableStream(element, {
-      ...(opts.signal !== undefined && { signal: opts.signal }),
-      onError: reportError,
-      ...(opts.bootstrapScripts !== undefined && {
-        bootstrapScripts: [...opts.bootstrapScripts],
-      }),
-      ...(opts.bootstrapModules !== undefined && {
-        bootstrapModules: [...opts.bootstrapModules],
-      }),
-      ...(opts.bootstrapScriptContent !== undefined && {
-        bootstrapScriptContent: opts.bootstrapScriptContent,
-      }),
-      ...(opts.nonce !== undefined && { nonce: opts.nonce }),
-      ...(opts.identifierPrefix !== undefined && { identifierPrefix: opts.identifierPrefix }),
-    })
-
-    if (opts.waitForAllReady === true) {
-      await stream.allReady
-    }
-
-    if (!didError && opts.status === undefined && opts.headers === undefined) {
-      return new Response(stream, DEFAULT_HTML_INIT)
-    }
-    const status = didError && opts.status === undefined ? 500 : (opts.status ?? 200)
-    return new Response(stream, { status, headers: buildHtmlHeaders(opts.headers) })
-  } catch (err) {
-    reportError(err)
-    if (opts.onShellError !== undefined) {
-      const custom = opts.onShellError(err)
-      if (custom instanceof Response) return custom
-      return new Response(custom, { status: 500, headers: buildHtmlHeaders(opts.headers) })
-    }
-    return new Response(DEFAULT_SHELL_ERROR_HTML, {
-      status: 500,
-      headers: buildHtmlHeaders(opts.headers),
-    })
+  const streamOpts: Parameters<typeof renderToReadableStream>[1] = { onError: reportError }
+  if (opts.signal !== undefined) streamOpts.signal = opts.signal
+  if (opts.bootstrapScripts !== undefined) streamOpts.bootstrapScripts = [...opts.bootstrapScripts]
+  if (opts.bootstrapModules !== undefined) streamOpts.bootstrapModules = [...opts.bootstrapModules]
+  if (opts.bootstrapScriptContent !== undefined) {
+    streamOpts.bootstrapScriptContent = opts.bootstrapScriptContent
   }
+  if (opts.nonce !== undefined) streamOpts.nonce = opts.nonce
+  if (opts.identifierPrefix !== undefined) streamOpts.identifierPrefix = opts.identifierPrefix
+
+  return renderToReadableStream(element, streamOpts).then(
+    async (stream) => {
+      if (opts.waitForAllReady === true) await stream.allReady
+      if (!didError && opts.status === undefined && opts.headers === undefined) {
+        return new Response(stream, getHtml200Init())
+      }
+      const status = didError && opts.status === undefined ? 500 : (opts.status ?? 200)
+      return new Response(stream, { status, headers: buildHtmlHeaders(opts.headers) })
+    },
+    (err: unknown) => handleShellFailure(err, opts),
+  )
 }
 
 /**
  * Render a React element to a static HTML `Response` via `renderToStaticMarkup`.
  * Useful for server-rendered pages, previews, and non-interactive HTML routes.
  */
-export function renderHtml(element: ReactElement, opts: RenderHtmlOptions = {}): Response {
+export function renderHtml(element: ReactElement, opts?: RenderHtmlOptions): Response {
   const markup = renderToStaticMarkup(element)
-  const needsDoctype = opts.doctype !== false && !startsWithDoctype(markup)
-  const body = needsDoctype ? `<!doctype html>${markup}` : markup
+  if (opts === undefined) {
+    const body = startsWithDoctype(markup) ? markup : `<!doctype html>${markup}`
+    return new Response(body, getHtml200Init())
+  }
+  const body =
+    opts.doctype !== false && !startsWithDoctype(markup) ? `<!doctype html>${markup}` : markup
   if (opts.status === undefined && opts.headers === undefined) {
-    return new Response(body, DEFAULT_HTML_INIT)
+    return new Response(body, getHtml200Init())
   }
   return new Response(body, {
     status: opts.status ?? 200,

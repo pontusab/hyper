@@ -82,31 +82,29 @@ function compileDirectHandler(
       const needQuery = (shape & HANDLER_QUERY) !== 0
       const call0 = fn as () => HandlerReturn | Promise<HandlerReturn>
       const callPure = fn as (input: PureHandlerInput) => HandlerReturn | Promise<HandlerReturn>
+      const fastAsync = cr.timeoutMs === 0 && rt.formatError === undefined
+      const finishSync = (v: HandlerReturn): Response | Promise<Response> => {
+        if (typeof v === "string") return useHeaders ? new Response(v, textInit) : new Response(v)
+        if (v !== null && typeof v === "object") {
+          if (isPlainJsonValue(v)) return useHeaders ? Response.json(v, jsonInit) : Response.json(v)
+          if (v instanceof Response && !useHeaders) return stripServerHeader(v)
+        }
+        return finishOutput(v, false, rt, cr)
+      }
+      const onAsyncErr = (e: unknown): Response => handleErrorSync(e, false, rt, false)
       return (req) => {
         try {
-          const out =
-            shape === HANDLER_ZERO_ARG
-              ? call0()
-              : callPure(
-                  needQuery
-                    ? {
-                        params: needParams
-                          ? ((req as BunReq).params ?? EMPTY_PARAMS)
-                          : EMPTY_PARAMS,
-                        query: parseQueryFromRawUrl(req.url),
-                      }
-                    : {
-                        params: needParams
-                          ? ((req as BunReq).params ?? EMPTY_PARAMS)
-                          : EMPTY_PARAMS,
-                      },
-                )
-          if (typeof out === "string")
-            return useHeaders ? new Response(out, textInit) : new Response(out)
-          if (out !== null && typeof out === "object") {
-            if (isPlainJsonValue(out))
-              return useHeaders ? Response.json(out, jsonInit) : Response.json(out)
-            if (out instanceof Response && !useHeaders) return stripServerHeader(out)
+          let out: HandlerReturn | Promise<HandlerReturn>
+          if (shape === HANDLER_ZERO_ARG) {
+            out = call0()
+          } else {
+            const params = needParams ? ((req as BunReq).params ?? EMPTY_PARAMS) : EMPTY_PARAMS
+            out = callPure(
+              needQuery ? { params, query: parseQueryFromRawUrl(req.url), req } : { params, req },
+            )
+          }
+          if (fastAsync) {
+            return out instanceof Promise ? out.then(finishSync, onAsyncErr) : finishSync(out)
           }
           return finishOutput(out, false, rt, cr, req)
         } catch (e) {

@@ -1052,6 +1052,8 @@ async function runSingleTrial(target: FrameworkTarget): Promise<TrialMeasurement
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
+  const gitSha = getGitSha()
+  const nodeVersion = getNodeVersion()
   await ensureDependencies()
   const targets = await generateServers()
   const reactVer = await readPkgVersion(join(DEPS_DIR, "node_modules/react/package.json"))
@@ -1108,10 +1110,10 @@ async function main(): Promise<void> {
 
   const report = {
     generatedAt: new Date().toISOString(),
-    gitSha: getGitSha(),
+    gitSha,
     hardware: `${cpus()[0]?.model ?? "unknown"} (${cpus().length} cores)`,
     bunVersion: Bun.version,
-    nodeVersion: getNodeVersion(),
+    nodeVersion,
     reactVersion: reactVer,
     methodology: {
       trials: TRIALS,
