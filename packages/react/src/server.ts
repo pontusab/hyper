@@ -7,6 +7,10 @@ import type { ReactElement } from "react"
 import { renderToReadableStream, renderToStaticMarkup } from "react-dom/server"
 
 const HTML_CONTENT_TYPE = "text/html; charset=utf-8"
+const DEFAULT_HTML_HEADERS: Readonly<Record<string, string>> = {
+  "content-type": HTML_CONTENT_TYPE,
+}
+const DEFAULT_HTML_INIT: ResponseInit = { status: 200, headers: DEFAULT_HTML_HEADERS }
 const SAFE_HTML_ID_RE = /^[A-Za-z_][A-Za-z0-9_:-]*$/
 const SAFE_NONCE_RE = /^[A-Za-z0-9+/=_-]+$/
 const UNSAFE_JSON_CHARS_RE = /[<>&\u2028\u2029]/g
@@ -55,11 +59,31 @@ export interface RenderHtmlOptions {
   readonly doctype?: boolean
 }
 
-function buildHtmlHeaders(extra?: HeadersInit): Headers {
+function buildHtmlHeaders(extra?: HeadersInit): HeadersInit {
+  if (extra === undefined) return DEFAULT_HTML_HEADERS
   const headers = new Headers(extra)
   headers.delete("server")
   if (!headers.has("content-type")) headers.set("content-type", HTML_CONTENT_TYPE)
   return headers
+}
+
+/** Zero-allocation case-insensitive check for leading `<!doctype` after optional whitespace. */
+function startsWithDoctype(markup: string): boolean {
+  let i = 0
+  const len = markup.length
+  while (i < len && markup.charCodeAt(i) <= 32) i++
+  if (len - i < 9) return false
+  return (
+    markup.charCodeAt(i) === 60 && // '<'
+    markup.charCodeAt(i + 1) === 33 && // '!'
+    (markup.charCodeAt(i + 2) | 32) === 100 && // 'd'
+    (markup.charCodeAt(i + 3) | 32) === 111 && // 'o'
+    (markup.charCodeAt(i + 4) | 32) === 99 && // 'c'
+    (markup.charCodeAt(i + 5) | 32) === 116 && // 't'
+    (markup.charCodeAt(i + 6) | 32) === 121 && // 'y'
+    (markup.charCodeAt(i + 7) | 32) === 112 && // 'p'
+    (markup.charCodeAt(i + 8) | 32) === 101 // 'e'
+  )
 }
 
 /**
@@ -80,22 +104,6 @@ export async function renderStream(
     )
   }
 
-  const ac = new AbortController()
-  let onAbort: (() => void) | undefined
-  if (opts.signal !== undefined) {
-    if (opts.signal.aborted) ac.abort(opts.signal.reason)
-    else {
-      onAbort = () => ac.abort(opts.signal!.reason)
-      opts.signal.addEventListener("abort", onAbort, { once: true })
-    }
-  }
-  const detachAbort = (): void => {
-    if (onAbort !== undefined && opts.signal !== undefined) {
-      opts.signal.removeEventListener("abort", onAbort)
-      onAbort = undefined
-    }
-  }
-
   let didError = false
   const reportError = (err: unknown): void => {
     didError = true
@@ -105,7 +113,7 @@ export async function renderStream(
 
   try {
     const stream = await renderToReadableStream(element, {
-      signal: ac.signal,
+      ...(opts.signal !== undefined && { signal: opts.signal }),
       onError: reportError,
       ...(opts.bootstrapScripts !== undefined && {
         bootstrapScripts: [...opts.bootstrapScripts],
@@ -122,15 +130,14 @@ export async function renderStream(
 
     if (opts.waitForAllReady === true) {
       await stream.allReady
-      detachAbort()
-    } else {
-      void stream.allReady.then(detachAbort, detachAbort)
     }
 
+    if (!didError && opts.status === undefined && opts.headers === undefined) {
+      return new Response(stream, DEFAULT_HTML_INIT)
+    }
     const status = didError && opts.status === undefined ? 500 : (opts.status ?? 200)
     return new Response(stream, { status, headers: buildHtmlHeaders(opts.headers) })
   } catch (err) {
-    detachAbort()
     reportError(err)
     if (opts.onShellError !== undefined) {
       const custom = opts.onShellError(err)
@@ -150,9 +157,11 @@ export async function renderStream(
  */
 export function renderHtml(element: ReactElement, opts: RenderHtmlOptions = {}): Response {
   const markup = renderToStaticMarkup(element)
-  const needsDoctype =
-    opts.doctype !== false && !markup.trimStart().toLowerCase().startsWith("<!doctype")
+  const needsDoctype = opts.doctype !== false && !startsWithDoctype(markup)
   const body = needsDoctype ? `<!doctype html>${markup}` : markup
+  if (opts.status === undefined && opts.headers === undefined) {
+    return new Response(body, DEFAULT_HTML_INIT)
+  }
   return new Response(body, {
     status: opts.status ?? 200,
     headers: buildHtmlHeaders(opts.headers),

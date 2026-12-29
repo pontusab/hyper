@@ -1,6 +1,6 @@
 {
   "name": "@hyper/react",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "type": "module",
   "description": "Official React 19 integration for Hyper — isomorphic in-process SSR client, streaming Suspense SSR, React Email markup, and XSS-safe hydration.",
   "hyper": {

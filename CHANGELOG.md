@@ -6,6 +6,14 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- **Benchmarks (`tools/bench-react.ts`, `bun run bench:react`):** added reproducible React 19 Static SSR (`renderToStaticMarkup` / `renderHtml`) and Streaming SSR (`renderToReadableStream` / `renderStream` / Node `renderToPipeableStream`) benchmarks across Hyper, Elysia v2 RC, Elysia, Hono, h3, Fastify, and Express (`apps/website/lib/react-benchmark-data.json`).
+
+### Changed
+
+- **`@hyper/react` (`1.0.1`):** eliminated per-request `Headers` allocation, full-markup `.toLowerCase()` copying in `renderHtml()`, and redundant `AbortController` wrapping in `renderStream()` (+20% Static SSR throughput).
+
 ## [1.7.0] - 2026-12-29
 
 Official React 19 & Bun 1.5 fullstack support (`.page()` `HTMLBundle` + automatic HMR, `@hyper/tanstack-query` with `<HyperQueryProvider>`, `@hyper/react` SSR/React Email, and `hyper init react`), end-to-end compile-time `.throws()` error contracts & `TypedMiddleware<Errs>`, OpenAPI 3.1 automatic `securitySchemes` / RFC 9457 `problemJson()` / `multipart/form-data` binary schemas, MCP `outputSchema`, and 400-route scaling benchmarks (`bench:scale`).

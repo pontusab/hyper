@@ -77,6 +77,27 @@ A generated 400-route typed `Hyper` app (each route declaring `params`, `query`,
 bun run bench:scale
 ```
 
+## React 19 SSR across frameworks
+
+[`tools/bench-react.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-react.ts) renders an identical React `19.3.1` `UserDashboardPage` component tree (`:id` route param, `?tab=overview` query, header/nav, and 24 rows — `2,589 B` of HTML, verified byte-for-byte identical across all 7 frameworks) under `NODE_ENV=production` (median of 3 shuffled trials × 3 s, 32 keep-alive HTTP/1.1 connections, fresh server process per trial; raw samples in [`apps/website/lib/react-benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/react-benchmark-data.json)):
+
+| Framework    | Runtime | Static SSR     | Static p99 | Streaming SSR  | Stream p99 | Post-load RSS |
+| ------------ | ------- | -------------- | ---------- | -------------- | ---------- | ------------- |
+| **Hyper**    | Bun     | `41,192 req/s` | `1.547 ms` | `22,288 req/s` | `2.873 ms` | `135.4 MB`    |
+| Hono         | Bun     | `41,239 req/s` | `1.551 ms` | `22,474 req/s` | `2.850 ms` | `133.7 MB`    |
+| Elysia v2 RC | Bun     | `41,517 req/s` | `1.558 ms` | `22,436 req/s` | `2.856 ms` | `144.2 MB`    |
+| Elysia       | Bun     | `41,575 req/s` | `1.563 ms` | `22,295 req/s` | `2.842 ms` | `140.6 MB`    |
+| h3           | Bun     | `40,840 req/s` | `1.580 ms` | `22,122 req/s` | `2.891 ms` | `127.7 MB`    |
+| Fastify      | Node.js | `38,659 req/s` | `1.742 ms` | `14,862 req/s` | `4.277 ms` | `154.1 MB`    |
+| Express      | Node.js | `35,706 req/s` | `1.874 ms` | `14,567 req/s` | `4.367 ms` | `155.4 MB`    |
+
+- **All Bun frameworks are in a ~1–2% statistical tie** because React 19's renderer accounts for >95% of CPU time — `@hyper/react/server`'s `renderHtml()` and `renderStream()` (with abort cleanup, shell error redaction, and header hygiene) add no measurable overhead over raw `renderToStaticMarkup` / `renderToReadableStream`.
+- **Streaming SSR on Bun is ~1.5× faster than Node.js (`v26.15.1`)** even when Fastify and Express use Node's idiomatic `renderToPipeableStream`, while using ~20 MB less resident memory.
+
+```bash title="Terminal"
+bun run bench:react
+```
+
 ## Run it yourself
 
 ```bash title="Terminal"

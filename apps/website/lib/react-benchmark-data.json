@@ -1,0 +1,168 @@
+{
+  "generatedAt": "2026-12-29T11:19:57.233Z",
+  "gitSha": "f8627e228afa4830eeee6173747d58bf1681eb4e",
+  "hardware": "Apple M4 (10 cores)",
+  "bunVersion": "1.5.0",
+  "nodeVersion": "26.15.1",
+  "reactVersion": "19.3.1",
+  "methodology": {
+    "trials": 3,
+    "warmupMs": 1000,
+    "durationMs": 3000,
+    "connections": 32,
+    "cooldownMs": 2500,
+    "scenarioCooldownMs": 1000,
+    "nodeEnv": "production",
+    "pageRows": 24,
+    "notes": "Identical React 19 UserDashboardPage component tree (24 rows + dynamic route param & query). Bun frameworks stream via renderToReadableStream (Hyper via @hyper/react/server renderStream/renderHtml); Node.js frameworks stream via idiomatic renderToPipeableStream."
+  },
+  "results": [
+    {
+      "id": "hono",
+      "name": "Hono",
+      "runtime": "Bun",
+      "version": "5.0.5",
+      "staticSsr": {
+        "rps": 41239,
+        "p50Ms": 0.706,
+        "p99Ms": 1.551,
+        "bytes": 2589,
+        "samples": [41245, 41239, 40873]
+      },
+      "streamingSsr": {
+        "rps": 22474,
+        "p50Ms": 1.337,
+        "p99Ms": 2.85,
+        "bytes": 2589,
+        "samples": [22474, 22563, 21860]
+      },
+      "rssMb": 133.7
+    },
+    {
+      "id": "elysia-v2",
+      "name": "Elysia v2 RC",
+      "runtime": "Bun",
+      "version": "2.0.0-rc.13",
+      "staticSsr": {
+        "rps": 41517,
+        "p50Ms": 0.704,
+        "p99Ms": 1.558,
+        "bytes": 2589,
+        "samples": [41726, 41418, 41517]
+      },
+      "streamingSsr": {
+        "rps": 22436,
+        "p50Ms": 1.338,
+        "p99Ms": 2.856,
+        "bytes": 2589,
+        "samples": [22436, 22421, 22473]
+      },
+      "rssMb": 144.2
+    },
+    {
+      "id": "elysia",
+      "name": "Elysia",
+      "runtime": "Bun",
+      "version": "1.4.34",
+      "staticSsr": {
+        "rps": 41575,
+        "p50Ms": 0.705,
+        "p99Ms": 1.563,
+        "bytes": 2589,
+        "samples": [41593, 41537, 41575]
+      },
+      "streamingSsr": {
+        "rps": 22295,
+        "p50Ms": 1.347,
+        "p99Ms": 2.842,
+        "bytes": 2589,
+        "samples": [22250, 22295, 22329]
+      },
+      "rssMb": 140.6
+    },
+    {
+      "id": "hyper",
+      "name": "Hyper",
+      "runtime": "Bun",
+      "version": "1.7.0",
+      "staticSsr": {
+        "rps": 41192,
+        "p50Ms": 0.704,
+        "p99Ms": 1.547,
+        "bytes": 2589,
+        "samples": [41192, 43050, 40873]
+      },
+      "streamingSsr": {
+        "rps": 22288,
+        "p50Ms": 1.348,
+        "p99Ms": 2.873,
+        "bytes": 2589,
+        "samples": [22045, 22508, 22288]
+      },
+      "rssMb": 135.4
+    },
+    {
+      "id": "h3",
+      "name": "h3",
+      "runtime": "Bun",
+      "version": "2.0.0-beta.5",
+      "staticSsr": {
+        "rps": 40840,
+        "p50Ms": 0.712,
+        "p99Ms": 1.58,
+        "bytes": 2589,
+        "samples": [41221, 40531, 40840]
+      },
+      "streamingSsr": {
+        "rps": 22122,
+        "p50Ms": 1.356,
+        "p99Ms": 2.891,
+        "bytes": 2589,
+        "samples": [21973, 22138, 22122]
+      },
+      "rssMb": 127.7
+    },
+    {
+      "id": "fastify",
+      "name": "Fastify",
+      "runtime": "Node.js",
+      "version": "5.12.10",
+      "staticSsr": {
+        "rps": 38659,
+        "p50Ms": 0.759,
+        "p99Ms": 1.742,
+        "bytes": 2589,
+        "samples": [39109, 38520, 38659]
+      },
+      "streamingSsr": {
+        "rps": 14862,
+        "p50Ms": 2.019,
+        "p99Ms": 4.277,
+        "bytes": 2589,
+        "samples": [14862, 15033, 14797]
+      },
+      "rssMb": 154.1
+    },
+    {
+      "id": "express",
+      "name": "Express",
+      "runtime": "Node.js",
+      "version": "5.3.0",
+      "staticSsr": {
+        "rps": 35706,
+        "p50Ms": 0.824,
+        "p99Ms": 1.874,
+        "bytes": 2589,
+        "samples": [35706, 34903, 36022]
+      },
+      "streamingSsr": {
+        "rps": 14567,
+        "p50Ms": 2.053,
+        "p99Ms": 4.367,
+        "bytes": 2589,
+        "samples": [14334, 14630, 14567]
+      },
+      "rssMb": 155.4
+    }
+  ]
+}
