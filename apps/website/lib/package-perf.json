@@ -175,8 +175,8 @@
       "scope": "dev",
       "standalone": true,
       "bundle": {
-        "minKb": 1799.1,
-        "gzipKb": 474.8,
+        "minKb": 1798.4,
+        "gzipKb": 475,
         "externalDeps": 0
       },
       "runtime": {
@@ -405,8 +405,8 @@
       "tier": "us",
       "scope": "hot-path",
       "bundle": {
-        "minKb": 5.9,
-        "gzipKb": 2.6,
+        "minKb": 6,
+        "gzipKb": 2.7,
         "externalDeps": 0
       },
       "runtime": {
@@ -835,8 +835,8 @@
       "tier": "route",
       "scope": "route",
       "bundle": {
-        "minKb": 7.2,
-        "gzipKb": 2.8,
+        "minKb": 7.3,
+        "gzipKb": 2.9,
         "externalDeps": 0
       },
       "runtime": {

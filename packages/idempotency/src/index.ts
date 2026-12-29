@@ -65,8 +65,10 @@ export function idempotency(config: IdempotencyConfig = {}): Middleware {
     const caller = scopeOf({ req, ctx })
     if (caller === null) return next()
 
-    const cacheKey = await hash([caller, key, req.method, req.url])
-    const fingerprint = await hashBody((input as { body?: unknown } | undefined)?.body)
+    const rawCacheKey = hash([caller, key, req.method, req.url])
+    const cacheKey = typeof rawCacheKey === "string" ? rawCacheKey : await rawCacheKey
+    const rawFingerprint = hashBody((input as { body?: unknown } | undefined)?.body)
+    const fingerprint = typeof rawFingerprint === "string" ? rawFingerprint : await rawFingerprint
 
     const replay = async (): Promise<Response | undefined> => {
       const cached = await store.get(cacheKey)
@@ -256,31 +258,29 @@ function problem(status: number, error: string, idempotencyKey: string): Respons
 }
 
 /** Core parses the body before middleware runs, so hash the parsed value. */
-async function hashBody(body: unknown): Promise<string> {
-  if (body instanceof FormData) {
-    const parts: string[] = []
-    for (const [name, value] of body) {
-      parts.push(
-        name,
-        typeof value === "string" ? value : await hash([new Uint8Array(await value.arrayBuffer())]),
-      )
-    }
-    return hash(parts)
-  }
+function hashBody(body: unknown): string | Promise<string> {
+  if (body instanceof FormData) return hashFormData(body)
   if (body instanceof ArrayBuffer) return hash([new Uint8Array(body)])
   if (body instanceof Uint8Array || typeof body === "string") return hash([body])
   return hash([JSON.stringify(body) ?? ""])
 }
 
+async function hashFormData(body: FormData): Promise<string> {
+  const parts: string[] = []
+  for (const [name, value] of body) {
+    if (typeof value === "string") {
+      parts.push(name, value)
+    } else {
+      const fileHash = hash([new Uint8Array(await value.arrayBuffer())])
+      parts.push(name, typeof fileHash === "string" ? fileHash : await fileHash)
+    }
+  }
+  return hash(parts)
+}
+
 let utf8Encoder: TextEncoder | null = null
 
-/** Length-prefixed SHA-256 hex, so `["a", "bc"]` and `["ab", "c"]` differ. */
-async function hash(parts: readonly (string | Uint8Array)[]): Promise<string> {
-  if (typeof Bun !== "undefined" && typeof Bun.CryptoHasher === "function") {
-    const h = new Bun.CryptoHasher("sha256")
-    for (const part of parts) h.update(`${part.length}:`).update(part)
-    return h.digest("hex")
-  }
+async function hashWebCrypto(parts: readonly (string | Uint8Array)[]): Promise<string> {
   const enc = (utf8Encoder ??= new TextEncoder())
   const chunks: Uint8Array[] = []
   let total = 0
@@ -302,4 +302,14 @@ async function hash(parts: readonly (string | Uint8Array)[]): Promise<string> {
     hex += digest[i]!.toString(16).padStart(2, "0")
   }
   return hex
+}
+
+/** Length-prefixed SHA-256 hex, so `["a", "bc"]` and `["ab", "c"]` differ. Sync on Bun, Web Crypto elsewhere. */
+function hash(parts: readonly (string | Uint8Array)[]): string | Promise<string> {
+  if (typeof Bun !== "undefined" && typeof Bun.CryptoHasher === "function") {
+    const h = new Bun.CryptoHasher("sha256")
+    for (const part of parts) h.update(`${part.length}:`).update(part)
+    return h.digest("hex")
+  }
+  return hashWebCrypto(parts)
 }

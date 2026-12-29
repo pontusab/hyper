@@ -86,8 +86,8 @@ function escapeDesc(desc: string): string {
     .replace(/"/g, '\\"')
 }
 
-const nowNs = (): number =>
-  typeof Bun !== "undefined" ? Bun.nanoseconds() : performance.now() * 1_000_000
+const nowNs: () => number =
+  typeof Bun !== "undefined" ? Bun.nanoseconds : () => performance.now() * 1_000_000
 
 class TimingRecorder implements ServerTiming {
   readonly #names: string[] = []

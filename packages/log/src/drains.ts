@@ -18,19 +18,28 @@ const DEFAULT_AXIOM_MAX_IN_FLIGHT = 4
 const DEFAULT_AXIOM_TIMEOUT_MS = 5_000
 
 export function stdoutDrain(): LogDrain {
-  let encoder: TextEncoder | null = null
+  if (typeof Bun !== "undefined" && typeof Bun.write === "function") {
+    return {
+      name: "stdout",
+      write(event) {
+        Bun.write(Bun.stdout, `${JSON.stringify(event)}\n`).catch(() => {})
+      },
+    }
+  }
+  if (typeof process !== "undefined" && typeof process.stdout?.write === "function") {
+    let encoder: TextEncoder | null = null
+    return {
+      name: "stdout",
+      write(event) {
+        encoder ??= new TextEncoder()
+        process.stdout.write(encoder.encode(`${JSON.stringify(event)}\n`))
+      },
+    }
+  }
   return {
     name: "stdout",
     write(event) {
-      const json = JSON.stringify(event)
-      if (typeof Bun !== "undefined" && typeof Bun.write === "function") {
-        Bun.write(Bun.stdout, `${json}\n`).catch(() => {})
-      } else if (typeof process !== "undefined" && typeof process.stdout?.write === "function") {
-        encoder ??= new TextEncoder()
-        process.stdout.write(encoder.encode(`${json}\n`))
-      } else {
-        console.log(json)
-      }
+      console.log(JSON.stringify(event))
     },
   }
 }

@@ -96,8 +96,8 @@ const JSON_HEADERS_FAIL: ResponseInit = {
   },
 }
 
-const nowNs = (): number =>
-  typeof Bun !== "undefined" ? Bun.nanoseconds() : performance.now() * 1_000_000
+const nowNs: () => number =
+  typeof Bun !== "undefined" ? Bun.nanoseconds : () => performance.now() * 1_000_000
 
 async function runSingleCheck(fn: HealthCheckFn, timeoutMs: number): Promise<HealthCheckResult> {
   const startNs = nowNs()
