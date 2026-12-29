@@ -5,7 +5,32 @@ import Link from "next/link"
 import { usePathname } from "next/navigation"
 import { useEffect, useRef, useState } from "react"
 import type { DocNavGroup } from "@/lib/docs"
+import { HOSTING_ICONS, type HostingIconId } from "@/lib/hosting-icons"
 import { PACKAGE_ICON_PATHS } from "@/lib/package-icons"
+
+function HostingSvgIcon({
+  name,
+  active,
+}: {
+  readonly name: HostingIconId
+  readonly active: boolean
+}) {
+  const icon = HOSTING_ICONS[name]
+  return (
+    <svg
+      viewBox={icon.viewBox}
+      aria-hidden="true"
+      className={`docs-hosting-icon h-3.5 w-3.5 shrink-0 ${
+        icon.monochrome ? "docs-hosting-icon-mono" : ""
+      } ${active ? "docs-hosting-icon-active" : ""}`}
+      fill={icon.monochrome ? "currentColor" : "none"}
+    >
+      {icon.paths.map((p, i) => (
+        <path key={i} d={p.d} fill={p.fill ?? "currentColor"} />
+      ))}
+    </svg>
+  )
+}
 
 function PackageSvgIcon({ name, active }: { readonly name: string; readonly active: boolean }) {
   const d = PACKAGE_ICON_PATHS[name] ?? PACKAGE_ICON_PATHS.core!
@@ -134,13 +159,20 @@ function SidebarGroup({
                 href={item.href}
                 onClick={onNavigate}
                 aria-current={active ? "page" : undefined}
-                className={`docs-nav-link group relative flex items-center overflow-hidden px-3 py-1.5 text-[13.5px] transition-colors ${
+                className={`docs-nav-link group relative flex items-center ${
+                  item.hostingIcon || item.icon ? "gap-2.5" : ""
+                } overflow-hidden px-3 py-1.5 text-[13.5px] transition-colors ${
                   active
                     ? "docs-nav-link-active font-medium text-white"
                     : "text-zinc-400 hover:text-zinc-100"
                 }`}
               >
                 {active ? <span aria-hidden="true" className="docs-electric-rail" /> : null}
+                {item.hostingIcon ? (
+                  <HostingSvgIcon name={item.hostingIcon} active={active} />
+                ) : item.icon ? (
+                  <PackageSvgIcon name={item.icon} active={active} />
+                ) : null}
                 <span className="truncate">{item.title}</span>
               </Link>
             </li>

@@ -5,6 +5,7 @@ import type { ReactElement } from "react"
 import rehypeSlug from "rehype-slug"
 import remarkGfm from "remark-gfm"
 import { mdxComponents } from "@/components/mdx-components"
+import type { HostingIconId } from "./hosting-icons"
 import { packageId, packageTitle } from "./package-titles"
 
 export interface DocNavItem {
@@ -12,6 +13,7 @@ export interface DocNavItem {
   readonly title: string
   readonly href: string
   readonly icon?: string
+  readonly hostingIcon?: HostingIconId
   /** Set on package pages: the name used in imports and install commands. */
   readonly packageId?: string
 }
@@ -135,13 +137,48 @@ export const DOCS_NAV: readonly DocNavGroup[] = [
     title: "Hosting",
     items: [
       { slug: "hosting", title: "Overview", href: "/docs/hosting" },
-      { slug: "hosting/cloudflare", title: "Cloudflare Workers", href: "/docs/hosting/cloudflare" },
-      { slug: "hosting/fly", title: "Fly.io", href: "/docs/hosting/fly" },
-      { slug: "hosting/railway", title: "Railway", href: "/docs/hosting/railway" },
-      { slug: "hosting/render", title: "Render", href: "/docs/hosting/render" },
-      { slug: "hosting/unkey", title: "Unkey", href: "/docs/hosting/unkey" },
-      { slug: "hosting/vercel", title: "Vercel", href: "/docs/hosting/vercel" },
-      { slug: "hosting/docker", title: "Docker & VPS", href: "/docs/hosting/docker" },
+      {
+        slug: "hosting/cloudflare",
+        title: "Cloudflare Workers",
+        href: "/docs/hosting/cloudflare",
+        hostingIcon: "cloudflare",
+      },
+      {
+        slug: "hosting/fly",
+        title: "Fly.io",
+        href: "/docs/hosting/fly",
+        hostingIcon: "fly",
+      },
+      {
+        slug: "hosting/railway",
+        title: "Railway",
+        href: "/docs/hosting/railway",
+        hostingIcon: "railway",
+      },
+      {
+        slug: "hosting/render",
+        title: "Render",
+        href: "/docs/hosting/render",
+        hostingIcon: "render",
+      },
+      {
+        slug: "hosting/unkey",
+        title: "Unkey",
+        href: "/docs/hosting/unkey",
+        hostingIcon: "unkey",
+      },
+      {
+        slug: "hosting/vercel",
+        title: "Vercel",
+        href: "/docs/hosting/vercel",
+        hostingIcon: "vercel",
+      },
+      {
+        slug: "hosting/docker",
+        title: "Docker & VPS",
+        href: "/docs/hosting/docker",
+        hostingIcon: "docker",
+      },
     ],
   },
   {

@@ -776,6 +776,27 @@ body {
   filter: drop-shadow(0 0 5px rgba(255, 255, 255, 0.75));
 }
 
+.docs-hosting-icon {
+  opacity: 0.9;
+  transition:
+    opacity 160ms ease-out,
+    color 160ms ease-out;
+}
+
+.docs-hosting-icon-mono {
+  color: #d4d4d8;
+}
+
+.docs-nav-link:hover .docs-hosting-icon,
+.docs-hosting-icon-active {
+  opacity: 1;
+}
+
+.docs-nav-link:hover .docs-hosting-icon-mono,
+.docs-hosting-icon-mono.docs-hosting-icon-active {
+  color: #ffffff;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   .docs-nav-link:hover .docs-nav-icon-pulse,
   .docs-nav-link-active .docs-nav-icon-pulse {
@@ -1724,6 +1745,15 @@ html[data-theme="light"] .docs-nav-link:hover .docs-nav-icon,
 html[data-theme="light"] .docs-nav-icon-active {
   color: #181715;
   filter: none;
+}
+
+html[data-theme="light"] .docs-hosting-icon-mono {
+  color: #27272a;
+}
+
+html[data-theme="light"] .docs-nav-link:hover .docs-hosting-icon-mono,
+html[data-theme="light"] .docs-hosting-icon-mono.docs-hosting-icon-active {
+  color: #181715;
 }
 
 /* Package perf impact trigger & popover */
