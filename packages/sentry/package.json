@@ -36,7 +36,7 @@
   "devDependencies": {
     "@hyper/core": "workspace:*",
     "@types/bun": "1.5.0",
-    "@sentry/bun": "11.29.0"
+    "@sentry/bun": "11.30.0"
   },
   "engines": {
     "bun": ">=1.5.0"

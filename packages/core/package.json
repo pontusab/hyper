@@ -55,7 +55,7 @@
   },
   "devDependencies": {
     "@types/bun": "1.5.0",
-    "expect-type": "1.2.2"
+    "expect-type": "1.4.0"
   },
   "engines": {
     "bun": ">=1.5.0"

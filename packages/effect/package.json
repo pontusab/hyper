@@ -34,8 +34,8 @@
     "@hyper/core": "workspace:*",
     "@hyper/openapi": "workspace:*",
     "@types/bun": "1.5.0",
-    "effect": "^4.2.1",
-    "expect-type": "1.2.2"
+    "effect": "^4.2.2",
+    "expect-type": "1.4.0"
   },
   "engines": {
     "bun": ">=1.5.0"

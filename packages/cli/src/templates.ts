@@ -585,7 +585,7 @@ const CLOUDFLARE_PKG = `{
   "devDependencies": {
     "@types/bun": "^1.5.0",
     "@usehyper/cli": "^__HYPER_CLI_VERSION__",
-    "typescript": "^5.8.0",
+    "typescript": "^7.1.2",
     "wrangler": "^4.0.0"
   }
 }
@@ -660,7 +660,7 @@ const NODE_PKG = `{
     "@usehyper/cli": "^__HYPER_CLI_VERSION__",
     "esbuild": "^0.25.0",
     "tsx": "^4.19.0",
-    "typescript": "^5.8.0"
+    "typescript": "^7.1.2"
   }
 }
 `
