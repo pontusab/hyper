@@ -1,10 +1,10 @@
 ---
 title: agent-rules
 seoTitle: AGENTS.md Rules for Coding Agents
-description: Drop an AGENTS.md into your repository so coding agents write idiomatic Hyper code.
+description: Install an AGENTS.md file in your repository so AI coding agents follow Hyper conventions and security defaults.
 ---
 
-`agent-rules` is a registry module that installs project-level instructions for AI coding agents, whichever tool you use. It teaches agents Hyper's chain and route-builder APIs, Standard Schema validation, typed `.decorate()` context, response helpers, and request-boundary security defaults.
+Use this module when AI coding agents contribute to your Hyper project and you want them to write accurate Hyper code from the first prompt. Instead of letting agents fall back to Express patterns or bypass request-boundary security checks, it installs a project-level `AGENTS.md` file that works across coding agent tools.
 
 ## Install
 
@@ -12,21 +12,23 @@ description: Drop an AGENTS.md into your repository so coding agents write idiom
 bunx hyper add agent-rules
 ```
 
-This writes one file, `AGENTS.md`, to your project root.
+This writes the rules file directly to your project root.
 
 ## What it teaches agents
 
-- **Route authoring** — Prefer the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>().handle(...)` when composing reusable route modules.
-- **Default export auto-serving** — Default-export `new Hyper()` so `bun src/app.ts` and `hyper build` serve automatically without manual `.listen()` boilerplate.
-- **Typed context & plugins** — Wire shared dependencies with `.decorate()` and augment `AppContext` via `declare module "@hyper/core"`.
-- **Response helpers** — Return `ok()`, `created()`, `notFound()`, and `createError()` so responses project cleanly to OpenAPI, MCP, and typed clients.
-- **Registry workflow** — Use `hyper add`, `hyper diff`, and `hyper update` instead of hand-editing vendored components or importing `@usehyper/*` directly.
-- **Testing** — Test routes directly against `app.fetch(new Request(...))` or `@hyper/testing` without binding sockets.
-- **Performance & optimization** — Run `hyper optimize` (or `analyze_performance` via `@hyper/dev-mcp`) to inspect `Bun.serve` compilation tiers, fix implementation-layer bottlenecks (`*Sync` I/O, N+1 loops, hoistable allocations), and verify with `--bench` without weakening security defaults.
+| Area                         | Guidance given to agents                                                                                                                       |
+| ---------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Route authoring              | Use the chain API (`new Hyper().get(...)`) for top-level apps and `route.<verb>().handle(...)` for reusable route modules.                     |
+| Default export auto-serving  | Default-export the app instance so `bun src/app.ts` and `hyper build` serve it automatically without manual `.listen()` setup.                 |
+| Typed context and plugins    | Register shared dependencies with `.decorate()` and extend `AppContext` via `declare module "@hyper/core"`.                                    |
+| Response helpers             | Return `ok()`, `created()`, `notFound()`, and `createError()` so routes project accurately to OpenAPI, MCP, and typed clients.                 |
+| Registry workflow            | Use `hyper add`, `hyper diff`, and `hyper update` rather than hand-editing vendored files or importing `@usehyper/*` directly.                 |
+| Testing                      | Call `app.fetch(new Request(...))` or use `@hyper/testing` directly in tests without binding network sockets.                                  |
+| Performance and optimization | Run `hyper optimize` (or `analyze_performance` via `@hyper/dev-mcp`) to inspect compilation tiers, fix bottlenecks, and verify with `--bench`. |
 
 ## Keep rules up to date
 
-Commit `AGENTS.md` to git so every teammate and cloud agent shares the same rules. When you upgrade Hyper, refresh them with:
+Commit the file to git so every teammate and cloud agent shares the same instructions. When you upgrade Hyper, inspect changes and refresh it with:
 
 ```bash title="Terminal"
 bunx hyper diff agent-rules
@@ -34,6 +36,6 @@ bunx hyper update agent-rules
 ```
 
 <Callout title="Pair with @hyper/dev-mcp">
-  Combine `agent-rules` with [`@hyper/dev-mcp`](/docs/packages/dev-mcp) so coding agents both follow
-  Hyper conventions and can inspect routes, recent requests, and replay calls live while developing.
+  Combine these rules with [`@hyper/dev-mcp`](/docs/packages/dev-mcp) so coding agents follow Hyper
+  conventions and can inspect live routes, recent requests, and replay calls while developing.
 </Callout>

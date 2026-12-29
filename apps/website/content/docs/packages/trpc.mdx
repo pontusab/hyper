@@ -1,10 +1,10 @@
 ---
 title: "@hyper/trpc"
 seoTitle: tRPC Adapter for Hyper APIs
-description: Two-way bridge for mounting tRPC routers inside Hyper or converting tRPC procedures into native Hyper routes.
+description: Bridge existing tRPC routers into a Hyper app as a single handler or as individual Hyper routes during migration.
 ---
 
-`@hyper/trpc` bridges existing tRPC routers with Hyper apps without requiring `@trpc/server` at import time.
+Use this package when you have an existing tRPC codebase and want to migrate to Hyper incrementally instead of rewriting every procedure up front. It inspects your router structurally at runtime, so `@trpc/server` does not need to be installed for the bridge to load.
 
 ## Install
 
@@ -14,7 +14,7 @@ hyper add trpc
 
 ## Usage
 
-Call a tRPC router's procedures over plain JSON, or convert them into Hyper `Route` definitions:
+Mount an entire tRPC router behind a single parameterized route, or project each procedure into its own native Hyper route:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -28,12 +28,16 @@ const bridged = new Hyper().post("/trpc/:proc", trpcHandler(appRouter))
 export default new Hyper().use(trpcToHyper(appRouter, { prefix: "/rpc" }))
 ```
 
-Both take `{ "input": … }` and return `{ "result": { "data": … } }`. They don't speak the tRPC client protocol; to keep existing tRPC clients working, forward requests to tRPC's own adapter as shown in the [tRPC recipe](https://github.com/pontusab/hyper/blob/main/docs/recipes/trpc-bridge.md).
+## Wire format and tradeoffs
+
+Both adapters accept a JSON POST body containing an input field and return either a result envelope or an error object. Unexpected non-tRPC errors are logged on the server and returned as generic 500 responses so internal details do not reach clients.
+
+These adapters do not implement the full tRPC client wire protocol (such as request batching, superjson transformers, or query-string GET calls). If you need existing tRPC browser or Node clients to keep working unchanged during migration, forward requests directly to tRPC's own fetch adapter as shown in the [tRPC recipe](https://github.com/pontusab/hyper/blob/main/docs/recipes/trpc-bridge.md).
 
 ## Exports
 
-| Export                       | Purpose                                                                            |
-| ---------------------------- | ---------------------------------------------------------------------------------- |
-| `trpcHandler(router, opts?)` | Adapts a tRPC router into a Hyper route handler.                                   |
-| `trpcToHyper(router, opts?)` | Converts a tRPC router's procedures into an array of native Hyper `Route` objects. |
-| `sharedCtxMiddleware`        | Shares Hyper `ctx` fields (auth, db, logger) across tRPC procedures.               |
+| Export                       | Purpose                                                                                                 |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `trpcHandler(router, opts?)` | Adapts a tRPC router into a Hyper route handler. Supports `createContext` and `onError` callbacks.      |
+| `trpcToHyper(router, opts?)` | Converts a tRPC router's procedures into native Hyper `Route` objects. Supports `prefix` and `mapMeta`. |
+| `sharedCtxMiddleware()`      | Passes Hyper context fields (auth, database, logger) through so tRPC procedures share them.             |

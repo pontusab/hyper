@@ -1,10 +1,12 @@
 ---
 title: Benchmarks
 seoTitle: Hyper vs Hono, Elysia, Fastify Benchmarks
-description: Throughput, memory, and bundle size for Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel, with the full method.
+description: Throughput, memory, bundle size, and real-app workload numbers across Hyper, Elysia, Hono, h3, Fastify, Express, Koa, Nest, Gin, Echo, and Laravel.
 ---
 
-On raw HTTP throughput, **Hyper** leads on Plain text (`524k req/s`), JSON (`324k req/s`), Params + query (`296k req/s`), and overall Params + POST (`260k req/s`), and is virtually tied at the top on JSON POST (`224k req/s`), ahead of Hono, h3, and every Node.js and Go framework tested. Hyper uses `31.8 MB` of resident memory after load (virtually tied with h3 at `31.3 MB` and below Hono and every Node.js framework; only Go's Echo and Gin used less) and ships a `33.5 KB` minified hello-world bundle.
+On raw HTTP throughput, Hyper leads on Plain text (524k req/s), JSON (324k req/s), Params + query (296k req/s), and combined Params + POST (260k req/s), and ties for the top spot on JSON POST (224k req/s). That puts it ahead of Hono, h3, and every Node.js and Go framework in the suite.
+
+Memory and bundle size stay tight too. Hyper sits at 31.8 MB of resident memory after load (virtually tied with h3 at 31.3 MB, below Hono and every Node.js framework, with only Go's Echo and Gin lower) and compiles down to a 33.5 KB minified hello-world bundle.
 
 ## Results
 
@@ -21,35 +23,36 @@ On raw HTTP throughput, **Hyper** leads on Plain text (`524k req/s`), JSON (`324
 | Memory         | Resident memory of the server process after the load runs                        |
 | Bundle         | Minified JavaScript bundle of a hello-world app                                  |
 
-The **Params + POST** tab on the homepage is the average of the `Params + query` and `JSON POST` columns.
+The Params + POST tab on the homepage is the average of the Params + query and JSON POST columns.
 
 ## Methodology
 
-The table above reports the median of 3 shuffled trials × 3 s (`2026-12-27`, 1 s warmup per route, 6 s CPU cooldown between frameworks, 2 s cooldown between scenarios, fresh server process per trial). Raw per-trial samples, `p50`/`p99` latencies, and exact package versions are stored in [`apps/website/lib/benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/benchmark-data.json).
+Every number in the table is the median of 3 shuffled 3-second trials run on 2026-12-27, with a 1-second warmup per route, a 6-second CPU cooldown between frameworks, a 2-second cooldown between scenarios, and a fresh server process per trial. Raw samples, p50 and p99 latencies, and exact package versions are checked into [`apps/website/lib/benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/benchmark-data.json).
 
-The benchmark runner ([`tools/bench-techempower.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-techempower.ts)) uses:
+The runner ([`tools/bench-techempower.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-techempower.ts)) enforces a few guardrails so numbers stay honest:
 
-- **Strict response validation** — verifies HTTP `200` on every response frame and fails immediately on non-200 responses, changed frame sizes, or dropped connections.
-- **Multi-trial shuffled runs with cooldowns** — runs shuffled trials with a fresh server process per trial and configurable CPU cooldown sleeps (`TFB_COOLDOWN_MS`, `TFB_SCENARIO_COOLDOWN_MS`), recording all raw samples and full-run reservoir `p50` / `p99` latency alongside medians.
-- **Official Elysia v2 AOT plugin & version provenance** — builds Elysia v2 RC with `elysia/plugin/aot/bun` and records the Hyper git commit SHA and every pinned competitor version in the JSON output.
-- **Optional external load client** — pass `TFB_CLIENT=bombardier` to drive non-pipelined routes with `bombardier` (retaining the verified TCP worker for 16× pipelined plaintext).
+- Every response frame is checked for HTTP 200, and any dropped connection, non-200 status, or mismatched frame size fails the run immediately.
+- Trials are shuffled with fresh server processes and CPU cooldowns between runs, recording raw samples and latency percentiles alongside the medians.
+- Elysia v2 RC is built with its official Bun AOT plugin, and the output records the exact Hyper commit SHA and every pinned competitor version.
+- You can swap in `bombardier` for non-pipelined routes by setting `TFB_CLIENT=bombardier` while keeping the verified TCP worker for 16x pipelined plaintext.
 
 ## How to read these numbers
 
-- **Small leads are noise.** Differences of 1–2% fall inside run-to-run variance; check the raw per-trial samples and latency percentiles in `benchmark-data.json` alongside medians.
-- **Plain text is pipelined; the other routes are not.** Don't compare the Plain text column directly against JSON to estimate JSON serialization cost.
-- **The load generator shares the machine with the server.** Absolute numbers depend on hardware and load client (`bun-tcp` vs `bombardier`).
-- **Runtimes differ.** Hyper, Elysia, Hono, and h3 run as Bun AOT builds. Fastify, Koa, Express, and Nest run on Node.js.
-- **Handlers do almost no work.** Once a route queries a database, runs schema validation, or runs auth/logging hooks, that work dominates response time. See the [scale and real-app workload](#scale-real-app-workload-and-typecheck) numbers below for authenticated, validated, and logged routes.
-- **Security defaults stay on.** Hyper runs with `DEFAULT_SECURITY` (1 MiB body caps, JSON depth limits, and prototype-pollution guards) enabled by default; `STRICT_SECURITY` adds baseline response headers, method-override rejection, and HSTS.
+Small leads are noise. A 1 to 2 percent gap sits inside normal run-to-run variance, so check the raw per-trial samples and latency percentiles alongside the medians.
+
+Plain text is pipelined while the other routes are not, so do not compare Plain text directly against JSON to guess serialization cost. The load generator also shares the machine with the server, so absolute throughput shifts with your hardware and load client.
+
+Runtimes differ too. Hyper, Elysia, Hono, and h3 run as Bun AOT builds, while Fastify, Koa, Express, and Nest run on Node.js. And in hello-world benchmarks, handlers do almost no work. Once a route queries a database, validates a payload, or checks auth, that work dominates response time. The scale suite below measures that real-world path.
+
+Finally, Hyper keeps its default body-boundary protections turned on during every run: 1 MiB body caps, JSON depth limits, and prototype-pollution guards. Strict response headers, method-override rejection, and HSTS are opt-in.
 
 ## Scale, real-app workload, and typecheck
 
-Raw 4-route hello-world benchmarks don't show how a framework behaves with hundreds of schemas, JWT verification, and structured logging. [`tools/bench-scale.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-scale.ts) measures three production dimensions (median of 3 trials on Apple M4, Bun 1.5.0; raw provenance in [`apps/website/lib/scale-benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/scale-benchmark-data.json)):
+A 4-route hello-world app does not tell you how a framework holds up with 400 schemas, JWT auth, and structured logs. [`tools/bench-scale.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-scale.ts) measures those production dimensions across 3 trials on Apple M4 with Bun 1.5.0, with full raw results in [`apps/website/lib/scale-benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/scale-benchmark-data.json).
 
 ### Startup time and memory: 25 vs 400 routes
 
-Each route registers distinct 5-field body + query schemas:
+Each route registers distinct 5-field body and query schemas:
 
 | Validator    | Startup (25 routes) | Startup (400 routes) | RSS (25 routes) | RSS (400 routes) | Marginal RSS / route |
 | ------------ | ------------------- | -------------------- | --------------- | ---------------- | -------------------- |
@@ -57,9 +60,9 @@ Each route registers distinct 5-field body + query schemas:
 | Valibot      | `2.0 ms`            | `4.2 ms`             | `31.5 MB`       | `40.0 MB`        | `+23.2 kB`           |
 | Zod v4       | `3.1 ms`            | `11.1 ms`            | `40.0 MB`       | `56.1 MB`        | `+44.0 kB`           |
 
-### Authenticated + validated + logged workload
+### Authenticated, validated, and logged workload
 
-`POST /api/orders/:orgId` with `@hyper/auth-jwt` HS256 Bearer verification, 5-field JSON body + query validation, and per-request structured JSON logging (32 keep-alive connections, full HTTP/1.1 framing):
+This scenario sends an authenticated JSON POST with HS256 Bearer JWT verification, 5-field body and query validation, and structured JSON request logging over 32 keep-alive connections:
 
 | Stack                                   | Throughput      | p50 latency | p99 latency | Post-load RSS |
 | --------------------------------------- | --------------- | ----------- | ----------- | ------------- |
@@ -68,10 +71,10 @@ Each route registers distinct 5-field body + query schemas:
 
 ### TypeScript check speed at 400 routes
 
-A generated 400-route typed `Hyper` app (each route declaring `params`, `query`, `body`, and `.throws({ 404 })`) paired with `createRpcClient<typeof app>({ resultTypes: true })`:
+For a generated 400-route typed Hyper app (each route declaring params, query, body, and 404 error contracts) paired with an inferred RPC client:
 
-- `bun check`: **`165 ms`**
-- `tsc --noEmit`: **`3,348 ms`**
+- `bun check`: **165 ms**
+- `tsc --noEmit`: **3,348 ms**
 
 ```bash title="Terminal"
 bun run bench:scale
@@ -79,12 +82,13 @@ bun run bench:scale
 
 ## React 19 SSR across frameworks
 
-[`tools/bench-react.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-react.ts) renders an identical React `19.3.1` `UserDashboardPage` component tree (`:id` route param, `?tab=overview` query, header/nav, and 24 rows) across all 7 frameworks; raw per-trial samples and exact package versions are stored in [`apps/website/lib/react-benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/react-benchmark-data.json).
+[`tools/bench-react.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-react.ts) renders an identical React 19.3.1 dashboard page (with route params, query string, navigation, and 24 table rows) across all 7 frameworks. Raw samples and exact versions live in [`apps/website/lib/react-benchmark-data.json`](https://github.com/pontusab/hyper/blob/main/apps/website/lib/react-benchmark-data.json).
 
 <ReactBenchmarkTable />
 
-- **All Bun frameworks are in a ~1–2% statistical tie** because React 19's renderer accounts for >95% of CPU time — `@hyper/react/server`'s `renderHtml()` and `renderStream()` (with abort cleanup, shell error redaction, and header hygiene) add no measurable overhead over raw `renderToStaticMarkup` / `renderToReadableStream`.
-- **Streaming SSR on Bun is ~1.5× faster than Node.js (`v26.15.1`)** even when Fastify and Express use Node's idiomatic `renderToPipeableStream`, while using ~20 MB less resident memory.
+All Bun frameworks land within a 1 to 2 percent statistical tie because React 19's renderer accounts for more than 95% of CPU time. Hyper's server rendering helpers add abort cleanup, shell error redaction, and header hygiene with no measurable overhead over calling React directly.
+
+Streaming SSR on Bun also runs roughly 1.5x faster than Node.js 26.15.1 (even when Fastify and Express use Node's native pipeable streams) while using around 20 MB less memory.
 
 ```bash title="Terminal"
 bun run bench:react
@@ -98,21 +102,19 @@ bun install
 TFB_SERVER_WORKERS=1 TFB_LOAD_WORKERS=2 TFB_CONNS=64 bun run bench:tfb
 ```
 
-To verify non-pipelined routes with `bombardier` (and capture `bombardier` p50/p99 latency):
+To verify non-pipelined routes with `bombardier` and capture its latency percentiles:
 
 ```bash title="Terminal"
 TFB_CLIENT=bombardier TFB_SERVER_WORKERS=1 TFB_CONNS=64 bun run bench:tfb
 ```
 
-Results (including per-trial samples, p50/p99 latency, and exact package versions) are written to `bench-reports/techempower.json`.
+Full results are written to `bench-reports/techempower.json`.
 
 ## Package impact
 
-Every package doc page, registry manifest (`/r/<name>.json`, `/r/index.json`), `/mcp` response, and `hyper add <pkg> --info` output includes measured bundle delta and runtime impact from [`tools/bench-packages.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-packages.ts):
+Every package page, registry manifest, MCP preview, and `hyper add --info` view reports measured bundle delta and runtime cost from [`tools/bench-packages.ts`](https://github.com/pontusab/hyper/blob/main/tools/bench-packages.ts).
 
-- **Bundle delta** — minified (`Bun.build({ minify: true, target: "bun" })`) and level-9 gzipped KB added on top of `@hyper/core`, with required npm peer SDKs marked external and counted separately (`core`, `client`, `cli`, and `create-hyper` report standalone totals; `agent-rules` ships `0 B` runtime JS).
-- **Hot-path latency** — median per-request overhead (`+µs/req`) across 7 interleaved rounds of 50,000 in-process `app.fetch()` calls against bare `@hyper/core`, with preflight assertions verifying each middleware actually ran.
-- **Execution scope** — packages that only run at boot, build, or dev time report `0 µs/req`; route-scoped handlers report `route`; external SDK wrappers report `Network I/O` instead of synthetic req/s figures.
+Bundle delta measures minified and gzipped kilobytes added on top of core, keeping external npm peer SDKs separated so you can see Hyper's own footprint cleanly. Hot-path latency runs 7 interleaved rounds of 50,000 in-process requests against bare core and checks that each middleware actually executed. Packages that only run at boot or build time report zero per-request cost, route-scoped packages report route scope, and external SDK wrappers report network I/O rather than synthetic throughput figures.
 
 ```bash title="Terminal"
 bun run bench:packages               # full bundle + hot-path latency snapshot

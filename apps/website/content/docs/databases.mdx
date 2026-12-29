@@ -1,12 +1,14 @@
 ---
 title: Databases
 seoTitle: Use Drizzle, Prisma, or bun:sql
-description: Wire bun:sql, Drizzle, or Prisma into ctx via .decorate(), log query timing with @hyper/log, and close pools cleanly.
+description: Initialize bun:sql, Drizzle, or Prisma once at boot on the request context, log query durations with request IDs, and close connection pools cleanly.
 ---
 
-Database clients belong in `.decorate()` so pools are initialized once at boot, strongly typed on `ctx`, and drained cleanly on shutdown via `Symbol.asyncDispose`.
+Creating a database client inside individual handlers leaks connections and makes isolated tests awkward. Register your database client as an app decorator so the pool initializes once at boot, stays typed on every request context, and closes cleanly on shutdown via async disposal.
 
-## `bun:sql` (built-in Postgres / SQLite / MySQL)
+## Built-in SQL with bun:sql
+
+Bun ships a built-in SQL driver for Postgres, SQLite, and MySQL. Wrap it with an async disposer and attach it to your app:
 
 ```ts title="src/db.ts"
 import { SQL } from "bun"
@@ -40,6 +42,8 @@ export default new Hyper()
 
 ## Drizzle ORM
 
+Pair Drizzle with Bun's SQL client and expose the same async disposer so Hyper drains the underlying pool on exit:
+
 ```ts title="src/db.ts"
 import { SQL } from "bun"
 import { drizzle } from "drizzle-orm/bun-sql"
@@ -59,6 +63,8 @@ export function createDrizzle(url: string) {
 
 ## Prisma
 
+Wrap Prisma with an async disposer that disconnects the client when the server shuts down:
+
 ```ts title="src/db.ts"
 import { PrismaClient } from "@prisma/client"
 
@@ -75,7 +81,7 @@ export function createPrisma() {
 
 ## Query timing in logs
 
-`wrapBunSql` logs a `db.query` event with the duration of each query and the request ID it belongs to. Pass the logger as a function, because `ctx.log` is set after `.derive()` runs:
+When you are tracking down a slow endpoint, tying each SQL query back to its request saves time. The Bun SQL wrapper in `@hyper/log/bun-sql` emits a query log event with the duration and active request ID. Pass the logger as a getter function rather than a direct value, because request logging attaches after context derivation runs:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -102,9 +108,9 @@ export default new Hyper()
   })
 ```
 
-## Testing with `testApp()`
+## Testing with a swapped database
 
-Swap the production database decorator for `memoryDb()` or a test container inside `testApp()` without modifying `src/app.ts`:
+You do not need to edit `src/app.ts` or branch on environment flags to keep database tests isolated. Override the database decorator inside the test harness with an in-memory database or a test container, and the cloned app disposes automatically when the test finishes:
 
 ```ts title="test/users.test.ts"
 import { expect, test } from "bun:test"

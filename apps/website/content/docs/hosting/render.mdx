@@ -1,12 +1,14 @@
 ---
 title: Render
 seoTitle: Deploy a Hyper API to Render
-description: Deploy Hyper natively on Render with Bun 1.5, render.yaml Blueprints, /readyz health checks, and the render() env preset.
+description: Deploy Hyper natively on Render with Bun 1.5, Blueprint configuration, readiness health checks, proxy trust, and Render environment validation.
 ---
 
-Render provides native Bun support with **Bun 1.5** as the default runtime — no Dockerfile required unless you want custom OS packages.
+Render ships Bun 1.5 pre-installed in its default native runtime. You can build and run a long-lived Hyper service directly without maintaining a Dockerfile unless you need custom system packages.
 
-## 1. Validate env with `render()`
+## 1. Validate Render environment variables
+
+Extend your environment schema with the Render preset to type Render's platform metadata (external URL and hostname, service ID and name, instance ID, and Git commit). Default the port to 10000 to match Render's standard web service port.
 
 ```ts title="src/env.ts"
 import { createEnv, e, render, secret } from "@hyper/env"
@@ -20,11 +22,9 @@ export const env = createEnv({
 })
 ```
 
-The `render()` preset types `RENDER`, `RENDER_EXTERNAL_URL`, `RENDER_EXTERNAL_HOSTNAME`, `RENDER_SERVICE_ID`, `RENDER_SERVICE_NAME`, `RENDER_GIT_COMMIT`, and `RENDER_INSTANCE_ID`.
+## 2. Bind all interfaces and expose readiness checks
 
-## 2. Bind `0.0.0.0` and expose `/readyz`
-
-Render binds web services to `PORT` (default `10000` on Render) and terminates TLS at its edge proxy (`trustedProxies: 1`):
+Render routes web service traffic to the assigned port and terminates TLS at one edge proxy hop. Bind to all network interfaces, add the health plugin so Render can poll your readiness endpoint during rollouts, and trust one proxy hop for rate limiting.
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -50,7 +50,9 @@ export default new Hyper({
   )
 ```
 
-## 3. Add a `render.yaml` Blueprint
+## 3. Add a render.yaml Blueprint
+
+Keep your build command, start command, health check path, and environment variables in `render.yaml` so your service setup stays reproducible across environments.
 
 ```yaml title="render.yaml"
 services:
@@ -67,10 +69,8 @@ services:
         sync: false
 ```
 
-Render ships Bun 1.5 pre-installed inside the default native runtime, so `bun install`, `hyper build`, and `bun run` execute natively without a custom container.
-
-If you prefer an explicit Alpine container, switch `runtime: docker` and use the [minimal Dockerfile](/docs/hosting/docker).
+Because Render includes Bun 1.5 inside its default native runtime, your install, build, and start commands execute natively without a custom container. If you prefer an explicit Alpine image with tighter control over OS packages, switch the Blueprint runtime to Docker and use the [minimal Dockerfile](/docs/hosting/docker).
 
 ## 4. Deploy
 
-Push `render.yaml` to GitHub/GitLab and create a **Blueprint** in Render — or create a Web Service pointing at the same `buildCommand`, `startCommand`, and `/readyz` health check path.
+Push `render.yaml` to GitHub or GitLab and create a **Blueprint** in Render. You can also create a Web Service manually in the dashboard using the same build command, start command, and readiness health check path.

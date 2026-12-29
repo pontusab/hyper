@@ -1,10 +1,10 @@
 ---
 title: "@hyper/clerk"
 seoTitle: Clerk Authentication for Hyper APIs
-description: Verify Clerk sessions in a Hyper API, read the user and organization on ctx.auth, and guard private routes.
+description: Verify Clerk session tokens in a Hyper API, read the signed-in user and organization, and guard private routes.
 ---
 
-`@hyper/clerk` verifies [Clerk](https://clerk.com) sessions and puts them on `ctx.auth`.
+Reach for `@hyper/clerk` when your frontend uses [Clerk](https://clerk.com) for sign-in and your Hyper API needs to verify incoming session tokens. It authenticates requests with your Clerk backend client and attaches the verified session to `ctx.auth`.
 
 ## Install
 
@@ -33,11 +33,13 @@ export default new Hyper()
   })
 ```
 
-From your frontend, send the token from Clerk's `getToken()` as `Authorization: Bearer <token>`. On the same domain, Clerk's cookie works too.
+From your frontend, obtain a session token from Clerk and send it in the authorization header as a bearer token. When your frontend and API share the same domain, Clerk's session cookie works automatically as well.
+
+Always list the frontend origins allowed to call your API. Startup throws if the authorized parties list is empty, because without it a valid token issued to another site on your domain would be accepted here.
 
 ## Roles
 
-The session has Clerk's `has()`:
+The verified session keeps Clerk's permission checker so you can enforce organization roles or permissions directly inside a route handler:
 
 ```ts
 app.delete("/projects/:id", async ({ ctx, params }) => {
@@ -48,7 +50,9 @@ app.delete("/projects/:id", async ({ ctx, params }) => {
 })
 ```
 
-Only session tokens are accepted, not OAuth or machine tokens. A session that still has a required step left, such as setting up two-factor authentication, counts as signed out. A page opened directly in the browser with an expired cookie gets a `401` rather than Clerk's redirect, so load pages from your frontend.
+Only active session tokens are accepted, not OAuth or machine tokens. A session that still has a required step pending, such as setting up two-factor authentication, counts as signed out and fails session guards with a 401.
+
+If a browser opens an API endpoint directly with an expired cookie, the server responds with a 401 rather than Clerk's browser redirect. Load user-facing pages from your frontend so it can refresh tokens and handle sign-in redirects.
 
 ## Options
 

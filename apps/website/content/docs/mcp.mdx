@@ -1,12 +1,14 @@
 ---
 title: MCP
 seoTitle: Expose API Routes as MCP Tools
-description: Expose selected Hyper routes as Model Context Protocol tools with explicit opt-in and security auditing.
+description: Publish selected Hyper routes as Model Context Protocol tools with explicit opt-in, existing auth and validation, and static surface auditing.
 ---
 
-Routes are **never** exposed over MCP by default. Annotate individual routes with `meta.mcp` to publish them as MCP tools backed by the exact same validation, auth, and `invoke()` pipeline as HTTP.
+Publishing an entire HTTP API to AI agents by default is an easy way to expose destructive endpoints by mistake. Hyper never exposes routes over MCP automatically. You opt in per route through route metadata, and every tool call runs through the same validation, auth middleware, and handler pipeline as HTTP.
 
 ## Opt-in tool declaration
+
+Add an MCP entry in route metadata to expose a route as a tool. Any route without it stays HTTP-only and invisible to MCP clients:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -30,7 +32,7 @@ export const api = new Hyper()
 
 ## Mount the MCP server
 
-Add `@hyper/mcp` via `hyper add mcp` and serve `mcpServer(app).handle`:
+Install the MCP component with `hyper add mcp` and serve the MCP request handler from your built app:
 
 ```ts title="src/mcp.ts"
 import { mcpServer } from "@hyper/mcp"
@@ -46,28 +48,28 @@ Bun.serve({
 
 ## Audit the MCP surface before shipping
 
-Run `hyper mcp --audit` to print every exposed tool, its HTTP verb, and whether it requires auth. Tools that can change data without auth are flagged:
+Run the audit command in CI or before a release to list every exposed tool, its HTTP method, and whether authentication protects it. Mutating tools without auth are flagged right away:
 
 ```bash title="Terminal"
 hyper mcp src/app.ts --audit
 hyper mcp src/app.ts --manifest > mcp-manifest.json
 ```
 
-The audit recognises `@hyper/auth-jwt`, `@hyper/api-key` and `@hyper/basic-auth`. If you wrote your own auth middleware, mark its routes with `meta: { auth: true }`.
+The auditor recognizes Hyper's built-in JWT, API key, and basic auth middleware automatically. If you wrote custom auth middleware, mark protected routes as requiring auth in their route metadata so the audit accounts for them.
 
-`hyper mcp` without flags serves the tools on localhost. Pass `--host 0.0.0.0` to accept connections from other machines.
+Running `hyper mcp` without flags serves your tools on localhost only. Pass `--host 0.0.0.0` when you intentionally want to accept connections from other machines.
 
 ## Authentication
 
-Tool calls carry the caller's `Authorization` and `Cookie` headers and IP address, so the route's own auth middleware decides who may call it. Web pages are refused unless their origin is in `mcpServer(app, { allowedOrigins })` or on localhost.
+Every tool call forwards the caller's Authorization and Cookie headers along with their IP address, so your route's own auth middleware controls access. Browser origins are rejected unless they are on localhost or listed in your allowed origins option.
 
-For remote MCP clients using OAuth 2.1, pass `oauth` to `mcpServer()` to serve RFC 9728 `/.well-known/oauth-protected-resource` discovery metadata, verify Bearer tokens with RFC 8707 audience binding, and return `401` / `403 insufficient_scope` `WWW-Authenticate` challenges per tool. See [`@hyper/mcp`](/docs/packages/mcp#oauth-21-resource-server-rfc-9728).
+For remote MCP clients using OAuth 2.1, pass OAuth configuration to the MCP server to publish RFC 9728 discovery metadata, enforce RFC 8707 audience binding on Bearer tokens, and return per-tool 401 or 403 challenges when scopes are missing. See [`@hyper/mcp`](/docs/packages/mcp#oauth-21-resource-server-rfc-9728) for full configuration details.
 
 <Callout title="Actionable tool errors">
-  When an MCP-exposed route throws a `HyperError`, its `code`, `why`, and `fix` fields are forwarded
-  in the MCP error payload so calling agents can self-correct without guessing.
+  When an MCP-exposed route throws a `HyperError`, its error code, explanation, and fix hint are
+  forwarded in the MCP error payload so calling agents can self-correct without guessing.
 </Callout>
 
-## Local development MCP (`@hyper/dev-mcp`)
+## Local development MCP
 
-During development, `@hyper/dev-mcp` exposes live route tables, recent request/response recordings, and schema metadata to coding agents connected to your local dev server. Install it only in development environments (`devDependencies`).
+During development, the dev MCP component gives local coding agents access to your live route table, recent request and response recordings, and schema metadata from your running dev server. Install it only as a development dependency and keep it out of production builds.

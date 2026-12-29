@@ -1,14 +1,14 @@
 ---
 title: React & Fullstack
 seoTitle: Official React & Fullstack Guide
-description: Build fullstack React 19 apps on Hyper with Bun 1.5 HTMLBundle HMR, Tailwind CSS v4, TanStack Query v5, single-binary builds, SSR, and Next.js / TanStack Start.
+description: Build fullstack React 19 apps on Hyper with Bun native HTML bundling, Tailwind CSS v4, TanStack Query v5, single-binary deploys, and SSR.
 ---
 
-Hyper ships first-class fullstack support built directly on **Bun 1.5's native HTML bundler** (`.page()`), **React 19**, **Tailwind CSS v4**, and **TanStack Query v5** (`@hyper/tanstack-query`).
+You can serve a React 19 frontend and your Hyper API from the same Bun process using Bun 1.5's native HTML bundler, Tailwind CSS v4, and TanStack Query v5, with no separate Vite or webpack build to maintain.
 
-## Quick start (`hyper init react`)
+## Quick start
 
-Scaffold a fullstack React 19 + TanStack Query v5 + Tailwind v4 app in one command:
+Scaffold a fullstack React 19, TanStack Query v5, and Tailwind v4 app in one command:
 
 ```bash title="Terminal"
 hyper init react --dir my-app
@@ -16,11 +16,11 @@ cd my-app
 bun run dev
 ```
 
-You get instant React Fast Refresh HMR, browser console streaming in your terminal, Tailwind v4 bundling, and end-to-end typed API calls — with zero Vite or webpack config.
+Running the dev script gives you React Fast Refresh, browser console output streamed into your terminal, Tailwind v4 bundling, and typed API calls from your components.
 
-## Mounting HTML entrypoints with `.page()`
+## Mounting HTML entrypoints
 
-Pass Bun's native `HTMLBundle` import directly to `.page(path, bundle)`:
+Import an HTML entrypoint directly with Bun's native bundle import and mount it as a page route. Register a catch-all 404 handler for your API prefix before the wildcard page route so mistyped API URLs return JSON 404 responses instead of your SPA HTML shell:
 
 ```ts nocheck title="src/app.ts"
 import { Hyper, created, notFound, ok } from "@hyper/core"
@@ -40,16 +40,15 @@ export type App = typeof app
 export default app
 ```
 
-How `.page()` works under the hood:
+Outside `NODE_ENV=production`, mounting any HTML page automatically enables hot module replacement and browser console forwarding on Bun's server.
 
-- **Bun 1.5 HMR by default**: Outside `NODE_ENV=production`, mounting any `.page()` automatically enables `development: { hmr: true, console: true }` on `Bun.serve`.
-- **Middleware & CORS safety**: `.page()` fails closed if registered after app middleware or mounted inside a guarded sub-app (Bun serves `HTMLBundle` routes natively before JS middleware). When `"/*"` is mounted, Hyper protects API `preRoute` plugins (such as `cors()` `OPTIONS` preflights) from being shadowed by the catch-all page.
-- **Zero API-only bundle cost**: Bare API apps that never call `.page()` tree-shake the page runtime completely.
-- **Single-binary deploys**: `hyper build src/app.ts` compiles your server, React client bundle, CSS, and HTML into one standalone executable with zero external runtime files.
+Because Bun serves HTML bundle routes natively before JavaScript middleware runs, Hyper refuses to register a page route after app middleware or inside a guarded sub-app rather than silently bypassing your guards. When you mount a wildcard page, Hyper also protects pre-route plugins (such as CORS preflight handlers) from being shadowed by the catch-all.
 
-## Consuming your API with `@hyper/tanstack-query`
+API-only apps that never mount a page pay no bundle cost because the page runtime tree-shakes out completely. For production deploys, `hyper build src/app.ts` compiles your server, React client bundle, CSS, and HTML into one standalone executable with no external runtime files.
 
-Bind `<HyperQueryProvider>` and `useHyper()` to your server's `type App`:
+## Consuming your API with TanStack Query
+
+Bind a typed query provider and hooks to your server's app type so route paths, parameters, and payloads stay checked across the frontend:
 
 ```ts title="src/web/hyper.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -64,7 +63,7 @@ export type App = typeof app
 export const { HyperQueryProvider, useHyper, useHyperClient } = createHyperQueryContext<App>()
 ```
 
-Then use standard `@tanstack/react-query` hooks (`useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation`) inside components:
+Pass the returned query and mutation builders straight into standard TanStack Query hooks inside your components:
 
 ```tsx title="src/web/App.tsx"
 import { useMutation, useQuery } from "@tanstack/react-query"
@@ -94,9 +93,9 @@ export function TodoList() {
 }
 ```
 
-## Content Security Policy (CSP) in dev vs production
+## Content Security Policy in development and production
 
-Bun's HMR runtime injects an inline script and WebSocket connection in development. Enable strict CSP in production while relaxing only dev HMR:
+Bun's development HMR runtime injects an inline script and opens a WebSocket back to the dev server. Keep a strict Content Security Policy in production and relax only those two directives during development:
 
 ```ts title="src/csp-example.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -116,10 +115,10 @@ export default new Hyper()
   .get("/api/health", () => ok({ ok: true }))
 ```
 
-Run `hyper doctor` / `inspectApp()` to catch missing `/api/*` 404 boundaries and dev CSP/HMR conflicts automatically.
+Run `hyper doctor` (or app inspection in your test suite) to catch missing `/api/*` 404 boundaries and dev CSP or HMR conflicts automatically.
 
-## Next.js App Router, TanStack Start & React Email
+## External frameworks, SSR, and React Email
 
-- **Next.js App Router / TanStack Start**: Use `createIsomorphicClient<App>({ app, baseUrl })` from [`@hyper/react`](/docs/packages/react) to dispatch server-side calls in-process via `app.fetch` (zero HTTP hop) while seamlessly using HTTP `fetch` in the browser.
-- **Custom React 19 streaming SSR**: Use `renderStream()` and XSS-safe `hydrationScript()` from `@hyper/react/server`.
-- **React Email**: Use `renderMarkup()` from `@hyper/react/server` to render React Email components directly into HTML strings for Resend, Postmark, or SES.
+If your frontend runs on Next.js App Router or TanStack Start, [`@hyper/react`](/docs/packages/react) provides an isomorphic client that dispatches server-side requests in-process through your app's fetch handler (skipping the HTTP hop) and falls back to browser fetch on the client.
+
+For custom React 19 streaming SSR, `@hyper/react/server` exports streaming render helpers and an XSS-safe hydration script helper. The same server module also renders React Email components to HTML strings for services like Resend, Postmark, or SES.

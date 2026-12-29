@@ -1,10 +1,10 @@
 ---
 title: "@hyper/api-key"
 seoTitle: API Key Auth Middleware for Bun
-description: Constant-time API key and Bearer token authentication middleware with SHA-256 static hashing, scopes, and TTL caching.
+description: Constant-time API key and bearer token authentication middleware with SHA-256 static key hashing, scopes, and TTL caching.
 ---
 
-`@hyper/api-key` extracts keys from `Authorization: Bearer <key>` and custom headers (`x-api-key` by default), validates static keys via pre-hashed SHA-256 digests with `timingSafeEqual` or an async `verify` callback, enforces key prefixes and scopes, and populates `ctx.apiKey`.
+Reach for `@hyper/api-key` when machine clients, partner integrations, or backend jobs authenticate with static secrets or database-backed API keys. It extracts keys from bearer authorization headers and custom headers, validates them in constant time, and attaches the verified key metadata to `ctx.apiKey`.
 
 ## Install
 
@@ -29,6 +29,14 @@ export default new Hyper()
   )
   .get("/v1/models", ({ ctx }) => ok({ caller: ctx.apiKey?.id }))
 ```
+
+Middleware protects only the routes registered after it, so declare public endpoints first. Missing or unrecognized keys return a 401 with a bearer challenge header, and a valid key that lacks one of the required scopes returns a 403.
+
+Static keys are pre-hashed with SHA-256 at boot and checked with constant-time comparison so response timing does not leak key material. Empty entries throw at startup, which catches unset environment variables before the server starts accepting traffic.
+
+For database-backed or revocable keys, pass a verification callback instead of static keys. Any falsy return value rejects the request with a 401, so revoked or deleted keys stop working immediately.
+
+When you enable in-memory caching, verified results are keyed by the SHA-256 digest of the incoming key rather than its plaintext, and the oldest entry is evicted once the cache reaches its size limit. Query-parameter extraction is disabled by default because URLs routinely end up in proxy and access logs; enable it only when callers cannot send headers.
 
 ## Options
 

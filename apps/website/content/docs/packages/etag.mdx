@@ -1,10 +1,10 @@
 ---
 title: "@hyper/etag"
 seoTitle: ETag and 304 Middleware for Bun
-description: Ultra-fast xxHash3 ETag generation and RFC 9110 conditional 304 Not Modified middleware.
+description: Fast xxHash3 ETag generation and RFC 9110 conditional 304 Not Modified middleware for Hyper.
 ---
 
-`@hyper/etag` hashes response bodies with Bun's native SIMD `xxHash3` and handles RFC 9110 `If-None-Match` validation to return `304 Not Modified` without needing a server-side cache store. Existing handler-provided `ETag` headers are respected without re-hashing.
+Use `@hyper/etag` when you want browsers and API clients to save bandwidth on repeat GET and HEAD requests without keeping a server-side response cache. The middleware hashes eligible response bodies with Bun's native xxHash3 implementation, attaches an ETag header, and returns 304 Not Modified when the client's If-None-Match header matches.
 
 ## Install
 
@@ -23,6 +23,14 @@ export default new Hyper()
   .get("/config", () => ok({ version: 1, region: "eu-north-1" }))
 ```
 
+## What gets tagged
+
+Only complete 200 and 203 responses receive a generated tag. If a handler already sets an ETag header, Hyper keeps it without re-hashing the body. Event streams and responses marked no-store are left untouched.
+
+Because the middleware reads the response body into memory to hash it, responses larger than the configured byte limit (5 MiB by default) pass through untagged. Avoid enabling ETag hashing on routes that serve large file downloads.
+
+Every Set-Cookie header is preserved on 304 responses so a renewed session cookie is never lost on a cache hit.
+
 ## Exports & options
 
 | Export                                | Purpose                                                                  |
@@ -30,12 +38,9 @@ export default new Hyper()
 | `etag(config?)` / `etagMiddleware`    | Middleware computing `ETag` on `GET`/`HEAD` and returning `304` hits.    |
 | `matchesIfNoneMatch(header, etagVal)` | RFC 9110 weak comparison helper supporting `*` and comma-separated tags. |
 
-| Option            | Default               | Description                                                                  |
-| ----------------- | --------------------- | ---------------------------------------------------------------------------- |
-| `weak`            | `true`                | Emits weak ETags (`W/"..."`). Pass `false` for strong ETags (`"..."`).       |
-| `minBytes`        | `0`                   | Minimum body size in bytes before hashing.                                   |
-| `retainedHeaders` | RFC 9110 default list | Response headers preserved on `304` (`cache-control`, `etag`, `vary`, etc.). |
-
-A `304` keeps every `Set-Cookie`, so a renewed session isn't lost.
-
-Only complete `200` and `203` responses get a tag. Event streams and `Cache-Control: no-store` are left alone. The body is read into memory to hash it, so don't use this on large downloads.
+| Option            | Default               | Description                                                                            |
+| ----------------- | --------------------- | -------------------------------------------------------------------------------------- |
+| `weak`            | `true`                | Emits weak ETags (`W/"..."`). Pass `false` for strong ETags (`"..."`).                 |
+| `minBytes`        | `0`                   | Minimum body size in bytes before hashing.                                             |
+| `maxBytes`        | `5 MiB`               | Maximum body size in bytes to buffer for hashing; larger responses pass through as-is. |
+| `retainedHeaders` | RFC 9110 default list | Response headers preserved on `304` (`cache-control`, `etag`, `vary`, etc.).           |

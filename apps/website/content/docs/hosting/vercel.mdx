@@ -1,21 +1,21 @@
 ---
 title: Vercel
 seoTitle: Deploy a Hyper API to Vercel Functions
-description: Run Hyper on Vercel Functions with the native Bun runtime, Fluid compute, vercel.json bunVersion, stateless stores, and the vercel() env preset.
+description: Run Hyper on Vercel Functions using the native Bun runtime and Fluid compute, with stateless Redis stores and Vercel environment validation.
 ---
 
-Vercel Functions supports a **native Bun runtime** (Beta on all plans) with Fluid compute and `Bun.serve()` entrypoints.
+Vercel Functions offer a native Bun runtime in beta on all plans, running your app under Fluid compute so it scales to zero when idle while handling concurrent requests per instance. Because instances are ephemeral, you need external stores for rate limits, caches, and sessions instead of process memory.
 
 <Callout title="Bun runtime version note">
-  Vercel's Bun runtime currently supports `"bunVersion": "1.4.x"` (and `"1.x"`). Hyper targets
-  `bun >= 1.5.0` for AOT builds and latest Bun APIs — verify your app against Vercel's active Bun
-  version before deploying to production, or use [Fly.io](/docs/hosting/fly),
-  [Railway](/docs/hosting/railway), or [Render](/docs/hosting/render) for full Bun 1.5 support.
+  Vercel's Bun runtime currently supports Bun 1.4.x (and 1.x). Hyper targets Bun 1.5.0 or newer for
+  ahead-of-time builds and newer Bun APIs, so verify your app against Vercel's active runtime before
+  shipping to production. If you need full Bun 1.5 support or long-lived state, use
+  [Fly.io](/docs/hosting/fly), [Railway](/docs/hosting/railway), or [Render](/docs/hosting/render).
 </Callout>
 
-## 1. Configure `vercel.json`
+## 1. Configure vercel.json
 
-Enable the native Bun runtime in `vercel.json`:
+Opt into the native Bun runtime in `vercel.json`.
 
 ```json title="vercel.json"
 {
@@ -24,9 +24,9 @@ Enable the native Bun runtime in `vercel.json`:
 }
 ```
 
-## 2. Export your Hyper app from `server.ts`
+## 2. Export your Hyper app from server.ts
 
-Vercel's Bun preset detects `server.ts` (or `src/server.ts`) alongside `bun.lock` and invokes the default export's `fetch` handler natively under Fluid compute:
+Vercel's Bun preset detects `server.ts` (or a nested server entrypoint) alongside your Bun lockfile and invokes the default export's fetch handler directly under Fluid compute. Validate your environment with the Vercel preset and connect an external store such as Upstash Redis before exporting the handler.
 
 ```ts title="src/env.ts"
 import { createEnv, e, secret, vercel } from "@hyper/env"
@@ -81,7 +81,7 @@ export default {
 
 ## 3. Stateless architecture on Vercel
 
-Because Vercel Functions scale to zero and run across isolated instances, replace in-memory primitives with external stores:
+Because Vercel Functions scale to zero and run across isolated instances, state stored in memory resets on cold starts and diverges across concurrent workers. Replace in-memory primitives with external stores:
 
 | Feature             | On long-lived Bun hosts            | On Vercel Functions                                                                                                           |
 | ------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -92,6 +92,8 @@ Because Vercel Functions scale to zero and run across isolated instances, replac
 | `port` / `hostname` | Configured on `new Hyper({ ... })` | Managed by Vercel (ignored at runtime)                                                                                        |
 
 ## 4. Deploy
+
+Add your secrets with the Vercel CLI and deploy to production.
 
 ```bash title="Terminal"
 vercel env add DATABASE_URL

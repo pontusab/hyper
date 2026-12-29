@@ -1,17 +1,14 @@
 ---
 title: Security Defaults
 seoTitle: API Security Defaults and Headers
-description: Opt-in security headers, always-on 1 MB body cap, prototype-pollution guard, method-override rejection, and audit checks.
+description: Always-on body limits and prototype-pollution guards, opt-in hardened response headers and timeouts, and static security auditing.
 ---
 
-Hyper's defaults split into two groups.
+Hyper splits security defaults into two tiers so you get safe boundaries out of the box without paying for headers your edge proxy may already set.
 
-**Body-boundary guards are always on.** These bound what a request body can make your server allocate or parse, with zero overhead on GET routes:
+**Body-boundary guards are always on.** Every request body is capped at 1 MB by default, nested JSON deeper than 64 levels is rejected, and prototype-pollution keys are blocked before validation. Hyper also suppresses the `server` header automatically, whether response headers are enabled or not. None of these add work to GET routes.
 
-- `bodyLimitBytes` (1 MB), `rejectProtoKeys`, and `maxJsonDepth` (64).
-- The `server` header is always suppressed, with or without the header baseline.
-
-**Per-request headers, method-override rejection, and hard handler timeouts are opt-in.** A default app does no per-response header allocation, no HSTS check, and no per-request override-header scan — matching Elysia's zero-overhead default path while keeping body limits, JSON depth caps, and prototype-pollution guards active. Enable the full hardened preset with `STRICT_SECURITY` when an edge proxy in front does not already enforce them:
+**Response headers, method-override rejection, and handler timeouts are opt-in.** By default, an app avoids per-response header allocation and override scanning. Turn on the full strict preset whenever your app faces the internet directly (or when no edge proxy in front already sets those headers):
 
 ```ts title="src/app.ts"
 import { Hyper, STRICT_SECURITY } from "@hyper/core"
@@ -19,13 +16,15 @@ import { Hyper, STRICT_SECURITY } from "@hyper/core"
 export default new Hyper({ security: STRICT_SECURITY }).get("/health", "ok")
 ```
 
-Or enable individual options, keeping everything else at the default:
+Or turn on just the baseline response headers and keep everything else at default:
 
 ```ts
 new Hyper({ security: { headers: true } })
 ```
 
-## What `security: { headers: true }` adds
+## Response headers
+
+When response headers are enabled, Hyper applies these headers to every response:
 
 | Header                         | Value                                                                      |
 | ------------------------------ | -------------------------------------------------------------------------- |
@@ -37,9 +36,9 @@ new Hyper({ security: { headers: true } })
 | `permissions-policy`           | `camera=(), microphone=(), geolocation=(), interest-cohort=()`             |
 | `strict-transport-security`    | `max-age=15552000; includeSubDomains` (HTTPS + `NODE_ENV=production` only) |
 
-Per-route `meta.headers` (such as `Deprecation` / `Sunset`) apply either way — they are contract, not policy.
+Explicit route headers like `Deprecation` or `Sunset` always apply regardless of your security preset because they are part of your route contract.
 
-## Request boundary protections
+## Request boundary guards
 
 | Guard                  | Default            | Behavior                                                                                                                       |
 | ---------------------- | ------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
@@ -51,7 +50,7 @@ Per-route `meta.headers` (such as `Deprecation` / `Sunset`) apply either way —
 
 ## Overriding defaults
 
-Override individual fields with `.security(...)` or constructor options:
+Pass a partial security object to override individual limits while leaving the rest alone:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -66,7 +65,7 @@ export default new Hyper({
 
 ### Large uploads and streaming
 
-Raising the limit for the whole app also raises it for login and other public routes. For uploads, set it on the route instead. Add `rawBody: true` to stream the body rather than hold it in memory:
+Avoid raising the global body limit just for one upload endpoint, since that also raises the limit on login and other public routes. Set a higher limit on the upload route itself, and opt into raw body streaming so large payloads are never buffered into memory:
 
 ```ts title="src/videos.ts"
 import { Hyper, created } from "@hyper/core"
@@ -81,7 +80,7 @@ export const videos = new Hyper().post(
 )
 ```
 
-With `rawBody`, `body` is `undefined`, a `body` schema isn't allowed, and the limit applies while you read.
+On a raw-body route, Hyper skips body parsing (schema validation on the body is disallowed) and enforces the byte limit lazily while your handler reads the stream.
 
 ### Presets
 
@@ -92,27 +91,27 @@ With `rawBody`, `body` is `undefined`, a `body` schema isn't allowed, and the li
 
 ## Static security audit
 
-Run `hyper security --check` in CI to catch disabled guards, cookie sessions without CSRF protection, auth routes without a rate limit, and MCP tools that change data without auth:
+Run `hyper security --check` in CI to catch disabled guards, cookie sessions missing CSRF protection, auth endpoints missing rate limits, and mutating MCP tools exposed without auth:
 
 ```bash title="Terminal"
 hyper security --check
 ```
 
-Short JWT and session secrets, empty API keys and passwords, and wildcard CORS don't need a check: the components refuse to start.
+Some mistakes do not wait for CI: short JWT or session secrets, empty API keys or passwords, and wildcard CORS with credentials refuse to start right away.
 
-## Errors never reach the client
+## Internal errors stay on the server
 
-Only a `HyperError` you throw, or a response you return, is sent as written. Any other error becomes a generic `500` with `code: "internal_error"`, because its message can hold SQL, paths or credentials. The original goes to stderr, or to `@hyper/log` when installed.
+Only a `HyperError` you throw explicitly, or a response you return, is sent to the client as written. Every other exception becomes a generic 500 because raw error messages can contain SQL queries, file paths, or credentials. The original error is written to stderr, or captured by your logging plugin.
 
-## Client addresses
+## Client IP addresses
 
-`X-Forwarded-For` and similar headers are ignored until you say which proxies you run. See [Behind a proxy](/docs/auth#behind-a-proxy).
+Forwarded IP headers like `X-Forwarded-For` are ignored by default so callers cannot spoof rate limits or IP filters. Configure proxy trust explicitly for your host; see [Behind a proxy](/docs/auth#behind-a-proxy).
 
-## Report a vulnerability
+## Reporting a vulnerability
 
-Please use [GitHub's private reporting](https://github.com/pontusab/hyper/security/advisories/new) rather than a public issue.
+Please use [GitHub's private security reporting](https://github.com/pontusab/hyper/security/advisories/new) instead of opening a public issue.
 
-<Callout title="CORS, CSP & CSRF" tone="note">
-  For browser-facing APIs, add `@hyper/cors`, `@hyper/csp`, and `@hyper/session` (`csrfGuard()`) via
+<Callout title="Browser security" tone="note">
+  For browser-facing APIs, add CORS, Content Security Policy, and CSRF-protected sessions with
   `hyper add cors csp session`.
 </Callout>

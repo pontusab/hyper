@@ -1,10 +1,10 @@
 ---
 title: "@hyper/llms-txt"
 seoTitle: Generate llms.txt from API Routes
-description: Auto-generates and pre-renders /llms.txt and /llms-full.txt Markdown documentation from your Hyper route graph at boot.
+description: Generate and serve cached /llms.txt and /llms-full.txt Markdown documentation from your Hyper route table.
 ---
 
-`@hyper/llms-txt` introspects your app's `routeList` once at boot (`plugin.build`) and pre-renders both `/llms.txt` (concise `llmstxt.org` index) and `/llms-full.txt` (complete reference with tags, validation annotations, error codes, and route examples) into cached UTF-8 byte buffers with `xxHash3` ETags.
+Use this package when you want AI assistants and coding agents to understand your API without scraping HTML pages or parsing a full OpenAPI document. It inspects your registered routes once, renders a concise index at `/llms.txt` (following the llmstxt.org convention) alongside a complete Markdown reference, and caches both as UTF-8 byte buffers with ETags.
 
 ## Install
 
@@ -31,12 +31,20 @@ export default new Hyper()
   .get("/v1/users", { meta: { name: "List users", tags: ["Users"] } }, () => ok([]))
 ```
 
+## Output and caching
+
+Endpoints are grouped by their first route tag (or placed under Endpoints when untagged). Routes marked internal are always omitted, even if you provide a custom filter function.
+
+The concise index lists resource links and route summaries, while the full reference adds version tags, deprecation flags, validation indicators, declared error codes, MCP tool descriptions, and route examples. Both endpoints respond to GET and HEAD requests and return 304 Not Modified when a client sends a matching If-None-Match ETag.
+
+Because the documents are compiled once and served from pre-encoded byte buffers, per-request work is just a pathname check and an ETag comparison.
+
 ## Exports & options
 
-| Export                             | Purpose                                                                             |
-| ---------------------------------- | ----------------------------------------------------------------------------------- |
-| `llmsTxt(config?)`                 | Pre-renders `/llms.txt` and `/llms-full.txt` at boot and serves them in `preRoute`. |
-| `generateLlmsTxt(routes, config?)` | Pure Markdown generator returning `{ index, full }` strings.                        |
+| Export                             | Purpose                                                                           |
+| ---------------------------------- | --------------------------------------------------------------------------------- |
+| `llmsTxt(config?)`                 | Pre-renders `/llms.txt` and `/llms-full.txt` and serves them in `preRoute`.       |
+| `generateLlmsTxt(routes, config?)` | Pure Markdown generator returning `{ index, full }` strings for custom pipelines. |
 
 | Option         | Default                | Description                                                                 |
 | -------------- | ---------------------- | --------------------------------------------------------------------------- |

@@ -1,13 +1,12 @@
 ---
 title: "@hyper/tanstack-query"
 seoTitle: TanStack Query Integration Package
-description: Route-typed TanStack Query v5 options, DataTag cache keys, streamedQuery SSE, declarative mutation invalidation, and <HyperQueryProvider> for React.
+description: Route-typed TanStack Query v5 options, typed cache keys, bounded SSE streams, declarative mutation invalidation, and a React provider for Hyper APIs.
 ---
 
-`@hyper/tanstack-query` connects your Hyper `App` type directly to **TanStack Query v5** (`@tanstack/query-core` & `@tanstack/react-query`) — zero custom wrapper hooks, zero codegen, and zero server code bundled into the browser.
+Use this package when your frontend manages server state with TanStack Query v5 and you want route inputs, response data, error unions, and cache keys inferred from your Hyper app type. Instead of wrapping TanStack's hooks in custom abstractions, it produces typed option objects you pass directly to standard TanStack Query hooks without bundling any server code into the browser.
 
-- `@hyper/tanstack-query` — framework-agnostic `createHyperQuery<App>()` (React, Vue, Solid, Svelte, Angular, React Native, and vanilla `QueryClient`)
-- `@hyper/tanstack-query/react` — official `<HyperQueryProvider>`, `useHyper()`, and `useHyperClient()` via `createHyperQueryContext<App>()`
+The root entrypoint works with any framework supported by TanStack Query (React, Vue, Solid, Svelte, Angular, React Native, or a standalone query client). The `@hyper/tanstack-query/react` entrypoint adds a typed React provider and hooks.
 
 ## Install
 
@@ -15,15 +14,15 @@ description: Route-typed TanStack Query v5 options, DataTag cache keys, streamed
 hyper add tanstack-query
 ```
 
-Install `@tanstack/react-query` (or `@tanstack/query-core` for non-React frameworks):
+Install TanStack's React adapter (or `@tanstack/query-core` for non-React frameworks):
 
 ```bash title="Terminal"
 bun add @tanstack/react-query
 ```
 
-## Setup (React)
+## React setup
 
-Create a typed `<HyperQueryProvider>` and `useHyper()` hook once from your server's `type App`:
+Create your provider and hooks once using only your server's TypeScript type:
 
 ```ts title="src/web/hyper.ts"
 import { Hyper, created, notFound, ok } from "@hyper/core"
@@ -50,7 +49,7 @@ type App = typeof app
 export const { HyperQueryProvider, useHyper, useHyperClient } = createHyperQueryContext<App>()
 ```
 
-Wrap your app root in `<HyperQueryProvider>`. If no ancestor `<QueryClientProvider>` exists, `<HyperQueryProvider>` creates and provides a per-mount `QueryClient` automatically; if one is already mounted or passed via `queryClient={qc}`, it reuses it:
+Wrap your app root in the generated provider. If an ancestor query client provider is already mounted, or if you pass your own query client explicitly, it reuses it. Otherwise it creates a fresh query client per mount automatically:
 
 ```tsx title="src/web/main.tsx"
 import { HyperQueryProvider } from "./hyper.ts"
@@ -64,9 +63,9 @@ export function Root() {
 }
 ```
 
-## Queries, mutations, and declarative invalidation
+## Queries, mutations, and invalidation
 
-Use native `@tanstack/react-query` hooks (`useQuery`, `useSuspenseQuery`, `useInfiniteQuery`, `useMutation`) directly:
+Pass the option builders directly into TanStack's built-in query and mutation hooks. Route inputs and TanStack options share a single object, conditional fetching works with TanStack's skip token, and mutations can declare which routes or query keys to invalidate after succeeding. Query keys carry TanStack data tags so direct cache lookups stay typed:
 
 ```tsx title="src/web/Todos.tsx"
 import { Hyper, created, ok } from "@hyper/core"
@@ -129,7 +128,9 @@ export function Todos({ selectedId }: { readonly selectedId?: string }) {
 }
 ```
 
-## Infinite queries & bounded SSE streams
+## Infinite queries and SSE streams
+
+Paginated feeds and server-sent event streams build from the same typed route table. Event streams keep a bounded chunk buffer in memory (100 chunks by default) so long-lived connections cannot grow a browser tab's memory indefinitely:
 
 ```ts title="src/web/streams.ts"
 import { Hyper, ok, sseJson } from "@hyper/core"

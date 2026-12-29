@@ -1,18 +1,18 @@
 ---
 title: Build & Deploy
 seoTitle: Build and Deploy a Hyper API with Docker
-description: Compile single-file AOT binaries with Bun 1.5, scale across CPU cores with reusePort, and deploy in minimal containers.
+description: Build production bundles with Bun, scale across CPU cores, handle graceful shutdown and startup failures, and package minimal containers.
 ---
 
-## AOT production build
+When you are ready to ship, `hyper build` compiles your app with Bun's bundler, trims unused framework code, and writes a route manifest you can feed into OpenAPI, client generation, or security audits.
 
-`hyper build` inspects the route graph, emits `route-graph.json`, and compiles your application with Bun's AOT bundler:
+## Production builds
 
 ```bash title="Terminal"
 hyper build src/app.ts --bundle --minify --strict
 ```
 
-Inspect the emitted route graph and optimization report before shipping:
+Run with `--explain` to print the compilation plan and see which routes hit native fast paths:
 
 ```bash title="Terminal"
 hyper build src/app.ts --explain
@@ -23,9 +23,9 @@ hyper build src/app.ts --explain
 | `dist/app.js` (or binary) | Bundled production entrypoint with unused framework code trimmed.           |
 | `dist/route-graph.json`   | Machine-readable route manifest used by OpenAPI, client gen, and MCP audit. |
 
-## Multi-core scaling (`reusePort`)
+## Scaling across CPU cores
 
-In production Linux containers, spawn one Bun worker per CPU core sharing the same port via `SO_REUSEPORT`:
+On Linux containers with multiple cores, spawn one Bun worker per CPU sharing the same port via `SO_REUSEPORT`:
 
 ```ts title="src/cluster.ts"
 import { availableParallelism } from "node:os"
@@ -41,7 +41,7 @@ for (let i = 0; i < workers; i++) {
 }
 ```
 
-Enable `reusePort` directly on `new Hyper({ ... })`:
+Turn port reuse on in your app constructor:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -55,19 +55,19 @@ export default new Hyper({
 
 ## Graceful shutdown
 
-Compiled binaries (`hyper build`) and programmatic `.listen()` calls install `SIGTERM` and `SIGINT` handlers by default (`drain: true`):
+Both compiled builds and programmatic listeners handle `SIGTERM` and `SIGINT` by default so rolling deploys do not drop in-flight requests:
 
-1. Stops accepting new connections via `server.stop(false)`.
-2. Waits up to 9 seconds for open requests, then closes them. An event stream would otherwise never finish.
-3. Disposes every decorated resource implementing `[Symbol.asyncDispose]()` or `[Symbol.dispose]()`, then plugins: cron jobs stop and log drains send what they hold.
+1. The server stops accepting new connections immediately.
+2. It waits up to 9 seconds for open requests to finish, then closes the rest (which prevents long-lived event streams from hanging shutdown forever).
+3. It disposes every decorated resource implementing standard disposal, then disposes plugins so cron jobs stop and log drains flush what they still hold.
 
-Docker kills a container after 10 seconds and Kubernetes after 30. For longer requests, raise both that limit and `.listen({ drainTimeoutMs: 25_000 })`. A second signal exits at once.
+Docker sends `SIGKILL` after 10 seconds by default, and Kubernetes waits 30 seconds. If your routes legitimately run longer than 9 seconds, raise both your platform grace period and the app's drain timeout. A second signal exits right away.
 
-## When startup fails
+## Handling startup failures
 
-`.listen()` boots `defineEnv()`, `.decorate()`, and plugin `build()` hooks **before opening the port** (`startup: "strict"`, the default). If an environment variable is invalid or a plugin fails to start, the port never opens and the process fails immediately instead of passing TCP health checks while failing every request.
+By default, starting a listener boots environment validation, decorators, and plugins **before** opening the port. If an environment variable is invalid or a plugin fails to initialize, the process fails fast instead of passing TCP health checks while returning errors on every request.
 
-To start listening immediately while waiting on a dependency that may still be coming up (such as a database in `docker compose`), opt into `startup: "retry"`:
+If your container starts before a dependency like Postgres is ready (common in local `docker compose` setups), switch startup to retry mode:
 
 ```ts title="src/app.ts"
 import { Hyper, defineEnv, ok } from "@hyper/core"
@@ -85,7 +85,7 @@ export default new Hyper({ startup: "retry" })
 | `"strict"` _(default)_ | Boots env and plugins **before** opening the port; throws synchronously (or logs and exits with code `1` for async plugins) on failure.                                                                                   | Production deployments, missing or invalid environment variables, CI/CD rollouts. |
 | `"retry"`              | Opens the port immediately, retries startup in the background (1s–30s exponential backoff), and answers `503 Service Unavailable` with `Retry-After` until ready. Whatever had been opened is disposed before each retry. | Dependencies like a database that may still be starting up.                       |
 
-For apps served directly with Bun's `export default` (without calling `.listen()`), call `await app.ready()` before exporting to reject with the original error before Bun binds the port:
+If Bun serves your default export directly without a listen call, await readiness before exporting so boot failures throw before the port binds:
 
 ```ts title="src/server.ts"
 import { Hyper, defineEnv, ok } from "@hyper/core"
@@ -120,13 +120,12 @@ CMD ["bun", "run", "dist/app.js"]
 ```
 
 <Callout title="Production checklist">
-  Run `hyper env --check` and `hyper security --check` in your CI pipeline before building the
-  container image.
+  Run `hyper env --check` and `hyper security --check` in CI before building your container image.
 </Callout>
 
 ## Platform guides
 
-Step-by-step Bun-native deployment guides with health probes, proxy trust, and `@hyper/env` presets:
+Platform-specific setup guides covering health probes, proxy trust, and environment presets:
 
 - [Hosting overview](/docs/hosting)
 - [Fly.io](/docs/hosting/fly)

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/context-storage"
 seoTitle: AsyncLocalStorage Request Context for Bun
-description: AsyncLocalStorage request context propagation and sortable UUIDv7 X-Request-Id middleware.
+description: Propagate request context and sortable request IDs through async call chains without threading parameters.
 ---
 
-`@hyper/context-storage` wraps each request in Node/Bun's `AsyncLocalStorage` so deep service functions, repositories, and log helpers can read the current `ctx`, `req`, and `requestId` without prop-drilling. It also generates sortable UUIDv7 request IDs via `Bun.randomUUIDv7()` and propagates `X-Request-Id`.
+Reach for `@hyper/context-storage` when service functions, database repositories, or logging helpers deep in your call stack need the active request, context, or request ID without passing them through every parameter list. It wraps each request in an async local storage scope and assigns a sortable UUIDv7 request ID that travels across async boundaries and is echoed back on the response.
 
 ## Install
 
@@ -29,6 +29,12 @@ async function audit(action: string) {
 export default new Hyper().use(contextStorage()).get("/audit", async () => ok(await audit("read")))
 ```
 
+## Request IDs and error paths
+
+Incoming request ID headers are reused by default after checking length limits and stripping invalid header characters, so traces stay linked across upstream proxies and services. When a request arrives without a valid header, the middleware generates a fresh UUIDv7 identifier automatically.
+
+If a handler throws an unhandled error, the resulting error response does not include the outgoing request ID header. The active request ID still remains available to loggers and error handlers running inside that request scope.
+
 ## Exports & options
 
 | Export                             | Purpose                                                                          |
@@ -46,5 +52,3 @@ export default new Hyper().use(contextStorage()).get("/audit", async () => ok(aw
 | `setResponseHeader` | `true`                     | Echoes the request ID on the HTTP response.                               |
 | `generateId`        | `() => Bun.randomUUIDv7()` | Custom request ID generator.                                              |
 | `maxIdLength`       | `128`                      | Maximum accepted length for incoming request ID headers.                  |
-
-A request that fails with a thrown error has no `X-Request-Id` on its response. The ID is still available to loggers.

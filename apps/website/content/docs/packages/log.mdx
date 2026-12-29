@@ -4,7 +4,7 @@ seoTitle: Structured Request Logging for Bun
 description: Wide-event structured request logger with automatic secret redaction, pluggable drains, and database query timing.
 ---
 
-`@hyper/log` emits one structured JSON wide event per request onto `ctx.log`, automatically carries `x-request-id`, redacts secrets, and logs query timing for DB clients.
+Reach for `@hyper/log` when you want lightweight structured request logging with no external logging runtime required. It emits one JSON wide event per request on the request context, carries `x-request-id` automatically, redacts secrets before they leave the process, and includes optional wrappers for database queries and AI model calls. If you want evlog's drain ecosystem and sampling pipeline, use the [evlog integration](/docs/packages/evlog) instead.
 
 ## Install
 
@@ -45,17 +45,19 @@ export default new Hyper()
   })
 ```
 
-Unhandled errors are logged with their message and stack, because the client only receives a generic `500`.
+Unhandled errors are recorded with their message and stack trace in server logs, because clients only ever receive a generic 500 response.
 
 ## Extra events
 
-`ctx.log.set()` adds fields to the request's event. `ctx.log.info()`, `.warn()`, and `.error()` write a separate event right away, with the fields set so far; the request's own event still follows.
+Attaching fields to the request logger enriches the single wide event written when the request completes. When you need an immediate mid-request log line, the level methods write a separate event right away with all fields attached so far, and the request's summary event still follows.
 
-A thrown `HyperError` below `500` is logged as a warning, anything else as an error.
+A thrown Hyper error with a status below 500 is logged as a warning. Anything 500 or above, or any unexpected exception, is logged as an error.
 
 ## Redaction
 
-Built-in redaction covers common secret names in snake_case, camelCase, and kebab-case; matching ignores case and treats `_` and `-` as optional (`access_token` also masks `accessToken` and `access-token`). Passing `redact` to `log()` adds names or dot-paths to the built-in defaults, and names listed in `env.secrets` are added automatically at boot. The standalone `redact(value, paths)` helper masks only the paths you pass it.
+Built-in redaction masks common secret names regardless of casing or separator style, so an entry like access token catches snake_case, camelCase, and kebab-case variants automatically. Any field names or dot-paths you pass in the logger options are added to the built-in defaults, and secret keys declared in your Hyper environment schema are added automatically at startup. If you call the standalone redaction helper directly, it masks only the paths you pass to it.
+
+Drains flush automatically when the app closes, so buffered events are delivered before shutdown.
 
 ## Exports
 

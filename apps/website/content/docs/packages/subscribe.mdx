@@ -1,10 +1,10 @@
 ---
 title: "@hyper/subscribe"
 seoTitle: SSE Subscriptions for Hyper APIs
-description: Unified async-generator subscription routes projecting to Server-Sent Events (SSE), MCP, and tRPC.
+description: Define streaming Server-Sent Events routes in Hyper using standard async generators with disconnect handling and reconnection support.
 ---
 
-`@hyper/subscribe` defines streaming routes from a standard `async function*` generator, handling client aborts via `AbortSignal` and projecting to HTTP SSE out of the box.
+Use this package when a route needs to stream live updates to clients, such as job progress, order status changes, or periodic heartbeats, without wiring up Server-Sent Events framing and abort controllers manually. You write a standard async generator that yields event objects, and Hyper exposes it as a GET endpoint with backpressure and disconnect cleanup.
 
 ## Install
 
@@ -33,11 +33,15 @@ const ticker = subscribe(
 export default new Hyper().use(ticker)
 ```
 
-`signal` is aborted when the client disconnects. Pass it to whatever you wait for, such as `fetch` or a queue, so the generator stops. Events are produced about as fast as the client reads them, with at most around 1 KB ready in advance.
+## Disconnects and backpressure
+
+The abort signal fires as soon as the client closes the connection. Pass it into any upstream fetch request, database listener, or queue reader so your generator exits promptly instead of leaking background work.
+
+Events are pulled on demand as the client consumes them, keeping at most about 1 KB buffered ahead. Non-string event payloads are serialized as JSON automatically.
 
 ## Reconnecting
 
-Browsers reconnect on their own and send the `id` of the last event they got. It's passed to the handler as `lastEventId`, so the stream can continue from there:
+Browsers reconnect automatically when an SSE stream drops and send the last received event ID in the `Last-Event-ID` header. Hyper passes that value to your handler so you can resume the stream where the client left off:
 
 ```ts
 const orders = subscribe("/events/orders", async function* ({ signal, lastEventId }) {
@@ -47,9 +51,11 @@ const orders = subscribe("/events/orders", async function* ({ signal, lastEventI
 })
 ```
 
-`retry` tells the browser how many milliseconds to wait first. While there's nothing to send, a comment goes out every 5 seconds so that the connection isn't closed as idle; change it with `keepAliveMs`.
+Setting a retry value tells the browser how many milliseconds to wait before reconnecting. While a stream is idle, Hyper sends a keep-alive comment every 5 seconds so proxies do not close the connection.
 
 ## Testing subscriptions with `collect()`
+
+Use the collection helper in tests to read a fixed number of events from a subscription generator and abort it cleanly without binding a socket:
 
 ```ts title="test/subscribe.test.ts"
 import { expect, test } from "bun:test"
@@ -65,3 +71,17 @@ test("collects bounded events", async () => {
   expect(events).toHaveLength(2)
 })
 ```
+
+## Exports and options
+
+| Export                               | Purpose                                                                                 |
+| ------------------------------------ | --------------------------------------------------------------------------------------- |
+| `subscribe(path, handler, options?)` | Builds a GET SSE route from an async generator handler.                                 |
+| `collect(handler, count, req?)`      | Reads up to `count` events from a subscription handler and aborts the signal afterward. |
+
+| Option        | Default | Description                                                                          |
+| ------------- | ------- | ------------------------------------------------------------------------------------ |
+| `name`        | None    | Optional route name included in route metadata.                                      |
+| `description` | None    | Human-readable description for docs and tooling.                                     |
+| `meta`        | None    | Additional route metadata merged onto the generated route.                           |
+| `keepAliveMs` | `5000`  | Interval in milliseconds for idle SSE keep-alive comments. Pass `0` to disable them. |

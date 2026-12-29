@@ -241,6 +241,7 @@ export interface CompiledDoc {
   readonly frontmatter: DocFrontmatter
   readonly content: ReactElement
   readonly toc: readonly TocHeading[]
+  readonly hasAudienceBlocks: boolean
   readonly prev: DocNavItem | null
   readonly next: DocNavItem | null
 }
@@ -263,12 +264,16 @@ function slugifyHeading(text: string): string {
   )
 }
 
-function extractToc(source: string): TocHeading[] {
+function extractToc(source: string): {
+  readonly toc: TocHeading[]
+  readonly hasAudienceBlocks: boolean
+} {
   const lines = source.replace(/\r\n?/g, "\n").split("\n")
   const headings: TocHeading[] = []
   const seen = new Map<string, number>()
   let inFence = false
   let audience: TocHeading["audience"]
+  let hasAudienceBlocks = false
   let inFrontmatter = lines[0]?.trim() === "---"
   let i = inFrontmatter ? 1 : 0
 
@@ -286,7 +291,10 @@ function extractToc(source: string): TocHeading[] {
     }
     if (!inFence) {
       const block = /^<(\/?)(Human|Agent)Only>/.exec(line)
-      if (block) audience = block[1] ? undefined : block[2] === "Human" ? "human" : "agent"
+      if (block) {
+        hasAudienceBlocks = true
+        audience = block[1] ? undefined : block[2] === "Human" ? "human" : "agent"
+      }
       const m = /^(#{2,3})\s+(.+)$/.exec(line)
       if (m?.[1] && m[2]) {
         const level = m[1].length as 2 | 3
@@ -303,7 +311,7 @@ function extractToc(source: string): TocHeading[] {
     }
     i += 1
   }
-  return headings
+  return { toc: headings, hasAudienceBlocks }
 }
 
 interface MdastNode {
@@ -373,7 +381,7 @@ export async function compileDoc(slugParts?: readonly string[]): Promise<Compile
     return null
   }
 
-  const toc = extractToc(source)
+  const { toc, hasAudienceBlocks } = extractToc(source)
   const { content, frontmatter } = await compileMDX<Partial<DocFrontmatter>>({
     source,
     components: mdxComponents,
@@ -398,6 +406,7 @@ export async function compileDoc(slugParts?: readonly string[]): Promise<Compile
     },
     content,
     toc,
+    hasAudienceBlocks,
     prev: nav.prev,
     next: nav.next,
   }

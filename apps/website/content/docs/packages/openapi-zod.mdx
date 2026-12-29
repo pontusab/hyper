@@ -1,10 +1,12 @@
 ---
 title: "@hyper/openapi-zod"
 seoTitle: Zod to OpenAPI Converter
-description: Zero-dependency Zod v3 and v4 SchemaConverter plugin for @hyper/openapi.
+description: Convert Zod v3 and v4 schemas into JSON Schema for Hyper OpenAPI documents without adding Zod as a converter dependency.
 ---
 
-`@hyper/openapi-zod` structurally inspects Zod v3 (`_def.typeName`) and Zod v4 (`_def.type`) schemas directly without requiring `zod-to-json-schema`.
+Use this package when your routes validate requests with Zod v3 and you want accurate field types in your OpenAPI spec. It inspects Zod's schema structure directly without pulling Zod or third-party converter packages into your project.
+
+On Zod v4, Hyper's OpenAPI generator already converts schemas natively through Standard JSON Schema v1. You can still register this converter in mixed codebases; it prefers Zod v4's native JSON Schema output when present and falls back to structural inspection for Zod v3.
 
 ## Install
 
@@ -25,6 +27,8 @@ export const oa = openapiHandlers(api.build(), {
   converters: [zodConverter],
 })
 ```
+
+## Exports
 
 | Export         | Type              | Description                                                                                                       |
 | -------------- | ----------------- | ----------------------------------------------------------------------------------------------------------------- |

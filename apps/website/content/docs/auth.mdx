@@ -1,14 +1,14 @@
 ---
 title: Auth & Sessions
 seoTitle: JWT Auth and Cookie Sessions in Bun
-description: Verify JWTs, manage cookie sessions with SQLite or memory stores, enforce CSRF tokens, and rate-limit auth routes.
+description: Verify JWTs, run cookie sessions backed by SQLite or memory, enforce CSRF tokens, and rate-limit authentication endpoints in Hyper.
 ---
 
-Hyper ships composable auth, session, and rate-limit modules via the registry (`hyper add auth-jwt session rate-limit`) or workspace packages. For Better Auth or Clerk, see [Auth Providers](/docs/integrations/auth-providers).
+Hyper ships composable auth, session, and rate-limiting modules through the registry (`hyper add auth-jwt session rate-limit`) so you only wire what your API needs. If you want a hosted or full-featured auth provider like Better Auth, Clerk, or WorkOS, see [Auth Providers](/docs/integrations/auth-providers).
 
-## JWT authentication (`@hyper/auth-jwt`)
+## JWT authentication
 
-Verify `Authorization: Bearer <token>` headers and populate `ctx.user` (or your custom claim type):
+Attach JWT middleware to verify Bearer tokens from the Authorization header and populate the authenticated user on the request context:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -23,17 +23,16 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-Middleware protects the routes registered **after** it, so put public routes such as login first. To protect every route whatever the order, use `authJwtPlugin({ secret })` and open individual routes, including static text ones such as `/health`, with `meta: { auth: false }`.
+Middleware protects every route registered after it, so register public endpoints such as login first. If you want every route protected regardless of registration order, use the JWT plugin variant instead and opt individual public routes (including static text health checks) out via route metadata.
 
 <Callout title="Minimum secret length" tone="warn">
-  Both `@hyper/auth-jwt` and `@hyper/session` reject secrets shorter than 32 bytes
-  (`MIN_JWT_SECRET_BYTES` / `MIN_SESSION_SECRET_BYTES`) at boot unless `allowShortSecret: true` is
-  explicitly set for local tests.
+  Both JWT auth and cookie sessions refuse to start with secrets shorter than 32 bytes unless you
+  explicitly allow short secrets for local tests.
 </Callout>
 
 ### Tokens from an identity provider
 
-Auth0, Clerk, Cognito, Entra ID, and similar services sign tokens with a private key and publish the public ones. Pass their JWKS address instead of a secret:
+Identity providers such as Auth0, Clerk, Cognito, and Entra ID sign tokens with a private key and publish their public keys over JWKS. Point the middleware at the provider's JWKS URL instead of a shared secret:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -50,11 +49,11 @@ export default new Hyper()
   .get("/me", ({ ctx }) => ok({ user: ctx.user }))
 ```
 
-Always set `issuer` and `audience`: without them, a token the provider issued for another app is accepted too. For a single fixed key, use `publicKey` with a PEM string or a JWK. See [`@hyper/auth-jwt`](/docs/packages/auth-jwt) for the supported algorithms.
+Always set both issuer and audience. Without them, a token issued by the same provider for a different application will still pass verification. For a single static key, pass a PEM string or JWK as the public key instead. See [`@hyper/auth-jwt`](/docs/packages/auth-jwt) for supported signing algorithms.
 
 ## Roles and permissions
 
-There is no role component, because what a role means depends on your data. A guard is a few lines of middleware:
+Hyper does not ship a generic role system because permission models depend on your domain data. A role guard is only a few lines of middleware:
 
 ```ts title="src/middleware/roles.ts"
 import { type Middleware, createError } from "@hyper/core"
@@ -75,7 +74,7 @@ export function requireRole(...allowed: readonly string[]): Middleware {
 }
 ```
 
-Add it after authentication, to a route or to a whole sub-app:
+Mount the guard after authentication on a single route or across an entire sub-app:
 
 ```ts title="src/app.ts"
 import { authJwt } from "@hyper/auth-jwt"
@@ -90,11 +89,11 @@ const removeUser = route
 export default new Hyper().use(authJwt({ secret: process.env.JWT_SECRET! })).use(removeUser)
 ```
 
-A role in the token stays valid until the token expires. If removing a role has to take effect at once, look the user up with `loadUser` instead of trusting the claim. Access to a single record, such as "members of this project", belongs in the handler, where the record is loaded. The [workspace-api example](https://github.com/pontusab/hyper/tree/main/apps/examples/workspace-api) does both.
+Keep in mind that roles embedded in a JWT stay valid until the token expires. If revoking a role must take effect immediately, fetch the user from your database with a user loader instead of trusting the token claim. Record-level checks (such as confirming membership in a specific project) belong inside the handler once you load the record. The [workspace-api example](https://github.com/pontusab/hyper/tree/main/apps/examples/workspace-api) shows both patterns.
 
-## Cookie sessions & CSRF (`@hyper/session`)
+## Cookie sessions and CSRF
 
-Use `session()` with `sqliteSessions({ path })` (backed by `bun:sqlite`) or `memorySessions()`, paired with `csrfGuard()` for cookie-authenticated mutations:
+For browser clients using cookies, pair the session middleware (backed by SQLite or an in-memory store) with the CSRF guard to protect state-changing requests. Regenerate the session ID on sign-in so an attacker cannot fixate a session beforehand:
 
 ```ts title="src/app.ts"
 import { Hyper, noContent, ok } from "@hyper/core"
@@ -134,9 +133,9 @@ export default new Hyper()
 | `secure`       | `true`                 | Restricts cookie to HTTPS. Set `false` for local HTTP.                  |
 | `sameSite`     | `"Lax"`                | Cookie `SameSite` policy (`"Strict"`, `"Lax"`, `"None"`).               |
 
-## Rate limiting (`@hyper/rate-limit`)
+## Rate limiting
 
-Protect public endpoints and login routes with `rateLimit()` or `authRateLimit()`:
+Protect public endpoints from traffic spikes and apply stricter throttling to sign-in routes using separate general and auth rate limiters:
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -155,19 +154,19 @@ export default new Hyper()
   .post("/login", { meta: { authEndpoint: true } }, () => ok({ ok: true }))
 ```
 
-`authRateLimit()` only covers routes marked `meta: { authEndpoint: true }`.
+The auth rate limiter only counts routes marked as auth endpoints in route metadata, so you can tighten login and password-reset limits without affecting normal API traffic.
 
-To count per user instead of per address, pass `key`. `rateLimit()` sees `ctx.user` when it's added after the auth middleware:
+By default, limits are keyed by client IP address. To count requests per signed-in user instead, supply a custom key function after your auth middleware so the authenticated user is present on context:
 
 ```ts
 rateLimit({ window: "1m", limit: 600, key: (req, ctx) => String(ctx.user?.id) })
 ```
 
-`authRateLimit()` runs before all middleware, so its `key` sees values from `.derive()` but not `ctx.user`.
+Because the auth rate limiter runs before other middleware, its key function can read derived context values, but not the authenticated user populated by downstream auth middleware.
 
 ## Behind a proxy
 
-Rate limits and IP filters use the address of the socket, because any client can send `X-Forwarded-For`. Behind a load balancer or CDN that address is the proxy's, so all visitors would share one limit. Tell the component what to trust:
+Rate limits and IP filters use the raw socket address by default because any caller can forge `X-Forwarded-For`. Behind a load balancer or CDN, that socket address belongs to the proxy, so all visitors would share one bucket unless you tell Hyper what to trust:
 
 | Your setup                                          | Option                              |
 | --------------------------------------------------- | ----------------------------------- |
@@ -175,4 +174,4 @@ Rate limits and IP filters use the address of the socket, because any client can
 | A CDN in front of a load balancer                   | `trustedProxies: 2`                 |
 | Cloudflare, with the origin closed to everyone else | `trustedHeader: "cf-connecting-ip"` |
 
-`clientIp(req, options)` from `@hyper/core` does the same lookup in your own code. If you call `app.fetch` from your own `Bun.serve`, pass the server along so it can see the socket: `fetch: (req, server) => app.fetch(req, server)`.
+Use the client IP helper from core to perform the same trusted lookup in your own handlers. If you call your app's fetch handler from a custom Bun server, forward the server instance as the second argument so Hyper can inspect the underlying socket address.

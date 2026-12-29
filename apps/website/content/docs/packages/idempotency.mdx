@@ -1,10 +1,10 @@
 ---
 title: "@hyper/idempotency"
 seoTitle: Idempotency-Key Middleware for Bun
-description: RFC-aligned Idempotency-Key middleware with in-flight locking, response replay, and SQLite persistence.
+description: Idempotency-Key middleware for Hyper with caller-scoped response replay, in-flight locking, and SQLite or Redis storage.
 ---
 
-`@hyper/idempotency` protects mutating endpoints (`POST`, `PUT`, `PATCH`, `DELETE`) against client retries. The first response for an `Idempotency-Key` is stored and replayed with `Idempotent-Replayed: true`.
+Use `@hyper/idempotency` on mutating endpoints (POST, PUT, PATCH, and DELETE) where client retries must not run the same action twice, such as creating an order or charging a card. When a request includes an `Idempotency-Key` header, Hyper records the first completed response and replays it on retries with the Idempotent-Replayed header set to true.
 
 ## Install
 
@@ -29,19 +29,17 @@ export default new Hyper()
   .post("/charges", () => created({ chargeId: crypto.randomUUID() }))
 ```
 
-A key belongs to the caller and URL that used it:
+## Caller scoping and retries
 
-- The same key from another user, or on another URL, runs the handler.
-- The same key with a different body returns `422`.
-- A retry while the first request is still running returns `409`.
+Every idempotency key is scoped to both the caller and the request URL. If a different user sends the same key, or the same caller sends it to a different URL, the handler runs normally instead of replaying another response.
 
-Cookies are not stored or replayed.
+Reusing a key with a different request body fails with a 422 so clients cannot accidentally mismatch payloads. If a retry arrives while the first request is still running, Hyper rejects it with a 409 rather than running the handler twice at the same time.
 
-Server errors, thrown errors, and `408`, `409`, `425`, and `429` aren't stored either, so a retry runs the handler again. If your handler can fail halfway, such as after charging a card, pass the same key on to the payment provider.
+Cookies are never stored or replayed. Server errors, thrown errors, and transient failure statuses (408, 409, 425, and 429) are not cached either, so a retry runs the handler again. If your handler can fail halfway through an external side effect (such as after charging a card), forward the same idempotency key to the downstream provider as well.
 
 ## More than one server
 
-The in-memory and SQLite stores belong to one machine. A retry can reach another server, so with several of them the keys belong in Redis:
+Both the in-memory store and the SQLite store keep keys on one machine. Behind a load balancer, a client retry can land on another server, so switch to the Redis store to share keys and locks across instances:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -51,9 +49,9 @@ import { redisIdempotency } from "@hyper/idempotency/redis"
 export default new Hyper().use(idempotency({ store: redisIdempotency() }))
 ```
 
-It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+The Redis store uses Bun's built-in client and reads `REDIS_URL` automatically. You can pass a custom client for another connection or a key prefix when sharing one Redis instance across apps. If Redis is unreachable, requests that need idempotency checks fail with a 500.
 
-If you write your own store, give it `renew(key, ttlMs)`. Without it, a handler slower than `lockMs` can run twice.
+When implementing a custom store, include the lock renewal method so a handler slower than the initial lock window keeps its lock alive instead of letting a retry run concurrently.
 
 ## Options
 

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/cors"
 seoTitle: CORS Middleware for Bun
-description: Strict, zero-config-safe CORS plugin with pre-compiled O(1) allow-lists and preflight short-circuiting.
+description: Strict CORS plugin for Hyper with explicit origin allow-lists, preflight handling, and safe credential defaults.
 ---
 
-`@hyper/cors` enforces explicit origin allow-lists by default, refuses `origin: "*"` unless `allowAnyOrigin: true` is opted into, and always rejects `credentials: true` combined with wildcard origins.
+Use `@hyper/cors` when browser apps on another origin need to call your Hyper API. Rather than opening your API to every site on the web, the plugin requires an explicit allow-list or predicate function and compiles array allow-lists into a lookup set at startup.
 
 ## Install
 
@@ -29,6 +29,12 @@ export default new Hyper()
   .get("/health", () => ok({ ok: true }))
 ```
 
+## Safe defaults and preflights
+
+Passing a wildcard origin throws at startup unless you explicitly opt in, because wildcard CORS lets any site on the internet read your API responses. Combining credentials with a wildcard origin is always rejected at startup, since browsers refuse to send cookies or authorization headers to wildcard endpoints.
+
+OPTIONS preflight requests are answered before routing so your route handlers never run for them. Responses always include a Vary header for the origin, and errors and 404 responses carry CORS headers too so browser code can inspect failures.
+
 ## Options
 
 | Option           | Default                                        | Description                                                                           |
@@ -40,5 +46,3 @@ export default new Hyper()
 | `exposeHeaders`  | `undefined`                                    | Response headers exposed to browser scripts.                                          |
 | `maxAge`         | `600`                                          | Preflight cache duration in seconds.                                                  |
 | `allowAnyOrigin` | `false`                                        | Required explicit acknowledgment to enable `origin: "*"`.                             |
-
-Errors and `404` responses carry the headers too, so browser code can read them.

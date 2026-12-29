@@ -1,10 +1,10 @@
 ---
 title: "@hyper/csp"
 seoTitle: Content-Security-Policy Middleware for Bun
-description: Strict Content-Security-Policy plugin with JSON-API defaults, per-response nonces, and report-only rollout support.
+description: Strict Content-Security-Policy plugin for Hyper with JSON API defaults, per-response nonces, and report-only rollout support.
 ---
 
-`@hyper/csp` defaults to a lockdown policy tailored for JSON APIs (`default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'; upgrade-insecure-requests`) and supports per-request nonces for HTML responses.
+Use `@hyper/csp` to attach a Content-Security-Policy and related browser isolation headers to every response. Because most Hyper servers expose JSON APIs rather than HTML pages, the default policy locks everything down (blocking scripts, framing, plugins, and form submissions while upgrading insecure requests).
 
 ## Install
 
@@ -32,7 +32,11 @@ export default new Hyper()
   .get("/", ({ ctx }) => html(`<script nonce="${ctx.cspNonce}">console.log("ok")</script>`))
 ```
 
-The headers are on every response, including errors and `404`s.
+## Nonces and rolling out changes
+
+For routes that render HTML, override the directives you need and enable nonces so trusted inline scripts can run without allowing unsafe inline execution. Hyper mints a fresh cryptographic nonce per response on the request context, and applies the policy headers to every response, including errors and 404s.
+
+When tightening an existing site's policy, turn on report-only mode with a report endpoint first so browsers report violations without blocking assets. Directive names, values, and custom headers are validated at startup and throw if they contain control characters or semicolons.
 
 ## Options
 

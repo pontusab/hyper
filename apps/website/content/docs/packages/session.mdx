@@ -1,10 +1,10 @@
 ---
 title: "@hyper/session"
 seoTitle: Cookie Sessions and CSRF for Bun
-description: Signed HttpOnly cookie sessions with SQLite persistence and double-submit CSRF protection.
+description: Server-backed signed cookie sessions with in-memory, SQLite, and Redis stores plus session-bound CSRF protection for Hyper.
 ---
 
-`@hyper/session` manages server-backed sessions via HMAC-signed cookies (`HttpOnly`, `SameSite`, HTTPS-aware `Secure`) and includes `csrfGuard()` for session-bound CSRF verification on state-changing verbs. `csrfGuard()` derives the token from the active session ID (HMAC-SHA256 with the session secret), rotates it on login and `ctx.session.regenerate()`, and clears it on `ctx.session.destroy()`.
+Use `@hyper/session` when you need server-backed browser sessions and CSRF protection for cookie-authenticated routes. The session cookie stores only an HMAC-signed opaque ID (HttpOnly, SameSite, and Secure by default) while the session payload lives in a pluggable store. If a cookie's signature fails verification, Hyper discards the session quietly rather than returning a server error.
 
 ## Install
 
@@ -41,9 +41,17 @@ export default new Hyper()
   })
 ```
 
-## More than one server
+Hyper enforces a 32-byte minimum session secret at startup unless you explicitly opt out for local tests. Sessions default to a 7-day rolling TTL that extends on every request. Always regenerate the session ID when a user signs in or changes privileges to prevent session fixation.
 
-The in-memory and SQLite stores belong to one machine. Behind a load balancer, keep sessions in Redis:
+## CSRF protection
+
+Adding the CSRF guard middleware protects state-changing requests (POST, PUT, PATCH, and DELETE) while leaving safe methods exempt. Whenever a session is active, Hyper issues a non-HttpOnly CSRF cookie whose token is derived from the active session ID using HMAC-SHA256 with your session secret.
+
+Mutating requests must echo that token in the `X-CSRF-Token` header; missing or mismatched tokens fail with a 403. Because the token is bound to the active session ID, regenerating the session on login rotates the token automatically, and destroying the session clears it. Routes without an active session (such as pure bearer-token endpoints) pass through untouched.
+
+## Scaling across multiple servers
+
+Both the in-memory store and the SQLite store keep session state on one machine. Behind a load balancer, switch to the Redis store so every instance shares the same sessions:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -55,20 +63,20 @@ export default new Hyper().use(
 )
 ```
 
-It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+The Redis store uses Bun's built-in client and reads `REDIS_URL` automatically. You can pass a custom client for another connection or a key prefix when sharing one Redis instance across apps. If Redis is unreachable, requests that need session data fail with a 500.
 
-## What gets saved
+## How session writes work
 
-Only what you pass to `ctx.session.set()` is saved, on top of what's stored at that moment, so two requests that change different keys keep both. Changing an object you got from the session isn't enough; set it again:
+Only keys you explicitly update during a request are persisted, merged on top of the current stored session so concurrent requests that modify different keys keep both changes. Mutating an object or array you read from the session in place does not mark it dirty; write the updated value back explicitly:
 
 ```ts
 const cart = ctx.session.get<string[]>("cart") ?? []
 ctx.session.set("cart", [...cart, "sku_1"])
 ```
 
-Nothing is saved when the handler throws, except that `destroy()` still signs the user out.
+If a handler throws, pending session writes are discarded, though destroying a session still signs the user out so an error later in the handler cannot leave a dead session alive.
 
-A custom store can add `touch(id, ttlMs)`, which extends a session without writing its data. Without it, every request reads the data again and writes it back.
+When implementing a custom store, add the optional touch method so rolling sessions can extend expiry without reading and rewriting the full payload on every request.
 
 ## Exports
 

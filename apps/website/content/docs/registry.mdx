@@ -1,27 +1,29 @@
 ---
 title: Registry
 seoTitle: Source-Owned Component Registry
-description: Add source-owned TypeScript components into src/hyper/, inspect local diffs, and update when you choose.
+description: Copy source-owned TypeScript components directly into your repository, inspect local diffs against upstream, and pull updates on your own schedule.
 ---
 
-Instead of hiding middleware and infrastructure behind opaque `node_modules` packages, the Hyper registry copies clean TypeScript source files straight into your repository (`src/hyper/`). You can read, debug, type-check, and modify every line.
+When middleware or auth code misbehaves inside a third-party dependency, you end up working around abstractions you cannot easily patch. The Hyper registry copies clean TypeScript source straight into `src/hyper/` in your repository so you can read, debug, type-check, and modify every line.
 
 ## Add components
+
+Install one or more components from the CLI:
 
 ```bash title="Terminal"
 hyper add auth-jwt rate-limit cors log
 ```
 
-Browse available modules from the CLI or on the [Packages](/docs/packages) page:
+Browse available modules from your terminal or on the [Packages](/docs/packages) catalog:
 
 ```bash title="Terminal"
 hyper list
 hyper search sqlite
 ```
 
-## Track changes & update
+## Track changes and update
 
-Hyper records installed component versions and checksums in `hyper.lock.json`.
+Hyper records installed component versions and file checksums in `hyper.lock.json`. Inspect how your local copy compares to upstream before pulling updates so local edits are never silently overwritten:
 
 ```bash title="Terminal"
 # See your local edits compared to the upstream registry source
@@ -31,11 +33,11 @@ hyper diff auth-jwt
 hyper update auth-jwt
 ```
 
-## Versions
+## Versions and configuration
 
-Components change only when you run `hyper update`, and their source is in your repository, so you don't need to pin versions. Commit `hyper.lock.json`: it's how the CLI tells your edits from its own files. To go back to an earlier version, restore the files and the lockfile from Git.
+Components only change when you explicitly update them, and their source lives in your repository, so you do not need to pin semver ranges. Commit the lockfile alongside your code because the CLI uses it to tell your edits apart from upstream files. To roll back an update, restore the component files and lockfile from Git.
 
-The folder, import alias, and registry are set in `hyper.config.json`:
+Customize the target directory, import alias, and registry URL in `hyper.config.json`:
 
 ```json title="hyper.config.json"
 {
@@ -56,7 +58,7 @@ The folder, import alias, and registry are set in `hyper.config.json`:
 | Contracts, API & AI | `openapi`, `client`, `proxy`, `subscribe`, `trpc`, `mcp`, `dev-mcp`, `llms-txt`, `agent-rules`      |
 
 <Callout title="Source ownership">
-  Every component installed with `hyper add` lives as readable TypeScript in `src/hyper/`, mapped to
-  `@hyper/*` via `tsconfig.json`. Inspect diffs with `hyper diff` and pull updates with `hyper
-  update`.
+  Every installed component lives as readable TypeScript inside your source directory, mapped to
+  your configured import alias. Inspect local edits with the diff command and pull upstream updates
+  whenever you are ready.
 </Callout>

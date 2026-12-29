@@ -1,10 +1,12 @@
 ---
 title: "@hyper/mcp"
 seoTitle: MCP Server Package for Hyper APIs
-description: Model Context Protocol server and surface auditor that exposes opt-in Hyper routes as agent tools.
+description: Expose opt-in Hyper routes as Model Context Protocol tools with shared auth, OAuth 2.1 protection, and surface auditing.
 ---
 
-`@hyper/mcp` serves routes annotated with `meta.mcp` over the Model Context Protocol, routing tool calls through `invoke()` so validation, auth, and `HyperError` `why`/`fix` payloads stay identical to HTTP.
+Use this package when you want AI agents to call selected routes in your Hyper API over the Model Context Protocol without maintaining a second set of handlers. Routes are hidden by default and only become tools when you opt them in through route metadata.
+
+Every tool call executes through Hyper's in-process invocation path, so schema validation, auth middleware, rate limits, and structured error responses behave the same way they do over HTTP.
 
 ## Install
 
@@ -35,13 +37,15 @@ const mcp = mcpServer(built)
 Bun.serve({ port: 5174, fetch: mcp.handle })
 ```
 
+Run `hyper mcp --audit` locally or in CI before shipping so you can verify which tools are exposed and whether any mutating route lacks authentication.
+
 ## Auth, origins and inputs
 
-A tool call carries the headers of the MCP request, including `Authorization` and `Cookie`, and the caller's IP. Auth middleware and rate limits therefore work as they do over HTTP.
+Each tool call carries the incoming MCP request's headers (including Authorization and Cookie) and the caller's IP address, so existing auth middleware and rate limits work just as they do for regular HTTP traffic. Pass Bun's server instance to the handler when rate limiting by client IP.
 
-Requests from web pages are refused unless the page is on localhost or listed in `allowedOrigins`. Clients that aren't browsers send no `Origin` and are not affected.
+Browser requests that send an Origin header are refused unless the origin is localhost or explicitly listed in your allowed origins. Non-browser MCP clients do not send an Origin header and are unaffected.
 
-Tool inputs are described from the route's schemas. Zod v4, ArkType and Effect schemas need no setup. For Valibot, pass a converter:
+Tool input schemas are generated directly from your route schemas. Validators implementing Standard JSON Schema (Zod v4+, ArkType, and Effect) work automatically. For Valibot routes, pass the Valibot converter:
 
 ```ts
 import { valibotConverter } from "@hyper/openapi-valibot"
@@ -51,12 +55,11 @@ mcpServer(app, { converters: [valibotConverter], allowedOrigins: ["https://app.e
 
 ## OAuth 2.1 Resource Server (RFC 9728)
 
-Pass `oauth` to protect an MCP server as a standards-compliant OAuth 2.1 resource server:
+Pass an OAuth configuration object when serving remote MCP clients over OAuth 2.1. The server automatically publishes RFC 9728 discovery metadata at `/.well-known/oauth-protected-resource` (and the path-scoped variant) advertising your resource URI, authorization servers, Bearer header support, and supported scopes.
 
-- Serves `GET /.well-known/oauth-protected-resource` (and path-scoped `/.well-known/oauth-protected-resource<resourcePath>`) with your `resource`, `authorization_servers`, `bearer_methods_supported: ["header"]`, and `scopes_supported`.
-- Returns `401 Unauthorized` with `WWW-Authenticate: Bearer resource_metadata="..."` when no Bearer token is present or `verifyToken` rejects it.
-- Enforces RFC 8707 audience binding (`principal.audience` must include `oauth.resource`) to stop tokens minted for another API.
-- Enforces per-tool scopes via `toolScopes`, returning `403 Forbidden` with `WWW-Authenticate: Bearer error="insufficient_scope", scope="...", resource_metadata="..."` so MCP clients can request incremental consent.
+Requests missing a Bearer token or failing token verification receive a 401 response with a WWW-Authenticate header pointing to the resource metadata URL. Verified tokens must include your resource URI in their audience claim (RFC 8707) so tokens minted for another service are rejected.
+
+You can also enforce per-tool scopes. When a caller's token lacks a required scope for a tool, the server responds with 403 and an insufficient-scope challenge so MCP clients can request incremental consent.
 
 ```ts title="src/mcp-oauth.ts"
 import { compileJwksVerifier } from "@hyper/auth-jwt"
@@ -102,7 +105,7 @@ const mcp = mcpServer(app, {
 Bun.serve({ port: 5174, fetch: mcp.handle })
 ```
 
-If you mount `mcp.handle` under a sub-path such as `/mcp`, export the well-known document at the origin root with `protectedResourceMetadata(oauthConfig)`.
+If you mount the MCP handler under a sub-path such as `/mcp`, expose the protected resource metadata response at the origin root so OAuth clients can still discover it at the well-known path.
 
 ## Exports
 
@@ -110,5 +113,5 @@ If you mount `mcp.handle` under a sub-path such as `/mcp`, export the well-known
 | ----------------------------------- | ---------------------------------------------------------------------------------------------------------- |
 | `mcpServer(app, config?)`           | Creates an MCP HTTP handler (`{ handle }`) serving `initialize`, `tools/list`, `tools/call`, and RFC 9728. |
 | `protectedResourceMetadata(config)` | Returns an RFC 9728 `/.well-known/oauth-protected-resource` JSON `Response` for root mounting.             |
-| `auditMcp(app)`                     | Lists each tool, whether it requires auth, and which can change data without it.                           |
-| `formatAuditHuman(report)`          | Formats an `AuditReport` for terminal/CI output (`hyper mcp --audit`).                                     |
+| `auditMcp(app)`                     | Lists each exposed tool, whether it requires auth, and which mutating tools lack auth protection.          |
+| `formatAuditHuman(report)`          | Formats an `AuditReport` for terminal or CI output (`hyper mcp --audit`).                                  |

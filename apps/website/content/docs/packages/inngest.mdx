@@ -4,7 +4,9 @@ seoTitle: Inngest Durable Functions for Hyper APIs
 description: Serve durable Inngest background jobs, retries, and multi-step workflows from a Hyper API on Bun.
 ---
 
-`@hyper/inngest` serves durable [Inngest](https://inngest.com) functions from your Hyper app on `GET`, `POST`, and `PUT`, keeping raw request bodies intact for Inngest's signature verification while running inside Hyper's middleware and security-header chain.
+Reach for `@hyper/inngest` when you need durable background jobs, automatic retries, long sleeps, or multi-step workflows backed by [Inngest](https://inngest.com).
+
+It mounts the GET, POST, and PUT endpoint Inngest expects while keeping raw request bodies intact for signature verification and running every invocation through Hyper's middleware and security-header chain.
 
 ## Install
 
@@ -32,7 +34,13 @@ const sendWelcome = client.createFunction(
 export default new Hyper().use(inngest({ client, functions: [sendWelcome] }))
 ```
 
-In production, configure `INNGEST_SIGNING_KEY` (or pass `signingKey` to `new Inngest(...)`) so Inngest rejects unsigned invocations.
+## Signing and payload limits
+
+In production, set `INNGEST_SIGNING_KEY` in your environment (or pass a signing key when constructing the Inngest client) so unsigned invocations are rejected.
+
+Incoming step payloads are capped at 4 MiB by default to bound per-request memory usage. Adjust the byte limit in the options below if your workflows exchange larger payloads.
+
+Every invocation runs inside Hyper's standard middleware and security-header pipeline, so request logging and response headers apply automatically without duplicating route setup.
 
 ## Options
 

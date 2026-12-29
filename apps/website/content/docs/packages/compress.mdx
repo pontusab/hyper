@@ -1,10 +1,10 @@
 ---
 title: "@hyper/compress"
 seoTitle: Zstd, Brotli, and gzip Middleware for Bun
-description: Content-negotiated Zstd, Brotli, and gzip response compression middleware using Bun's native zlib.
+description: Compress HTTP responses with Zstd, Brotli, and gzip using Bun's native compression.
 ---
 
-`@hyper/compress` negotiates `Accept-Encoding` (`zstd` → `br` → `gzip`), skips already-compressed or binary payloads, and always emits `Vary: Accept-Encoding`.
+Reach for `@hyper/compress` when your API serves JSON, HTML, or other text payloads directly to clients and you want smaller transfers without placing a reverse proxy in front. It negotiates the best encoding the client advertises in order from Zstd to Brotli to gzip, skips binary or already-compressed responses, and always sends a Vary header so shared caches store each variant separately. If a CDN or reverse proxy already compresses responses in front of your server, skip this middleware to avoid doing the work twice.
 
 ## Install
 
@@ -29,6 +29,12 @@ export default new Hyper()
   .get("/data", () => ok({ items: Array.from({ length: 200 }, (_, i) => i) }))
 ```
 
+## Streaming and edge cases
+
+Streaming responses are compressed chunk by chunk and flushed as each piece is produced. Because the total payload size is unknown up front, the minimum byte threshold does not apply to streams.
+
+Encodings a client explicitly rejects with a zero quality weight are skipped. Event streams, partial 206 responses, responses marked no-transform, and payloads that already carry a content encoding pass through untouched. Whenever a response body is compressed, any strong ETag is downgraded to a weak ETag because the wire bytes differ from the uncompressed original.
+
 ## Options
 
 | Option      | Default                            | Description                                        |
@@ -38,7 +44,3 @@ export default new Hyper()
 | `brotli`    | `true`                             | Fall back to `br` when `zstd` is unavailable.      |
 | `types`     | `text/*`, JSON, JS, XML, SVG, WASM | Extra MIME prefixes to treat as compressible.      |
 | `level`     | `{ zstd: 3, brotli: 5, gzip: 6 }`  | Per-codec compression levels.                      |
-
-A response that's still being produced, such as `stream()`, is compressed chunk by chunk, and each chunk is sent right away. `threshold` doesn't apply to it, because its size isn't known.
-
-Encodings the client refuses with `q=0` aren't used. Event streams, partial (`206`) responses, and responses marked `no-transform` or already encoded are sent as they are. A strong `ETag` becomes weak, since the bytes differ.

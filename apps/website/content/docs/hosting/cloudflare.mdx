@@ -1,14 +1,14 @@
 ---
 title: Cloudflare Workers
 seoTitle: Deploy a Hyper API to Cloudflare Workers
-description: Run Hyper on Cloudflare Workers with pure Web Standards, zero nodejs_compat flags, typed Worker bindings, waitUntil deferrals, and fail-closed CF-Connecting-IP.
+description: Run Hyper on Cloudflare Workers using pure Web Standards without Node compatibility flags, with typed Worker bindings, background task deferral, and trusted client IPs.
 ---
 
-Hyper runs on Cloudflare Workers (`workerd`) with **100% pure Web Standards** — zero `Bun.*`, zero `Buffer`, zero `node:*` imports, and **no `nodejs_compat` compatibility flag required**.
+Cloudflare Workers run in lightweight V8 isolates rather than a full Bun or Node process, so frameworks that lean on Node built-ins force you to turn on compatibility polyfills and ship extra runtime weight. Hyper runs on Workers using pure Web Standards only, with no Bun globals, no Node imports, and no Node compatibility flag required.
 
 ## 1. Scaffold a Worker
 
-Pass `--runtime cloudflare` to `bun create hyper` or `hyper init` (or pick **Cloudflare Workers** in the interactive wizard):
+Pass the Cloudflare runtime flag to `bun create hyper` or the init command, or select Cloudflare Workers in the interactive wizard.
 
 ```bash title="Terminal"
 bun create hyper my-worker --runtime cloudflare
@@ -16,11 +16,11 @@ cd my-worker
 bun run dev
 ```
 
-This writes `hyper.config.json` with `"runtime": "cloudflare"`, binds `src/hyper/core/platform.ts` to the pure Web driver (`./platform/web.ts`), and scaffolds `wrangler.jsonc` and `src/app.ts` wired to `@hyper/core/cloudflare`.
+The scaffold configures the Cloudflare runtime in your project config, binds the platform module to the Web Standards driver, and generates `wrangler.jsonc` along with a Worker entrypoint wired to the Cloudflare wrapper.
 
-## 2. Configure `wrangler.jsonc`
+## 2. Configure wrangler.jsonc
 
-No `nodejs_compat` flag is needed unless your own dependencies require Node built-ins:
+Leave the Node compatibility flag out unless one of your own dependencies requires Node built-ins.
 
 ```json title="wrangler.jsonc"
 {
@@ -31,9 +31,9 @@ No `nodejs_compat` flag is needed unless your own dependencies require Node buil
 }
 ```
 
-## 3. Typed `env`, bindings, `defer()`, and `clientIp()`
+## 3. Environment, bindings, background tasks, and client IPs
 
-Use `new Hyper().env(schema)` to validate Worker secrets/vars per request on `ctx.env`, compose optional `cloudflare<Bindings>()` for KV/D1/R2/Queues bindings, and export `cloudflare.serve(app)`:
+Workers pass secrets, variables, and service bindings such as KV, D1, R2, and Queues into each request instead of exposing them on process globals. Attach an environment schema to your app for config validation, register your Cloudflare bindings type with the Cloudflare middleware, and export the wrapped Worker handler.
 
 ```ts title="src/app.ts"
 import { Hyper, clientIp, ok } from "@hyper/core"
@@ -68,22 +68,24 @@ export const app = new Hyper()
 export default cloudflare.serve(app)
 ```
 
-What `cloudflare.serve(app)` wires automatically:
+The Cloudflare entry wrapper handles three Worker-specific details automatically:
 
-- **Per-request `ctx.env`**: Validates Worker `env` against `.env(schema)` and merges typed Cloudflare bindings from `cloudflare<Bindings>()` onto `ctx.env` (without requiring `AsyncLocalStorage` or `nodejs_compat`).
-- **Background tasks**: `ctx.defer(fn)` schedules promises directly on `executionCtx.waitUntil(...)` with FIFO ordering and error isolation.
-- **Fail-closed `clientIp(req)`**: Trusts `CF-Connecting-IP` only on requests entering through `cloudflare.serve(app)` and still ignores spoofable `X-Forwarded-For` headers.
+| Capability         | Behavior on Cloudflare Workers                                                                                                            |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Per-request env    | Validates the Worker `env` object against `.env(schema)` and merges typed bindings onto `ctx.env` without needing `AsyncLocalStorage`.    |
+| Background tasks   | `ctx.defer(fn)` schedules promises directly on `executionCtx.waitUntil(...)` in FIFO order with error isolation between tasks.            |
+| Trusted client IPs | `clientIp(req)` trusts `CF-Connecting-IP` only for requests entering through `cloudflare.serve(app)` and still ignores `X-Forwarded-For`. |
 
-Routes with `rawBody: true` keep the same `ctx.env`, `ctx.executionCtx` and `defer()` behavior, even without middleware.
+Routes that request raw unparsed bodies keep the same validated environment, execution context, and deferred task support even when no middleware is attached.
 
 <Callout title="Ambient useEnv() on bare Workers">
-  Because bare Workers without `nodejs_compat` do not expose `AsyncLocalStorage`, read validated
-  config from `ctx.env` inside handlers rather than calling ambient `useEnv()`.
+  Bare Workers without the Node compatibility flag do not expose async local storage, so read
+  validated config from the request context inside handlers rather than calling ambient `useEnv()`.
 </Callout>
 
 ## 4. Stateless stores on Workers
 
-Workers isolates are stateless and scale horizontally across Cloudflare's edge. Pair Hyper with edge-native stores instead of in-memory singletons:
+Worker isolates spin up and scale horizontally across Cloudflare's edge without sharing process memory. Pair Hyper with edge-accessible stores instead of in-memory singletons so limits, caches, and sessions stay consistent across requests.
 
 | Feature             | Recommended on Cloudflare Workers                                                                         |
 | ------------------- | --------------------------------------------------------------------------------------------------------- |
@@ -94,6 +96,8 @@ Workers isolates are stateless and scale horizontally across Cloudflare's edge. 
 | Scheduled jobs      | Cloudflare Cron Triggers (`scheduled` handler) or [`@hyper/inngest`](/docs/packages/inngest)              |
 
 ## 5. Deploy
+
+Store production secrets with Wrangler, then publish your Worker.
 
 ```bash title="Terminal"
 npx wrangler secret put DATABASE_URL

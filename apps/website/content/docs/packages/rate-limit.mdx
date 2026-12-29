@@ -1,10 +1,10 @@
 ---
 title: "@hyper/rate-limit"
 seoTitle: Rate Limiting Middleware for Bun
-description: Fixed-window rate limiting middleware, SQLite store, and automatic auth-endpoint protection plugin.
+description: Fixed-window rate limiting middleware for Hyper with in-memory, SQLite, and Redis stores plus automatic auth-endpoint protection.
 ---
 
-`@hyper/rate-limit` caps request throughput per key (IP or custom extractor), emits `429 Too Many Requests` with `Retry-After`, and provides `authRateLimit` to automatically guard routes marked `meta.authEndpoint = true`.
+Use `@hyper/rate-limit` to cap request throughput per caller and protect login or token endpoints from brute-force traffic. Requests past the limit receive a 429 response with a Retry-After header. The auth rate-limit plugin watches for routes flagged as authentication endpoints in route metadata and gives them their own stricter bucket automatically.
 
 ## Install
 
@@ -33,24 +33,26 @@ export default new Hyper()
 
 ## Which address is limited
 
-The key is the address of the socket; IPv6 callers are grouped by canonical `/64`, and dual-stack IPv4-mapped addresses (`::ffff:a.b.c.d`) are unwrapped to their IPv4 address. `X-Forwarded-For` is ignored, because clients can set it to anything. Behind a proxy, set `trustedProxies` to the number you run, or `trustedHeader` to one your edge always overwrites:
+By default, limits are keyed by the socket address. IPv6 callers are grouped by their canonical /64 prefix so cycling addresses within one allocation cannot bypass the limit, and dual-stack IPv4-mapped addresses are unwrapped to their IPv4 address. Forwarding headers are ignored by default because clients can send any value.
+
+Behind a reverse proxy or CDN, set the exact number of trusted proxies or name the single-address header your edge always overwrites:
 
 ```ts
 rateLimit({ window: "1m", limit: 120, trustedProxies: 1 })
 authRateLimit({ trustedHeader: "cf-connecting-ip" })
 ```
 
-To count something other than the address, pass `key`. Return the same string for requests that share a limit:
+To count by user, API key, or tenant instead of IP address, pass a custom key function that returns the same string for requests sharing a limit:
 
 ```ts
 rateLimit({ window: "1m", limit: 600, key: (req, ctx) => String(ctx.user?.id) })
 ```
 
-`authRateLimit()` runs before all middleware, so its `key` sees values from `.derive()` but not `ctx.user`. A route with its own `rateLimit()` gets both limits.
+The auth rate-limit plugin runs before regular middleware, so its key function can read values attached during derivation but not values set later by auth middleware. A route with its own rate limiter enforces both limits.
 
 ## More than one server
 
-The in-memory and SQLite stores belong to one machine. With several servers, each would allow the full limit. Count in Redis instead:
+Both the in-memory store and the SQLite store keep counters on one machine. Behind a load balancer, each server would allow the full limit on its own, so switch to the Redis store to share limits across instances:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -60,7 +62,7 @@ import { redisRateLimit } from "@hyper/rate-limit/redis"
 export default new Hyper().use(rateLimit({ window: "1m", limit: 120, store: redisRateLimit() }))
 ```
 
-It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+The Redis store uses Bun's built-in client and reads `REDIS_URL` automatically. You can pass a custom client for another connection or a key prefix when sharing one Redis instance across apps. If Redis is unreachable, requests that need rate-limit checks fail with a 500.
 
 ## Exports
 

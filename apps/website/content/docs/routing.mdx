@@ -1,12 +1,14 @@
 ---
 title: Routing
 seoTitle: Routing and Typed Path Params in Bun
-description: Chainable verb methods, typed path parameters, static responses, route builders, and sub-app composition.
+description: Chainable HTTP verb methods, automatic path parameter types, static responses, standalone route builders, sub-apps, and WebSockets.
 ---
+
+Routes in Hyper are plain method chains. Start with a `Hyper` instance, attach handlers for the HTTP verbs you need, and let TypeScript carry the route types forward automatically.
 
 ## Verb methods
 
-`new Hyper()` exposes `.get()`, `.post()`, `.put()`, `.patch()`, `.delete()`, `.head()`, and `.options()`. Every method mutates the builder and returns `this`.
+Every standard HTTP verb is available on your app instance (GET, POST, PUT, PATCH, DELETE, HEAD, and OPTIONS). Each call registers the route and returns the builder so you can keep chaining:
 
 ```ts title="src/app.ts"
 import { Hyper, created, noContent, ok } from "@hyper/core"
@@ -18,13 +20,13 @@ const api = new Hyper()
   .delete("/users/:id", () => noContent())
 ```
 
-Passing a string literal as the second argument (like `.get("/health", "ok")`) or calling `route.<verb>(path).staticResponse(res)` registers a static `Response` directly on `Bun.serve({ routes })` with security headers baked in when enabled and zero JS handler execution per request. With middleware or plugin hooks in place, it runs through them like any other route.
+When a route always returns the same fixed text or response, pass a string literal directly (like the health check above) or register a static response on a route builder. On Bun, Hyper compiles those routes straight onto native static routes with zero JavaScript handler execution per request. If you attach middleware or lifecycle hooks, the route still runs through them normally.
 
-Paths match exactly: `/users/` is not `/users`.
+Path matching is exact: a trailing slash does not match a path without one.
 
 ## Path parameter inference
 
-`:param` tokens are inferred at the type level directly from the path literal:
+Named segments starting with a colon are inferred straight from the path string, so your handler already knows every parameter name without manual type annotations:
 
 ```ts title="src/routes/registry.ts"
 import { Hyper } from "@hyper/core"
@@ -40,11 +42,11 @@ const api = new Hyper()
   .get("/r/:name@:version.json", ({ params }) => params)
 ```
 
-To coerce or validate params (for example numeric IDs or UUIDs), pass a `params` Standard Schema in the options object — see [Validation](/docs/validation).
+If you need to validate or coerce a parameter (such as parsing a numeric ID or checking a UUID), pass a params schema in the route options. See [Validation](/docs/validation).
 
-## Sub-apps & prefixes
+## Sub-apps and prefixes
 
-Mount modular `Hyper` instances with a constructor `prefix` or a two-argument `.use(prefix, sub)`:
+As your API grows, split routes into separate `Hyper` instances and mount them under a shared prefix:
 
 ```ts title="src/routes/users.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -61,11 +63,13 @@ import { users } from "./routes/users"
 export default new Hyper().use("/api/v1/users", users)
 ```
 
-Mounting a sub-app carries over its middleware, `.derive()`, `.decorate()`, plugin `dispose`, and per-route plugin hooks (`request.before`, `request.after`, `request.onError` — such as `authRateLimit()`), scoped to the sub-app's routes. App-wide plugins (`preRoute`, `onResponse`, `onNotFound`, `context`, `build` — such as `cors()`, `csp()`, `webhook({ path })`, `log()`, `staticFiles()`), `env`, and `security` must be registered on the root app; mounting a sub-app that declares them throws at startup rather than silently dropping them.
+A mounted sub-app keeps its own middleware, derived context, decorators, shutdown cleanup, and per-route plugin hooks (like auth rate limiting), all scoped to its routes.
 
-## Standalone `route.<verb>` builders
+App-wide configuration belongs on the root app: global plugins like CORS, CSP, logging, webhook pre-routing, or static files, plus environment schemas and security settings. If a mounted sub-app tries to declare root-only configuration, Hyper throws at startup instead of silently ignoring it.
 
-For larger codebases or plain-object RPC routers, declare routes as immutable values with `route` and compose them via `.use()` or `.router()`:
+## Standalone route builders
+
+For larger codebases or object-style RPC routers, you can declare routes as standalone values and compose them later:
 
 ```ts title="src/routes/posts.ts"
 import { ok, route } from "@hyper/core"
@@ -83,7 +87,7 @@ export const getPost = route
   .handle(({ params }) => ok({ id: params.id }))
 ```
 
-Mount individual routes, arrays of routes, `group("/prefix")`, or an entire ESM namespace:
+You can mount individual routes, arrays of routes, route groups, or an entire module namespace at once:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -92,7 +96,7 @@ import * as posts from "./routes/posts"
 export default new Hyper().use(posts)
 ```
 
-## Polymorphic `.use()`
+## What `.use()` accepts
 
 | Argument                      | Behavior                                                                           |
 | ----------------------------- | ---------------------------------------------------------------------------------- |
@@ -104,9 +108,9 @@ export default new Hyper().use(posts)
 | `Middleware` function         | Appends route middleware to routes registered on this instance.                    |
 | ESM namespace object          | Recursively collects all exported `Route` values.                                  |
 
-## WebSockets (`.ws()`)
+## WebSockets
 
-Register Bun-native WebSocket routes with `.ws(path, opts)`. Hyper runs middleware, `.derive()`, and schema validation **before** calling `server.upgrade()`, and automatically exposes `app.websocket` for `.listen()` and Bun's default-export server:
+Register Bun-native WebSocket endpoints on the same app. Hyper runs your middleware, derived context, and input schemas before upgrading the connection, and wires the WebSocket handler automatically for both Bun's default-export server and programmatic listeners:
 
 ```ts title="src/routes/chat.ts"
 import { Hyper } from "@hyper/core"
@@ -129,15 +133,15 @@ export default new Hyper().ws("/chat/:room", {
 })
 ```
 
-Security defaults built into `.ws()`:
+WebSocket routes ship with safe defaults out of the box:
 
-- **Cross-Site WebSocket Hijacking (CSWSH) protection:** requests carrying a browser `Origin` header must match the request origin, `allowedOrigins`, or loopback when both client and server are loopback (local dev). Pass `allowAnyOrigin: true` only for intentionally public cross-origin sockets.
-- **Bounded frames & backpressure:** `maxPayloadLength` inherits `security.bodyLimitBytes` (`1 MB`), `idleTimeout` defaults to `120s`, `backpressureLimit` defaults to `1 MB` with `closeOnBackpressureLimit: true`, and `sendPings: true`. Override server-wide via `new Hyper({ websocket: { ... } })`.
-- **Validated & crash-isolated callbacks:** JSON messages validated by `message` run through core's depth and prototype-pollution guards, and sync throws or async rejections inside `open`, `onMessage`, `drain`, or `close` route to `error()` instead of crashing Bun.
+- Cross-Site WebSocket Hijacking protection checks browser origin headers against your request origin (and allows localhost-to-localhost in dev). Only opt into allowing any origin for intentionally public cross-origin sockets.
+- Frame sizes inherit your app's body limit (1 MB by default), idle connections time out after 120 seconds, backpressure is capped at 1 MB with automatic close, and keep-alive pings are enabled. Override any of these under the app's websocket option.
+- Validated JSON messages pass through the same depth and prototype-pollution guards as HTTP bodies, and exceptions inside socket callbacks are isolated so one bad message never crashes the server.
 
 ## Server options
 
-Bun natively serves `export default new Hyper(...)` on `process.env.PORT ?? 3000` with zero `.listen()` call. Pass server options directly to `new Hyper({ ... })` (or call `.listen(...)` when starting programmatically):
+Bun serves a default-exported Hyper app automatically on port 3000 (or `PORT`) without calling a listen method. Pass server options to the constructor when you want to tune ports, timeouts, TLS, or shutdown behavior:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"

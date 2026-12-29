@@ -25,6 +25,16 @@ Every package in this repo follows the same bar set by `@hyper/core`:
 - **Safe HTTP & crypto primitives**: use `timingSafeEqualStr()` (byte-length checked, never UTF-16 `.length`) for string secret comparisons, preserve multi-value `Set-Cookie` headers via `getSetCookie()` + `append()` instead of `Headers.forEach` + `set()`, and strip `server` headers when merging user headers.
 - **Clean lifecycles & modern APIs**: keep per-instance / per-boot state isolated (never share mutable disposers across cloned apps), support `[Symbol.asyncDispose]()` on closeable handles, and prefer `@hyper/core`'s standalone APIs (`invoke()`, `testApp()`, `route.*`, `defineEnv()`, `decorate()`/`derive()`, `tagMiddleware()`).
 
+## Documentation Writing
+
+Docs in `apps/website/content/docs/` should read like one engineer talking to another — direct, plain, and practical:
+
+- **Lead with the problem, not compiler internals**: explain what the developer is trying to do and why Hyper works this way before diving into details.
+- **Plain English prose, minimal backticks**: never put inline code snippets, call signatures, object literals, or chains of method names inside regular sentences. Put syntax in fenced code blocks and exact option names/defaults in reference tables. Only use inline backticks in prose for literal file paths (`src/app.ts`), CLI commands (`hyper add log`), or a single identifier when there is no plain-English substitute.
+- **Short paragraphs, natural rhythm**: keep paragraphs to 1–3 sentences. Prefer short subsections or plain sentences over `**Bold Label** — wall of text` bullets, em-dash crutches, and hype words ("seamless", "delightful", "first-class", "zero boilerplate").
+- **State tradeoffs and failure modes honestly**: tell readers what happens when something fails, what defaults protect them, and when another option is a better fit.
+- **Clean frontmatter**: write frontmatter `description` in plain English with no inline backticks (it appears verbatim in page metadata and `/llms.txt`).
+
 ## When you add a new package
 
 1. **Create `packages/<name>/`**:

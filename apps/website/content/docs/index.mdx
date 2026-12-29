@@ -1,19 +1,19 @@
 ---
 title: Introduction
 seoTitle: Introduction to the Hyper API Framework
-description: Built on Web Standards, tuned for native speed on Bun, Node.js, and Cloudflare Workers. Add only what you need, copied straight into your repo.
+description: A TypeScript API framework built on Web Standards that runs at native speed on Bun, Node.js, and Cloudflare Workers, with components copied straight into your repo.
 ---
 
-Hyper is an open-source TypeScript API framework built on Web Standards with native platform drivers for [Bun](https://bun.sh), [Node.js](https://nodejs.org), and [Cloudflare Workers](https://workers.cloudflare.com). Use `hyper add` to copy the components you need into `src/hyper/` as TypeScript files you can read, edit, and commit.
+Hyper is an open-source TypeScript API framework built on Web Standards. It runs natively on [Bun](https://bun.sh), [Node.js](https://nodejs.org), and [Cloudflare Workers](https://workers.cloudflare.com), and instead of hiding behind an opaque npm dependency, you add the pieces you need straight into `src/hyper/` as plain TypeScript files you can read, edit, and commit.
 
-Hyper compiles routes onto each platform's fastest path (`Bun.serve({ routes })`, lazy `node:http`, and zero-`nodejs_compat` `workerd`). From the same route definitions, you can generate typed clients and OpenAPI specs, and expose selected routes as MCP tools for AI agents.
+Most API frameworks force a tradeoff. Either you get raw speed tied to one runtime, or you get portability at the cost of extra layers, or you keep duplicating route types across your server, client SDK, OpenAPI spec, and AI tools. Hyper is built to avoid all three.
 
 <AgentOnly>
 <AgentToolSetup />
 
-- **Docs index:** [`/llms.txt`](/llms.txt) and complete bundle at [`/llms-full.txt`](/llms-full.txt)
-- **Registry MCP:** `https://hyperjs.ai/mcp` (`listComponents`, `searchComponent`, `getComponent`)
-- **Raw Markdown:** Append `.md` to any docs URL (e.g. [`/docs/quick-start.md`](/docs/quick-start.md))
+- Docs index: [`/llms.txt`](/llms.txt) and the full single-file bundle at [`/llms-full.txt`](/llms-full.txt)
+- Registry MCP server: `https://hyperjs.ai/mcp` (exposes component listing, search, and source retrieval)
+- Raw Markdown: append `.md` to any docs URL, such as [`/docs/quick-start.md`](/docs/quick-start.md)
 
 </AgentOnly>
 
@@ -34,40 +34,50 @@ export default new Hyper()
 ```
 </HumanOnly>
 
-## Architecture
+## Philosophy
 
-- **Native speed per platform** — One Web Standards `app.fetch(Request) => Response` core backed by conditional platform drivers: `Bun.serve({ routes })` on Bun, zero-monkey-patch lazy `node:http` on Node.js, and zero-`nodejs_compat` pure Web Standards on Cloudflare Workers (`workerd`).
-- **Zero-allocation response templates** — Built-in response helpers (`ok`, `created`, `noContent`, `text`, `html`) reuse prebaked native `Headers` instances.
-- **Standard Schema native** — Pass any [Standard Schema v1](https://standardschema.dev) validator (`valibot`, `zod`, `arktype`) for `params`, `query`, `body`, and `headers`.
-- **Single source of truth** — Declared routes project into typed RPC clients, OpenAPI 3.1 specs, `/llms.txt`, and opt-in MCP tools without maintaining duplicate definitions.
-- **Source-owned components** — `hyper add <component>` writes clean TypeScript into `src/hyper/` so both humans and coding agents can read, debug, and customize every line.
+### Native speed on every runtime
+
+You write one Web Standards app, and Hyper compiles your routes onto each runtime's fastest path. On Bun it uses native route tables, on Node.js it speaks directly to the HTTP server without monkey-patching, and on Cloudflare Workers it runs on pure Web Standards without needing Node compatibility flags.
+
+### You own the code
+
+Running `hyper add` copies components into `src/hyper/` as regular TypeScript source. There is no black box to work around when you need to debug a weird header, tweak an error shape, or review security defaults with your team. Coding agents work better with it too, because every line is right there in the repo.
+
+### One route definition, everywhere
+
+Declare a route once with your preferred [Standard Schema](https://standardschema.dev) library (Valibot, Zod, or ArkType). From that same route graph, Hyper gives you a typed RPC client, an OpenAPI 3.1 spec, an `llms.txt` summary, and opt-in MCP tools for AI agents. Nothing drifts out of sync because there is nothing to duplicate.
+
+### Safe defaults without hidden overhead
+
+Request body caps, JSON nesting limits, and prototype-pollution checks stay on by default. Built-in response helpers reuse prebaked headers so common paths stay fast, and stricter response headers and timeouts are one option away when you are not sitting behind an edge proxy that already sets them.
 
 ## Requirements
 
-- **Bun 1.5+**, **Node.js 22+**, or **Cloudflare Workers** (or any WinterCG Fetch runtime such as Deno via `app.fetch`).
-- **TypeScript 5.8+** with `strict: true`.
+- Bun 1.5+, Node.js 22+, or Cloudflare Workers (any other Fetch runtime like Deno works too).
+- TypeScript 5.8+ with strict mode enabled.
 
 ## Common questions
 
 ### Does Hyper run on Node.js, Deno, or Cloudflare Workers?
 
-Yes. `@hyper/core` runs on Web Standards with dedicated native drivers for Bun (`@hyper/core/bun`), Node.js (`@hyper/core/node`), and Cloudflare Workers (`@hyper/core/cloudflare`, with no `nodejs_compat` required). Any other Fetch runtime such as Deno can serve `app.fetch` directly. See [Hosting](/docs/hosting) for setup examples per platform.
+Yes. Core is built on Web Standards with dedicated native drivers for Bun, Node.js, and Cloudflare Workers (no Node compatibility flag required). Any other Fetch runtime such as Deno can serve your app's fetch handler directly. See [Hosting](/docs/hosting) for platform setup.
 
 ### Is Hyper an npm package?
 
-The framework is not. The scaffolder (`create-hyper`) and the CLI (`@usehyper/cli`) are on npm. The CLI copies framework components into `src/hyper/` as TypeScript files that you can edit.
+The framework itself is not. The project scaffolder and CLI live on npm, and the CLI copies framework components into `src/hyper/` as TypeScript files that belong to your repository.
 
 ### Which validation libraries work with Hyper?
 
-Any library that implements Standard Schema v1, including Valibot, Zod, and ArkType. The docs and examples use Valibot. See [Validation](/docs/validation).
+Any library that implements Standard Schema v1, including Valibot, Zod, and ArkType. The guides use Valibot by default, and [Validation](/docs/validation) compares how each one behaves at scale.
 
 ### Are my routes exposed to AI agents automatically?
 
-No. A route becomes an MCP tool only when you add `meta.mcp` to it. See [MCP](/docs/mcp).
+No. Nothing is exposed until you explicitly opt a route in with MCP metadata. See [MCP](/docs/mcp).
 
 ## Next steps
 
-- [Quick Start](/docs/quick-start) — Scaffold an app and hit your first endpoint (or hand off to your coding agent).
-- [Routing](/docs/routing) — Verb chains, `:param` inference, `route.<verb>`, and sub-apps.
-- [Validation](/docs/validation) — Typed `body`, `query`, `params`, and `headers` schemas.
-- [Packages](/docs/packages) — Browse every official package with Human & Agent install instructions.
+- Ready to build? Follow the [Quick Start](/docs/quick-start) to scaffold an app and hit your first endpoint.
+- Want to see how routes compose? Read [Routing](/docs/routing) and [Validation](/docs/validation).
+- Weighing your options? Check the [Comparison](/docs/comparison) and [Benchmarks](/docs/benchmarks).
+- Looking for auth, logging, billing, or OpenAPI? Browse [Packages](/docs/packages).

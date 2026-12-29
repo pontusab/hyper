@@ -1,10 +1,10 @@
 ---
 title: "@hyper/arcjet"
 seoTitle: Arcjet Bot Detection and Shield WAF for Hyper APIs
-description: Protect Hyper routes with Arcjet bot detection, shield WAF, email validation, and rate limiting wired safely to clientIp().
+description: Run Arcjet bot detection, shield WAF, email validation, and rate limiting as Hyper middleware with spoof-resistant client IP resolution.
 ---
 
-`@hyper/arcjet` runs [Arcjet](https://arcjet.com) rules (`shield`, `detectBot`, `tokenBucket`, `fixedWindow`, `validateEmail`, and more) as Hyper middleware. It resolves the caller's address through Hyper's `clientIp()` and forwards it via `ipSrc` — stripping untrusted forwarding headers whenever no verified IP is present — so clients cannot spoof `X-Forwarded-For`.
+Use `@hyper/arcjet` when you want [Arcjet](https://arcjet.com) rules (shield WAF, bot detection, rate limiting, and email validation) protecting your Hyper routes without trusting client-supplied forwarding headers. Before calling Arcjet, the middleware resolves the caller's address through Hyper's client IP helper and strips spoofable forwarding headers so clients cannot forge another address.
 
 ## Install
 
@@ -33,13 +33,19 @@ export default new Hyper()
   .get("/api/data", () => ({ ok: true }))
 ```
 
-Rate-limit denials return `429` with `Retry-After`; bot, shield, and email denials return `403`. Requests are inspected using a bodyless copy so downstream JSON/form handlers keep reading the body normally.
+## How requests are checked
+
+Arcjet inspects a bodyless copy of each request, so downstream JSON and form handlers still read the request body normally. By default, Hyper uses the socket address and ignores forwarding headers; behind a reverse proxy or CDN, pass your proxy trust settings so Arcjet evaluates the real visitor IP.
+
+When a rule denies a request, rate-limit denials return 429 with a Retry-After header, while bot, shield, and email denials return 403. You can supply a custom denial handler if your API uses a different error shape.
+
+If Arcjet's decision API errors or times out, traffic is allowed through by default (matching Arcjet's fail-open default). Enable fail-closed mode on sensitive routes so Arcjet outages return 503 instead of bypassing protection.
 
 ## Options
 
 | Option       | Default        | Description                                                                  |
 | ------------ | -------------- | ---------------------------------------------------------------------------- |
 | `clientIp`   | Socket address | Proxy trust options forwarded to Hyper's `clientIp()`.                       |
-| `props`      | —              | Per-request properties passed to `aj.protect()`, such as `{ requested: 1 }`. |
+| `props`      | `undefined`    | Per-request properties passed to `aj.protect()`, such as `{ requested: 1 }`. |
 | `failClosed` | `false`        | Return `503` instead of allowing traffic when Arcjet's decision API errors.  |
 | `onDenied`   | `429` / `403`  | Custom handler returning a `Response` when `decision.isDenied()` is `true`.  |

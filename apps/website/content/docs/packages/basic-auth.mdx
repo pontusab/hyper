@@ -1,10 +1,10 @@
 ---
 title: "@hyper/basic-auth"
 seoTitle: HTTP Basic Auth Middleware for Bun
-description: Constant-time HTTP Basic Authentication middleware immune to username timing side-channels.
+description: Constant-time HTTP Basic Authentication middleware that protects against username timing side-channels.
 ---
 
-`@hyper/basic-auth` protects internal endpoints, metrics scrapes, and staging previews using HTTP Basic Authentication. Static passwords are pre-hashed with SHA-256 at boot and compared via `timingSafeEqual` on every request — including unknown usernames — preventing timing-based user enumeration.
+Reach for `@hyper/basic-auth` when you need lightweight username and password protection for internal endpoints, metrics scrapes, or staging previews without setting up sessions or tokens. It parses HTTP Basic credentials from the authorization header and attaches the authenticated username to `ctx.basicUser`.
 
 ## Install
 
@@ -28,6 +28,14 @@ export default new Hyper()
   )
   .get("/metrics", ({ ctx }) => ok({ user: ctx.basicUser }))
 ```
+
+Middleware protects only the routes registered after it, so declare public health checks before adding it. Requests with missing, malformed, or invalid credentials receive a 401 along with a Basic challenge header so browsers prompt for a login.
+
+Static passwords are pre-hashed with SHA-256 at boot, and every request runs a constant-time comparison even when the username does not exist. Doing the same work for unknown usernames prevents attackers from using response timing to enumerate valid accounts.
+
+Empty static passwords throw at startup so an unset environment variable cannot silently leave an endpoint open. If credentials live in a database or external store, pass a custom verification callback; any falsy return value rejects the request with a 401.
+
+Always serve HTTP Basic endpoints over HTTPS in production, because Basic authentication only base64-encodes credentials rather than encrypting them.
 
 ## Options
 

@@ -1,10 +1,10 @@
 ---
 title: "@hyper/timing"
 seoTitle: Server-Timing Middleware for Bun
-description: High-precision Server-Timing header plugin and middleware powered by Bun.nanoseconds().
+description: Measure request and operation durations with nanosecond precision and expose them through standard Server-Timing headers.
 ---
 
-`@hyper/timing` records sub-microsecond request and operation spans using `Bun.nanoseconds()` and emits standard `Server-Timing` headers visible natively in Chrome, Safari, and Firefox DevTools. Both the plugin and middleware preserve Hyper's zero-Promise sync fast path.
+Reach for `@hyper/timing` when you want to inspect request latency and individual backend spans directly inside Chrome, Safari, or Firefox DevTools. It records nanosecond-resolution timings on the request context, emits standard Server-Timing headers on every matching response, and preserves Hyper's synchronous fast path whenever handlers do not return a promise.
 
 ## Install
 
@@ -28,7 +28,11 @@ export default new Hyper().use(timing({ crossOrigin: true })).get("/users", asyn
 })
 ```
 
-Register `timing()` first so it measures the middleware after it. It also works on a sub-app or a single route.
+## Middleware and plugin modes
+
+Register the timing middleware first so it wraps every middleware layer that runs after it. You can also attach it to a single sub-app or route when you only want to profile one part of your API.
+
+If you need coverage across the entire application, including routes registered earlier and requests that end in an error, use the plugin variant instead. When internal timings should stay private in production, gate header output behind a predicate so only authorized requests or debug sessions receive timing breakdowns.
 
 ## Exports & options
 

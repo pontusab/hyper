@@ -1,10 +1,10 @@
 ---
 title: "@hyper/cron"
 seoTitle: Cron Job Scheduler for Bun
-description: Zero-dependency cron job scheduler and plugin with pre-compiled bitmask matching, overlap prevention, and timezone support.
+description: Schedule recurring in-process jobs with standard cron expressions, timezone support, and overlap prevention.
 ---
 
-`@hyper/cron` parses standard 5-field and 6-field cron expressions, named ranges (`MON-FRI`, `JAN-DEC`), shorthand aliases (`@daily`, `@hourly`, `@every 30s`), and pre-compiles them into bitmask schedules for microsecond next-run evaluation.
+Reach for `@hyper/cron` when you want lightweight recurring tasks running inside your Bun server, such as pruning expired sessions or sending periodic heartbeats, without standing up external infrastructure. It supports 5-field and 6-field cron expressions, named weekday and month ranges, shorthand aliases, and fixed intervals, compiling each schedule into bitmasks for fast next-run calculations. Because jobs run in process, they fit single-instance services or idempotent tasks that tolerate restarts; if you need durable retries or multi-step workflows across replicas, reach for [Inngest](/docs/packages/inngest) instead.
 
 ## Install
 
@@ -39,6 +39,14 @@ export default new Hyper()
   .get("/jobs", ({ ctx }) => ok({ jobs: ctx.cron?.status() }))
 ```
 
+## Lifecycle and overlap
+
+Jobs mounted through the plugin start when the app boots and stop cleanly when the app closes. By default, a slow run blocks the next scheduled tick from overlapping it, and internal timers are unreferenced so test suites and CLI scripts exit without hanging.
+
+## Daylight saving time
+
+When a job runs in a named IANA timezone, a wall-clock time skipped during a spring-forward transition executes right after the skipped hour. A time that repeats during an autumn fallback runs only once. Interval jobs that fire every few minutes or hours keep their regular pace across both transitions.
+
 ## Exports & options
 
 | Export               | Purpose                                                                                                                         |
@@ -59,7 +67,3 @@ export default new Hyper()
 | `unref`          | `true`           | Calls `.unref()` on internal timers so tests and CLIs exit cleanly.            |
 | `autoStart`      | `true`           | Automatically starts the job when mounted via `cron`.                          |
 | `onError`        | Prints the error | Callback `(error, name) => void` when `run()` throws or rejects.               |
-
-## Daylight saving time
-
-With a `timezone`, a job set to a time that's skipped in spring runs right after the skipped hour, and one set to a time that repeats in autumn runs once. Jobs that run every few minutes or every hour keep their pace.

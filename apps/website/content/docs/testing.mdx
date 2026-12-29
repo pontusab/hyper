@@ -1,12 +1,14 @@
 ---
 title: Testing
 seoTitle: Testing Hyper APIs In-Process
-description: Test Hyper apps in-process with app.fetch(), @hyper/testing helpers, fake clocks, and scoped test clones.
+description: Test your routes completely in-process with standard Fetch requests, ergonomic test helpers, fake clocks, and isolated app clones.
 ---
 
-Hyper routes run completely in-process with `bun test` — no bound sockets, no supertest, no background server orchestration.
+Hyper routes run completely in-process under `bun test`. You do not need to bind ports, spin up background servers, or add a wrapper like supertest.
 
-## Direct `app.fetch()` tests
+## Direct fetch tests
+
+Because every Hyper app exposes a standard fetch handler, you can pass regular `Request` objects directly in your tests:
 
 ```ts title="test/app.test.ts"
 import { describe, expect, test } from "bun:test"
@@ -23,9 +25,9 @@ describe("users", () => {
 })
 ```
 
-## `@hyper/testing` helpers
+## Helpers from `@hyper/testing`
 
-Install `@hyper/testing` as a dev dependency (or add via `hyper add testing`):
+For larger test suites, add `@hyper/testing` (`hyper add testing`) to cut boilerplate around JSON requests, response assertions, fake clocks, and in-memory test doubles:
 
 ```ts title="test/orders.test.ts"
 import { describe, expect, test } from "bun:test"
@@ -62,9 +64,9 @@ describe("orders", () => {
 | `mockPlugin(name, hooks)`                             | Replaces a production plugin in `testApp(api, ...)`.                                                |
 | `snapshotManifest(app)`                               | Snapshots routes, OpenAPI, and MCP manifest to catch unintended contract drift.                     |
 
-## Scoped clones with `testApp()`
+## Isolated test clones
 
-Create an isolated clone of your app with overridden env vars, decorators, or swapped plugins without mutating the production singleton:
+When a test needs a fake database, custom environment variables, or a disabled telemetry plugin, create a scoped clone of your app instead of mutating shared singletons. Disposing the clone tears down its resources cleanly when the test ends:
 
 ```ts title="test/billing.test.ts"
 import { test, expect } from "bun:test"

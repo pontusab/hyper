@@ -4,7 +4,9 @@ seoTitle: Sentry Error Tracking for Hyper APIs
 description: Report unexpected errors from a Hyper API to Sentry, grouped by route, without noise from 404s and failed validation.
 ---
 
-`@hyper/sentry` reports unexpected errors to [Sentry](https://sentry.io), named after the route. A `404`, failed validation, and other errors meant for the caller are left out, so nobody can fill your quota with them.
+Reach for `@hyper/sentry` when you want unexpected server failures reported to [Sentry](https://sentry.io) and grouped by route pattern rather than raw URL.
+
+Client-facing errors such as 404 responses and validation failures are skipped automatically, so noisy traffic cannot exhaust your Sentry quota.
 
 ## Install
 
@@ -31,13 +33,17 @@ import * as Sentry from "@sentry/bun"
 Sentry.init({ dsn: process.env.SENTRY_DSN })
 ```
 
-To trace requests as well, set `tracesSampleRate` in `Sentry.init()` and load the file before everything else, in `bunfig.toml`:
+## Tracing and shutdown
+
+To trace requests alongside error reporting, configure a trace sample rate during Sentry initialization and preload the instrumentation file before application code in `bunfig.toml`:
 
 ```toml title="bunfig.toml"
 preload = ["./src/instrument.ts"]
 ```
 
-Errors are still printed to stderr. With [`@hyper/log`](/docs/packages/log), each report has the request's ID as the `request_id` tag. Waiting reports are sent on shutdown.
+Errors continue printing to stderr so local and container logs stay complete.
+
+When paired with [@hyper/log](/docs/packages/log), each Sentry report automatically carries the active request ID as a tag. Any queued reports are flushed before the server shuts down, up to the configured flush timeout.
 
 ## Options
 

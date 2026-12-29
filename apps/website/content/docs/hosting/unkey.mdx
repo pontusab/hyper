@@ -1,12 +1,14 @@
 ---
 title: Unkey
 seoTitle: Deploy a Hyper API to Unkey
-description: Deploy Hyper to Unkey from GitHub with automatic Bun builds, /livez health checks, trustedProxies, and gateway policies for API keys, rate limits, and OpenAPI.
+description: Deploy Hyper to Unkey from GitHub with automatic Bun builds, liveness health checks, gateway proxy trust, and policies for API keys, rate limits, and OpenAPI validation.
 ---
 
-Unkey builds your GitHub repository and runs Hyper as a long-lived Bun server — supporting WebSockets, `@hyper/cron`, and connection pools with no Dockerfile required. Every deployment sits behind the Unkey gateway, which can check API keys, rate limits, and requests before they reach your app.
+Unkey builds straight from your GitHub repository and runs Hyper as a long-lived Bun server with no Dockerfile required, so WebSockets, in-process cron jobs, and database connection pools keep working across requests. Every deployment sits behind the Unkey gateway, which can verify API keys, enforce rate limits, and validate requests before they ever reach your app.
 
-## 1. Validate env
+## 1. Validate environment variables
+
+Unkey sets the listening port to 8080 by default and injects deployment metadata at runtime. Declare the variables your app reads in your environment schema so missing secrets fail fast at boot.
 
 ```ts title="src/env.ts"
 import { createEnv, e, secret } from "@hyper/env"
@@ -20,11 +22,20 @@ export const env = createEnv({
 })
 ```
 
-Unkey sets `PORT` (`8080` by default) and injects `UNKEY_REGION`, `UNKEY_DEPLOYMENT_ID`, `UNKEY_ENVIRONMENT_SLUG`, `UNKEY_INSTANCE_ID`, and `UNKEY_GIT_COMMIT_SHA`, among others. Declare the ones you read.
+Common runtime variables injected by Unkey:
 
-## 2. Bind `0.0.0.0`, expose `/livez`, and trust the gateway
+| Variable                 | Purpose                                 |
+| ------------------------ | --------------------------------------- |
+| `PORT`                   | Listening port (`8080` by default).     |
+| `UNKEY_REGION`           | Region running the current instance.    |
+| `UNKEY_DEPLOYMENT_ID`    | Identifier for the active deployment.   |
+| `UNKEY_ENVIRONMENT_SLUG` | Environment name such as production.    |
+| `UNKEY_INSTANCE_ID`      | Unique identifier for the running host. |
+| `UNKEY_GIT_COMMIT_SHA`   | Git commit deployed in this build.      |
 
-Unkey's gateway terminates TLS and replaces `X-Forwarded-For` with the client's IP (`trustedProxies: 1`):
+## 2. Bind all interfaces, expose liveness, and trust the gateway
+
+Unkey's gateway terminates TLS and replaces the forwarded IP header with the caller's IP address. Bind your app to all interfaces, register the health plugin, and trust one proxy hop so rate limiting counts by real client IP.
 
 ```ts title="src/app.ts"
 import { Hyper, ok } from "@hyper/core"
@@ -46,13 +57,15 @@ export default new Hyper({
 ```
 
 <Callout title="Use /livez for the health check">
-  Unkey restarts an instance that keeps failing its health check, and a restart won't fix a database
-  that is down. `/livez` runs no dependency checks. `/readyz` and `/healthz` return `503` when a
-  required check fails, so only use them if every check is [optional](/docs/packages/health)
-  (`required: false`).
+  Unkey restarts any instance that repeatedly fails its health check, and restarting your app will
+  not fix a database outage. Use `/livez` because it checks the process without querying
+  dependencies. Only point Unkey at readiness or combined health endpoints if every registered check
+  is marked [optional](/docs/packages/health), since a failing required check returns HTTP 503.
 </Callout>
 
-## 3. Configure `package.json` and `.bun-version`
+## 3. Configure package.json and .bun-version
+
+Define build and start scripts in `package.json`, add the Hyper CLI (`@usehyper/cli`) to your dev dependencies, commit your Bun lockfile, and pin your Bun version in `.bun-version`. Unkey detects Bun from those files, installs the pinned version, and runs your build and start scripts automatically.
 
 ```json title="package.json"
 {
@@ -67,30 +80,28 @@ export default new Hyper({
 1.5.0
 ```
 
-Add `@usehyper/cli` to your dev dependencies so `hyper` is available, and commit `bun.lock`. Unkey detects Bun from `package.json` and `bun.lock`, installs the version in `.bun-version`, then runs your `build` and `start` scripts.
-
 ## 4. Deploy
 
-1. In the Unkey dashboard, open **Projects** > **Create project** and pick **GitHub repository**. Choose **Connect GitHub** first if it isn't connected yet.
-2. Pick your repository and keep the build on **Automatic**.
-3. Add the variables your app needs, such as `DATABASE_URL`, under **Environment variables**, and turn on **Sensitive** for secrets. `hyper build` loads your app, so variables it requires must be set before the build. Unkey passes them to both the build and the running app.
+1. In the Unkey dashboard, open **Projects** > **Create project** and pick **GitHub repository**. Choose **Connect GitHub** first if your account is not connected yet.
+2. Pick your repository and leave the build mode on **Automatic**.
+3. Add the variables your app requires, such as your database URL, under **Environment variables**, and turn on **Sensitive** for secrets. Because `hyper build` loads your app during compilation, required variables must exist before the build runs; Unkey passes them to both the build and the running server.
 4. Choose **Deploy**.
-5. Open **App settings** > **Environments** > **production**, click **Configure** on the **Runtime** card, and set **Health check path** to `/livez`. Do the same for **preview**. It applies from the next deployment.
+5. Open **App settings** > **Environments** > **production**, click **Configure** on the **Runtime** card, and set **Health check path** to `/livez`. Repeat this for **preview**. The setting takes effect on the next deployment.
 
-After that, a push to your default branch ships to production, and every other branch gets a preview deployment. See Unkey's guides to [deploying from GitHub](https://www.unkey.com/docs/compute/get-started/deploy-from-github) and [health checks](https://www.unkey.com/docs/compute/configure/health-checks).
+After setup, pushing to your default branch ships to production, and every other branch gets a preview deployment. See Unkey's guides for [deploying from GitHub](https://www.unkey.com/docs/compute/get-started/deploy-from-github) and [health checks](https://www.unkey.com/docs/compute/configure/health-checks).
 
-Need a database? Create or connect a [PlanetScale Postgres or MySQL database](https://www.unkey.com/docs/compute/integrations/planetscale/overview) from the dashboard, and Unkey sets its URL for each deployment in the variable you choose.
+If you need a managed database, create or connect a [PlanetScale Postgres or MySQL database](https://www.unkey.com/docs/compute/integrations/planetscale/overview) from the dashboard and Unkey will inject its connection URL into each deployment.
 
 ## 5. Add gateway policies (optional)
 
-Open **Policies** > **Add policy** in your app and add them in this order:
+You can offload authentication, rate limiting, and request validation to Unkey's edge gateway so bad traffic never reaches your Bun process. Open **Policies** > **Add policy** in your app and add them in this order:
 
-1. **[Key Auth](https://www.unkey.com/docs/compute/gateway/api-key-auth)** requires a valid Unkey API key.
-2. **[Rate Limit](https://www.unkey.com/docs/compute/gateway/rate-limiting)** can count by the caller that Key Auth identified.
-3. **[OpenAPI Validation](https://www.unkey.com/docs/compute/gateway/openapi-validation)** checks the path, query, headers, and body against your spec. Coming after Key Auth, it leaves callers without a key with a `401`, not a `400`.
+1. [Key Auth](https://www.unkey.com/docs/compute/gateway/api-key-auth) rejects callers without a valid Unkey API key.
+2. [Rate Limit](https://www.unkey.com/docs/compute/gateway/rate-limiting) counts requests per caller identified by Key Auth.
+3. [OpenAPI Validation](https://www.unkey.com/docs/compute/gateway/openapi-validation) checks the path, query, headers, and body against your spec. Placing it after Key Auth ensures callers without a key receive a 401 instead of a 400.
 
-For OpenAPI validation, [serve `/openapi.json`](/docs/openapi) with `@hyper/openapi` and enter that path under **App settings** > **Advanced**. Keep the default `openapiVersion` (`3.1.0`), since the gateway reads OpenAPI 3.0 and 3.1.
+For OpenAPI validation, [serve your OpenAPI spec](/docs/openapi) at `/openapi.json` and enter that path under **App settings** > **Advanced**. Leave the OpenAPI version at its default (3.1.0), since the gateway reads both OpenAPI 3.0 and 3.1.
 
-Unkey fetches the spec through the gateway, so match Key Auth to a prefix such as `/v1/` that leaves `/openapi.json` public. Policy changes apply from the next deployment.
+Because Unkey fetches the spec through the gateway, match Key Auth to a versioned prefix such as `/v1/` so your spec endpoint remains publicly readable. Policy changes apply starting with the next deployment.
 
-For a complete app, see the [Hyper template](https://github.com/unkey-templates/hyper), a team link shortener with Postgres and its policies in `gateway/policies.json`, or try the [live demo](https://hyper-web-workspace-templates.unkey.app).
+For a complete working app, inspect the [Hyper template](https://github.com/unkey-templates/hyper), a team link shortener backed by Postgres with policies in `gateway/policies.json`, or try the [live demo](https://hyper-web-workspace-templates.unkey.app).

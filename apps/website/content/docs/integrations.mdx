@@ -1,16 +1,16 @@
 ---
 title: Integrations
 seoTitle: Stripe, Clerk, Sentry and More for Hyper APIs
-description: Connect a Hyper API to Better Auth, Clerk, Neon, Stripe, Polar, Sentry, PostHog, LaunchDarkly, and any service with webhooks.
+description: Connect a Hyper API to auth providers, billing platforms, error tracking, background jobs, feature flags, and signed webhook senders.
 ---
 
-Each integration is its own component. Add only the ones you use:
+Every third-party integration is its own registry component, so you only add the services your application actually uses:
 
 ```bash title="Terminal"
 hyper add better-auth stripe sentry
 ```
 
-The CLI copies the source into `src/hyper/` and offers to install the service's SDK. You create the SDK's client, so its version and settings are yours.
+The CLI copies the source into `src/hyper/` and offers to install each provider's SDK. You construct and configure the SDK client yourself, so its version and settings stay under your control.
 
 ## Components
 
@@ -38,11 +38,11 @@ The CLI copies the source into `src/hyper/` and offers to install the service's 
 
 ## One way per job
 
-Components for the same job work the same way. The session is on `ctx.auth` with both auth providers, and checkout is at `/checkout/:product` with both billing providers. Where there's an open standard, one component covers every service that follows it.
+Components that solve the same problem follow the same conventions so switching providers does not mean rewriting your routes. Auth providers all expose the session helper on the request context, and both billing integrations mount the same checkout, portal, and webhook routes. Where an open standard exists (such as OpenTelemetry, OpenFeature, JWKS, or Standard Webhooks), one component covers every service that implements it.
 
 ## Services without a component
 
-A service you only call, such as Resend for email or OpenAI, needs no component. Create its client and use it in a route:
+If you only make outbound requests to a service, such as sending email with Resend or calling OpenAI, you do not need a Hyper component. Create the client once and call it straight from your route handler:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"

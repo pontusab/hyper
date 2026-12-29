@@ -4,7 +4,7 @@ seoTitle: Upstash QStash and Redis Stores for Hyper APIs
 description: Verify signed Upstash QStash HTTP jobs and back Hyper rate limiting, caching, and idempotency with Upstash Redis.
 ---
 
-`@hyper/upstash` provides signed [Upstash QStash](https://upstash.com/docs/qstash) HTTP job endpoints and drop-in Upstash Redis / Ratelimit store adapters for `@hyper/rate-limit`, `@hyper/cache`, and `@hyper/idempotency`.
+Reach for `@hyper/upstash` when you want to handle signed [Upstash QStash](https://upstash.com/docs/qstash) webhook jobs or share rate limits, cached responses, and idempotency state across multiple server instances with Upstash Redis. It bundles a QStash route plugin alongside drop-in store adapters for Hyper's rate limiting, caching, and idempotency middleware.
 
 ## Install
 
@@ -14,7 +14,7 @@ hyper add upstash
 
 ## Signed QStash job endpoints
 
-`qstash()` verifies `Upstash-Signature` over the exact raw bytes and your configured public `origin` (never trusting `Host` headers), supports zero-downtime key rotation via `nextSigningKey`, and defaults `devMode` to `false` so a stray `QSTASH_DEV` environment variable cannot bypass production signature checks.
+The QStash plugin verifies incoming signatures against the exact raw request bytes and the public origin you configure, never trusting client-supplied Host headers. You can supply a secondary signing key for zero-downtime key rotation, and development mode stays disabled by default so a stray environment variable cannot bypass signature checks in production.
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -35,7 +35,7 @@ export default new Hyper().use(
 
 ## Distributed Redis stores
 
-Plug Upstash directly into Hyper's built-in middleware so rate limits, cached responses, and idempotency keys share state across instances:
+In-memory stores only protect a single process. Plug Upstash Redis and Ratelimit into Hyper's built-in middleware when you deploy multiple replicas or serverless instances that need shared limits, cache entries, and idempotency keys:
 
 ```ts title="src/stores.ts"
 import { cache } from "@hyper/cache"
@@ -68,6 +68,6 @@ export default new Hyper()
 | `path`              | Required  | Route path mounted as `POST`.                                                                 |
 | `origin`            | Required  | Public origin QStash publishes to (e.g. `"https://api.example.com"`), verified against `sub`. |
 | `currentSigningKey` | Required  | `QSTASH_CURRENT_SIGNING_KEY` from the Upstash Console.                                        |
-| `nextSigningKey`    | —         | `QSTASH_NEXT_SIGNING_KEY`, checked automatically during key rotation.                         |
+| `nextSigningKey`    | None      | `QSTASH_NEXT_SIGNING_KEY`, checked automatically during key rotation.                         |
 | `devMode`           | `false`   | Explicitly opt in to local QStash dev-server keys. Never enable in production.                |
 | `maxBytes`          | `1048576` | Largest request payload read before signature verification.                                   |

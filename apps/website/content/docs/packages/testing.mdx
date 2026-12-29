@@ -4,7 +4,7 @@ seoTitle: API Test Helpers for Bun
 description: In-process HTTP test helpers, fluent response assertions, fake clocks, memory doubles, event capture, and route fuzzing.
 ---
 
-`@hyper/testing` tests Hyper apps directly against `app.fetch()` inside `bun test` with zero open sockets or mock servers.
+Reach for `@hyper/testing` when you want fast, deterministic integration tests for your Hyper routes inside `bun test`. Every helper runs directly against your app's fetch handler in process, so tests execute with no open sockets, mock HTTP servers, or shared mutable state.
 
 ## Install
 
@@ -15,6 +15,8 @@ bun add -d @hyper/testing
 ```
 
 ## Usage
+
+Clone your app per test with in-memory doubles, send requests directly to the clone, assert status and JSON bodies fluently, and advance time deterministically without real sleeps:
 
 ```ts title="test/users.test.ts"
 import { describe, expect, test } from "bun:test"
@@ -52,6 +54,14 @@ describe("users", () => {
   })
 })
 ```
+
+## Isolation, clocks, and contract snapshots
+
+Cloning the app for each test gives every test case its own isolated copy with swapped dependencies, and disposes resources automatically when the test block exits.
+
+Fake clocks override time deterministically so token expiry, rate limits, and cache TTL tests stay fast and reproducible.
+
+Contract snapshots capture your OpenAPI, MCP, and client manifests in one snapshot so accidental wire-format changes surface during code review. If a route uses a validator without native JSON Schema support, pass a custom converter; otherwise the validator's own structure is recorded.
 
 ## Primary exports
 

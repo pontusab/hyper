@@ -1,10 +1,10 @@
 ---
 title: "@hyper/health"
 seoTitle: Kubernetes Health Checks for Bun
-description: Kubernetes-grade /healthz, /livez, and /readyz probes with parallel dependency checks, timeouts, caching, and graceful drain mode.
+description: Serve liveness, readiness, and combined health probes with parallel dependency checks, timeouts, caching, and graceful draining.
 ---
 
-`@hyper/health` serves `/livez`, `/readyz`, and `/healthz` probes directly in `preRoute`, executes dependency checks in parallel with per-check timeouts, optionally caches check results to absorb probe storms, and exposes `ctx.health` for zero-downtime draining.
+Reach for `@hyper/health` when you run behind Kubernetes, Fly.io, or a load balancer that expects dedicated liveness and readiness endpoints. It answers probe requests early in the routing lifecycle, executes dependency checks in parallel with per-check timeouts, caches check results on request to absorb probe storms, and supports draining traffic during rolling deploys.
 
 ## Install
 
@@ -39,15 +39,19 @@ export default new Hyper()
   })
 ```
 
-Put auth in front of a route like `/admin/drain`, since anyone who can call it takes the instance out of rotation.
+## Draining and optional checks
 
-When `setDraining(true)` is called during rolling deploys, `/readyz` immediately flips to `503 Service Unavailable` (`status: "draining"`) while `/livez` continues returning `200 OK` until in-flight traffic completes.
+Always guard any route that enables drain mode with authentication, because anyone who can reach it can pull the instance out of load-balancer rotation.
 
-A check that shouldn't take the instance out of rotation, such as one for a cache, can be optional. It's reported, but `/readyz` stays `200` when it fails:
+Once drain mode is turned on during a rolling deploy, the readiness endpoint immediately switches to 503 Service Unavailable with a draining status, while the liveness endpoint continues returning 200 OK so the orchestrator lets in-flight requests finish instead of restarting the container.
+
+For non-critical dependencies such as a cache, mark the check as optional. Its failure still appears in the probe output, while the readiness endpoint keeps returning 200 so the instance stays in rotation:
 
 ```ts
 health({ checks: { redis: { check: () => redis.ping(), required: false } } })
 ```
+
+Failed check errors are always logged on the server, while HTTP responses omit error messages and details by default so internal connection failures are not exposed to callers.
 
 ## Options
 

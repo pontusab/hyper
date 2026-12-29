@@ -1,10 +1,10 @@
 ---
 title: "@hyper/webhook"
 seoTitle: Webhook Signature Verification for Bun
-description: Zero-dependency HMAC webhook signature verification for Stripe, GitHub, Slack, Standard Webhooks (Svix), and custom providers.
+description: Zero-dependency HMAC webhook signature verification for Stripe, GitHub, Slack, Standard Webhooks, and custom providers.
 ---
 
-`@hyper/webhook` verifies incoming webhook signatures against the exact raw request body bytes using constant-time `timingSafeEqual`, supports multi-secret rotation, enforces replay-attack timestamp windows, and exposes `ctx.webhook`.
+Reach for `@hyper/webhook` when your API receives signed callbacks from third-party services and you want to verify signatures before trusting or parsing the payload. It checks incoming HMAC signatures against the exact raw request bytes in constant time, enforces timestamp replay windows, and attaches the verified payload helper to `ctx.webhook`.
 
 ## Install
 
@@ -33,21 +33,25 @@ export default new Hyper()
   })
 ```
 
-For one typed handler per event type, use `webhookEvents()`. It accepts any Standard Webhooks sender, such as Resend, Clerk, or Supabase. See [Webhooks](/docs/integrations/webhooks).
+When you want one typed handler per event type instead of manually branching on the parsed payload, use the event router exported by this package. It supports any Standard Webhooks sender, such as Resend, Clerk, or Supabase; see [Webhooks](/docs/integrations/webhooks) for examples.
 
-Without `path`, `webhook()` is middleware for a single route. JSON bodies are already parsed by then, so it checks a re-serialized copy, which can reject a valid signature.
+Always pass a path when installing this package on an app. With a path configured, verification runs before route matching and body parsing, checking the exact wire bytes and blocking oversized or forged requests before JSON parsing runs.
 
-`path` is an exact path, not a route pattern. One with `:` or `*` throws at startup; for several, pass a list or a function.
+Calling it without a path returns route-level middleware instead. By the time route middleware executes, JSON bodies are already parsed, so verification falls back to a re-serialized copy whose formatting can differ from the wire bytes and reject a valid signature.
+
+String paths match literally rather than as route patterns, and passing a path with a colon or wildcard throws at startup so a typo cannot silently leave an endpoint unverified. To cover several routes or a path prefix, pass an array of exact paths or a matcher function.
+
+Startup rejects empty secrets, and passing an array of secrets lets you rotate signing keys without downtime. Requests with missing, invalid, or expired signatures receive a 401, while payloads larger than the configured byte limit are rejected with a 413 before signature verification runs.
 
 ## Built-in providers
 
 | Provider     | Headers verified                                                       | Replay protection    |
 | ------------ | ---------------------------------------------------------------------- | -------------------- |
 | `"stripe"`   | `stripe-signature` (`t=...,v1=...`, HMAC-SHA256 hex)                   | Yes (`toleranceSec`) |
-| `"github"`   | `x-hub-signature-256` (`sha256=...`, HMAC-SHA256 hex)                  | —                    |
+| `"github"`   | `x-hub-signature-256` (`sha256=...`, HMAC-SHA256 hex)                  | No                   |
 | `"slack"`    | `x-slack-signature` (`v0=...`) + `x-slack-request-timestamp`           | Yes (`toleranceSec`) |
 | `"standard"` | `webhook-id`/`timestamp`/`signature` (Standard Webhooks / Svix)        | Yes (`toleranceSec`) |
-| `"hmac"`     | Custom `header`, `prefix`, `algorithm` (`sha256`/`sha512`), `encoding` | —                    |
+| `"hmac"`     | Custom `header`, `prefix`, `algorithm` (`sha256`/`sha512`), `encoding` | No                   |
 
 ## Options
 

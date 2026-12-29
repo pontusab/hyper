@@ -1,10 +1,10 @@
 ---
 title: "@hyper/cache"
 seoTitle: Response Cache Middleware for Bun
-description: Stale-while-revalidate response caching with auto weak ETags, 304 responses, single-flight stampede protection, and SQLite persistence.
+description: Stale-while-revalidate response caching middleware for Hyper with weak ETags, 304 responses, single-flight refresh, and SQLite or Redis storage.
 ---
 
-`@hyper/cache` caches `GET`/`HEAD` responses keyed by method and URL, handles `If-None-Match` → `304 Not Modified`, and collapses concurrent refreshes into a single in-flight call.
+Use `@hyper/cache` to cache expensive GET and HEAD responses with stale-while-revalidate windows, automatic weak ETags, and conditional 304 responses. Concurrent misses for the same key collapse into a single handler call so traffic spikes do not overwhelm your backend.
 
 ## Install
 
@@ -37,19 +37,19 @@ export default new Hyper()
 
 ## Signed-in users
 
-A request with an `Authorization`, `Cookie` or `x-api-key` header, or with a user or session on `ctx`, skips the cache, so one user can't receive another's response. To cache for signed-in callers, return what the response depends on from `key`:
+Any request carrying authorization, cookie, or API key headers (or an authenticated user or session on the request context) skips the cache by default, so one user can never receive another user's response. To cache responses for signed-in callers safely, pass a key function that returns the tenant, user, or other dimension the response depends on:
 
 ```ts
 cache({ maxAge: 60, key: ({ ctx }) => ctx.session?.get<string>("tenantId") ?? null })
 ```
 
-Those responses are sent as `Cache-Control: private`, which keeps CDNs from sharing them. Returning `null` skips the cache.
+Caller-scoped responses are sent with private cache control so shared CDNs cannot serve them to other visitors. Returning null skips the cache for that request.
 
-Requests with a `Range` header skip the cache. Errors, partial (`206`) responses, event streams, and responses that set a cookie, have `Vary`, or are marked `private`, `no-store` or `no-cache` are passed through and never stored.
+Partial requests with a Range header always skip the cache. Error responses, 206 partial responses, event streams, and responses that set cookies, include a Vary header, or declare private, no-store, or no-cache directives are passed through without being stored.
 
 ## More than one server
 
-The in-memory and SQLite stores belong to one machine. To share one cache between servers, keep it in Redis:
+Both the in-memory store and the SQLite store keep cached entries on one machine. To share one cache across multiple servers, switch to the Redis store:
 
 ```ts title="src/app.ts"
 import { Hyper } from "@hyper/core"
@@ -59,9 +59,9 @@ import { redisCache } from "@hyper/cache/redis"
 export default new Hyper().use(cache({ maxAge: 60, store: redisCache() }))
 ```
 
-It uses Bun's built-in client and reads `REDIS_URL`. Pass `client` for another connection, and `prefix` to change what keys start with. If Redis is down, requests that need it fail with a `500`.
+The Redis store uses Bun's built-in client and reads `REDIS_URL` automatically. You can pass a custom client for another connection or a key prefix when sharing one Redis instance across apps. If Redis is unreachable, requests that check the cache fail with a 500.
 
-Entries expire on their own after `maxAge` plus `staleWhileRevalidate`.
+Entries expire automatically after the fresh window plus any stale-while-revalidate grace window.
 
 ## Options
 
