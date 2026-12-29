@@ -176,7 +176,7 @@
       "standalone": true,
       "bundle": {
         "minKb": 1792.8,
-        "gzipKb": 473.7,
+        "gzipKb": 473.6,
         "externalDeps": 0
       },
       "runtime": {
