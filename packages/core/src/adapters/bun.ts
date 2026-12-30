@@ -35,10 +35,12 @@ export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof 
     (resolved.pageList.length > 0 && readEnv("NODE_ENV") !== "production"
       ? { hmr: true, console: true }
       : undefined)
-  return Bun.serve({
-    routes: resolved.routes,
-    fetch: resolved.fetch,
-    ...(resolved.websocket !== undefined && { websocket: resolved.websocket }),
+  const routes = resolved.routes
+  const fetch = resolved.fetch
+  const websocket = resolved.websocket
+  const common = {
+    routes,
+    fetch,
     idleTimeout: opts.idleTimeout ?? 10,
     maxRequestBodySize: opts.maxRequestBodySize ?? largestBodyLimit(resolved),
     ...(opts.port !== undefined && { port: opts.port }),
@@ -48,5 +50,10 @@ export function serve(api: AppLike, opts: ServeOptions = {}): ReturnType<typeof 
     ...(opts.http3 !== undefined && { http3: opts.http3 }),
     ...(opts.reusePort !== undefined && { reusePort: opts.reusePort }),
     ...(development !== undefined && { development }),
-  })
+  }
+  // `websocket` splits `Bun.serve` options into exclusive branches, so it has to be
+  // present or absent outright: a spread that may be `undefined` matches neither
+  // branch once a project runs without `exactOptionalPropertyTypes` (TS default).
+  if (websocket === undefined) return Bun.serve(common)
+  return Bun.serve({ ...common, websocket })
 }
