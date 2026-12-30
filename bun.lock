@@ -210,7 +210,7 @@
     },
     "packages/clerk": {
       "name": "@hyper/clerk",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "devDependencies": {
         "@clerk/backend": "3.41.0",
         "@hyper/auth": "workspace:*",

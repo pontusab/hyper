@@ -50,13 +50,42 @@ app.delete("/projects/:id", async ({ ctx, params }) => {
 })
 ```
 
-Only active session tokens are accepted, not OAuth or machine tokens. A session that still has a required step pending, such as setting up two-factor authentication, counts as signed out and fails session guards with a 401.
+Only active session tokens are accepted by default, not OAuth or machine tokens. A session that still has a required step pending, such as setting up two-factor authentication, counts as signed out and fails session guards with a 401.
 
 If a browser opens an API endpoint directly with an expired cookie, the server responds with a 401 rather than Clerk's browser redirect. Load user-facing pages from your frontend so it can refresh tokens and handle sign-in redirects.
 
+## OAuth tokens
+
+A frontend signs users in and calls the API with a session token. A CLI or an MCP client signs in with OAuth instead, through Clerk's OAuth 2.1 flow with PKCE, and arrives with an OAuth access token. Both can call this API once you list the OAuth apps allowed to do so:
+
+```ts title="src/app.ts"
+export default new Hyper()
+  .use(
+    clerk(client, {
+      authorizedParties: ["https://example.com"],
+      oauthClientIds: ["oauthapp_abc123"],
+      oauthAudience: "https://api.example.com",
+    }),
+  )
+  .get("/me", async ({ ctx }) => {
+    const auth = await ctx.auth.require()
+    return { userId: auth.userId, tokenType: auth.tokenType }
+  })
+```
+
+OAuth tokens are only accepted when their client ID is listed, so adding this option never widens access to other apps. A bearer token that Clerk does not verify as an OAuth access token falls through to the session token check, which is how a browser session token sent in the authorization header keeps working. Once Clerk verifies a token as an OAuth access token, a token from another app or one without a user fails with a 401, and it is never retried as a session token.
+
+OAuth access tokens are issued to apps rather than to frontend origins, so the authorized parties list does not apply to them. Set the audience option to pin verification to this API, so a token minted for another service is refused here. Leave it unset when this instance issues tokens for one API only.
+
+The session tells you which kind of caller you got. A session token carries the session token type, while an OAuth token carries the OAuth token type, the client ID of the app that requested it, and the scopes it was granted.
+
+The `requireSession()` guard only checks that a caller is authenticated, not what an OAuth token was allowed to do. When a route needs a specific scope, read the scopes on the OAuth session and refuse callers that lack it.
+
 ## Options
 
-| Option              | Default                  | Description                                                                                                    |
-| ------------------- | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `authorizedParties` | Required                 | Origins of the frontends that may call this API. Without it, tokens for other sites on your domain would work. |
-| `jwtKey`            | Fetched from Clerk's API | Clerk's public key in PEM format, to verify tokens without a network request.                                  |
+| Option              | Default                  | Description                                                                                                                         |
+| ------------------- | ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| `authorizedParties` | Required                 | Origins of the frontends that may call this API. Without it, tokens for other sites on your domain would work.                      |
+| `jwtKey`            | Fetched from Clerk's API | Clerk's public key in PEM format, to verify tokens without a network request.                                                       |
+| `oauthClientIds`    | Unset                    | Client IDs of the OAuth apps whose access tokens this API accepts, such as CLIs and MCP clients. Unset accepts session tokens only. |
+| `oauthAudience`     | Unset                    | Audience expected on OAuth access tokens, so a token minted for another service is refused. Requires `oauthClientIds`.              |
