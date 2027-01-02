@@ -159,8 +159,8 @@
       "tier": "io",
       "scope": "io",
       "bundle": {
-        "minKb": 1.5,
-        "gzipKb": 0.8,
+        "minKb": 3.6,
+        "gzipKb": 1.5,
         "externalDeps": 1,
         "peerSdks": ["@clerk/backend"]
       },
