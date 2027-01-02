@@ -116,20 +116,25 @@ export function startServer(
       : built.websocket
     : undefined
 
-  const server = Bun.serve({
+  const common = {
     port,
     hostname,
     routes: built.routes,
     fetch: built.fetch,
     idleTimeout,
     maxRequestBodySize,
-    ...(wsHandler !== undefined && { websocket: wsHandler }),
     ...(development !== undefined && { development }),
     ...(http2 !== undefined && { http2 }),
     ...(http3 !== undefined && { http3 }),
     ...(tls !== undefined && { tls }),
     ...(reusePort !== undefined && { reusePort }),
-  })
+  }
+
+  // `websocket` splits `Bun.serve` options into exclusive branches, so it has to be
+  // present or absent outright: a spread that may be `undefined` matches neither
+  // branch once a project runs without `exactOptionalPropertyTypes` (TS default).
+  const server =
+    wsHandler === undefined ? Bun.serve(common) : Bun.serve({ ...common, websocket: wsHandler })
 
   if (bannerOn) {
     const n = built.routeList.length
