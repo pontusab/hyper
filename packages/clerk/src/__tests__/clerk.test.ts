@@ -155,6 +155,7 @@ describe("@hyper/clerk OAuth access tokens", () => {
     authorizedParties: ["https://example.com"],
     jwtKey,
     oauthClientIds: ["oauthapp_allowed"],
+    oauthAudience: "https://api.example.com",
   }
 
   test("accepts a token from a listed app, without authorized parties", async () => {
@@ -169,6 +170,7 @@ describe("@hyper/clerk OAuth access tokens", () => {
     })
     expect(seen.map((opts) => opts?.acceptsToken)).toEqual(["oauth_token"])
     expect(seen[0]?.authorizedParties).toBeUndefined()
+    expect(seen[0]?.audience).toBe("https://api.example.com")
     expect(seen[0]?.jwtKey).toBe(jwtKey)
   })
 
@@ -210,10 +212,18 @@ describe("@hyper/clerk OAuth access tokens", () => {
 
   test("requires oauthClientIds to be non-empty when set", () => {
     expect(() =>
-      clerk(client, { authorizedParties: ["https://example.com"], oauthClientIds: [] }),
+      clerk(client, {
+        authorizedParties: ["https://example.com"],
+        oauthClientIds: [],
+        oauthAudience: "https://api.example.com",
+      }),
     ).toThrow(TypeError)
     expect(() =>
-      clerk(client, { authorizedParties: ["https://example.com"], oauthClientIds: [""] }),
+      clerk(client, {
+        authorizedParties: ["https://example.com"],
+        oauthClientIds: [""],
+        oauthAudience: "https://api.example.com",
+      }),
     ).toThrow("oauthClientIds")
   })
 
@@ -294,6 +304,7 @@ describe("@hyper/clerk OAuth access tokens", () => {
           authorizedParties: ["https://example.com"],
           jwtKey,
           oauthClientIds: ["oauthapp_other"],
+          oauthAudience: "https://api.example.com",
         }),
       )
       .get("/status", me)
@@ -304,6 +315,7 @@ describe("@hyper/clerk OAuth access tokens", () => {
           authorizedParties: ["https://example.com"],
           jwtKey,
           oauthClientIds: ["oauthapp_allowed"],
+          oauthAudience: "https://api.example.com",
         }),
       )
       .use("/strict", strict)
@@ -337,6 +349,7 @@ describe("@hyper/clerk OAuth access tokens", () => {
     const boot = {
       authorizedParties: ["https://example.com"],
       oauthClientIds: ["oauthapp_allowed"],
+      oauthAudience: "https://api.example.com",
     }
     expect(() => clerk(client, { ...boot, oauthClientIds: ["  "] })).toThrow("oauthClientIds")
     // A JavaScript caller can pass something that is not a string at all.
@@ -344,12 +357,18 @@ describe("@hyper/clerk OAuth access tokens", () => {
     expect(() => clerk(client, { ...boot, oauthClientIds: untypedIds })).toThrow("oauthClientIds")
   })
 
-  test("requires oauthAudience to be non-empty, and to come with oauthClientIds", () => {
+  test("requires oauthAudience to be set with oauthClientIds, and to be non-empty", () => {
     const parties = ["https://example.com"]
 
     expect(() =>
       clerk(client, { authorizedParties: parties, oauthAudience: "https://api.example.com" }),
     ).toThrow("oauthClientIds")
+    expect(() =>
+      clerk(client, {
+        authorizedParties: parties,
+        oauthClientIds: ["oauthapp_allowed"],
+      }),
+    ).toThrow("oauthAudience")
     expect(() =>
       clerk(client, {
         authorizedParties: parties,

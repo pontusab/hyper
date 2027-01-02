@@ -1,7 +1,7 @@
 ---
 title: "@hyper/clerk"
 seoTitle: Clerk Authentication for Hyper APIs
-description: Verify Clerk session tokens in a Hyper API, read the signed-in user and organization, and guard private routes.
+description: Verify Clerk session tokens in a Hyper API, optionally accept OAuth access tokens from listed apps, and guard private routes.
 ---
 
 Reach for `@hyper/clerk` when your frontend uses [Clerk](https://clerk.com) for sign-in and your Hyper API needs to verify incoming session tokens. It authenticates requests with your Clerk backend client and attaches the verified session to `ctx.auth`.
@@ -75,11 +75,13 @@ export default new Hyper()
 
 OAuth tokens are only accepted when their client ID is listed, so adding this option never widens access to other apps. A bearer token that Clerk does not verify as an OAuth access token falls through to the session token check, which is how a browser session token sent in the authorization header keeps working. Once Clerk verifies a token as an OAuth access token, a token from another app or one without a user fails with a 401, and it is never retried as a session token.
 
-OAuth access tokens are issued to apps rather than to frontend origins, so the authorized parties list does not apply to them. Set the audience option to pin verification to this API, so a token minted for another service is refused here. Leave it unset when this instance issues tokens for one API only.
+OAuth access tokens are issued to apps rather than to frontend origins, so the authorized parties list does not apply to them. Startup throws if OAuth is enabled without an audience, because Clerk otherwise skips the audience check and a token minted for another service would be accepted here.
+
+Turn on Include Audience in the Clerk OAuth application settings, and have clients send this API URL as the resource when they authorize. A token with no audience claim then fails verification.
 
 The session tells you which kind of caller you got. A session token carries the session token type, while an OAuth token carries the OAuth token type, the client ID of the app that requested it, and the scopes it was granted.
 
-The `requireSession()` guard only checks that a caller is authenticated, not what an OAuth token was allowed to do. When a route needs a specific scope, read the scopes on the OAuth session and refuse callers that lack it.
+The session guard only checks that a caller is authenticated, not what an OAuth token was allowed to do. When a route needs a specific scope, read the scopes on the OAuth session and refuse callers that lack it.
 
 ## Options
 
@@ -88,4 +90,4 @@ The `requireSession()` guard only checks that a caller is authenticated, not wha
 | `authorizedParties` | Required                 | Origins of the frontends that may call this API. Without it, tokens for other sites on your domain would work.                      |
 | `jwtKey`            | Fetched from Clerk's API | Clerk's public key in PEM format, to verify tokens without a network request.                                                       |
 | `oauthClientIds`    | Unset                    | Client IDs of the OAuth apps whose access tokens this API accepts, such as CLIs and MCP clients. Unset accepts session tokens only. |
-| `oauthAudience`     | Unset                    | Audience expected on OAuth access tokens, so a token minted for another service is refused. Requires `oauthClientIds`.              |
+| `oauthAudience`     | Required with OAuth      | Audience expected on OAuth access tokens, so a token minted for another service is refused. Required when client IDs are listed.    |

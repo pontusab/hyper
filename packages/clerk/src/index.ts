@@ -47,8 +47,8 @@ export interface ClerkConfig {
   readonly oauthClientIds?: readonly string[]
   /**
    * The audience your API expects on OAuth access tokens, such as `"https://api.example.com"`.
-   * Set it to enforce RFC 8707 audience binding, so a token minted for another service is refused here.
-   * Requires `oauthClientIds`, since only OAuth tokens carry an audience.
+   * Required when `oauthClientIds` is set. Without it, Clerk does not check the token audience,
+   * so a token minted for another service would be accepted here.
    */
   readonly oauthAudience?: string | readonly string[]
 }
@@ -74,7 +74,10 @@ export function clerk(
 
   const oauthClientIds = config.oauthClientIds
   const oauthClientIdsSet = oauthClientIds === undefined ? null : oauthClientIdSet(oauthClientIds)
-  const oauthAudience = oauthAudienceOption(config.oauthAudience, oauthClientIdsSet !== null)
+  const oauthAudience =
+    oauthClientIdsSet === null
+      ? oauthAudienceOption(config.oauthAudience, false)
+      : oauthAudienceOption(config.oauthAudience, true)
 
   // A key of its own, so two policies on the same client never share a cached lookup.
   const policyKey = {}
@@ -86,7 +89,7 @@ export function clerk(
 
       const bearerToken =
         oauthClientIdsSet === null ? null : extractBearerToken(req.headers.get("authorization"))
-      if (oauthClientIdsSet !== null && bearerToken !== null) {
+      if (oauthClientIdsSet !== null && oauthAudience !== undefined && bearerToken !== null) {
         // Clerk reads only a header that starts with `Bearer`, so OAuth clients get the exact casing.
         const headers = new Headers(sessionReq.headers)
         headers.set("authorization", `Bearer ${bearerToken}`)
@@ -95,8 +98,8 @@ export function clerk(
           new Request(req.url, { method: req.method, headers }),
           {
             acceptsToken: "oauth_token",
+            audience: oauthAudience,
             ...(config.jwtKey !== undefined && { jwtKey: config.jwtKey }),
-            ...(oauthAudience !== undefined && { audience: oauthAudience }),
           },
         )
         // A verified token from another app, or one without a user, is refused here rather than retried.
@@ -150,19 +153,22 @@ function emptyOAuthClientIds(): TypeError {
   )
 }
 
-/** The audience to verify OAuth tokens against, trimmed. Refuses an empty one at boot. */
+/** The audience to verify OAuth tokens against, trimmed. Required when OAuth is enabled. */
 function oauthAudienceOption(
   audience: string | readonly string[] | undefined,
   oauthEnabled: boolean,
 ): string | string[] | undefined {
-  if (audience === undefined) return undefined
   if (!oauthEnabled) {
-    throw new TypeError(
-      "clerk: `oauthAudience` is set without `oauthClientIds`. Why: the audience only applies to OAuth tokens, " +
-        "which are refused when no client IDs are listed. " +
-        "Fix: list the calling OAuth apps in `oauthClientIds`, or remove `oauthAudience`.",
-    )
+    if (audience !== undefined) {
+      throw new TypeError(
+        "clerk: `oauthAudience` is set without `oauthClientIds`. Why: the audience only applies to OAuth tokens, " +
+          "which are refused when no client IDs are listed. " +
+          "Fix: list the calling OAuth apps in `oauthClientIds`, or remove `oauthAudience`.",
+      )
+    }
+    return undefined
   }
+  if (audience === undefined) throw missingOAuthAudience()
   if (typeof audience === "string") {
     const trimmed = audience.trim()
     if (trimmed.length === 0) throw emptyOAuthAudience()
@@ -175,6 +181,14 @@ function oauthAudienceOption(
   }
   if (values.length === 0) throw emptyOAuthAudience()
   return values
+}
+
+function missingOAuthAudience(): TypeError {
+  return new TypeError(
+    "clerk: `oauthAudience` is missing. Why: without it, Clerk does not check the token audience, " +
+      "so a token minted for another service would be accepted here. " +
+      'Fix: pass the audience your API expects, such as `"https://api.example.com"`.',
+  )
 }
 
 function emptyOAuthAudience(): TypeError {
