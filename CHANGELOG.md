@@ -13,6 +13,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- **Workspace:** overrode `glob`, `minimatch`, and `@isaacs/nonrecursive-glob-match` to patched releases so `bun audit` no longer fails on the Sentry bundler plugin's transitive copies of those packages.
 - **`@hyper/core` (#83):**
   - Prevented `app.dispose()` from double-disposing bootless plugins after a failed-boot rollback (`bootPlugins()` now rolls back only boot-owning plugins so external resources owned by bootless plugins stay intact across retries and are disposed exactly once by `app.dispose()`, regardless of plugin registration order or `loadEnv()` failures).
   - Fixed multiplicative rollback in `bootPlugins()` when multiple async `context()`/`.decorate()` plugins precede a later boot failure, and guarded `startBoot()` against starting a new leaked boot after `app.dispose()` has begun.
